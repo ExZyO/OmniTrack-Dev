@@ -93,7 +93,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.ai.AiQueryEngine
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
@@ -2020,6 +2023,7 @@ private fun DiscoverSpotlightBanner(
     bannerBlurDp: Int = 0,
     onDetails: () -> Unit
 ) {
+    val context = LocalContext.current
     val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
     val coverModel = remember(libraryMatch?.customCoverPath, libraryMatch?.coverUrl, item.coverUrl) {
         ArtworkModelResolver.toCoilModel(libraryMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl)
@@ -2040,6 +2044,12 @@ private fun DiscoverSpotlightBanner(
                 }
         )
     }
+    val bannerRequest = remember(bannerModel, context) {
+        bannerModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
+    }
+    val coverRequest = remember(coverModel, context) {
+        coverModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
+    }
     val focalX = libraryMatch?.bannerFocalX ?: 0f
     val focalY = libraryMatch?.bannerFocalY ?: 0f
     val zoom = (libraryMatch?.bannerZoom ?: 1f).coerceIn(1f, 2.5f)
@@ -2052,9 +2062,9 @@ private fun DiscoverSpotlightBanner(
             .background(Color(0xFF0E0E12))
             .clickable(onClick = onDetails)
     ) {
-        if (bannerModel != null) {
+        if (bannerRequest != null) {
             AsyncImage(
-                model = bannerModel,
+                model = bannerRequest,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(focalX.coerceIn(-1f, 1f), focalY.coerceIn(-1f, 1f)),
@@ -2071,9 +2081,9 @@ private fun DiscoverSpotlightBanner(
                     }
                     .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier)
             )
-        } else if (!bannerDisabled && coverModel != null) {
+        } else if (!bannerDisabled && coverRequest != null) {
             AsyncImage(
-                model = coverModel,
+                model = coverRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -2151,9 +2161,9 @@ private fun DiscoverSpotlightBanner(
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.08f))
             ) {
-                if (coverModel != null) {
+                if (coverRequest != null) {
                     AsyncImage(
-                        model = coverModel,
+                        model = coverRequest,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -2252,10 +2262,78 @@ private fun DiscoverHeroCarousel(
     val perf = com.omnitrack.app.ui.components.LocalPerformanceSettings.current
     val animateHero = !perf.disableCardAnimations
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val currentActualIdx = if (isLooping) {
         ((pagerState.currentPage % items.size) + items.size) % items.size
     } else {
         pagerState.currentPage.coerceIn(0, items.lastIndex)
+    }
+
+    LaunchedEffect(
+        currentActualIdx,
+        items,
+        allMedia,
+        heroClearLogos,
+        showHeroTitleLogos,
+        preferredTitleLang
+    ) {
+        if (items.isEmpty()) return@LaunchedEffect
+        val slideCount = items.size
+        val targetIndices = (
+            (0 until minOf(5, slideCount)).toList() +
+                listOf(
+                    currentActualIdx,
+                    (currentActualIdx + 1) % slideCount,
+                    (currentActualIdx - 1 + slideCount) % slideCount,
+                    (currentActualIdx + 2) % slideCount
+                )
+            ).distinct()
+        val imageLoader = SingletonImageLoader.get(context)
+        targetIndices.forEach { idx ->
+            val item = items.getOrNull(idx) ?: return@forEach
+            val match = findLibraryMatch(allMedia, item)
+            val bannerDisabled = match != null && ArtworkModelResolver.isBannerDisabled(match)
+            val coverModel = ArtworkModelResolver.toCoilModel(
+                match?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl
+            )
+            val bannerModel = if (bannerDisabled) null else ArtworkModelResolver.toCoilModel(
+                match?.let { ArtworkModelResolver.preferredBanner(it) }
+                    ?: item.bannerUrl?.takeIf {
+                        it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
+                    }
+            )
+            val logoKey = "T_${item.mediaType.name}_${item.title.lowercase()}"
+            val carouselLogoUrl = if (!showHeroTitleLogos) null else (
+                heroClearLogos[logoKey]
+                    ?: match?.clearartUrl?.takeIf {
+                        it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
+                    }
+            )
+            bannerModel?.let { model ->
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(model)
+                        .crossfade(false)
+                        .build()
+                )
+            }
+            coverModel?.let { model ->
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(model)
+                        .crossfade(false)
+                        .build()
+                )
+            }
+            carouselLogoUrl?.let { url ->
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(false)
+                        .build()
+                )
+            }
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

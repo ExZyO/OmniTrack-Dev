@@ -22,6 +22,7 @@ import com.omnitrack.app.data.preferences.DiscoverShelfCatalog
 import com.omnitrack.app.data.preferences.DiscoverShelfDef
 import com.omnitrack.app.data.preferences.HomeRowKey
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.PreferredTitleLanguage
 import com.omnitrack.app.data.search.OmniSearchRepository
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.data.search.StreamingProviderChip
@@ -296,10 +297,17 @@ class HomeViewModel(
         _selectedStatus.value = status
     }
 
+    private val preferredTitleLanguageFlow: Flow<PreferredTitleLanguage> = runCatching {
+        com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.preferredTitleLanguage
+    }.getOrElse {
+        kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedPreferredTitleLanguage)
+    }
+
     val calendarReleases: StateFlow<List<CalendarReleaseItem>> = combine(
         _rawCalendarReleases,
-        uiState
-    ) { raw, state ->
+        uiState,
+        preferredTitleLanguageFlow
+    ) { raw, state, preferredLang ->
         val library = state.allMediaSummaries
         val byAnilist = library.filter { it.anilistId != null }.associateBy { it.mediaType to it.anilistId!! }
         val byMal = library.filter { it.malId != null }.associateBy { it.mediaType to it.malId!! }
@@ -310,31 +318,62 @@ class HomeViewModel(
         val byTypedTitle = library.associateBy { it.mediaType to it.title.trim().lowercase() }
         val byTypedNativeTitle = library.filter { !it.nativeTitle.isNullOrBlank() }.associateBy { it.mediaType to it.nativeTitle!!.trim().lowercase() }
         raw.map { rel ->
-            val titleKey = rel.title.trim().lowercase()
+            val candidateTitleKeys = listOfNotNull(
+                rel.title,
+                rel.titleEnglish,
+                rel.titleRomaji,
+                rel.titleNative
+            ).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
             val matched = (rel.anilistId?.let { byAnilist[rel.mediaType to it] })
                 ?: (rel.malId?.let { byMal[rel.mediaType to it] })
                 ?: (rel.tmdbId?.let { byTmdb[rel.mediaType to it] })
                 ?: (rel.imdbId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { byImdb[rel.mediaType to it] })
                 ?: (rel.steamAppId?.let { bySteam[rel.mediaType to it] })
                 ?: (rel.metronId?.let { byMetron[rel.mediaType to it] })
-                ?: byTypedTitle[rel.mediaType to titleKey]
-                ?: byTypedNativeTitle[rel.mediaType to titleKey]
+                ?: candidateTitleKeys.firstNotNullOfOrNull { byTypedTitle[rel.mediaType to it] }
+                ?: candidateTitleKeys.firstNotNullOfOrNull { byTypedNativeTitle[rel.mediaType to it] }
+            val hasStoredTitleVariants = rel.titleEnglish != null || rel.titleRomaji != null || rel.titleNative != null
+            val displayTitle = when {
+                hasStoredTitleVariants -> rel.localizedTitle(preferredLang)
+                matched != null && (rel.mediaType == MediaType.ANIME || rel.mediaType == MediaType.MANGA || rel.mediaType == MediaType.NOVEL) -> {
+                    if (preferredLang == PreferredTitleLanguage.NATIVE && !matched.nativeTitle.isNullOrBlank()) {
+                        matched.nativeTitle!!
+                    } else {
+                        matched.title
+                    }
+                }
+                else -> rel.title
+            }
             if (matched != null) {
                 rel.copy(
+                    title = displayTitle,
                     localMediaId = matched.id,
                     coverUrl = ArtworkModelResolver.preferredCover(matched).ifBlank { rel.coverUrl }
                 )
-            } else rel
+            } else if (displayTitle != rel.title) {
+                rel.copy(title = displayTitle)
+            } else {
+                rel
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun loadReleaseCalendar(force: Boolean = false, daysAhead: Int = 14) {
         if (_isLoadingCalendar.value) return
-        if (!force && _rawCalendarReleases.value.isNotEmpty() && loadedCalendarWindowDays >= daysAhead) return
+        val needsLocalizedBackfill = _rawCalendarReleases.value.any {
+            it.mediaType == MediaType.ANIME &&
+                it.titleEnglish == null &&
+                it.titleRomaji == null &&
+                it.titleNative == null
+        }
+        if (!force && !needsLocalizedBackfill && _rawCalendarReleases.value.isNotEmpty() && loadedCalendarWindowDays >= daysAhead) return
         viewModelScope.launch {
             _isLoadingCalendar.value = true
             try {
-                val fetched = releaseCalendarRepository.fetchWeeklyAiringSchedule(force = force, daysAhead = daysAhead)
+                val fetched = releaseCalendarRepository.fetchWeeklyAiringSchedule(
+                    force = force || needsLocalizedBackfill,
+                    daysAhead = daysAhead
+                )
                 _rawCalendarReleases.value = fetched
                 loadedCalendarWindowDays = maxOf(loadedCalendarWindowDays, daysAhead)
                 releaseCalendarRepository.saveCachedScheduleToDisk(

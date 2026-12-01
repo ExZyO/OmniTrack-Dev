@@ -1,4 +1,8 @@
 ### What's New (User-Friendly)
+- **Instant Hero Banner Swiping:**
+  - Swiping across hero banners on Home and Discover now shows the wide backdrop, title art logo, and poster cover immediately without any fade-in delay.
+- **Localized Titles in Up Next & Airing:**
+  - Anime, manga, and light novel titles in **Up Next & Airing** (and the Release Calendar) now follow your chosen Title Language setting (English, Romaji, or Native Japanese) and switch immediately when changed in Settings.
 - **Welcome Guide Skip & Auto-Enter After Restore:**
   - Fixed **Skip** and **Get Started** not leaving the Welcome Guide on fresh installs, and restoring a backup during the Welcome Guide now automatically takes you straight into your restored Home library.
 - **OmniTrack+ Dev Channel & Side-by-Side Install Support:**
@@ -33,6 +37,12 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Instant Hero Banner Rendering & Prefetch (`HeroLogoOrTitle.kt`, `BackdropFocus.kt`, `HomeDashboardView.kt`, `DiscoverView.kt`):**
+  - Disabled Coil crossfade (`crossfade(false)`) on `HeroLogoOrTitle`, `ChimanewHeroBackdropLayer` (both authentic wide banner and fallback cover backdrop), `ChimanewHeroForegroundRow` poster covers, and `DiscoverSpotlightBanner` (banner, fallback backdrop, and cover images).
+  - Added `prefetchBackdropFocus` (`memoryCachePolicy(CachePolicy.DISABLED)` + software 256px decode) and pre-enqueued nearby Home & Discover hero banners, covers, and clear logos via `SingletonImageLoader` before swiping; removed the zero-alpha wait gate (`focusAlpha`) in `ChimanewHeroBackdropLayer`.
+- **Up Next & Calendar Title Localization (`ReleaseCalendarRepository.kt`, `HomeViewModel.kt`, `HomeDashboardView.kt`):**
+  - Extended `CalendarReleaseItem` with nullable `titleEnglish`, `titleRomaji`, and `titleNative` fields plus `localizedTitle(PreferredTitleLanguage)` across AniList airing schedules, MangaDex chapters, and AniList releasing novels, with automatic legacy cache backfill when localized variants are absent.
+  - Combined `preferenceManager.preferredTitleLanguage` into `HomeViewModel.calendarReleases` so Up Next & Airing and Calendar rows react immediately to Settings title language changes without reloading, and forwarded `titleNative` on Up Next preview navigation.
 - **Fresh-Install Onboarding Navigation & Restore Callback (`OmniTrackNavigation.kt`, `OnboardingScreen.kt`, `BackupRestoreSheet.kt`):**
   - Updated `OnboardingScreen` `onFinish` in `OmniTrackNavigation` to try `popBackStack(Routes.HOME, inclusive = false)` and fall back to `navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true }; launchSingleTop = true }` when launched directly into `Routes.ONBOARDING` on fresh installs.
   - Guarded `completeOnboarding` against duplicate taps and wired `BackupRestoreSheet.onRestoreCompleted` to dismiss the restore sheet and transition directly to Home after a successful backup restore.

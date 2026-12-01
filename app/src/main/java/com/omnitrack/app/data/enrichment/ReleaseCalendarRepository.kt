@@ -6,6 +6,7 @@ import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.network.NetworkClient
 import com.omnitrack.app.data.network.NetworkPacer
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.PreferredTitleLanguage
 import com.omnitrack.app.data.search.OmniSearchRepository
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.data.sync.TrackerTokenManager
@@ -63,8 +64,20 @@ data class CalendarReleaseItem(
     val isDateOnly: Boolean = false,
     val formatLabel: String = "ANIME",
     val localMediaId: Long? = null,
-    val fallbackCoverUrl: String? = null
-)
+    val fallbackCoverUrl: String? = null,
+    val titleEnglish: String? = null,
+    val titleRomaji: String? = null,
+    val titleNative: String? = null
+) {
+    fun localizedTitle(preferred: PreferredTitleLanguage): String {
+        val resolved = when (preferred) {
+            PreferredTitleLanguage.ENGLISH -> titleEnglish ?: titleRomaji ?: titleNative
+            PreferredTitleLanguage.ROMAJI -> titleRomaji ?: titleEnglish ?: titleNative
+            PreferredTitleLanguage.NATIVE -> titleNative ?: titleRomaji ?: titleEnglish
+        }
+        return resolved?.takeIf { it.isNotBlank() } ?: title
+    }
+}
 
 /**
  * Unified 9-vertical 14-day Release Calendar aggregator:
@@ -124,13 +137,35 @@ class ReleaseCalendarRepository(
         }
     }
 
+    private fun pickLocalizedTitle(
+        english: String?,
+        romaji: String?,
+        native: String?,
+        preferred: PreferredTitleLanguage = PreferenceManager.cachedPreferredTitleLanguage
+    ): String? {
+        val eng = english?.trim()?.takeIf { it.isNotEmpty() }
+        val rom = romaji?.trim()?.takeIf { it.isNotEmpty() }
+        val nat = native?.trim()?.takeIf { it.isNotEmpty() }
+        return when (preferred) {
+            PreferredTitleLanguage.ENGLISH -> eng ?: rom ?: nat
+            PreferredTitleLanguage.ROMAJI -> rom ?: eng ?: nat
+            PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
+        }
+    }
+
     suspend fun fetchWeeklyAiringSchedule(
         force: Boolean = false,
         daysAhead: Int = 14
     ): List<CalendarReleaseItem> = withContext(Dispatchers.IO) {
         val safeDays = daysAhead.coerceIn(7, 45)
         val nowMs = System.currentTimeMillis()
-        if (!force && cachedItems.isNotEmpty() && cachedWindowDays >= safeDays && (nowMs - cachedAtMs) < CACHE_TTL_MS) {
+        val hasLegacyUnlocalizedAnime = cachedItems.any {
+            it.mediaType == MediaType.ANIME &&
+                it.titleEnglish == null &&
+                it.titleRomaji == null &&
+                it.titleNative == null
+        }
+        if (!force && !hasLegacyUnlocalizedAnime && cachedItems.isNotEmpty() && cachedWindowDays >= safeDays && (nowMs - cachedAtMs) < CACHE_TTL_MS) {
             return@withContext cachedItems
         }
 
@@ -374,9 +409,10 @@ class ReleaseCalendarRepository(
                     val malId = (media["idMal"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.longOrNull
                     val format = (media["format"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull ?: "TV"
                     val titleObj = media["title"] as? JsonObject
-                    val title = listOf("english", "romaji", "native").firstNotNullOfOrNull { k ->
-                        (titleObj?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                    } ?: return@mapNotNull null
+                    val eng = (titleObj?.get("english") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    val rom = (titleObj?.get("romaji") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    val nat = (titleObj?.get("native") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    val title = pickLocalizedTitle(eng, rom, nat) ?: return@mapNotNull null
                     val cover = ((media["coverImage"] as? JsonObject)?.get("large") as? JsonPrimitive)
                         ?.takeIf { it !is JsonNull }?.contentOrNull.orEmpty()
                         .let { if (it.isNotBlank()) LosslessCoverMapper.toLosslessUrl(it) else "" }
@@ -390,7 +426,10 @@ class ReleaseCalendarRepository(
                         airingAtEpochSec = airingAt,
                         anilistId = alId,
                         malId = malId,
-                        formatLabel = format
+                        formatLabel = format,
+                        titleEnglish = eng,
+                        titleRomaji = rom,
+                        titleNative = nat
                     )
                 }
                 parsed to hasNext
@@ -568,12 +607,11 @@ class ReleaseCalendarRepository(
                         val mangaId = (mangaRel?.get("id") as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                         val mangaAttr = mangaRel["attributes"] as? JsonObject
                         val titleMap = mangaAttr?.get("title") as? JsonObject
-                        val title = titleMap?.let { tm ->
-                            listOf("en", "ja-ro", "ja").firstNotNullOfOrNull { k ->
-                                (tm[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
-                            } ?: tm.values.firstNotNullOfOrNull { v ->
-                                (v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
-                            }
+                        val eng = (titleMap?.get("en") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val rom = (titleMap?.get("ja-ro") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val nat = (titleMap?.get("ja") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val title = pickLocalizedTitle(eng, rom, nat) ?: titleMap?.values?.firstNotNullOfOrNull { v ->
+                            (v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                         } ?: return@mapNotNull null
 
                         val coverFile = (rels.firstOrNull {
@@ -592,7 +630,10 @@ class ReleaseCalendarRepository(
                             chapterLabel = chNumStr,
                             airingAtEpochSec = epochSec,
                             mangadexId = mangaId,
-                            formatLabel = "MangaDex"
+                            formatLabel = "MangaDex",
+                            titleEnglish = eng,
+                            titleRomaji = rom,
+                            titleNative = nat
                         )
                     }.distinctBy { "${it.mangadexId ?: it.title.lowercase()}_${it.chapterLabel}" }
 
@@ -675,9 +716,10 @@ class ReleaseCalendarRepository(
                         val alId = (m["id"] as? JsonPrimitive)?.longOrNull ?: return@mapIndexedNotNull null
                         val malId = (m["idMal"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.longOrNull
                         val titleObj = m["title"] as? JsonObject
-                        val title = listOf("english", "romaji", "native").firstNotNullOfOrNull { k ->
-                            (titleObj?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                        } ?: return@mapIndexedNotNull null
+                        val eng = (titleObj?.get("english") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val rom = (titleObj?.get("romaji") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val nat = (titleObj?.get("native") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val title = pickLocalizedTitle(eng, rom, nat) ?: return@mapIndexedNotNull null
                         val coverObj = m["coverImage"] as? JsonObject
                         val cover = listOf("extraLarge", "large").firstNotNullOfOrNull { k ->
                             (coverObj?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
@@ -693,7 +735,10 @@ class ReleaseCalendarRepository(
                             anilistId = alId,
                             malId = malId,
                             isDateOnly = true,
-                            formatLabel = "Ongoing Novel"
+                            formatLabel = "Ongoing Novel",
+                            titleEnglish = eng,
+                            titleRomaji = rom,
+                            titleNative = nat
                         )
                     }
                 }

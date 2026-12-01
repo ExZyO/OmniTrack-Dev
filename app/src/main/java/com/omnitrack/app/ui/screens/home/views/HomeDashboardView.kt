@@ -109,6 +109,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -142,8 +143,8 @@ import com.omnitrack.app.ui.components.HeroLogoOrTitle
 import com.omnitrack.app.ui.components.HeroPageLayer
 import com.omnitrack.app.ui.components.LocalPerformanceSettings
 import com.omnitrack.app.ui.components.NuvioRailPosterCard
+import com.omnitrack.app.ui.components.prefetchBackdropFocus
 import com.omnitrack.app.ui.components.rememberBackdropFocusState
-import com.omnitrack.app.ui.components.revealAlpha
 import kotlin.math.roundToInt
 import com.omnitrack.app.ui.components.glassCardDepth
 import com.omnitrack.app.ui.components.heroBackgroundOverscan
@@ -858,6 +859,100 @@ fun HomeDashboardView(
                             }
                         }
 
+                        LaunchedEffect(currentActualIndex, activeHeroSlides, activeAllMedia, heroClearLogos, showHeroTitleLogos) {
+                            if (activeHeroSlides.isEmpty()) return@LaunchedEffect
+                            val slideCount = activeHeroSlides.size
+                            val targetIndices = (
+                                (0 until minOf(5, slideCount)).toList() +
+                                    listOf(
+                                        currentActualIndex,
+                                        (currentActualIndex + 1) % slideCount,
+                                        (currentActualIndex - 1 + slideCount) % slideCount,
+                                        (currentActualIndex + 2) % slideCount
+                                    )
+                                ).distinct()
+                            val imageLoader = SingletonImageLoader.get(heroContext)
+                            val prefLang = PreferenceManager.cachedPreferredTitleLanguage
+                            targetIndices.forEach { idx ->
+                                val slide = activeHeroSlides.getOrNull(idx) ?: return@forEach
+                                val localItem = when (slide) {
+                                    is HomeHeroSlide.LocalSlide -> slide.item
+                                    is HomeHeroSlide.TrendingSlide -> ArtworkModelResolver.findLibraryMatch(
+                                        library = activeAllMedia,
+                                        mediaType = slide.item.mediaType,
+                                        anilistId = slide.item.anilistId,
+                                        malId = slide.item.malId,
+                                        tmdbId = slide.item.tmdbId,
+                                        imdbId = slide.item.imdbId,
+                                        vndbId = slide.item.vndbId,
+                                        steamAppId = slide.item.steamAppId,
+                                        comicVineId = slide.item.comicVineId,
+                                        metronId = slide.item.metronId,
+                                        openLibraryId = slide.item.openLibraryId,
+                                        fanficWorkId = slide.item.fanficWorkId,
+                                        fanficSourceUrl = slide.item.fanficSourceUrl,
+                                        title = slide.item.title,
+                                        nativeTitle = slide.item.nativeTitle
+                                    )
+                                }
+                                val bannerModel: Any? = if (localItem != null) {
+                                    ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(localItem))
+                                } else {
+                                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.bannerUrl?.takeIf {
+                                        it.isNotBlank() && it != slide.item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
+                                    }?.let { LosslessCoverMapper.toLosslessUrl(it) }
+                                }
+                                val posterModel: Any? = if (localItem != null) {
+                                    ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(localItem))
+                                } else {
+                                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.coverUrl?.let {
+                                        ArtworkModelResolver.toCoilModel(it)
+                                    }
+                                }
+                                val logoUrl = if (!showHeroTitleLogos) null else (
+                                    heroClearLogos[slide.slideKey()]
+                                        ?: localItem?.clearartUrl?.takeIf {
+                                            it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
+                                        }
+                                )
+                                bannerModel?.let { model ->
+                                    imageLoader.enqueue(
+                                        ImageRequest.Builder(heroContext)
+                                            .data(model)
+                                            .crossfade(false)
+                                            .build()
+                                    )
+                                    val hasManualFraming = localItem != null && (
+                                        kotlin.math.abs(localItem.bannerFocalX) > 0.01f ||
+                                            kotlin.math.abs(localItem.bannerFocalY) > 0.01f ||
+                                            kotlin.math.abs(localItem.bannerZoom - 1f) > 0.01f
+                                        )
+                                    if (!hasManualFraming) {
+                                        val focusKey = (model as? String) ?: (model as? File)?.absolutePath
+                                        launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            prefetchBackdropFocus(heroContext, model, focusKey)
+                                        }
+                                    }
+                                }
+                                posterModel?.let { model ->
+                                    imageLoader.enqueue(
+                                        ImageRequest.Builder(heroContext)
+                                            .data(model)
+                                            .crossfade(false)
+                                            .build()
+                                    )
+                                }
+                                logoUrl?.let { url ->
+                                    imageLoader.enqueue(
+                                        ImageRequest.Builder(heroContext)
+                                            .data(url)
+                                            .crossfade(false)
+                                            .build()
+                                    )
+                                }
+                            }
+                        }
+
                         LaunchedEffect(currentActualIndex, activeHeroSlides, activeHeroSettings.showRatings) {
                             if (!activeHeroSettings.showRatings || activeHeroSlides.isEmpty()) return@LaunchedEffect
                             val targetIndices = if (activeHeroSlides.size > 1) {
@@ -1220,6 +1315,7 @@ fun HomeDashboardView(
                                         onPreviewSearchItem(
                                             SearchResultItem(
                                                 title = release.title,
+                                                nativeTitle = release.titleNative,
                                                 coverUrl = release.coverUrl,
                                                 mediaType = release.mediaType,
                                                 sourceProvider = safeSource,
@@ -2314,21 +2410,26 @@ private fun ChimanewHeroBackdropLayer(
                     val sPx = scrollOffsetPx()
                     val scrollScale = if (animateHero) heroScrollBackdropScale(sPx) else 1f
                     val totalZoom = effZoom * overscanScale * scrollScale
-                    val focusAlpha = if (hasManualFraming) 1f else focusState.revealAlpha
                     scaleX = totalZoom
                     scaleY = totalZoom
                     translationX = -fx * size.width * (effZoom - 1f) * 0.5f -
                         (if (animateHero) pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX else 0f)
                     translationY = -fy * size.height * (effZoom - 1f) * 0.5f +
                         (if (animateHero) sPx * 0.34f else 0f)
-                    alpha = baseAlpha * visibility * heroScrollBackdropAlpha(sPx, size.height) * focusAlpha
+                    alpha = baseAlpha * visibility * heroScrollBackdropAlpha(sPx, size.height)
                 }
                 .then(if (data.bannerBlurDp > 0) Modifier.blur(data.bannerBlurDp.dp) else Modifier)
         )
     } else if ((heroSettings.allowCroppedFallback || data.forceCoverBackdrop) && data.posterModel != null) {
         val baseAlpha = if (heroSettings.dimBanner) 0.56f else 0.94f
+        val fallbackBannerRequest = remember(data.posterModel, context) {
+            ImageRequest.Builder(context)
+                .data(data.posterModel)
+                .crossfade(false)
+                .build()
+        }
         AsyncImage(
-            model = data.posterModel,
+            model = fallbackBannerRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
@@ -2414,6 +2515,7 @@ private fun ChimanewHeroForegroundRow(
     val hasSteam = data.hasSteam
     val progressLabel = data.progressLabel
     val remainingCount = data.remainingCount
+    val context = LocalContext.current
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2429,8 +2531,14 @@ private fun ChimanewHeroForegroundRow(
                     .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
             ) {
                 if (posterModel != null) {
+                    val posterRequest = remember(posterModel, context) {
+                        ImageRequest.Builder(context)
+                            .data(posterModel)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = posterModel,
+                        model = posterRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,

@@ -68,7 +68,7 @@ fun HeroLogoOrTitle(
                 val request = remember(activeLogoUrl, context) {
                     ImageRequest.Builder(context)
                         .data(activeLogoUrl)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build()
                 }
                 AsyncImage(

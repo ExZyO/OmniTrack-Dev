@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +14,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import coil3.Image
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -491,3 +497,27 @@ internal fun BackdropFocusState.focusedAlignment(fallback: Alignment): Alignment
 
 internal val BackdropFocusState.revealAlpha: Float
     get() = if (isResolved) 1f else 0f
+
+internal suspend fun prefetchBackdropFocus(
+    context: Context,
+    model: Any?,
+    cacheKey: String?
+) {
+    if (model == null || cacheKey.isNullOrBlank()) return
+    if (BackdropFocusCache.get(cacheKey) != null) return
+    val request = ImageRequest.Builder(context)
+        .data(model)
+        .size(256)
+        .allowHardware(false)
+        .memoryCachePolicy(CachePolicy.DISABLED)
+        .build()
+    val result = runCatching {
+        SingletonImageLoader.get(context).execute(request) as? SuccessResult
+    }.getOrNull() ?: return
+    val profile = withContext(Dispatchers.Default) {
+        runCatching {
+            sampleBackdropPixels(result.image, BackdropFocusSampleWidth)?.let(::analyzeBackdropFocus)
+        }.getOrNull()
+    } ?: return
+    BackdropFocusCache.put(cacheKey, profile)
+}
