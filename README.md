@@ -30,10 +30,6 @@
 - **SHA-256 Checksums**: Every release publishes the exact SHA-256 hash in `version.json` and the release notes, and OmniTrack's built-in updater verifies the SHA-256 checksum automatically before installing.
 - **Malware Scanning**: Public milestone releases are scanned via VirusTotal, with scan links posted on the release page.
 
-## Building & OAuth Configuration
-
-OAuth client credentials are injected via `local.properties` or GitHub Actions Secrets (`ANILIST_CLIENT_ID`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `MAL_CLIENT_ID`, `SIMKL_CLIENT_ID`, `SIMKL_CLIENT_SECRET`, `BANGUMI_CLIENT_ID`, `BANGUMI_CLIENT_SECRET`, `COMICK_CLIENT_ID`). All OAuth redirect callbacks use the `omnitrack://auth/<service>` deep-link scheme.
-
 ## Privacy, Personal Keys & Disclaimers
 
 - **Local-First & Zero Telemetry**: OmniTrack contains no analytics SDKs, ads, or crash trackers. See [PRIVACY.md](PRIVACY.md) for full details.

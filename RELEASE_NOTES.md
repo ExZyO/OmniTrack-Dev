@@ -1,4 +1,6 @@
 ### What's New (User-Friendly)
+- **Welcome Guide Skip & Auto-Enter After Restore:**
+  - Fixed **Skip** and **Get Started** not leaving the Welcome Guide on fresh installs, and restoring a backup during the Welcome Guide now automatically takes you straight into your restored Home library.
 - **OmniTrack+ Dev Channel & Side-by-Side Install Support:**
   - Renamed the dev app to **OmniTrack+** so it can sit on your phone right alongside the public **OmniTrack** app with separate settings, backups, and automatic updates.
   - Hardened the **Bound Trackers** popup sheet and background rendering when opening entries from Continue Tracking, and added persistent crash saving so any unexpected crash is automatically captured across restarts inside **Diagnostics**.
@@ -31,6 +33,9 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Fresh-Install Onboarding Navigation & Restore Callback (`OmniTrackNavigation.kt`, `OnboardingScreen.kt`, `BackupRestoreSheet.kt`):**
+  - Updated `OnboardingScreen` `onFinish` in `OmniTrackNavigation` to try `popBackStack(Routes.HOME, inclusive = false)` and fall back to `navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true }; launchSingleTop = true }` when launched directly into `Routes.ONBOARDING` on fresh installs.
+  - Guarded `completeOnboarding` against duplicate taps and wired `BackupRestoreSheet.onRestoreCompleted` to dismiss the restore sheet and transition directly to Home after a successful backup restore.
 - **Dev/Public App Separation, Crash Hardening & Persistent Crash Capture (`build.gradle.kts`, `AppUpdateChecker.kt`, `AppUpdateInstaller.kt`, `AppRelease.kt`, `AboutLicensesScreen.kt`, `ArtworkBackdrop.kt`, `MultiTrackerSheet.kt`, `AppLogger.kt`, `DiagnosticsSheet.kt`):**
   - Switched dev channel `applicationId` to `com.omnitrack.plus`, added `BuildConfig.GITHUB_REPO` and `BuildConfig.APP_DISPLAY_NAME` (`OmniTrack+` on `ExZyO/OmniTrack-Dev`), wired dynamic updater/About URLs, and kept `FileProvider` authority scoped to `${applicationId}.provider` so `OmniTrack+` and public `OmniTrack` (`com.omnitrack.app`) install side-by-side cleanly.
   - Added `.allowHardware(false)` in `prefetchArtworkBackdrop`, guarded `MultiTrackerSheet` empty-list/`NaN` slider edge cases, and collected `fetchMatchedTrackerSnapshot` results immutably after `awaitAll()` instead of mutating shared collections inside parallel `async` jobs.

@@ -79,6 +79,7 @@ fun OnboardingScreen(
     var showTrackersSheet by remember { mutableStateOf(false) }
     var showApiKeysSheet by remember { mutableStateOf(false) }
     var showBackupSheet by remember { mutableStateOf(false) }
+    var isFinishing by remember { mutableStateOf(false) }
 
     val steps = remember {
         listOf(
@@ -140,9 +141,12 @@ fun OnboardingScreen(
     val pagerState = rememberPagerState(pageCount = { steps.size })
 
     val completeOnboarding: () -> Unit = {
-        scope.launch {
-            prefManager.setHasCompletedOnboarding(true)
-            onFinish()
+        if (!isFinishing) {
+            isFinishing = true
+            scope.launch {
+                prefManager.setHasCompletedOnboarding(true)
+                onFinish()
+            }
         }
     }
 
@@ -360,6 +364,10 @@ fun OnboardingScreen(
     if (showBackupSheet) {
         BackupRestoreSheet(
             initialTab = 1,
+            onRestoreCompleted = {
+                showBackupSheet = false
+                completeOnboarding()
+            },
             onDismiss = { showBackupSheet = false }
         )
     }

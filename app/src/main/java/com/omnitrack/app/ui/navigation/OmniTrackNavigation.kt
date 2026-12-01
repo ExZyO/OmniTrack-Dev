@@ -385,7 +385,15 @@ fun OmniTrackNavigation(
             popExitTransition = { fadeOut(tween(180, easing = FastOutSlowInEasing)) }
         ) {
             OnboardingScreen(
-                onFinish = { navController.popBackStack() }
+                onFinish = {
+                    val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(Routes.HOME) {
+                            popUpTo(Routes.ONBOARDING) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
             )
         }
 

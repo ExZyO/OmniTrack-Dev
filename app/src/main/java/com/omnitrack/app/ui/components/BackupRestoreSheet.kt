@@ -125,6 +125,7 @@ private fun resolveDocumentMeta(context: Context, uri: Uri): Pair<String, Long?>
 @Composable
 fun BackupRestoreSheet(
     initialTab: Int = 0,
+    onRestoreCompleted: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -707,6 +708,7 @@ fun BackupRestoreSheet(
                                             val summary = buildRestoreSummary(result)
                                             statusMessage = summary
                                             Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                                            onRestoreCompleted()
                                         } else {
                                             errorMessage = result.errorMessage
                                             statusMessage = null
