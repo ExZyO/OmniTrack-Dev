@@ -124,6 +124,7 @@ private fun resolveDocumentMeta(context: Context, uri: Uri): Pair<String, Long?>
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupRestoreSheet(
+    initialTab: Int = 0,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -131,7 +132,7 @@ fun BackupRestoreSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Backup, 1 = Restore, 2 = Repair
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Backup, 1 = Restore, 2 = Repair
     var isProcessing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -200,7 +201,7 @@ fun BackupRestoreSheet(
                                 coverCache = app.coverCache,
                                 outputStream = out,
                                 options = createOptions,
-                                credentialsPassword = createCredentialsPassword.takeIf { createOptions.includeCredentials }
+                                credentialsPassword = createCredentialsPassword.trim().takeIf { createOptions.includeCredentials && it.isNotEmpty() }
                             )
                         }
                         if (result.success) {
@@ -508,8 +509,8 @@ fun BackupRestoreSheet(
                         OutlinedTextField(
                             value = createCredentialsPassword,
                             onValueChange = { createCredentialsPassword = it },
-                            label = { Text("Credential Backup Password (min 6 chars)", fontSize = 12.sp) },
-                            placeholder = { Text("Encrypts exported tokens with AES-256", fontSize = 12.sp) },
+                            label = { Text("Optional Password", fontSize = 12.sp) },
+                            placeholder = { Text("Leave blank for no password (any length)", fontSize = 12.sp) },
                             singleLine = true,
                             visualTransformation = if (showCreatePassword) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
@@ -531,13 +532,6 @@ fun BackupRestoreSheet(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (createCredentialsPassword.length in 1..5) {
-                            Text(
-                                text = "Password must be at least 6 characters",
-                                color = Color(0xFFEF4444),
-                                fontSize = 11.5.sp
-                            )
-                        }
                     }
                 }
 
@@ -546,8 +540,7 @@ fun BackupRestoreSheet(
                             val timestamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date())
                             exportFileLauncher.launch("omnitrack_backup_$timestamp.omnibk")
                         },
-                        enabled = !isProcessing && anyCreateSelected &&
-                            (!createOptions.includeCredentials || createCredentialsPassword.trim().length >= 6),
+                        enabled = !isProcessing && anyCreateSelected,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),

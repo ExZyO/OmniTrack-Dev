@@ -355,6 +355,8 @@ fun DiscoverView(
             var aiResolvedTitles: List<String> = emptyList()
 
             if (useAiSearch && discoverSettings.showAiToggle) {
+                isSearchingFlow.value = true
+                bannerFlow.value = "Asking AI..."
                 val aiResult = aiEngine.resolveQuery(
                     rawQuery = trimmed,
                     geminiApiKey = geminiKey.ifBlank { null },
@@ -382,16 +384,18 @@ fun DiscoverView(
                     if (selectedFilter == MediaType.ALL && aiResult.detectedType != null) {
                         filterToRun = aiResult.detectedType
                     }
-                    resolvedBanner = if (geminiKey.isBlank() && openRouterKey.isBlank()) {
-                        if (aiResult.resolvedTitle != trimmed || aiResult.detectedType != null) {
-                            "Smart Match: \"${aiResult.resolvedTitle}\"" +
-                                (aiResult.detectedType?.let { " (${it.displayName})" } ?: "") +
-                                " \u2022 Add a Gemini/OpenRouter key in Settings for full AI"
-                        } else {
-                            "AI Smart Mode (No API key in Settings) \u2014 Try natural phrases or add a Gemini key."
+                    resolvedBanner = when {
+                        !aiResult.errorMessage.isNullOrBlank() -> "ERR::${aiResult.errorMessage}"
+                        geminiKey.isBlank() && openRouterKey.isBlank() -> {
+                            if (aiResult.resolvedTitle != trimmed || aiResult.detectedType != null) {
+                                "Smart Match: \"${aiResult.resolvedTitle}\"" +
+                                    (aiResult.detectedType?.let { " (${it.displayName})" } ?: "") +
+                                    " \u2022 Add a Gemini/OpenRouter key in Settings for full AI"
+                            } else {
+                                "AI Smart Mode (No API key in Settings) \u2014 Try natural phrases or add a Gemini key."
+                            }
                         }
-                    } else {
-                        "AI Mode [$activeGeminiModel]: searching \"$queryToRun\""
+                        else -> "AI Mode [$activeGeminiModel]: searching \"$queryToRun\""
                     }
                 }
             }
@@ -1005,15 +1009,20 @@ fun DiscoverView(
             }
         }
 
-        // AI Resolution Banner
+        // AI Resolution / Error Banner
         if (aiResolutionBanner != null && discoverSettings.showAiToggle) {
+            val rawBanner = aiResolutionBanner!!
+            val isErrorBanner = rawBanner.startsWith("ERR::")
+            val displayBanner = if (isErrorBanner) rawBanner.removePrefix("ERR::") else rawBanner
+            val bannerBg = if (isErrorBanner) Color(0xFFEF4444).copy(alpha = 0.12f) else AccentGold.copy(alpha = 0.12f)
+            val bannerFg = if (isErrorBanner) Color(0xFFFCA5A5) else AccentGold
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(AccentGold.copy(alpha = 0.12f))
+                    .background(bannerBg)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1021,13 +1030,13 @@ fun DiscoverView(
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
                     contentDescription = null,
-                    tint = AccentGold,
+                    tint = bannerFg,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = aiResolutionBanner!!,
+                    text = displayBanner,
                     fontSize = 11.5.sp,
-                    color = AccentGold,
+                    color = bannerFg,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis

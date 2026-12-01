@@ -254,7 +254,7 @@ fun CrossMediumEditionsSection(
                             }
                             Column(
                                 modifier = Modifier
-                                    .width(104.dp)
+                                    .width(112.dp)
                                     .combinedClickable(
                                         onClick = { if (!isSelected) onOpenEdition(edition) },
                                         onLongClick = { editionLongPressItem = edition }
@@ -263,8 +263,8 @@ fun CrossMediumEditionsSection(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(104.dp)
-                                        .height(156.dp)
+                                        .width(112.dp)
+                                        .height(162.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .border(
                                             width = if (isSelected) 2.dp else 0.6.dp,
@@ -303,7 +303,8 @@ fun CrossMediumEditionsSection(
                                     color = if (isSelected) TextPrimary else TextSecondary,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
+                                    lineHeight = 14.5.sp,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -319,8 +320,8 @@ fun CrossMediumEditionsSection(
 
                         Box(
                             modifier = Modifier
-                                .width(104.dp)
-                                .height(156.dp)
+                                .width(112.dp)
+                                .height(162.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(DarkSurfaceElevated.copy(alpha = 0.35f))
                                 .border(0.8.dp, GlassBorder, RoundedCornerShape(8.dp))
@@ -385,7 +386,8 @@ fun CrossMediumEditionsSection(
                                         color = if (isGroupSelected) TextPrimary else TextMuted,
                                         fontSize = 13.5.sp,
                                         fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Box(
@@ -413,7 +415,8 @@ fun CrossMediumEditionsSection(
                                                 color = if (isGroupSelected) TextPrimary else TextMuted,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
-                                                maxLines = 1
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                             Icon(
                                                 imageVector = Icons.Default.KeyboardArrowDown,
@@ -444,7 +447,7 @@ fun CrossMediumEditionsSection(
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                        modifier = Modifier.widthIn(min = 180.dp, max = 260.dp)
+                                                        modifier = Modifier.widthIn(min = 200.dp, max = 290.dp)
                                                     ) {
                                                         AsyncImage(
                                                             model = ArtworkModelResolver.toCoilModel(edition.customCoverPath ?: edition.coverUrl),
@@ -462,7 +465,8 @@ fun CrossMediumEditionsSection(
                                                                 color = if (isActive) AccentGold else TextPrimary,
                                                                 fontSize = 13.sp,
                                                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                                                maxLines = 1,
+                                                                lineHeight = 16.sp,
+                                                                maxLines = 3,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                             Text(
@@ -708,17 +712,28 @@ fun LinkCrossMediumEditionSheet(
     onReorderLinked: (List<Long>) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Link / Unlink, 1 = Reorder
     var query by remember { mutableStateOf("") }
     val linkedIds = remember(currentlyLinked) { currentlyLinked.map { it.id }.toSet() }
-    val haptic = LocalHapticFeedback.current
     val orderedLinked = remember { mutableStateListOf<MediaItemEntity>() }
     var isDraggingOrder by remember { mutableStateOf(false) }
+    var pendingCommitOrder by remember { mutableStateOf<List<Long>?>(null) }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { !isDraggingOrder }
+    )
     LaunchedEffect(currentlyLinked, isDraggingOrder) {
         if (!isDraggingOrder) {
-            orderedLinked.clear()
-            orderedLinked.addAll(currentlyLinked)
+            val loadedIds = currentlyLinked.map { it.id }
+            val pending = pendingCommitOrder
+            if (pending == null || loadedIds == pending) {
+                pendingCommitOrder = null
+                if (orderedLinked.map { it.id } != loadedIds) {
+                    orderedLinked.clear()
+                    orderedLinked.addAll(currentlyLinked)
+                }
+            }
         }
     }
     LaunchedEffect(orderedLinked.size) {
@@ -884,7 +899,9 @@ fun LinkCrossMediumEditionSheet(
                                     onClick = {
                                         if (idx > 0) {
                                             orderedLinked.apply { add(idx - 1, removeAt(idx)) }
-                                            onReorderLinked(orderedLinked.map { it.id })
+                                            val ids = orderedLinked.map { it.id }
+                                            pendingCommitOrder = ids
+                                            onReorderLinked(ids)
                                         }
                                     },
                                     enabled = idx > 0,
@@ -901,7 +918,9 @@ fun LinkCrossMediumEditionSheet(
                                     onClick = {
                                         if (idx < orderedLinked.lastIndex) {
                                             orderedLinked.apply { add(idx + 1, removeAt(idx)) }
-                                            onReorderLinked(orderedLinked.map { it.id })
+                                            val ids = orderedLinked.map { it.id }
+                                            pendingCommitOrder = ids
+                                            onReorderLinked(ids)
                                         }
                                     },
                                     enabled = idx < orderedLinked.lastIndex,
@@ -914,21 +933,31 @@ fun LinkCrossMediumEditionSheet(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.DragHandle,
-                                    contentDescription = "Drag to reorder",
-                                    tint = TextSecondary,
+                                Box(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .padding(6.dp)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .draggableHandle(
-                                            onDragStarted = { isDraggingOrder = true },
+                                            onDragStarted = {
+                                                isDraggingOrder = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
                                             onDragStopped = {
                                                 isDraggingOrder = false
-                                                onReorderLinked(orderedLinked.map { it.id })
+                                                val ids = orderedLinked.map { it.id }
+                                                pendingCommitOrder = ids
+                                                onReorderLinked(ids)
                                             }
-                                        )
-                                )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = "Drag to reorder",
+                                        tint = if (isDragging) AccentGold else TextSecondary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }

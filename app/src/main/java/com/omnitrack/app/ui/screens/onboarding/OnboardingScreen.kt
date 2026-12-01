@@ -105,8 +105,8 @@ fun OnboardingScreen(
             ),
             OnboardingStep(
                 eyebrow = "STEP 3 OF 5",
-                title = "Optional Metadata Keys (BYOK)",
-                description = "OmniTrack follows a strict Bring-Your-Own-Key model for optional APIs like TMDb, OMDb, MDBList, IGDB, and Comic Vine.",
+                title = "Optional Metadata Keys",
+                description = "Add your own free API keys for optional metadata services like TMDb, OMDb, MDBList, IGDB, and Comic Vine.",
                 highlights = listOf(
                     "Personal keys are stored securely on your device only.",
                     "Show/movie shelves and multi-source ratings unlock once you enter your free key.",
@@ -358,6 +358,9 @@ fun OnboardingScreen(
         )
     }
     if (showBackupSheet) {
-        BackupRestoreSheet(onDismiss = { showBackupSheet = false })
+        BackupRestoreSheet(
+            initialTab = 1,
+            onDismiss = { showBackupSheet = false }
+        )
     }
 }

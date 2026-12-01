@@ -175,15 +175,13 @@ object OmniBackupManager {
 
             val tokensDumpJson = if (options.includeCredentials) {
                 val pw = credentialsPassword?.trim().orEmpty()
-                if (pw.length < 6) {
-                    return@withContext BackupResult(
-                        success = false,
-                        errorMessage = "Enter a backup password (6+ characters) to encrypt credentials"
-                    )
+                if (pw.isEmpty()) {
+                    json.encodeToString(OmniTrackerTokensDump(formatVersion = 3, encryptedTokens = rawCredentials))
+                } else {
+                    val plainMapJson = json.encodeToString(rawCredentials)
+                    val encryptedBlob = TrackerTokenManager.encryptWithPassword(plainMapJson, pw.toCharArray())
+                    json.encodeToString(OmniTrackerTokensDump(formatVersion = 2, encryptedPayload = encryptedBlob))
                 }
-                val plainMapJson = json.encodeToString(rawCredentials)
-                val encryptedBlob = TrackerTokenManager.encryptWithPassword(plainMapJson, pw.toCharArray())
-                json.encodeToString(OmniTrackerTokensDump(formatVersion = 2, encryptedPayload = encryptedBlob))
             } else null
 
             val customFiles = if (options.includeCustomArtwork && coverCache.customCoverDir.exists()) {
@@ -703,6 +701,7 @@ object OmniBackupManager {
                             json.decodeFromString<Map<String, String>>(decryptedJson)
                         } else null
 
+                        val isPlainV3 = tokensDump?.formatVersion == 3
                         val tokenEntries = tokensDump?.encryptedTokens.orEmpty()
                         if (decryptedV2Map != null || tokenEntries.isNotEmpty() || legacyTyped.isNotEmpty() || legacyMap.isNotEmpty()) {
                             prefs.asMap().keys.toList().forEach { k ->
@@ -726,7 +725,7 @@ object OmniBackupManager {
                                 storeRestoredCredential(entry.key, entry.value, isAlreadyPlain = false)
                             }
                             for ((key, value) in tokenEntries) {
-                                storeRestoredCredential(key, value, isAlreadyPlain = false)
+                                storeRestoredCredential(key, value, isAlreadyPlain = isPlainV3)
                             }
                             decryptedV2Map?.forEach { (key, plainVal) ->
                                 storeRestoredCredential(key, plainVal, isAlreadyPlain = true)

@@ -13,10 +13,12 @@
   - Long titles in Editions text mode are no longer cut off, custom order is preserved properly, and long-pressing any linked edition lets you rename its label, open Link / Combine Editions, or unlink it.
 - **Author & Creator Tap vs. Hold Polish:**
   - Tapping an author or creator now shows a smooth full-screen loading indicator while fetching their profile, and only long-pressing opens the 3-button quick actions menu (`Copy`, `Search in Library`, `Search in Discover`).
-- **Gemini 4 Models, Smarter Descriptive AI Search & Startup Polish:**
+- **Gemini 4, Smarter Descriptive AI Search & Onboarding / Backup Improvements:**
   - Added **Gemini 4 Hydrogen** (new default), **Gemini 4 Argon**, **Gemini 4 Neon**, and **Gemini 4 Carbon** to the Gemini model selector.
-  - Fixed descriptive AI search across all media formats so vague or specific clues (such as describing a plot or characters) reliably return the top 3–5 matching results directly in Discover without auto-opening a page, and simplified the **"All Verticals"** tab label to **"All"**.
-  - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, removed unnecessary onboarding icons/AMOLED phrasing, and ensured full backup/restore coverage for multi-group memberships and group settings.
+  - Fixed descriptive AI search using Gemini 4's low-thinking mode and expanded output budget so plot descriptions and clues reliably return the top 3–5 matching titles directly in Discover without auto-opening a page, shows clean compact notices when AI quota limits or key errors occur, and simplified **"All Verticals"** to **"All"**.
+  - Updated Editions & Adaptations so titles wrap cleanly across all layout styles and dragging items in the Reorder tab sticks smoothly without snapping back.
+  - Made backup passwords optional with no minimum character length, opened the onboarding backup shortcut directly onto the **Restore** tab, and cleaned up onboarding copy and icons.
+  - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
 - **Multi-Group Schema v27 & Backup Parity (`LibraryGroupItemEntity.kt`, `LibraryGroupDao.kt`, `OmniTrackDatabase.kt`, `MediaRepository.kt`, `OmniBackupModels.kt`, `OmniBackupManager.kt`, `HomeScreen.kt`):**
