@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.toBitmap
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
@@ -61,6 +62,7 @@ suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageB
         .data(losslessUrl)
         .size(128)
         .precision(Precision.EXACT)
+        .allowHardware(false)
         .build()
     val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
         ?: return null

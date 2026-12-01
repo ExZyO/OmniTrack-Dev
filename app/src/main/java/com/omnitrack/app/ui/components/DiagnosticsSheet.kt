@@ -163,6 +163,7 @@ fun DiagnosticsSheet(
     val isLiveLogcatEnabled by AppLogger.isLiveLogcatEnabled.collectAsState()
     val autoRefresh by AppLogger.isLiveLogcatAutoRefresh.collectAsState()
     val appEventLogs by AppLogger.logs.collectAsState()
+    val lastCrashReport by AppLogger.lastCrashReport.collectAsState()
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Live Logcat, 1 = App Events
     var logcatLines by remember { mutableStateOf<List<LogcatLine>>(emptyList()) }
@@ -224,10 +225,18 @@ fun DiagnosticsSheet(
         }
     }
 
-    fun buildExportText(): String = if (activeTab == 0) {
-        filteredLogcat.joinToString("\n") { it.raw }
-    } else {
-        filteredEvents.joinToString("\n") { it.toFormattedString() }
+    fun buildExportText(): String {
+        val body = if (activeTab == 0) {
+            filteredLogcat.joinToString("\n") { it.raw }
+        } else {
+            filteredEvents.joinToString("\n") { it.toFormattedString() }
+        }
+        val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }
+        return if (crash != null) {
+            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n=== LOGS ===\n$body"
+        } else {
+            body
+        }
     }
 
     ModalBottomSheet(
@@ -298,6 +307,24 @@ fun DiagnosticsSheet(
                         contentDescription = "Close",
                         tint = TextSecondary,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (!lastCrashReport.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Previous crash report captured — included automatically when you tap Copy",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }

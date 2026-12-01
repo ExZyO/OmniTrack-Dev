@@ -81,27 +81,27 @@ jobs:
       - name: Prepare Release Artifact & Notes
         run: |
           mkdir -p release-output
-          cp app/build/outputs/apk/release/app-release.apk release-output/OmniTrack-${{ steps.release_info.outputs.tag }}.apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-output/OmniTrack-${{ steps.release_info.outputs.tag }}-debug.apk
-          RELEASE_SHA256=$(sha256sum "release-output/OmniTrack-${{ steps.release_info.outputs.tag }}.apk" | awk '{print $1}')
-          DEBUG_SHA256=$(sha256sum "release-output/OmniTrack-${{ steps.release_info.outputs.tag }}-debug.apk" | awk '{print $1}')
+          cp app/build/outputs/apk/release/app-release.apk release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk
+          RELEASE_SHA256=$(sha256sum "release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk" | awk '{print $1}')
+          DEBUG_SHA256=$(sha256sum "release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk" | awk '{print $1}')
           COMMIT_SUBJ=$(git log -1 --pretty=%s)
           SAFE_SUBJ=$(printf '%s' "$COMMIT_SUBJ" | tr '"' "'" | tr -d '\\' | tr '\n' ' ')
           cat <<EOF > release-output/version.json
           {
             "version": "${{ steps.release_info.outputs.tag }}",
             "versionCode": ${{ github.run_number }},
-            "apkUrl": "https://github.com/ExZyO/OmniTrack/releases/download/${{ steps.release_info.outputs.tag }}/OmniTrack-${{ steps.release_info.outputs.tag }}.apk",
-            "debugApkUrl": "https://github.com/ExZyO/OmniTrack/releases/download/${{ steps.release_info.outputs.tag }}/OmniTrack-${{ steps.release_info.outputs.tag }}-debug.apk",
+            "apkUrl": "https://github.com/ExZyO/OmniTrack-Dev/releases/download/${{ steps.release_info.outputs.tag }}/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk",
+            "debugApkUrl": "https://github.com/ExZyO/OmniTrack-Dev/releases/download/${{ steps.release_info.outputs.tag }}/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk",
             "apkSha256": "$RELEASE_SHA256",
             "debugApkSha256": "$DEBUG_SHA256",
-            "releaseNotes": "OmniTrack ${{ steps.release_info.outputs.tag }}: $SAFE_SUBJ"
+            "releaseNotes": "OmniTrack+ ${{ steps.release_info.outputs.tag }}: $SAFE_SUBJ"
           }
           EOF
           cp release-output/version.json version.json
 
           {
-            echo "## 📱 OmniTrack Release (${{ steps.release_info.outputs.tag }})"
+            echo "## 📱 OmniTrack+ Dev Release (${{ steps.release_info.outputs.tag }})"
             echo ""
             if [ -s RELEASE_NOTES.md ]; then
               cat RELEASE_NOTES.md
@@ -116,8 +116,8 @@ jobs:
             fi
             echo ""
             echo "### 📦 Download Options"
-            echo "- **Release APK:** \`OmniTrack-${{ steps.release_info.outputs.tag }}.apk\`"
-            echo "- **Debug APK (for ADB / Wireless Debugging logs):** \`OmniTrack-${{ steps.release_info.outputs.tag }}-debug.apk\`"
+            echo "- **Release APK:** \`OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk\`"
+            echo "- **Debug APK (for ADB / Wireless Debugging logs):** \`OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk\`"
             echo ""
             echo "### 🔐 Verification Checksums (SHA-256)"
             echo "- **Release SHA-256:** \`$RELEASE_SHA256\`"
@@ -132,7 +132,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OmniTrack-${{ steps.release_info.outputs.tag }}
+          name: OmniTrackPlus-${{ steps.release_info.outputs.tag }}
           path: release-output/*.apk
           if-no-files-found: error
 
@@ -140,10 +140,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_info.outputs.tag }}
-          name: OmniTrack ${{ steps.release_info.outputs.tag }}
+          name: OmniTrack+ ${{ steps.release_info.outputs.tag }}
           files: |
-            release-output/OmniTrack-${{ steps.release_info.outputs.tag }}.apk
-            release-output/OmniTrack-${{ steps.release_info.outputs.tag }}-debug.apk
+            release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk
+            release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk
             release-output/version.json
           body_path: release-output/notes.md
           draft: false

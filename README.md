@@ -1,6 +1,6 @@
-# OmniTrack
+# OmniTrack+ (Dev Channel)
 
-**OmniTrack** is an open-source universal media tracker for Android built with Jetpack Compose, Room SQLite, and Coil 3. Track everything you watch, read, and play in one fast, customizable library.
+**OmniTrack+** is the active development build of **OmniTrack** (`ExZyO/OmniTrack`) — an open-source universal media tracker for Android built with Jetpack Compose, Room SQLite, and Coil 3. Because it uses its own app ID (`com.omnitrack.plus`), **OmniTrack+** can be installed side-by-side alongside the public [**OmniTrack**](https://github.com/ExZyO/OmniTrack) release on the same phone with zero conflicts.
 
 ## Features
 
@@ -20,8 +20,8 @@
 
 ## Installation
 
-1. Open the [**GitHub Releases**](https://github.com/ExZyO/OmniTrack/releases/latest) page.
-2. Download the latest `OmniTrack-v*.apk` release build (or `*-debug.apk` if you want ADB diagnostics).
+1. Open the [**OmniTrack+ Dev Releases**](https://github.com/ExZyO/OmniTrack-Dev/releases/latest) page (or [**OmniTrack Public Releases**](https://github.com/ExZyO/OmniTrack/releases/latest) for stable builds).
+2. Download the latest `OmniTrackPlus-v*.apk` release build (or `*-debug.apk` if you want ADB diagnostics).
 3. Install the APK on Android 8.0+ (API 26+).
 
 ## Verification & Trust

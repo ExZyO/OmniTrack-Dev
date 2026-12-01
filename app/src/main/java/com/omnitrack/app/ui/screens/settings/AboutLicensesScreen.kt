@@ -92,7 +92,7 @@ fun AboutLicensesScreen(
                     color = TextPrimary
                 )
                 Text(
-                    text = "OmniTrack v${BuildConfig.VERSION_NAME}",
+                    text = "${BuildConfig.APP_DISPLAY_NAME} v${BuildConfig.VERSION_NAME}",
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
@@ -108,7 +108,7 @@ fun AboutLicensesScreen(
         ) {
             AboutSectionBlock(
                 eyebrow = "APP & DATABASE",
-                title = "OmniTrack v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                title = "${BuildConfig.APP_DISPLAY_NAME} v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                 body = "Room Database Schema v27 • Tracking ${allMedia.size} titles across your personal library."
             )
 
@@ -175,12 +175,13 @@ fun AboutLicensesScreen(
                     letterSpacing = 1.1.sp,
                     color = AccentGold
                 )
+                val repoUrl = "https://github.com/${BuildConfig.GITHUB_REPO}"
                 val projectLinks = listOf(
-                    "GitHub Repository" to "https://github.com/ExZyO/OmniTrack",
-                    "Report a Bug / Request a Feature" to "https://github.com/ExZyO/OmniTrack/issues",
+                    "GitHub Repository" to repoUrl,
+                    "Report a Bug / Request a Feature" to "$repoUrl/issues",
                     "Chimanew (Inspiration)" to "https://github.com/ExZyO/Chimanew",
-                    "GNU GPL v3.0 License" to "https://github.com/ExZyO/OmniTrack/blob/main/LICENSE",
-                    "Privacy Policy" to "https://github.com/ExZyO/OmniTrack/blob/main/PRIVACY.md"
+                    "GNU GPL v3.0 License" to "$repoUrl/blob/main/LICENSE",
+                    "Privacy Policy" to "$repoUrl/blob/main/PRIVACY.md"
                 )
                 Column(
                     modifier = Modifier

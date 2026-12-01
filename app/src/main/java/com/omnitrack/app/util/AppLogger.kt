@@ -38,10 +38,12 @@ object AppLogger {
     private const val KEY_LIVE_LOGCAT_ENABLED = "is_live_logcat_enabled_v2"
     private const val KEY_LIVE_LOGCAT_AUTO_REFRESH = "is_live_logcat_auto_refresh_v2"
     private const val LOG_FILE_NAME = "omnitrack_diagnostics.log"
+    private const val LAST_CRASH_FILE_NAME = "last_crash.log"
     private const val MAX_IN_MEMORY_LOGS = 600
 
     private var prefs: SharedPreferences? = null
     private var logFile: File? = null
+    private var crashFile: File? = null
     private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     private val _isLoggingEnabled = MutableStateFlow(false)
@@ -56,6 +58,9 @@ object AppLogger {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
+    private val _lastCrashReport = MutableStateFlow<String?>(null)
+    val lastCrashReport: StateFlow<String?> = _lastCrashReport.asStateFlow()
+
     fun init(context: Context) {
         val appCtx = context.applicationContext
         prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -67,6 +72,24 @@ object AppLogger {
         _isLiveLogcatAutoRefresh.value = autoRefresh
 
         logFile = File(appCtx.filesDir, LOG_FILE_NAME)
+        val savedCrashFile = File(appCtx.filesDir, LAST_CRASH_FILE_NAME)
+        crashFile = savedCrashFile
+
+        val savedCrash = runCatching {
+            if (savedCrashFile.exists()) savedCrashFile.readText().trim().takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+        _lastCrashReport.value = savedCrash
+        if (savedCrash != null) {
+            _logs.value = listOf(
+                LogEntry(
+                    timestamp = "CRASH",
+                    level = LogLevel.ERROR,
+                    tag = "PREVIOUS_CRASH",
+                    message = "Captured crash from previous session",
+                    stackTrace = savedCrash
+                )
+            )
+        }
 
         // Install global uncaught exception crash handler
         installCrashHandler(appCtx)
@@ -166,8 +189,10 @@ object AppLogger {
 
     fun clearLogs() {
         _logs.value = emptyList()
+        _lastCrashReport.value = null
         try {
             logFile?.writeText("")
+            crashFile?.writeText("")
         } catch (_: Exception) {}
         if (_isLoggingEnabled.value) {
             i("AppLogger", "Logs cleared by user.")
@@ -180,6 +205,19 @@ object AppLogger {
         val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val report = sanitize(
+                    "[$ts] Thread: ${thread.name}\n" +
+                        "Exception: ${throwable.javaClass.name}: ${throwable.message}\n" +
+                        sw.toString()
+                )
+                runCatching {
+                    val f = crashFile ?: File(context.applicationContext.filesDir, LAST_CRASH_FILE_NAME)
+                    f.writeText(report)
+                    _lastCrashReport.value = report
+                }
                 e("FATAL_CRASH", "Uncaught exception on thread ${thread.name}: ${throwable.message}", throwable)
             } catch (_: Exception) {}
             originalHandler?.uncaughtException(thread, throwable)

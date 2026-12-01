@@ -14,7 +14,7 @@ data class AppRelease(
     val isBuilding: Boolean = false,
     val buildRunNumber: Long = 0,
     val buildCommitMessage: String = "",
-    val actionsUrl: String = "https://github.com/ExZyO/OmniTrack/actions",
+    val actionsUrl: String = "https://github.com/${com.omnitrack.app.BuildConfig.GITHUB_REPO}/actions",
     val latestRunConclusion: String = ""
 )
 

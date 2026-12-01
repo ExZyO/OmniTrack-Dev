@@ -34,7 +34,7 @@ object AppUpdateInstaller {
         }
         val host = url.host.lowercase()
         val isGithubReleasePath = host == "github.com" &&
-            url.encodedPath.startsWith("/ExZyO/OmniTrack/releases/download/")
+            url.encodedPath.startsWith("/${com.omnitrack.app.BuildConfig.GITHUB_REPO}/releases/download/")
         val isAllowedCdn = host in allowedAssetHosts
         if (!isGithubReleasePath && !isAllowedCdn) {
             throw SecurityException("Untrusted update host: $host")

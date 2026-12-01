@@ -35,7 +35,7 @@ class AppUpdateChecker(
     private val json: Json = Json { ignoreUnknownKeys = true }
 ) {
 
-    private val githubRepo = "ExZyO/OmniTrack"
+    private val githubRepo = BuildConfig.GITHUB_REPO
 
     companion object {
         @Volatile

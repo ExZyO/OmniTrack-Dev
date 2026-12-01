@@ -35,7 +35,7 @@ android {
     val buildVersionName = project.findProperty("versionName")?.toString() ?: "1.0.0"
 
     defaultConfig {
-        applicationId = "com.omnitrack.app"
+        applicationId = "com.omnitrack.plus"
         minSdk = 26
         targetSdk = 35
         versionCode = buildVersionCode
@@ -51,6 +51,8 @@ android {
         val envBangumiClientSecret = readSecretProp("BANGUMI_CLIENT_SECRET")
         val envComickClientId = readSecretProp("COMICK_CLIENT_ID")
 
+        buildConfigField("String", "GITHUB_REPO", "\"ExZyO/OmniTrack-Dev\"")
+        buildConfigField("String", "APP_DISPLAY_NAME", "\"OmniTrack+\"")
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${escapeBuildConfig(envAnilistClientId)}\"")
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"${escapeBuildConfig(envTraktClientId)}\"")
         buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${escapeBuildConfig(envTraktClientSecret)}\"")
@@ -61,7 +63,7 @@ android {
         buildConfigField("String", "BANGUMI_CLIENT_SECRET", "\"${escapeBuildConfig(envBangumiClientSecret)}\"")
         buildConfigField("String", "COMICK_CLIENT_ID", "\"${escapeBuildConfig(envComickClientId)}\"")
 
-        manifestPlaceholders["appName"] = "OmniTrack"
+        manifestPlaceholders["appName"] = "OmniTrack+"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -103,7 +105,7 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            manifestPlaceholders["appName"] = "OmniTrack"
+            manifestPlaceholders["appName"] = "OmniTrack+"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -115,7 +117,7 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            manifestPlaceholders["appName"] = "OmniTrack (Debug)"
+            manifestPlaceholders["appName"] = "OmniTrack+ (Debug)"
         }
     }
 

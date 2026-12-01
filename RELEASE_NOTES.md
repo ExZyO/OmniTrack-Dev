@@ -1,4 +1,7 @@
 ### What's New (User-Friendly)
+- **OmniTrack+ Dev Channel & Side-by-Side Install Support:**
+  - Renamed the dev app to **OmniTrack+** so it can sit on your phone right alongside the public **OmniTrack** app with separate settings, backups, and automatic updates.
+  - Hardened the **Bound Trackers** popup sheet and background rendering when opening entries from Continue Tracking, and added persistent crash saving so any unexpected crash is automatically captured across restarts inside **Diagnostics**.
 - **Hardcover Link Fix & Public Launch Polish:**
   - Fixed tapping **Open** on a book bound to Hardcover (in Tracker Menu and Entry Details links) so it opens the book's page cleanly instead of showing a 404 error.
   - Updated **About & Licenses** with clean storage wording, Chimanew & Nuvio inspiration credits, complete metadata/reading service and open-source library attributions, and tappable links to the GitHub repository, issue tracker, Chimanew, License, and Privacy Policy.
@@ -28,6 +31,10 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Dev/Public App Separation, Crash Hardening & Persistent Crash Capture (`build.gradle.kts`, `AppUpdateChecker.kt`, `AppUpdateInstaller.kt`, `AppRelease.kt`, `AboutLicensesScreen.kt`, `ArtworkBackdrop.kt`, `MultiTrackerSheet.kt`, `AppLogger.kt`, `DiagnosticsSheet.kt`):**
+  - Switched dev channel `applicationId` to `com.omnitrack.plus`, added `BuildConfig.GITHUB_REPO` and `BuildConfig.APP_DISPLAY_NAME` (`OmniTrack+` on `ExZyO/OmniTrack-Dev`), wired dynamic updater/About URLs, and kept `FileProvider` authority scoped to `${applicationId}.provider` so `OmniTrack+` and public `OmniTrack` (`com.omnitrack.app`) install side-by-side cleanly.
+  - Added `.allowHardware(false)` in `prefetchArtworkBackdrop`, guarded `MultiTrackerSheet` empty-list/`NaN` slider edge cases, and collected `fetchMatchedTrackerSnapshot` results immutably after `awaitAll()` instead of mutating shared collections inside parallel `async` jobs.
+  - Added synchronous `last_crash.log` persistence across restarts in `AppLogger` and auto-prepended captured previous-session crash reports in `DiagnosticsSheet.buildExportText()`.
 - **Hardcover Slug Resolution, About & Repository Documentation (`HardcoverApiClient.kt`, `MultiTrackerSheet.kt`, `BookEnrichmentSource.kt`, `AboutLicensesScreen.kt`, `README.md`, `PRIVACY.md`, `.github/ISSUE_TEMPLATE/`):**
   - Added `HardcoverApiClient.fetchBookSlug` (`books(where: {id: {_eq: $id}}) { slug }`), updated `MultiTrackerSheet` **Open ↗** action + `browserUrlTemplate`, and updated `BookEnrichmentSource` Hardcover external links to resolve `slug` paths or fall back cleanly to `hardcover.app/search?q=...` instead of raw numeric `/books/<id>` URLs.
   - Updated `AboutLicensesScreen` with Chimanew inspiration credit (`github.com/ExZyO/Chimanew`), full third-party service and AndroidX/Media3/Coil/Jsoup/Haze/Reorderable attributions, cleaner storage wording, and interactive GitHub/Legal link rows.

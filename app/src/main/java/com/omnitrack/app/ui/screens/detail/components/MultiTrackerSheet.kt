@@ -400,7 +400,8 @@ fun MultiTrackerSheet(
     var selectedTrackerKey by remember(item.id) { mutableStateOf("UNIVERSAL") }
     val isUniversalMode = selectedTrackerKey == "UNIVERSAL"
     val activeTracker = trackers.firstOrNull { it.key == selectedTrackerKey }
-        ?: trackers.first()
+        ?: trackers.firstOrNull()
+        ?: buildTrackerDef("ANILIST", localItem)
 
     // Live-refresh matched remote posters & diff snapshots for bound trackers
     LaunchedEffect(localItem.id, displayedKeys, localItem.anilistId, localItem.malId, localItem.hardcoverId, localItem.tmdbId, localItem.traktId, localItem.simklId, localItem.bangumiId, localItem.vndbId) {
@@ -413,20 +414,18 @@ fun MultiTrackerSheet(
         if (missingOrStale.isNotEmpty() && !isRefreshingMeta) {
             isRefreshingMeta = true
             try {
-                val updatedMap = matchedSnapshots.toMutableMap()
-                var changed = false
-                coroutineScope {
+                val fetchedPairs = coroutineScope {
                     missingOrStale.map { k ->
                         async {
-                            val snap = syncEngine.fetchMatchedTrackerSnapshot(k, localItem)
-                            if (snap != null) {
-                                updatedMap[k] = snap
-                                changed = true
-                            }
+                            runCatching { syncEngine.fetchMatchedTrackerSnapshot(k, localItem) }
+                                .getOrNull()
+                                ?.let { k to it }
                         }
-                    }.awaitAll()
+                    }.awaitAll().filterNotNull()
                 }
-                if (changed) {
+                if (fetchedPairs.isNotEmpty()) {
+                    val updatedMap = matchedSnapshots.toMutableMap()
+                    fetchedPairs.forEach { (k, snap) -> updatedMap[k] = snap }
                     val nextJson = TrackerMetadataCodec.encodeMatchedSnapshots(updatedMap)
                     val next = localItem.copy(matchedTrackerMetaJson = nextJson)
                     localItem = next
@@ -1423,7 +1422,9 @@ fun MultiTrackerSheet(
 
                     // 3e. Rating & Native Scale Conversion
                     var sliderVal by remember(localItem.id, localItem.userRating) {
-                        mutableFloatStateOf(localItem.userRating?.coerceIn(0f, 10f) ?: 0f)
+                        mutableFloatStateOf(
+                            localItem.userRating?.takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: 0f
+                        )
                     }
                     val nativePreview = remember(sliderVal, activeTracker.key, isUniversalMode, universalTargetKeys) {
                         if (sliderVal < 0.5f) "Unrated"
