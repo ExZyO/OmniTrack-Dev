@@ -2131,7 +2131,7 @@ class DetailViewModel(
         }
 
         fun findInLoadedState(): ResolvedAuthorProfile? {
-            val currentItem = _previewItem.value ?: uiState.value.mediaItem
+            val currentItem = _previewItem.value ?: uiState.value.item
             val mediaType = currentItem?.mediaType
             val bookProfile = if (mediaType == MediaType.BOOK) _bookDetailMeta.value.authorProfile else null
             if (bookProfile != null &&
