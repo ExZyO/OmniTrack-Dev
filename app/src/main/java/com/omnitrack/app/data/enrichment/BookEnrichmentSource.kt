@@ -1061,7 +1061,8 @@ class BookEnrichmentSource(
     ): List<AnimeRelationItem> = NetworkPacer.withTmdbPacing {
         try {
             val effectiveKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
-                ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+                ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim().takeIf { it.isNotBlank() }
+                ?: return@withTmdbPacing emptyList()
             val cleanTitle = title.trim()
             if (cleanTitle.length < 2) return@withTmdbPacing emptyList()
             val normQuery = cleanTitle.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()

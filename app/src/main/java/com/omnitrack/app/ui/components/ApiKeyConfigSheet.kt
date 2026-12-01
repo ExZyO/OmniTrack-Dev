@@ -96,6 +96,7 @@ fun ApiKeyConfigSheet(
     val currentIgdbSecret by preferenceManager.igdbClientSecret.collectAsState(initial = "")
     val currentMdblist by preferenceManager.mdblistApiKey.collectAsState(initial = "")
     val currentOmdb by preferenceManager.omdbApiKey.collectAsState(initial = "")
+    val currentKlipy by preferenceManager.klipyApiKey.collectAsState(initial = "")
     val currentComicVine by preferenceManager.comicVineApiKey.collectAsState(initial = "")
     val currentMetronUser by preferenceManager.metronUsername.collectAsState(initial = "")
     val currentMetronPass by preferenceManager.metronPassword.collectAsState(initial = "")
@@ -110,6 +111,7 @@ fun ApiKeyConfigSheet(
     var igdbClientSecret by remember(currentIgdbSecret) { mutableStateOf(currentIgdbSecret) }
     var mdblistKey by remember(currentMdblist) { mutableStateOf(currentMdblist) }
     var omdbKey by remember(currentOmdb) { mutableStateOf(currentOmdb) }
+    var klipyKey by remember(currentKlipy) { mutableStateOf(currentKlipy) }
     var comicVineKey by remember(currentComicVine) { mutableStateOf(currentComicVine) }
     var metronUsername by remember(currentMetronUser) { mutableStateOf(currentMetronUser) }
     var metronPassword by remember(currentMetronPass) { mutableStateOf(currentMetronPass) }
@@ -447,7 +449,7 @@ fun ApiKeyConfigSheet(
 
             ApiKeyField(
                 label = "OMDb API Key (Free · Optional)",
-                unlockNote = "Free backup for IMDb, Rotten Tomatoes & Metascore. Get one free at omdbapi.com/apikey.aspx",
+                unlockNote = "Free backup for IMDb, Rotten Tomatoes, Metascore & TV episode ratings. Get one at omdbapi.com/apikey.aspx",
                 placeholder = "OMDb 8-character key",
                 value = omdbKey,
                 onValueChange = {
@@ -456,6 +458,14 @@ fun ApiKeyConfigSheet(
                 },
                 validationState = validationStates["omdb"] ?: ApiKeyValidationState.Idle,
                 onTest = { testSingleKey("omdb") { ApiKeyValidator.validateOmdb(omdbKey) } }
+            )
+
+            ApiKeyField(
+                label = "KLIPY GIF API Key (Free · Optional)",
+                unlockNote = "Enables trending & searchable GIFs inside comment composers. Get a free key at partner.klipy.com",
+                placeholder = "KLIPY API key",
+                value = klipyKey,
+                onValueChange = { klipyKey = it }
             )
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -527,8 +537,10 @@ fun ApiKeyConfigSheet(
                         preferenceManager.updateIgdbCredentials(igdbClientId.trim(), igdbClientSecret.trim())
                         preferenceManager.updateMdblistApiKey(mdblistKey.trim())
                         preferenceManager.updateOmdbApiKey(omdbKey.trim())
+                        preferenceManager.updateKlipyApiKey(klipyKey.trim())
                         preferenceManager.updateComicVineApiKey(comicVineKey.trim())
                         preferenceManager.updateMetronCredentials(metronUsername.trim(), metronPassword.trim())
+                        com.omnitrack.app.ui.screens.detail.SeriesContentMemoryCache.clearEpisodeCaches()
                         onDismiss()
                     }
                 },

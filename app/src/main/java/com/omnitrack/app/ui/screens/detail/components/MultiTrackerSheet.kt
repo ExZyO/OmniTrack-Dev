@@ -1223,7 +1223,9 @@ fun MultiTrackerSheet(
                                         text = st.labelFor(localItem.mediaType),
                                         fontSize = 12.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) AmoledBlack else TextPrimary
+                                        color = if (selected) AmoledBlack else TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -1751,7 +1753,8 @@ fun MultiTrackerSheet(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(Color.White.copy(alpha = 0.07f))
                                     .clickable {
                                         val unlinked = activeTracker.onUpdateBoundId(null)
@@ -1760,28 +1763,45 @@ fun MultiTrackerSheet(
                                         commitLocalUpdate(cleaned)
                                         syncStatusBanner = true to "Unlinked ${activeTracker.name} locally"
                                     }
-                                    .padding(vertical = 10.dp),
+                                    .padding(horizontal = 10.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.LinkOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Unlink Locally", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                                Text(
+                                    "Unlink Locally",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFFEF4444).copy(alpha = 0.16f))
                                     .clickable { deleteDialogTracker = activeTracker }
-                                    .padding(vertical = 10.dp),
+                                    .padding(horizontal = 10.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Delete Remote", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                                Text(
+                                    "Delete Remote",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFCA5A5),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1829,7 +1849,10 @@ fun MultiTrackerSheet(
                 )
             },
             confirmButton = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(
                         onClick = {
                             deleteDialogTracker = null
@@ -1849,10 +1872,19 @@ fun MultiTrackerSheet(
                                 syncStatusBanner = out.success to out.message
                             }
                         },
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444).copy(alpha = 0.22f), contentColor = Color(0xFFFCA5A5)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
                     ) {
-                        Text("Remove from ${trk.name} Only", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Remove from ${trk.name} Only",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Button(
                         onClick = {
@@ -1874,18 +1906,39 @@ fun MultiTrackerSheet(
                                 }
                             }
                         },
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
                     ) {
-                        Text("Remove from ${trk.name} & Delete Local", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Remove from ${trk.name} & Delete Local",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { deleteDialogTracker = null },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.08f), contentColor = TextSecondary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            "Cancel",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteDialogTracker = null }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
+            dismissButton = null
         )
     }
 

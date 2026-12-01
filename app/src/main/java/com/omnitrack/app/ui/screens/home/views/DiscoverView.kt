@@ -966,6 +966,22 @@ fun DiscoverView(
             filterBySubfilters(base, selectedFilter)
         }
 
+        val topSearchResultKey = remember(visibleResults) {
+            visibleResults.firstOrNull()?.let { "${it.sourceProvider}_${it.mediaType.name}_${it.title}" }
+        }
+        var lastDiscoverScrollQueryKey by remember { mutableStateOf("") }
+        LaunchedEffect(searchQuery.trim(), selectedFilter, topSearchResultKey) {
+            val trimmed = searchQuery.trim()
+            if (trimmed.length >= 2 && visibleResults.isNotEmpty()) {
+                val queryKey = "$trimmed|${selectedFilter.name}"
+                val queryChanged = queryKey != lastDiscoverScrollQueryKey
+                if (queryChanged || isSearching || gridState.firstVisibleItemIndex <= 3) {
+                    runCatching { gridState.scrollToItem(0) }
+                }
+                lastDiscoverScrollQueryKey = queryKey
+            }
+        }
+
         val detectedFanficUrl = remember(searchQuery, fanfictionEnabled) {
             val extracted = com.omnitrack.app.data.model.extractFirstFanficUrl(searchQuery) ?: return@remember null
             val site = com.omnitrack.app.data.model.FanficSite.fromUrl(extracted)
@@ -1326,6 +1342,41 @@ fun DiscoverView(
                 contentPadding = PaddingValues(bottom = 114.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                if (tmdbKey.isBlank() && (selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW)) {
+                    item(key = "discover_tmdb_byok_prompt") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DarkSurfaceElevated)
+                                .border(1.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = AccentGold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "TMDb API Key Needed",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Add your free personal TMDb API key in Settings → API Keys & Integrations to load ${selectedFilter.displayName} shelves and metadata.",
+                                    fontSize = 11.5.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
                 // Top Spotlight or Hero Carousel based on Layout A / B / C setting
                 if (discoverSettings.showSpotlightBanner &&
                     discoverSettings.layoutStyle != DiscoverLayoutStyle.MINIMAL_RAILS &&

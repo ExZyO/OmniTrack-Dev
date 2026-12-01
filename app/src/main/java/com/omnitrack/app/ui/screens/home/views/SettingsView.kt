@@ -156,7 +156,7 @@ fun SettingsView(
         SettingRowEntry(
             icon = Icons.Default.Key,
             title = "API Keys & Integrations",
-            keywords = "api key tmdb igdb gemini steamgriddb secret comic vine metron",
+            keywords = "api key tmdb igdb gemini steamgriddb omdb mdblist klipy gif secret comic vine metron",
             onClick = { showApiConfigSheet = true }
         ),
         SettingRowEntry(

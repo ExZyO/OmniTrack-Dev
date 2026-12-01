@@ -73,7 +73,6 @@ data class AwardWinnerEntry(
 
 object WatchProvidersAndAwardsClient {
 
-    private const val DEFAULT_TMDB_V3_KEY = "844dba0bfd8f3a4f3799f6130ef9e335"
     private const val PROVIDER_TTL_MS = 15 * 60 * 1000L
 
     private data class TimedWatchProviders(val bundle: WatchProviderBundle, val cachedAtMs: Long)
@@ -117,8 +116,10 @@ object WatchProvidersAndAwardsClient {
         return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
-    private fun buildTmdbRequest(pathAndQuery: String, tmdbApiKey: String): Request {
-        val effectiveKey = tmdbApiKey.trim().ifBlank { DEFAULT_TMDB_V3_KEY }
+    private fun buildTmdbRequest(pathAndQuery: String, tmdbApiKey: String): Request? {
+        val effectiveKey = tmdbApiKey.trim()
+            .ifBlank { com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim() }
+        if (effectiveKey.isBlank()) return null
         return if (TrackerAccountVerifier.isTmdbV4Jwt(effectiveKey)) {
             Request.Builder()
                 .url("https://api.themoviedb.org/3/$pathAndQuery")
@@ -176,7 +177,7 @@ object WatchProvidersAndAwardsClient {
             }
         }
         return@withContext runCatching {
-            val req = buildTmdbRequest("$kind/$tmdbId/watch/providers", tmdbApiKey)
+            val req = buildTmdbRequest("$kind/$tmdbId/watch/providers", tmdbApiKey) ?: return@withContext null
             val resp = NetworkClient.sharedClient.newCall(req).execute()
             resp.use { r ->
                 if (!r.isSuccessful) return@runCatching null
@@ -213,7 +214,7 @@ object WatchProvidersAndAwardsClient {
         val key = "${kind}_$tmdbId"
         resolvedImdbCache[key]?.let { return@withContext it }
         return@withContext runCatching {
-            val req = buildTmdbRequest("$kind/$tmdbId/external_ids", tmdbApiKey)
+            val req = buildTmdbRequest("$kind/$tmdbId/external_ids", tmdbApiKey) ?: return@withContext null
             NetworkClient.sharedClient.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@runCatching null
                 val body = r.body?.string().orEmpty()
@@ -482,7 +483,7 @@ object WatchProvidersAndAwardsClient {
                 async {
                     val imdb = entry.imdbId ?: return@async entry
                     runCatching {
-                        val req = buildTmdbRequest("find/$imdb?external_source=imdb_id", tmdbApiKey)
+                        val req = buildTmdbRequest("find/$imdb?external_source=imdb_id", tmdbApiKey) ?: return@async entry
                         NetworkClient.sharedClient.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) return@use entry
                             val obj = JSONObject(resp.body?.string().orEmpty())

@@ -317,6 +317,13 @@ class ArtworkWaterfallRepository(
                     ).firstOrNull { it.isNotBlank() && !it.equals(clean, ignoreCase = true) }
 
                     if (mediaType == MediaType.NOVEL) {
+                        val hcToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken
+                        launchProvider { fetchAppleBooksCovers(title, bookAuthor) }
+                        launchProvider { fetchOpenLibraryEditionCovers(title, openLibraryId) }
+                        launchProvider { fetchGoogleBooksCovers(title) }
+                        if (hcToken.isNotBlank()) {
+                            launchProvider { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
+                        }
                         launchProvider { fetchRanobeDbCovers(clean, effNative) }
                         if (bridge.candidates.none { it.isBanner }) {
                             launchProvider { fetchAniListAdaptationBanners(clean, effNative ?: wdNative?.firstOrNull()) }
@@ -1819,7 +1826,9 @@ class ArtworkWaterfallRepository(
 
     private suspend fun fetchTmdbArtwork(title: String, isMovie: Boolean): List<ArtworkCandidate> {
         return try {
-            val apiKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.ifBlank { null } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+            val apiKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                ?: PreferenceManager.cachedTmdbApiKey.trim().takeIf { it.isNotBlank() }
+                ?: return emptyList()
             val cleanTitle = title.replace(Regex("[:\\-_–—]"), " ").replace(Regex("\\s+"), " ").trim()
             val encoded = URLEncoder.encode(cleanTitle.ifBlank { title }, "UTF-8")
             val endpoint = if (isMovie) "movie" else "tv"
@@ -2423,17 +2432,21 @@ class ArtworkWaterfallRepository(
         }
 
         private val MANGA_COVER_PRIORITY = mapOf(
-            "RanobeDB" to 1,
-            "MangaDex" to 2,
-            "BookWalker" to 3,
-            "Bangumi" to 4,
-            "AniList" to 5,
-            "Naver" to 6,
-            "Kuaikan" to 7,
-            "Kitsu" to 8,
-            "MyAnimeList" to 9,
-            "Comick" to 10,
-            "Default" to 11
+            "BookWalker" to 1,
+            "AniList" to 2,
+            "Apple Books" to 3,
+            "Hardcover" to 4,
+            "Bangumi" to 5,
+            "Open Library" to 6,
+            "MangaDex" to 7,
+            "Google Books" to 8,
+            "Naver" to 9,
+            "Kuaikan" to 10,
+            "Kitsu" to 11,
+            "MyAnimeList" to 12,
+            "Comick" to 13,
+            "RanobeDB" to 14,
+            "Default" to 15
         )
 
         private val MANGA_BANNER_PRIORITY = mapOf(

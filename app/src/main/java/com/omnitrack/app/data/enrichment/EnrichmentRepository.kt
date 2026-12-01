@@ -201,7 +201,8 @@ class EnrichmentRepository(
             return@withContext cached
         }
 
-        val effectiveTmdbKey = tmdbApiKey?.ifBlank { null } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedTmdbApiKey.trim()
         var effectiveTmdbId = item.tmdbId
         var isMovie = item.mediaType == MediaType.MOVIE
 
@@ -267,7 +268,8 @@ class EnrichmentRepository(
         var metacriticScore: Int? = item.metacriticScore
         var traktScore: Int? = item.traktScore
         var audienceScore: Int? = item.audienceScore
-        val effectiveTmdbKey = tmdbApiKey?.ifBlank { null } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedTmdbApiKey.trim()
 
         var effectiveTmdbId = item.tmdbId
         var isMovie = item.mediaType == MediaType.MOVIE
@@ -374,8 +376,8 @@ class EnrichmentRepository(
         }
 
         // Optional Free OMDb Backup (IMDb, Rotten Tomatoes & Metascore)
-        val effectiveOmdbKey = omdbApiKey?.ifBlank { null }
-            ?: PreferenceManager.cachedOmdbApiKey.ifBlank { null }
+        val effectiveOmdbKey = omdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedOmdbApiKey.trim().takeIf { it.isNotBlank() }
         if (effectiveOmdbKey != null &&
             (imdbScore == null || rtScore == null || metacriticScore == null) &&
             (resolvedImdbId != null || effectiveTmdbId != null)
@@ -391,14 +393,7 @@ class EnrichmentRepository(
                 }
             }
         }
-
-        // Zero-Key Fallback for IMDb (Cinemeta public Stremio endpoint)
-        if (imdbScore == null && (resolvedImdbId != null || effectiveTmdbId != null)) {
-            val finalImdbId = resolvedImdbId ?: effectiveTmdbId?.let { fetchTmdbImdbId(it, isMovie, effectiveTmdbKey) }
-            if (finalImdbId != null) {
-                imdbScore = fetchCinemetaImdbById(finalImdbId, isMovie)
-            }
-        }
+        // Per user BYOK policy: if neither MDBList nor OMDb key is configured, omit IMDb/RT/Metacritic ratings.
 
         // 3. Fallback / Native vertical rating enrichment
         if (communityScore == null) {
@@ -532,8 +527,9 @@ class EnrichmentRepository(
             }
         }
 
-    private suspend fun fetchTmdbImages(tmdbId: Long, isMovie: Boolean, apiKey: String): Pair<String?, String?> =
-        NetworkPacer.withTmdbPacing {
+    private suspend fun fetchTmdbImages(tmdbId: Long, isMovie: Boolean, apiKey: String): Pair<String?, String?> {
+        if (apiKey.isBlank()) return null to null
+        return NetworkPacer.withTmdbPacing {
             try {
                 val typeStr = if (isMovie) "movie" else "tv"
                 val url = "https://api.themoviedb.org/3/$typeStr/$tmdbId/images?api_key=$apiKey&include_image_language=en,null,xx,ja"
@@ -600,12 +596,14 @@ class EnrichmentRepository(
                 null to null
             }
         }
+    }
 
     private suspend fun fetchTmdbClearart(tmdbId: Long, isMovie: Boolean, apiKey: String): String? =
         fetchTmdbImages(tmdbId, isMovie, apiKey).first
 
-    suspend fun fetchTmdbImdbId(tmdbId: Long, isMovie: Boolean, apiKey: String): String? =
-        NetworkPacer.withTmdbPacing {
+    suspend fun fetchTmdbImdbId(tmdbId: Long, isMovie: Boolean, apiKey: String): String? {
+        if (apiKey.isBlank()) return null
+        return NetworkPacer.withTmdbPacing {
             try {
                 val typeStr = if (isMovie) "movie" else "tv"
                 val endpoint = if (isMovie) "external_ids" else "external_ids"
@@ -624,6 +622,7 @@ class EnrichmentRepository(
                 null
             }
         }
+    }
 
     private data class MdbRatings(
         val imdbScore: Float? = null,
@@ -634,8 +633,9 @@ class EnrichmentRepository(
         val tmdbScore: Float? = null
     )
 
-    suspend fun searchTmdbForAnime(title: String, apiKey: String, nativeTitle: String? = null): Pair<Long, Boolean>? =
-        NetworkPacer.withTmdbPacing {
+    suspend fun searchTmdbForAnime(title: String, apiKey: String, nativeTitle: String? = null): Pair<Long, Boolean>? {
+        if (apiKey.isBlank()) return null
+        return NetworkPacer.withTmdbPacing {
             try {
                 val cleanTitle = title
                     .replace(Regex("(?i)\\b(season|part|cour|act)\\s*\\d+.*$"), "")
@@ -690,6 +690,7 @@ class EnrichmentRepository(
                 null
             }
         }
+    }
 
     private suspend fun fetchOmdbRatings(
         imdbId: String,
@@ -916,6 +917,7 @@ class EnrichmentRepository(
     }
 
     private suspend fun fetchTmdbVote(tmdbId: Long, isMovie: Boolean, tmdbKey: String): Float? {
+        if (tmdbKey.isBlank()) return null
         return try {
             val apiKey = tmdbKey
             val type = if (isMovie) "movie" else "tv"
@@ -956,6 +958,7 @@ class EnrichmentRepository(
     )
 
     suspend fun fetchTmdbCollection(collectionId: Long, tmdbKey: String): TmdbCollectionData? = withContext(Dispatchers.IO) {
+        if (tmdbKey.isBlank()) return@withContext null
         NetworkPacer.withTmdbPacing {
             try {
                 val url = "https://api.themoviedb.org/3/collection/$collectionId?api_key=$tmdbKey"
@@ -995,6 +998,7 @@ class EnrichmentRepository(
     }
 
     private suspend fun fetchTmdbDetails(tmdbId: Long, isMovie: Boolean, tmdbKey: String): ExtraDetails? {
+        if (tmdbKey.isBlank()) return null
         return try {
             val apiKey = tmdbKey
             val type = if (isMovie) "movie" else "tv"
@@ -1245,6 +1249,7 @@ class EnrichmentRepository(
     }
 
     private suspend fun fetchTmdbRawSeasonMeta(tmdbId: Long, apiKey: String): List<TmdbRawSeasonMeta> {
+        if (apiKey.isBlank()) return emptyList()
         tmdbSeasonMetaCache[tmdbId]?.let { return it }
         return NetworkPacer.coalesce("tmdb_tv_meta_$tmdbId") {
             tmdbSeasonMetaCache[tmdbId]?.let { return@coalesce it }
@@ -1291,6 +1296,7 @@ class EnrichmentRepository(
         rawSeasonNumber: Int,
         apiKey: String
     ): List<com.omnitrack.app.data.model.MediaEpisode> {
+        if (apiKey.isBlank()) return emptyList()
         val cacheKey = "$tmdbId:$rawSeasonNumber"
         tmdbSeasonRawEpisodesCache[cacheKey]?.let { return it }
         return NetworkPacer.coalesce("tmdb_raw_season_${tmdbId}_$rawSeasonNumber") {
@@ -1479,6 +1485,7 @@ class EnrichmentRepository(
         tmdbId: Long,
         apiKey: String
     ): List<TmdbEpisodeGroupSeason> {
+        if (apiKey.isBlank()) return emptyList()
         tmdbAnimeEpisodeGroupCache[tmdbId]?.let { return it }
         return NetworkPacer.coalesce("tmdb_anime_eg_$tmdbId") {
             tmdbAnimeEpisodeGroupCache[tmdbId]?.let { return@coalesce it }
@@ -1601,7 +1608,7 @@ class EnrichmentRepository(
         seasonNumber: Int,
         apiKey: String
     ): List<ExternalEpisodeRating> {
-        val cacheKey = "${imdbId.lowercase()}_s$seasonNumber"
+        val cacheKey = "${imdbId.lowercase()}_s${seasonNumber}_${apiKey.hashCode()}"
         omdbSeasonRatingsCache[cacheKey]?.let { return it }
         return NetworkPacer.coalesce("omdb_ep_$cacheKey") {
             omdbSeasonRatingsCache[cacheKey]?.let { return@coalesce it }
@@ -1610,13 +1617,17 @@ class EnrichmentRepository(
                     val url = "https://www.omdbapi.com/?i=${URLEncoder.encode(imdbId, "UTF-8")}&Season=$seasonNumber&apikey=${URLEncoder.encode(apiKey, "UTF-8")}"
                     val req = Request.Builder().url(url).get().build()
                     client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@withGeneralPacing emptyList()
+                        if (!resp.isSuccessful) {
+                            com.omnitrack.app.util.AppLogger.d("EnrichmentRepository", "OMDb S$seasonNumber HTTP ${resp.code} for $imdbId")
+                            return@withGeneralPacing emptyList()
+                        }
                         val body = resp.body?.string() ?: return@withGeneralPacing emptyList()
                         val root = json.parseToJsonElement(body).jsonObject
                         if (!root["Response"].cleanString().equals("True", ignoreCase = true)) {
+                            com.omnitrack.app.util.AppLogger.d("EnrichmentRepository", "OMDb S$seasonNumber Response=False for $imdbId: ${root["Error"].cleanString()}")
                             return@withGeneralPacing emptyList()
                         }
-                        root["Episodes"]?.jsonArray.orEmpty().mapNotNull { node ->
+                        val parsed = root["Episodes"]?.jsonArray.orEmpty().mapNotNull { node ->
                             val o = node as? JsonObject ?: return@mapNotNull null
                             val epNum = o["Episode"].cleanString()?.toIntOrNull() ?: return@mapNotNull null
                             val epTitle = o["Title"].cleanString().orEmpty()
@@ -1638,14 +1649,37 @@ class EnrichmentRepository(
                                 source = "IMDb"
                             )
                         }
+                        com.omnitrack.app.util.AppLogger.d("EnrichmentRepository", "OMDb S$seasonNumber for $imdbId -> ${parsed.size} rated eps")
+                        parsed
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     emptyList()
                 }
             }
-            omdbSeasonRatingsCache[cacheKey] = result
+            if (result.isNotEmpty()) {
+                omdbSeasonRatingsCache[cacheKey] = result
+            }
             result
+        }
+    }
+
+    private suspend fun resolveImdbIdByTitleViaOmdb(title: String, apiKey: String): String? = NetworkPacer.withGeneralPacing {
+        val clean = title.trim()
+        if (clean.length < 2 || apiKey.isBlank()) return@withGeneralPacing null
+        try {
+            val url = "https://www.omdbapi.com/?t=${URLEncoder.encode(clean, "UTF-8")}&type=series&apikey=${URLEncoder.encode(apiKey, "UTF-8")}"
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withGeneralPacing null
+                val body = resp.body?.string() ?: return@withGeneralPacing null
+                val root = json.parseToJsonElement(body).jsonObject
+                if (!root["Response"].cleanString().equals("True", ignoreCase = true)) return@withGeneralPacing null
+                root["imdbID"].cleanString()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
         }
     }
 
@@ -1707,24 +1741,27 @@ class EnrichmentRepository(
     suspend fun enrichEpisodesWithAccurateRatings(
         episodes: List<com.omnitrack.app.data.model.MediaEpisode>,
         imdbId: String?,
-        seasonNumber: Int
+        seasonNumber: Int,
+        omdbApiKey: String? = null,
+        showTitle: String? = null
     ): List<com.omnitrack.app.data.model.MediaEpisode> = withContext(Dispatchers.IO) {
         if (episodes.isEmpty()) return@withContext episodes
-        val cleanImdb = imdbId?.trim()?.takeIf { it.isNotBlank() }
+        val omdbKey = omdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedOmdbApiKey.trim().takeIf { it.isNotBlank() }
 
-        fun cleanFallbackEp(ep: com.omnitrack.app.data.model.MediaEpisode): com.omnitrack.app.data.model.MediaEpisode {
-            // Drop noisy 1-4 voter TMDb outliers (e.g. 6.0 / 6.5 on anime episodes) unless corroborated
-            val isUnreliableTmdb = ep.ratingSource == "TMDb" && (ep.voteCount ?: 0) < 10
-            val isUnreliableCinemeta = ep.ratingSource == "Cinemeta"
-            return if (isUnreliableTmdb || isUnreliableCinemeta) {
-                ep.copy(voteAverage = null, ratingSource = null)
-            } else {
-                ep
-            }
+        fun clearUnverifiedRating(ep: com.omnitrack.app.data.model.MediaEpisode): com.omnitrack.app.data.model.MediaEpisode =
+            ep.copy(voteAverage = null, voteCount = null, ratingSource = null)
+
+        // Per user BYOK ratings policy: only display per-episode IMDb ratings when user has OMDb configured
+        // (MDBList only provides show-level ratings). Never fall back to flat TMDb or compressed Trakt scores.
+        if (omdbKey == null || seasonNumber < 0) {
+            return@withContext episodes.map(::clearUnverifiedRating)
         }
 
-        if (cleanImdb == null || seasonNumber < 0) {
-            return@withContext episodes.map(::cleanFallbackEp)
+        val cleanImdb = imdbId?.trim()?.takeIf { it.isNotBlank() }
+            ?: showTitle?.takeIf { it.isNotBlank() }?.let { resolveImdbIdByTitleViaOmdb(it, omdbKey) }
+        if (cleanImdb == null) {
+            return@withContext episodes.map(::clearUnverifiedRating)
         }
 
         fun normTitle(raw: String): String = raw.lowercase().replace(Regex("[^a-z0-9]"), "")
@@ -1739,24 +1776,23 @@ class EnrichmentRepository(
             if (epTitleNorm.length >= 3) {
                 pool.firstOrNull { normTitle(it.title) == epTitleNorm }?.let { return it }
             }
-            pool.firstOrNull { isAirDateWithinDays(ep.airDate, it.airDate, 2L) }?.let { return it }
+            pool.firstOrNull { isAirDateWithinDays(ep.airDate, it.airDate, 4L) }?.let { return it }
             if (allowExactNumberMatch) {
                 pool.firstOrNull { it.season == ep.seasonNumber && it.episode == ep.episodeNumber }?.let { return it }
+                pool.firstOrNull { it.season == seasonNumber && it.episode == ep.episodeNumber }?.let { return it }
             }
             return null
         }
 
-        val omdbKey = PreferenceManager.cachedOmdbApiKey.trim().takeIf { it.isNotBlank() }
-        val omdbDirect = if (omdbKey != null) fetchOmdbSeasonRatings(cleanImdb, seasonNumber, omdbKey) else emptyList()
+        val omdbDirect = fetchOmdbSeasonRatings(cleanImdb, seasonNumber, omdbKey)
         val omdbHasContentMatch = omdbDirect.isNotEmpty() && episodes.any { findMatch(it, omdbDirect, allowExactNumberMatch = false) != null }
         val omdbPool: List<ExternalEpisodeRating> = when {
-            omdbKey == null -> emptyList()
-            omdbHasContentMatch -> omdbDirect
+            omdbDirect.isNotEmpty() && (omdbHasContentMatch || omdbDirect.size >= episodes.size - 1) -> omdbDirect
             else -> {
                 val collected = mutableListOf<ExternalEpisodeRating>()
                 if (omdbDirect.isNotEmpty()) collected.addAll(omdbDirect)
-                // Multi-cour anime splits may map OmniTrack S2..S5 across OMDb/IMDb S1..S4; check up to 5 seasons
-                for (sIdx in 1..5) {
+                // Multi-cour anime splits may map OmniTrack S2..S12 across OMDb/IMDb S1..S11
+                for (sIdx in 1..12) {
                     if (sIdx == seasonNumber) continue
                     val list = fetchOmdbSeasonRatings(cleanImdb, sIdx, omdbKey)
                     if (list.isEmpty()) break
@@ -1765,22 +1801,7 @@ class EnrichmentRepository(
                 collected
             }
         }
-        val omdbAllowExact = omdbDirect.isNotEmpty() && (omdbHasContentMatch || omdbPool.size == omdbDirect.size && seasonNumber == 1)
-
-        // Zero-key high-accuracy Trakt season ratings (always queried when OMDb lacks IMDb coverage)
-        val needTrakt = episodes.any { findMatch(it, omdbPool, allowExactNumberMatch = omdbAllowExact) == null }
-        val traktDirect = if (needTrakt) fetchTraktSeasonRatings(cleanImdb, seasonNumber) else emptyList()
-        val traktHasContentMatch = traktDirect.isNotEmpty() && episodes.any { findMatch(it, traktDirect, allowExactNumberMatch = false) != null }
-        val traktPool: List<ExternalEpisodeRating> = when {
-            !needTrakt -> emptyList()
-            traktHasContentMatch -> traktDirect
-            seasonNumber > 1 -> {
-                val traktS1 = fetchTraktSeasonRatings(cleanImdb, 1)
-                (traktDirect + traktS1)
-            }
-            else -> traktDirect
-        }
-        val traktAllowExact = traktDirect.isNotEmpty() && (traktHasContentMatch || (seasonNumber == 1 && traktDirect.size <= episodes.size + 2))
+        val omdbAllowExact = omdbDirect.isNotEmpty()
 
         episodes.map { ep ->
             val omdbMatch = findMatch(ep, omdbPool, allowExactNumberMatch = omdbAllowExact)
@@ -1791,16 +1812,7 @@ class EnrichmentRepository(
                     ratingSource = "IMDb"
                 )
             } else {
-                val traktMatch = findMatch(ep, traktPool, allowExactNumberMatch = traktAllowExact)
-                if (traktMatch != null) {
-                    ep.copy(
-                        voteAverage = traktMatch.rating,
-                        voteCount = traktMatch.votes ?: ep.voteCount,
-                        ratingSource = "Trakt"
-                    )
-                } else {
-                    cleanFallbackEp(ep)
-                }
+                clearUnverifiedRating(ep)
             }
         }
     }
@@ -2021,6 +2033,7 @@ class EnrichmentRepository(
     private val tmdbTvAnimeCompatCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     private suspend fun isTmdbTvCompatibleWithAnime(tmdbId: Long, apiKey: String, animeTitle: String?): Boolean {
+        if (apiKey.isBlank()) return true
         val key = "$tmdbId:${animeTitle?.lowercase()?.trim().orEmpty()}"
         tmdbTvAnimeCompatCache[key]?.let { return it }
         val result = NetworkPacer.withTmdbPacing {
@@ -2080,7 +2093,7 @@ class EnrichmentRepository(
                     episodeNumber = idx + 1
                 )
             }
-            return enrichEpisodesWithAccurateRatings(mapped, effectiveImdbId, seasonNumber)
+            return enrichEpisodesWithAccurateRatings(mapped, effectiveImdbId, seasonNumber, showTitle = showTitle)
         }
 
         val cinemetaVideos = if (!effectiveImdbId.isNullOrBlank()) fetchCinemetaVideos(effectiveImdbId) else emptyList()
@@ -2095,7 +2108,7 @@ class EnrichmentRepository(
             if (epGroupSeasons.size >= 2 && epGroupSeasons.size > maxOf(cinemetaRegularCount, tmdbRegularCount)) {
                 val matchedGroup = epGroupSeasons.firstOrNull { it.seasonNumber == seasonNumber }
                 if (matchedGroup != null && matchedGroup.episodes.isNotEmpty()) {
-                    return enrichEpisodesWithAccurateRatings(matchedGroup.episodes, effectiveImdbId, seasonNumber)
+                    return enrichEpisodesWithAccurateRatings(matchedGroup.episodes, effectiveImdbId, seasonNumber, showTitle = showTitle)
                 }
             }
         }
@@ -2137,7 +2150,7 @@ class EnrichmentRepository(
                             runtimeMinutes = ep.runtimeMinutes ?: shMatch?.runtimeMinutes
                         )
                     }
-                    return enrichEpisodesWithAccurateRatings(base, effectiveImdbId, seasonNumber)
+                    return enrichEpisodesWithAccurateRatings(base, effectiveImdbId, seasonNumber, showTitle = showTitle)
                 }
             }
         }
@@ -2180,11 +2193,11 @@ class EnrichmentRepository(
                     ratingSource = if (tmdbMatch?.voteAverage != null) tmdbMatch.ratingSource else ep.ratingSource
                 )
             }
-            return enrichEpisodesWithAccurateRatings(merged, effectiveImdbId, seasonNumber)
+            return enrichEpisodesWithAccurateRatings(merged, effectiveImdbId, seasonNumber, showTitle = showTitle)
         }
 
         if (skyHookEps.isNotEmpty()) {
-            return enrichEpisodesWithAccurateRatings(skyHookEps, effectiveImdbId, seasonNumber)
+            return enrichEpisodesWithAccurateRatings(skyHookEps, effectiveImdbId, seasonNumber, showTitle = showTitle)
         }
 
         return emptyList()
@@ -2699,6 +2712,17 @@ class EnrichmentRepository(
                     val mediaVolumes = media["volumes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val mediaGenres = media["genres"]?.jsonArray.orEmpty().mapNotNull { it.cleanString() }
                     val mediaSynonyms = media["synonyms"]?.jsonArray.orEmpty().mapNotNull { it.cleanString() }
+                    if (vars.containsKey("search") && !title.isNullOrBlank()) {
+                        val strippedQuery = title.replace(Regex("""\s*\((Light Novel|Web Novel|Novel|LN|WN)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+                        val candTitles = listOfNotNull(mediaEnglishTitle, mediaRomajiTitle, mediaNativeTitle) + mediaSynonyms
+                        if (!isStrictAniListTitleMatch(strippedQuery, candTitles)) {
+                            com.omnitrack.app.util.AppLogger.d(
+                                "EnrichmentRepository",
+                                "Rejected AniList fuzzy mismatch for '$title': got '$mediaEnglishTitle' / '$mediaRomajiTitle' (id=$resolvedId)"
+                            )
+                            return@use null
+                        }
+                    }
                     val mediaPopularity = media["popularity"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val mediaFavourites = media["favourites"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val mediaDuration = media["duration"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
@@ -3165,13 +3189,49 @@ class EnrichmentRepository(
             .trim()
     }
 
+    private fun isStrictAniListTitleMatch(query: String, candidates: List<String?>): Boolean {
+        val clean = stripNovelEditionSuffix(query).lowercase()
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (clean.isBlank()) return false
+        val stopWords = setOf("the", "a", "an", "of", "and", "or", "in", "to", "for", "on", "with", "by", "from")
+        val qAll = clean.split(" ").filter { it.isNotBlank() }
+        val qSignificant = qAll.filter { it.length >= 2 && it !in stopWords }.toSet()
+
+        for (raw in candidates) {
+            val c = raw.cleanString() ?: continue
+            val normCand = stripNovelEditionSuffix(c).lowercase()
+                .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (normCand.isBlank()) continue
+            if (normCand == clean) return true
+            if (clean.length >= 6 && (normCand.contains(clean) || clean.contains(normCand))) {
+                val ratio = minOf(normCand.length, clean.length).toFloat() / maxOf(normCand.length, clean.length).toFloat()
+                if (ratio >= 0.70f) return true
+            }
+            if (qSignificant.isNotEmpty()) {
+                val cSignificant = normCand.split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+                if (cSignificant.isNotEmpty()) {
+                    val overlap = qSignificant.intersect(cSignificant).size
+                    val qCoverage = overlap.toFloat() / qSignificant.size.toFloat()
+                    val cCoverage = overlap.toFloat() / cSignificant.size.toFloat()
+                    if (qCoverage >= 0.85f && cCoverage >= 0.65f) return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun isNovelTitleMatch(query: String, candidates: List<String?>): Boolean {
         val normQuery = stripNovelEditionSuffix(query).lowercase()
             .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         if (normQuery.isBlank()) return false
-        val qTokens = normQuery.split(" ").filter { it.length >= 2 }.toSet()
+        val stopWords = setOf("the", "a", "an", "of", "and", "or", "in", "to", "for", "on", "with", "by", "from")
+        val qTokens = normQuery.split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
 
         for (raw in candidates) {
             val c = raw.cleanString() ?: continue
@@ -3184,13 +3244,16 @@ class EnrichmentRepository(
             if (normQuery.length >= 5 && (normCand.contains(normQuery) || normQuery.contains(normCand))) {
                 // Ensure lengths are reasonably aligned to avoid "Lord" matching "Lord of..."
                 val ratio = minOf(normCand.length, normQuery.length).toFloat() / maxOf(normCand.length, normQuery.length).toFloat()
-                if (ratio >= 0.48f) return true
+                if (ratio >= 0.62f) return true
             }
             if (qTokens.isNotEmpty()) {
-                val cTokens = normCand.split(" ").filter { it.length >= 2 }.toSet()
-                val overlap = qTokens.intersect(cTokens).size
-                val coverage = overlap.toFloat() / maxOf(qTokens.size, 1).toFloat()
-                if (coverage >= 0.65f) return true
+                val cTokens = normCand.split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+                if (cTokens.isNotEmpty()) {
+                    val overlap = qTokens.intersect(cTokens).size
+                    val qCoverage = overlap.toFloat() / qTokens.size.toFloat()
+                    val cCoverage = overlap.toFloat() / cTokens.size.toFloat()
+                    if (qCoverage >= 0.78f && cCoverage >= 0.55f) return true
+                }
             }
         }
         return false
@@ -6086,9 +6149,10 @@ class EnrichmentRepository(
             val root = fetchAniZipRoot(anilistId) ?: return@withContext null
 
             // 1. Language-matched TMDb clearart check first (prevents Chinese TVDB logos)
-            val effectiveKey = tmdbKey ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+            val effectiveKey = tmdbKey?.trim()?.takeIf { it.isNotBlank() }
+                ?: PreferenceManager.cachedTmdbApiKey.trim()
             val tmdbId = root["mappings"]?.jsonObject?.get("themoviedb_id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-            if (tmdbId != null && tmdbId > 0) {
+            if (tmdbId != null && tmdbId > 0 && effectiveKey.isNotBlank()) {
                 val tmdbLogo = fetchTmdbClearart(tmdbId, isMovie = false, apiKey = effectiveKey)
                 if (!tmdbLogo.isNullOrBlank()) {
                     aniZipLogoMemoryCache[anilistId] = tmdbLogo
@@ -6483,14 +6547,16 @@ class EnrichmentRepository(
         openLibraryId: String? = null,
         bookAuthor: String? = null,
         tmdbApiKey: String = PreferenceManager.cachedTmdbApiKey,
-        mdblistApiKey: String = PreferenceManager.cachedMdblistApiKey
+        mdblistApiKey: String = PreferenceManager.cachedMdblistApiKey,
+        omdbApiKey: String = PreferenceManager.cachedOmdbApiKey
     ): CachedMultiRatings = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (mediaType == MediaType.FANFICTION || title.isBlank()) {
             return@withContext CachedMultiRatings(updatedAtMs = now)
         }
-        val effTmdbKey = tmdbApiKey.ifBlank { "844dba0bfd8f3a4f3799f6130ef9e335" }
-        val effMdbKey = mdblistApiKey.trim()
+        val effTmdbKey = tmdbApiKey.trim().ifBlank { PreferenceManager.cachedTmdbApiKey.trim() }
+        val effMdbKey = mdblistApiKey.trim().ifBlank { PreferenceManager.cachedMdblistApiKey.trim() }
+        val effOmdbKey = omdbApiKey.trim().ifBlank { PreferenceManager.cachedOmdbApiKey.trim() }
 
         when (mediaType) {
             MediaType.SHOW, MediaType.MOVIE -> coroutineScope {
@@ -6512,14 +6578,17 @@ class EnrichmentRepository(
                 val mdb = mdbDef.await()
                 val directTmdb = tmdbScoreDef.await()
                 val effImdbId = resolvedImdbDef.await()
-                val imdb = mdb?.imdbScore ?: effImdbId?.let { fetchCinemetaImdbById(it, isMovie) }
+                val omdbFallback = if (effOmdbKey.isNotBlank() && (mdb?.imdbScore == null || mdb.rtScore == null || mdb.metacriticScore == null) && effImdbId != null) {
+                    fetchOmdbRatings(effImdbId, effOmdbKey)
+                } else null
+                val imdb = mdb?.imdbScore ?: omdbFallback?.imdbScore
                 CachedMultiRatings(
                     imdbScore = imdb,
                     tmdbScore = mdb?.tmdbScore ?: directTmdb,
                     traktScore = mdb?.traktScore,
                     audienceScore = mdb?.audienceScore,
-                    rtScore = mdb?.rtScore,
-                    metacriticScore = mdb?.metacriticScore,
+                    rtScore = mdb?.rtScore ?: omdbFallback?.rtScore,
+                    metacriticScore = mdb?.metacriticScore ?: omdbFallback?.metacriticScore,
                     updatedAtMs = now
                 )
             }
@@ -6542,15 +6611,18 @@ class EnrichmentRepository(
                 val bgmScore = bgmDef.await()
                 val kitsuScore = kitsuDef.await()
                 val mdb = mdbDef.await()
-                val imdbScore = mdb?.imdbScore ?: imdbId?.takeIf { it.isNotBlank() }?.let { fetchCinemetaImdbById(it, false) }
+                val omdbFallback = if (effOmdbKey.isNotBlank() && (mdb?.imdbScore == null || mdb.rtScore == null || mdb.metacriticScore == null) && !imdbId.isNullOrBlank()) {
+                    fetchOmdbRatings(imdbId, effOmdbKey)
+                } else null
+                val imdbScore = mdb?.imdbScore ?: omdbFallback?.imdbScore
                 val tmdbScore = mdb?.tmdbScore ?: tmdbId?.let { fetchTmdbVote(it, false, effTmdbKey) }
                 CachedMultiRatings(
                     imdbScore = imdbScore,
                     tmdbScore = tmdbScore,
                     traktScore = mdb?.traktScore,
                     audienceScore = mdb?.audienceScore,
-                    rtScore = mdb?.rtScore,
-                    metacriticScore = mdb?.metacriticScore,
+                    rtScore = mdb?.rtScore ?: omdbFallback?.rtScore,
+                    metacriticScore = mdb?.metacriticScore ?: omdbFallback?.metacriticScore,
                     anilistScore = aniPair.first,
                     malScore = malScore,
                     bangumiScore = bgmScore,

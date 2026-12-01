@@ -1,8 +1,8 @@
 package com.omnitrack.app.ui.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import android.net.Uri
@@ -72,19 +72,21 @@ fun OmniTrackNavigation(
     ) {
         composable(
             route = Routes.HOME,
-            enterTransition = { fadeIn(spring(stiffness = Spring.StiffnessMedium)) },
+            enterTransition = { fadeIn(tween(180, easing = FastOutSlowInEasing)) },
             exitTransition = {
-                fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
                 slideOutOfContainer(
                     AnimatedContentTransitionScope.SlideDirection.Start,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                    tween(210, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 4 }
                 )
             },
             popEnterTransition = {
-                fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                fadeIn(tween(180, easing = FastOutSlowInEasing)) +
                 slideIntoContainer(
                     AnimatedContentTransitionScope.SlideDirection.End,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                    tween(210, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 4 }
                 )
             }
         ) {
@@ -121,17 +123,19 @@ fun OmniTrackNavigation(
                 navArgument("mediaId") { type = NavType.LongType }
             ),
             enterTransition = {
-                fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
                 slideIntoContainer(
                     AnimatedContentTransitionScope.SlideDirection.Start,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
                 )
             },
             popExitTransition = {
-                fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
                 slideOutOfContainer(
                     AnimatedContentTransitionScope.SlideDirection.End,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
                 )
             }
         ) { backStackEntry ->

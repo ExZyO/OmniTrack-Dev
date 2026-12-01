@@ -109,7 +109,14 @@ fun DetailGeneralInfoSection(
         else -> "Details"
     }
 
-    fun formatMediaFormat(raw: String): String = when (raw.uppercase()) {
+    private fun titleCaseUnderscored(raw: String): String = raw.trim()
+        .replace('_', ' ')
+        .lowercase()
+        .split(Regex("""\s+"""))
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
+    fun formatMediaFormat(raw: String): String = when (raw.trim().uppercase()) {
         "TV" -> "TV"
         "TV_SHORT" -> "TV Short"
         "MOVIE" -> "Movie"
@@ -119,20 +126,23 @@ fun DetailGeneralInfoSection(
         "MUSIC" -> "Music Video"
         "MANGA" -> "Manga"
         "NOVEL" -> if (item.platform == "WEB_NOVEL") "Web Novel" else "Light Novel"
+        "WEB_NOVEL" -> "Web Novel"
+        "LIGHT_NOVEL" -> "Light Novel"
+        "VISUAL_NOVEL" -> "Visual Novel"
         "ONE_SHOT" -> "One Shot"
-        else -> raw.lowercase().replaceFirstChar { it.uppercase() }
+        else -> titleCaseUnderscored(raw)
     }
 
-    fun formatStatus(raw: String): String = when (raw.uppercase()) {
+    fun formatStatus(raw: String): String = when (raw.trim().uppercase()) {
         "FINISHED" -> "Finished"
         "RELEASING" -> "Releasing"
         "NOT_YET_RELEASED" -> "Not Yet Released"
         "CANCELLED" -> "Cancelled"
         "HIATUS" -> "Hiatus"
-        else -> raw.lowercase().replaceFirstChar { it.uppercase() }
+        else -> titleCaseUnderscored(raw)
     }
 
-    fun formatSource(raw: String): String = when (raw.uppercase()) {
+    fun formatSource(raw: String): String = when (raw.trim().uppercase()) {
         "ORIGINAL" -> "Original"
         "MANGA" -> "Manga"
         "LIGHT_NOVEL" -> "Light Novel"
@@ -145,7 +155,7 @@ fun DetailGeneralInfoSection(
         "PICTURE_BOOK" -> "Picture Book"
         "DOUJINSHI" -> "Doujinshi"
         "NOVEL" -> "Novel"
-        else -> raw.lowercase().replaceFirstChar { it.uppercase() }
+        else -> titleCaseUnderscored(raw)
     }
 
     val rows = buildList {

@@ -284,6 +284,25 @@ private sealed class DetailNavStep {
     data class LibraryEntry(val previousItem: MediaItemEntity) : DetailNavStep()
 }
 
+private fun formatReadablePlatformBadge(raw: String?): String? {
+    val clean = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return when (clean.uppercase()) {
+        "WEB_NOVEL" -> "Web Novel"
+        "LIGHT_NOVEL" -> "Light Novel"
+        "TV_SHORT" -> "TV Short"
+        "ONE_SHOT" -> "One Shot"
+        "VISUAL_NOVEL" -> "Visual Novel"
+        "TV", "OVA", "ONA", "PC", "PS5", "PS4", "PS3", "PSP", "PSV", "3DS", "NDS", "GBA", "GC", "N64", "SNES", "NES" -> clean.uppercase()
+        else -> if ('_' in clean) {
+            clean.replace('_', ' ')
+                .lowercase()
+                .split(Regex("""\s+"""))
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+        } else clean
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DetailScreen(
@@ -431,8 +450,8 @@ fun DetailScreen(
     val isBannerExplicitlyDisabled = item?.customBannerPath == "NONE" || item?.artworkRole == "DISABLE_BANNER"
     val isCinematicBlur = presentationSettings.fallbackBackgroundStyle == FallbackBackgroundStyle.CINEMATIC_BLUR
     val backdropBitmap = rememberArtworkBackdrop(
-        imageUrl = if (isBannerExplicitlyDisabled) null else (effectiveBanner ?: item?.coverUrl),
-        enabled = isCinematicBlur && !isBannerExplicitlyDisabled
+        imageUrl = if (isBannerExplicitlyDisabled) fallbackSeriesCover else (effectiveBanner ?: fallbackSeriesCover),
+        enabled = isCinematicBlur
     )
 
     val coroutineScope = rememberCoroutineScope()
@@ -2155,8 +2174,7 @@ fun DetailScreen(
                     },
                     onRemoveFromLibrary = {
                         showOptionsMenu = false
-                        viewModel.deleteItem()
-                        onBack()
+                        viewModel.removeFromLibraryKeepingPreview()
                     }
                 )
             }
@@ -2704,8 +2722,7 @@ fun DetailScreen(
                     },
                     onDeleteLocalEntry = {
                         showMultiTrackerSheet = false
-                        viewModel.deleteItem()
-                        onBack()
+                        viewModel.removeFromLibraryKeepingPreview()
                     },
                     presentationSettings = presentationSettings,
                     backdropBitmap = backdropBitmap,
@@ -2721,7 +2738,6 @@ fun DetailScreen(
                             cb(outcome, removedLocal)
                             if (removedLocal) {
                                 showMultiTrackerSheet = false
-                                onBack()
                             }
                         }
                     }
@@ -2968,7 +2984,7 @@ fun DetailScreen(
             is DetailSheetTarget.Person -> {
                 val personId = topSheet.person.tmdbPersonId
                 if (personId != null) {
-                    val tmdbKey = "844dba0bfd8f3a4f3799f6130ef9e335"
+                    val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
                     PersonDetailScreen(
                         personId = personId,
                         personName = topSheet.person.name,
@@ -2983,7 +2999,7 @@ fun DetailScreen(
                 }
             }
             is DetailSheetTarget.Company -> {
-                val tmdbKey = "844dba0bfd8f3a4f3799f6130ef9e335"
+                val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
                 TmdbEntityBrowseScreen(
                     entityId = topSheet.company.id,
                     entityName = topSheet.company.name,
@@ -3292,8 +3308,8 @@ private fun SiblingDetailPreview(
 
     val isCinematicBlur = presentationSettings.fallbackBackgroundStyle == FallbackBackgroundStyle.CINEMATIC_BLUR
     val backdropBitmap = rememberArtworkBackdrop(
-        imageUrl = if (isBannerExplicitlyDisabled) null else (backdropTargetUrl ?: item.coverUrl),
-        enabled = isCinematicBlur && !isBannerExplicitlyDisabled
+        imageUrl = if (isBannerExplicitlyDisabled) (effectiveCover.takeIf { it.isNotBlank() } ?: item.coverUrl) else (backdropTargetUrl ?: item.coverUrl),
+        enabled = isCinematicBlur
     )
     val losslessCover = remember(effectiveCover) { LosslessCoverMapper.toLosslessUrl(effectiveCover) }
     val dominantAccent = rememberCoverDominantColor(losslessCover)
@@ -3989,7 +4005,7 @@ private fun DetailHeroHeaderSection(
                             com.omnitrack.app.data.model.formatWordCountShort(item.fanficWordCount).takeIf { it.isNotBlank() },
                             item.bookAuthor
                         ).joinToString(" · ").takeIf { it.isNotBlank() }
-                        else -> item.platform
+                        else -> formatReadablePlatformBadge(item.platform)
                     }
                     if (!heroSubInfo.isNullOrBlank()) {
                         Text(text = " • ", color = TextSecondary, fontSize = 11.sp)
@@ -4254,7 +4270,7 @@ private fun DetailCenteredCoverHeroSection(
                     )
                     else -> listOfNotNull(
                         centeredTypeBadge,
-                        item.platform?.takeIf { it.isNotBlank() }?.uppercase()
+                        formatReadablePlatformBadge(item.platform)?.uppercase()
                     )
                 }.joinToString(" · ")
                 Text(
@@ -4613,7 +4629,7 @@ private fun DetailClassicHeaderSection(
                         com.omnitrack.app.data.model.formatWordCountShort(item.fanficWordCount).takeIf { it.isNotBlank() },
                         item.bookAuthor
                     ).joinToString(" · ").takeIf { it.isNotBlank() }
-                    else -> item.platform
+                    else -> formatReadablePlatformBadge(item.platform)
                 }
                 if (!compactSubInfo.isNullOrBlank()) {
                     Text(text = " • ", color = TextSecondary, fontSize = 10.5.sp)

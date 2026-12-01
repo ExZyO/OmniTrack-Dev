@@ -485,7 +485,8 @@ enum class LibraryGroupMode(val displayName: String, val subtitle: String) {
 enum class LibrarySortOption(val displayName: String) {
     RECENT("Last Updated"),
     ALPHA("Alphabetical"),
-    RATING("Highest Rated"),
+    COMMUNITY_RATING("Community Rating"),
+    MY_RATING("My Rating"),
     TOTAL("Total Count"),
     REMAINING("Remaining Left"),
     PROGRESS("Progress %"),
@@ -494,7 +495,8 @@ enum class LibrarySortOption(val displayName: String) {
     companion object {
         fun fromName(name: String?): LibrarySortOption = when (name?.uppercase()) {
             "ALPHA", "TITLE" -> ALPHA
-            "RATING" -> RATING
+            "COMMUNITY_RATING", "RATING" -> COMMUNITY_RATING
+            "MY_RATING" -> MY_RATING
             "TOTAL" -> TOTAL
             "REMAINING" -> REMAINING
             "PROGRESS" -> PROGRESS
@@ -779,6 +781,7 @@ class PreferenceManager(private val context: Context) {
         val IGDB_CLIENT_SECRET = stringPreferencesKey("igdb_client_secret")
         val MDBLIST_API_KEY = stringPreferencesKey("mdblist_api_key")
         val OMDB_API_KEY = stringPreferencesKey("omdb_api_key")
+        val KLIPY_API_KEY = stringPreferencesKey("klipy_api_key")
         val COMIC_VINE_API_KEY = stringPreferencesKey("comic_vine_api_key")
         val METRON_USERNAME = stringPreferencesKey("metron_username")
         val METRON_PASSWORD = stringPreferencesKey("metron_password")
@@ -1196,6 +1199,15 @@ class PreferenceManager(private val context: Context) {
     suspend fun updateOmdbApiKey(key: String) {
         cachedOmdbApiKey = key
         context.dataStore.edit { it[PreferencesKeys.OMDB_API_KEY] = key }
+    }
+
+    val klipyApiKey: Flow<String> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { it[PreferencesKeys.KLIPY_API_KEY] ?: "" }
+
+    suspend fun updateKlipyApiKey(key: String) {
+        cachedKlipyApiKey = key
+        context.dataStore.edit { it[PreferencesKeys.KLIPY_API_KEY] = key }
     }
 
     val aiSemanticSearchEnabled: Flow<Boolean> = context.dataStore.data
@@ -2698,6 +2710,9 @@ class PreferenceManager(private val context: Context) {
         var cachedOmdbApiKey: String = ""
 
         @Volatile
+        var cachedKlipyApiKey: String = ""
+
+        @Volatile
         var cachedIgdbClientId: String = ""
 
         @Volatile
@@ -2754,7 +2769,7 @@ class PreferenceManager(private val context: Context) {
             MediaType.ANIME -> listOf("AniList GraphQL", "TMDb", "Bangumi", "Kitsu", "MangaDex API")
             MediaType.MANGA -> listOf("MangaDex API", "AniList GraphQL", "BookWalker", "Comick", "Naver", "Kuaikan", "Bangumi", "Kitsu", "MyAnimeList")
             MediaType.COMIC -> listOf("Comic Vine", "Metron", "Apple Books", "Open Library")
-            MediaType.NOVEL -> listOf("RanobeDB", "BookWalker", "AniList GraphQL", "Bangumi", "Naver", "MangaDex API", "Kuaikan", "Kitsu", "MyAnimeList")
+            MediaType.NOVEL -> listOf("BookWalker", "AniList GraphQL", "Apple Books", "Hardcover", "Open Library", "Google Books", "Bangumi", "MangaDex API", "RanobeDB", "Naver", "Kuaikan", "Kitsu", "MyAnimeList")
             MediaType.BOOK -> listOf("Apple Books", "Hardcover", "Open Library", "Wikimedia Commons", "Google Books")
             MediaType.SHOW -> listOf("TMDb", "TheTVDB", "TVMaze", "Bangumi")
             MediaType.MOVIE -> listOf("TMDb", "RPDB", "Bangumi")
@@ -2768,7 +2783,7 @@ class PreferenceManager(private val context: Context) {
             MediaType.ANIME -> listOf("TMDb", "AniList GraphQL", "Kitsu", "Bangumi", "MangaDex API")
             MediaType.MANGA -> listOf("AniList GraphQL", "Naver", "Kuaikan", "Kitsu", "MangaDex API", "Bangumi", "BookWalker", "Comick", "MyAnimeList")
             MediaType.COMIC -> listOf("Comic Vine", "Metron", "Apple Books", "Open Library")
-            MediaType.NOVEL -> listOf("AniList GraphQL", "Kitsu", "RanobeDB", "Naver", "Kuaikan", "Bangumi", "BookWalker", "MangaDex API", "MyAnimeList")
+            MediaType.NOVEL -> listOf("AniList GraphQL", "Kitsu", "Naver", "Kuaikan", "Bangumi", "BookWalker", "MangaDex API", "RanobeDB", "MyAnimeList")
             MediaType.BOOK -> listOf("Hardcover", "Wikimedia Commons", "Apple Books", "Open Library", "Google Books")
             MediaType.SHOW -> listOf("TMDb", "TheTVDB", "TVMaze", "Bangumi")
             MediaType.MOVIE -> listOf("TMDb", "Bangumi", "RPDB")

@@ -66,6 +66,7 @@ object CustomPosterUrlResolver {
         isLandscape: Boolean
     ): String? {
         if (pattern.isNullOrBlank()) return null
+        if (item.mediaType != MediaType.MOVIE && item.mediaType != MediaType.SHOW) return null
         if (isLandscape && !item.customBannerPath.isNullOrBlank()) return null
         if (!isLandscape && !item.customCoverPath.isNullOrBlank()) return null
 
@@ -97,6 +98,7 @@ object CustomPosterUrlResolver {
         isLandscape: Boolean
     ): String? {
         if (pattern.isNullOrBlank()) return null
+        if (item.mediaType != MediaType.MOVIE && item.mediaType != MediaType.SHOW) return null
         if (isLandscape && !item.customBannerPath.isNullOrBlank()) return null
         if (!isLandscape && !item.customCoverPath.isNullOrBlank()) return null
 

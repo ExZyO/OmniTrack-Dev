@@ -116,6 +116,11 @@ fun PersonDetailScreen(
 
     LaunchedEffect(personId) {
         isLoading = true
+        if (apiKey.isBlank()) {
+            personData = null
+            isLoading = false
+            return@LaunchedEffect
+        }
         personData = withContext(Dispatchers.IO) {
             try {
                 val client = NetworkClient.sharedClient

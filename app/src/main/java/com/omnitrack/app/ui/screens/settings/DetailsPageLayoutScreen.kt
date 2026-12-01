@@ -100,9 +100,21 @@ fun DetailsPageLayoutScreen(
     val coroutineScope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
 
-    val mediaCategoryPrefs by prefManager.mediaCategoryPrefs.collectAsState(initial = MediaCategoryPrefs())
-    val sectionOrdersByMedia by prefManager.detailsPageSectionOrdersByMedia.collectAsState(initial = emptyMap())
-    val editionsSwitcherStyle by prefManager.editionsSwitcherStyle.collectAsState(initial = EditionsSwitcherStyle.SMART_LABELS)
+    val mediaCategoryPrefsState by prefManager.mediaCategoryPrefs.collectAsState(initial = null)
+    val sectionOrdersByMediaState by prefManager.detailsPageSectionOrdersByMedia.collectAsState(initial = null)
+    val editionsSwitcherStyleState by prefManager.editionsSwitcherStyle.collectAsState(initial = null)
+
+    if (mediaCategoryPrefsState == null || sectionOrdersByMediaState == null || editionsSwitcherStyleState == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(AmoledBlack)
+        )
+        return
+    }
+    val mediaCategoryPrefs = mediaCategoryPrefsState!!
+    val sectionOrdersByMedia = sectionOrdersByMediaState!!
+    val editionsSwitcherStyle = editionsSwitcherStyleState!!
 
     val categories = remember(mediaCategoryPrefs) {
         mediaCategoryPrefs.visibleFilterTabs(includeAll = false)

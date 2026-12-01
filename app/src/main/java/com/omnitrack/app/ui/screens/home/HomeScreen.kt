@@ -74,7 +74,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -246,11 +248,11 @@ fun HomeScreen(
     val trendingItems by viewModel.trendingItems.collectAsState()
     val categoryDiscoverShelves by viewModel.categoryDiscoverShelves.collectAsState()
     val watchedTimestamps90d by viewModel.watchedTimestamps90d.collectAsState()
-    val homeListState = rememberLazyListState()
+    val homeListState = viewModel.homeListState
     val navScrollState = rememberOmniNavBarScrollState()
     val hazeState = remember { HazeState() }
-    val tabGridStates = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.foundation.lazy.grid.LazyGridState>() }
-    val tabListStates = remember { androidx.compose.runtime.mutableStateMapOf<String, LazyListState>() }
+    val tabGridStates = viewModel.tabGridStates
+    val tabListStates = viewModel.tabListStates
 
     var currentNavDestination by rememberSaveable { mutableStateOf(NavDestination.HOME) }
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -265,9 +267,10 @@ fun HomeScreen(
     var showCustomEntrySheet by remember { mutableStateOf(false) }
     var customEntryInitTitle by remember { mutableStateOf("") }
     var customEntryInitType by remember { mutableStateOf(MediaType.NOVEL) }
-    var isSearchVisible by remember { mutableStateOf(false) }
-    var searchQueryField by remember { mutableStateOf(TextFieldValue("")) }
-    val searchQuery = searchQueryField.text
+    var isSearchVisible by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
+    var randomShuffleNonce by rememberSaveable { mutableIntStateOf(0) }
     var isLibraryMultiSelect by remember { mutableStateOf(false) }
     var isHistoryMultiSelect by remember { mutableStateOf(false) }
     var selectedLibraryIds by remember { mutableStateOf(setOf<Long>()) }
@@ -276,6 +279,12 @@ fun HomeScreen(
     var pendingLibraryTabKey by remember { mutableStateOf<String?>(null) }
     var savedLibraryTabKey by rememberSaveable { mutableStateOf<String?>(null) }
     var reopenFilterSheetOnReturn by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery == debouncedSearchQuery) return@LaunchedEffect
+        delay(if (searchQuery.isBlank()) 45L else 120L)
+        debouncedSearchQuery = searchQuery
+    }
 
     LaunchedEffect(Unit) {
         if (reopenFilterSheetOnReturn) {
@@ -488,18 +497,17 @@ fun HomeScreen(
         val q = pendingLibSearch ?: return@LaunchedEffect
         isLibraryMultiSelect = false
         selectedLibraryIds = emptySet()
-        searchQueryField = TextFieldValue(text = q, selection = TextRange(q.length))
+        searchQuery = q
+        debouncedSearchQuery = q
         isSearchVisible = true
         currentNavDestination = NavDestination.LIBRARY
         runCatching { pagerState.scrollToPage(0) }
         com.omnitrack.app.data.model.LibrarySearchBus.consume()
     }
 
-    // Auto-focus search text field when opened with cursor anchored at end of text
+    // Auto-focus search text field when opened
     LaunchedEffect(isSearchVisible) {
         if (isSearchVisible) {
-            val txt = searchQueryField.text
-            searchQueryField = TextFieldValue(text = txt, selection = TextRange(txt.length))
             delay(120)
             try {
                 searchFocusRequester.requestFocus()
@@ -516,7 +524,7 @@ fun HomeScreen(
             selectedLibraryIds = emptySet()
         } else if (isSearchVisible) {
             isSearchVisible = false
-            searchQueryField = TextFieldValue("")
+            searchQuery = ""
         } else if (currentNavDestination != NavDestination.HOME) {
             currentNavDestination = NavDestination.HOME
         }
@@ -624,11 +632,10 @@ fun HomeScreen(
                 }
 
                 NavDestination.LIBRARY -> {
-                    val itemsByTabKey = remember(
+                    val libraryBaseKey = remember(
                         dynamicTabs,
                         uiState.allMediaSummaries,
                         uiState.selectedStatus,
-                        searchQuery,
                         libSettings,
                         categoryAssignments,
                         selectedMangaSubtype,
@@ -647,14 +654,112 @@ fun HomeScreen(
                         selectedFanficMinWords,
                         fanficCrossoverOnly,
                         fanficTagFilter,
-                        fanficNsfwMode
+                        fanficNsfwMode,
+                        randomShuffleNonce
                     ) {
-                        dynamicTabs.associate { tab ->
-                            tab.key to computeLibraryTabItems(
+                        listOf<Any?>(
+                            dynamicTabs,
+                            uiState.allMediaSummaries,
+                            uiState.selectedStatus,
+                            libSettings,
+                            categoryAssignments,
+                            selectedMangaSubtype,
+                            selectedNovelSubtype,
+                            selectedVnOriginSubtype,
+                            selectedVnLengthSubtype,
+                            selectedGamePlatform,
+                            selectedGameCompletion,
+                            selectedBookFormat,
+                            selectedBookCategory,
+                            selectedComicPublisher,
+                            selectedComicFormat,
+                            selectedFanficSites,
+                            selectedFanficRating,
+                            selectedFanficStatus,
+                            selectedFanficMinWords,
+                            fanficCrossoverOnly,
+                            fanficTagFilter,
+                            fanficNsfwMode,
+                            randomShuffleNonce
+                        )
+                    }
+                    val unsearchedItemsByTabKey = remember {
+                        mutableStateMapOf<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>().apply {
+                            if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey) {
+                                putAll(viewModel.cachedLibraryUnsearchedItems)
+                            }
+                        }
+                    }
+                    LaunchedEffect(libraryBaseKey) {
+                        if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey &&
+                            viewModel.cachedLibraryUnsearchedItems.keys.containsAll(dynamicTabs.map { it.key })
+                        ) {
+                            if (unsearchedItemsByTabKey.isEmpty()) {
+                                unsearchedItemsByTabKey.putAll(viewModel.cachedLibraryUnsearchedItems)
+                            }
+                            return@LaunchedEffect
+                        }
+                        val activeIdx = pagerState.currentPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+                        val orderedTabs = buildList {
+                            dynamicTabs.getOrNull(activeIdx)?.let(::add)
+                            dynamicTabs.getOrNull(activeIdx - 1)?.let(::add)
+                            dynamicTabs.getOrNull(activeIdx + 1)?.let(::add)
+                            dynamicTabs.forEachIndexed { idx, t ->
+                                if (idx != activeIdx && idx != activeIdx - 1 && idx != activeIdx + 1) add(t)
+                            }
+                        }
+                        val computed = HashMap<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>(orderedTabs.size)
+                        val activeKeySet = dynamicTabs.mapTo(HashSet()) { it.key }
+                        for (tab in orderedTabs) {
+                            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                computeLibraryTabItems(
+                                    allSummaries = uiState.allMediaSummaries,
+                                    tab = tab,
+                                    selectedStatus = uiState.selectedStatus,
+                                    searchQuery = "",
+                                    libSettings = libSettings,
+                                    categoryAssignments = categoryAssignments,
+                                    fanficNsfwMode = fanficNsfwMode,
+                                    selectedMangaSubtype = selectedMangaSubtype,
+                                    selectedNovelSubtype = selectedNovelSubtype,
+                                    selectedVnOriginSubtype = selectedVnOriginSubtype,
+                                    selectedVnLengthSubtype = selectedVnLengthSubtype,
+                                    selectedGamePlatform = selectedGamePlatform,
+                                    selectedGameCompletion = selectedGameCompletion,
+                                    selectedBookFormat = selectedBookFormat,
+                                    selectedBookCategory = selectedBookCategory,
+                                    selectedComicPublisher = selectedComicPublisher,
+                                    selectedComicFormat = selectedComicFormat,
+                                    selectedFanficSites = selectedFanficSites,
+                                    selectedFanficRating = selectedFanficRating,
+                                    selectedFanficStatus = selectedFanficStatus,
+                                    selectedFanficMinWords = selectedFanficMinWords,
+                                    fanficCrossoverOnly = fanficCrossoverOnly,
+                                    fanficTagFilter = fanficTagFilter,
+                                    randomShuffleNonce = randomShuffleNonce
+                                )
+                            }
+                            computed[tab.key] = list
+                            unsearchedItemsByTabKey[tab.key] = list
+                        }
+                        unsearchedItemsByTabKey.keys.toList().forEach { k ->
+                            if (k !in activeKeySet) unsearchedItemsByTabKey.remove(k)
+                        }
+                        viewModel.cachedLibraryUnsearchedKey = libraryBaseKey
+                        viewModel.cachedLibraryUnsearchedItems = computed
+                    }
+
+                    val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+                    val activeTab = dynamicTabs.getOrNull(settledTabIndex)
+                    val activeTabFilteredItems = remember(activeTab?.key, debouncedSearchQuery, libraryBaseKey, unsearchedItemsByTabKey[activeTab?.key]) {
+                        if (activeTab == null) {
+                            emptyList()
+                        } else if (debouncedSearchQuery.isBlank()) {
+                            unsearchedItemsByTabKey[activeTab.key] ?: computeLibraryTabItems(
                                 allSummaries = uiState.allMediaSummaries,
-                                tab = tab,
+                                tab = activeTab,
                                 selectedStatus = uiState.selectedStatus,
-                                searchQuery = searchQuery,
+                                searchQuery = "",
                                 libSettings = libSettings,
                                 categoryAssignments = categoryAssignments,
                                 fanficNsfwMode = fanficNsfwMode,
@@ -673,13 +778,38 @@ fun HomeScreen(
                                 selectedFanficStatus = selectedFanficStatus,
                                 selectedFanficMinWords = selectedFanficMinWords,
                                 fanficCrossoverOnly = fanficCrossoverOnly,
-                                fanficTagFilter = fanficTagFilter
+                                fanficTagFilter = fanficTagFilter,
+                                randomShuffleNonce = randomShuffleNonce
+                            )
+                        } else {
+                            computeLibraryTabItems(
+                                allSummaries = uiState.allMediaSummaries,
+                                tab = activeTab,
+                                selectedStatus = uiState.selectedStatus,
+                                searchQuery = debouncedSearchQuery,
+                                libSettings = libSettings,
+                                categoryAssignments = categoryAssignments,
+                                fanficNsfwMode = fanficNsfwMode,
+                                selectedMangaSubtype = selectedMangaSubtype,
+                                selectedNovelSubtype = selectedNovelSubtype,
+                                selectedVnOriginSubtype = selectedVnOriginSubtype,
+                                selectedVnLengthSubtype = selectedVnLengthSubtype,
+                                selectedGamePlatform = selectedGamePlatform,
+                                selectedGameCompletion = selectedGameCompletion,
+                                selectedBookFormat = selectedBookFormat,
+                                selectedBookCategory = selectedBookCategory,
+                                selectedComicPublisher = selectedComicPublisher,
+                                selectedComicFormat = selectedComicFormat,
+                                selectedFanficSites = selectedFanficSites,
+                                selectedFanficRating = selectedFanficRating,
+                                selectedFanficStatus = selectedFanficStatus,
+                                selectedFanficMinWords = selectedFanficMinWords,
+                                fanficCrossoverOnly = fanficCrossoverOnly,
+                                fanficTagFilter = fanficTagFilter,
+                                randomShuffleNonce = randomShuffleNonce
                             )
                         }
                     }
-                    val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
-                    val activeTab = dynamicTabs.getOrNull(settledTabIndex)
-                    val activeTabFilteredItems = activeTab?.let { itemsByTabKey[it.key] }.orEmpty()
                     val activeMediaTabType = activeTab?.mediaTypeFilter
                     val activeNovelTabSplit = activeTab?.novelSubtypeFilter != null
                     val activeSubFilterPills = remember(
@@ -762,7 +892,7 @@ fun HomeScreen(
                     val scrollerSortMode = remember(libSettings.sortOption) {
                         when (libSettings.sortOption) {
                             LibrarySortOption.ALPHA -> "TITLE"
-                            LibrarySortOption.RATING -> "RATING"
+                            LibrarySortOption.COMMUNITY_RATING, LibrarySortOption.MY_RATING -> "RATING"
                             else -> "RECENT"
                         }
                     }
@@ -897,11 +1027,8 @@ fun HomeScreen(
                                             .background(if (isSearchVisible) AccentGold.copy(alpha = 0.2f) else DarkSurfaceElevated)
                                             .clickable {
                                                 val nextVisible = !isSearchVisible
-                                                if (nextVisible) {
-                                                    val txt = searchQueryField.text
-                                                    searchQueryField = TextFieldValue(text = txt, selection = TextRange(txt.length))
-                                                } else {
-                                                    searchQueryField = TextFieldValue("")
+                                                if (!nextVisible) {
+                                                    searchQuery = ""
                                                 }
                                                 isSearchVisible = nextVisible
                                             },
@@ -918,57 +1045,61 @@ fun HomeScreen(
                             }
                         }
 
-                        // Animated In-Library Search Field
+                        // Isolated In-Library Search Field (cursor taps only recompose this bar, never the Library grid)
                         AnimatedVisibility(visible = isSearchVisible && !isLibraryMultiSelect) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = TextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                BasicTextField(
-                                    value = searchQueryField,
-                                    onValueChange = { searchQueryField = it },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(searchFocusRequester),
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(AccentGold),
-                                    decorationBox = { innerTextField ->
-                                        if (searchQuery.isEmpty()) {
-                                            Text("Filter library titles, native names, creators...", color = TextMuted, fontSize = 13.5.sp)
-                                        }
-                                        innerTextField()
-                                    }
-                                )
-                                if (searchQuery.isNotEmpty()) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Clear search",
-                                        tint = TextMuted,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable { searchQueryField = TextFieldValue("") }
-                                    )
-                                }
-                            }
+                            IsolatedLibrarySearchBar(
+                                externalQuery = searchQuery,
+                                focusRequester = searchFocusRequester,
+                                onQueryChange = { searchQuery = it }
+                            )
                         }
 
                         // Dynamic Chimanew Underline Group Tabs (driven by LibraryGroupMode)
-                        val tabCounts = remember(libSettings.showTabItemCounts, itemsByTabKey) {
-                            if (!libSettings.showTabItemCounts) emptyMap()
-                            else itemsByTabKey.mapValues { it.value.size }
+                        val tabCounts by produceState(
+                            initialValue = if (!libSettings.showTabItemCounts) emptyMap()
+                            else unsearchedItemsByTabKey.mapValues { it.value.size },
+                            libSettings.showTabItemCounts,
+                            debouncedSearchQuery,
+                            libraryBaseKey,
+                            unsearchedItemsByTabKey.size
+                        ) {
+                            value = if (!libSettings.showTabItemCounts) {
+                                emptyMap()
+                            } else if (debouncedSearchQuery.isBlank()) {
+                                unsearchedItemsByTabKey.mapValues { it.value.size }
+                            } else {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                    dynamicTabs.associate { tab ->
+                                        tab.key to computeLibraryTabItems(
+                                            allSummaries = uiState.allMediaSummaries,
+                                            tab = tab,
+                                            selectedStatus = uiState.selectedStatus,
+                                            searchQuery = debouncedSearchQuery,
+                                            libSettings = libSettings,
+                                            categoryAssignments = categoryAssignments,
+                                            fanficNsfwMode = fanficNsfwMode,
+                                            selectedMangaSubtype = selectedMangaSubtype,
+                                            selectedNovelSubtype = selectedNovelSubtype,
+                                            selectedVnOriginSubtype = selectedVnOriginSubtype,
+                                            selectedVnLengthSubtype = selectedVnLengthSubtype,
+                                            selectedGamePlatform = selectedGamePlatform,
+                                            selectedGameCompletion = selectedGameCompletion,
+                                            selectedBookFormat = selectedBookFormat,
+                                            selectedBookCategory = selectedBookCategory,
+                                            selectedComicPublisher = selectedComicPublisher,
+                                            selectedComicFormat = selectedComicFormat,
+                                            selectedFanficSites = selectedFanficSites,
+                                            selectedFanficRating = selectedFanficRating,
+                                            selectedFanficStatus = selectedFanficStatus,
+                                            selectedFanficMinWords = selectedFanficMinWords,
+                                            fanficCrossoverOnly = fanficCrossoverOnly,
+                                            fanficTagFilter = fanficTagFilter,
+                                            sort = false,
+                                            randomShuffleNonce = randomShuffleNonce
+                                        ).size
+                                    }
+                                }
+                            }
                         }
 
                         if (libSettings.showCategoryTabs && dynamicTabs.size > 1) {
@@ -1117,7 +1248,65 @@ fun HomeScreen(
                                     val pageListState = remember(pageTab.key) {
                                         tabListStates.getOrPut(pageTab.key) { LazyListState() }
                                     }
-                                    val displayedItems = itemsByTabKey[pageTab.key].orEmpty()
+                                    val displayedItems = if (debouncedSearchQuery.isBlank()) {
+                                        unsearchedItemsByTabKey[pageTab.key] ?: remember(pageTab.key, libraryBaseKey) {
+                                            computeLibraryTabItems(
+                                                allSummaries = uiState.allMediaSummaries,
+                                                tab = pageTab,
+                                                selectedStatus = uiState.selectedStatus,
+                                                searchQuery = "",
+                                                libSettings = libSettings,
+                                                categoryAssignments = categoryAssignments,
+                                                fanficNsfwMode = fanficNsfwMode,
+                                                selectedMangaSubtype = selectedMangaSubtype,
+                                                selectedNovelSubtype = selectedNovelSubtype,
+                                                selectedVnOriginSubtype = selectedVnOriginSubtype,
+                                                selectedVnLengthSubtype = selectedVnLengthSubtype,
+                                                selectedGamePlatform = selectedGamePlatform,
+                                                selectedGameCompletion = selectedGameCompletion,
+                                                selectedBookFormat = selectedBookFormat,
+                                                selectedBookCategory = selectedBookCategory,
+                                                selectedComicPublisher = selectedComicPublisher,
+                                                selectedComicFormat = selectedComicFormat,
+                                                selectedFanficSites = selectedFanficSites,
+                                                selectedFanficRating = selectedFanficRating,
+                                                selectedFanficStatus = selectedFanficStatus,
+                                                selectedFanficMinWords = selectedFanficMinWords,
+                                                fanficCrossoverOnly = fanficCrossoverOnly,
+                                                fanficTagFilter = fanficTagFilter,
+                                                randomShuffleNonce = randomShuffleNonce
+                                            )
+                                        }
+                                    } else {
+                                        remember(pageTab.key, debouncedSearchQuery, libraryBaseKey) {
+                                            computeLibraryTabItems(
+                                                allSummaries = uiState.allMediaSummaries,
+                                                tab = pageTab,
+                                                selectedStatus = uiState.selectedStatus,
+                                                searchQuery = debouncedSearchQuery,
+                                                libSettings = libSettings,
+                                                categoryAssignments = categoryAssignments,
+                                                fanficNsfwMode = fanficNsfwMode,
+                                                selectedMangaSubtype = selectedMangaSubtype,
+                                                selectedNovelSubtype = selectedNovelSubtype,
+                                                selectedVnOriginSubtype = selectedVnOriginSubtype,
+                                                selectedVnLengthSubtype = selectedVnLengthSubtype,
+                                                selectedGamePlatform = selectedGamePlatform,
+                                                selectedGameCompletion = selectedGameCompletion,
+                                                selectedBookFormat = selectedBookFormat,
+                                                selectedBookCategory = selectedBookCategory,
+                                                selectedComicPublisher = selectedComicPublisher,
+                                                selectedComicFormat = selectedComicFormat,
+                                                selectedFanficSites = selectedFanficSites,
+                                                selectedFanficRating = selectedFanficRating,
+                                                selectedFanficStatus = selectedFanficStatus,
+                                                selectedFanficMinWords = selectedFanficMinWords,
+                                                fanficCrossoverOnly = fanficCrossoverOnly,
+                                                fanficTagFilter = fanficTagFilter,
+                                                randomShuffleNonce = randomShuffleNonce
+                                            )
+                                        }
+                                    }
 
                                     Box(
                                         modifier = Modifier
@@ -1406,9 +1595,8 @@ fun HomeScreen(
                             activeGridState?.animateScrollToItem(0)
                         }
                         val nextVisible = !isSearchVisible
-                        if (nextVisible) {
-                            val txt = searchQueryField.text
-                            searchQueryField = TextFieldValue(text = txt, selection = TextRange(txt.length))
+                        if (!nextVisible) {
+                            searchQuery = ""
                         }
                         isSearchVisible = nextVisible
                     }
@@ -1647,6 +1835,9 @@ fun HomeScreen(
                     coroutineScope.launch { prefManager.setChimanewFilterCategorySets(inc, exc) }
                 },
                 onSelectSort = { opt, asc ->
+                    if (opt == LibrarySortOption.RANDOM) {
+                        randomShuffleNonce++
+                    }
                     coroutineScope.launch { prefManager.setChimanewSort(opt, asc) }
                 },
                 onSelectDisplayMode = { mode ->
@@ -2190,7 +2381,8 @@ private fun computeLibraryTabItems(
     selectedFanficMinWords: Int = 0,
     fanficCrossoverOnly: Boolean = false,
     fanficTagFilter: String = "",
-    sort: Boolean = true
+    sort: Boolean = true,
+    randomShuffleNonce: Int = 0
 ): List<com.omnitrack.app.data.db.dto.MediaCardSummary> {
     val pageMediaType = tab.mediaTypeFilter
     val shouldGroupSeasons = libSettings.groupAnimeSeasonsInLibrary && searchQuery.isBlank()
@@ -2340,12 +2532,34 @@ private fun computeLibraryTabItems(
             val base = groupedItems.sortedBy { it.title.lowercase() }
             if (asc) base else base.reversed()
         }
-        LibrarySortOption.RATING -> {
+        LibrarySortOption.COMMUNITY_RATING -> {
             if (asc) {
-                groupedItems.sortedWith(compareBy<com.omnitrack.app.data.db.dto.MediaCardSummary> { it.userRating ?: it.communityScore ?: 0f }.thenByDescending { it.lastUpdated })
+                groupedItems.sortedWith(
+                    compareBy<com.omnitrack.app.data.db.dto.MediaCardSummary> { primaryCommunityRating(it) }
+                        .thenByDescending { it.lastUpdated }
+                )
             } else {
-                groupedItems.sortedWith(compareByDescending<com.omnitrack.app.data.db.dto.MediaCardSummary> { it.userRating ?: it.communityScore ?: 0f }.thenByDescending { it.lastUpdated })
+                groupedItems.sortedWith(
+                    compareByDescending<com.omnitrack.app.data.db.dto.MediaCardSummary> { primaryCommunityRating(it) }
+                        .thenByDescending { it.lastUpdated }
+                )
             }
+        }
+        LibrarySortOption.MY_RATING -> {
+            val rated = groupedItems.filter { (it.userRating ?: 0f) > 0f }
+            val unrated = groupedItems.filter { (it.userRating ?: 0f) <= 0f }
+            val sortedRated = if (asc) {
+                rated.sortedWith(
+                    compareBy<com.omnitrack.app.data.db.dto.MediaCardSummary> { it.userRating ?: 0f }
+                        .thenByDescending { it.lastUpdated }
+                )
+            } else {
+                rated.sortedWith(
+                    compareByDescending<com.omnitrack.app.data.db.dto.MediaCardSummary> { it.userRating ?: 0f }
+                        .thenByDescending { it.lastUpdated }
+                )
+            }
+            sortedRated + unrated.sortedByDescending { it.lastUpdated }
         }
         LibrarySortOption.TOTAL -> {
             if (asc) groupedItems.sortedBy { it.totalProgress ?: 0.0 }
@@ -2365,7 +2579,10 @@ private fun computeLibraryTabItems(
             }
             if (asc) groupedItems.sortedBy(frac) else groupedItems.sortedByDescending(frac)
         }
-        LibrarySortOption.RANDOM -> groupedItems.shuffled(java.util.Random(groupedItems.size.toLong() * 1337L + if (asc) 1L else 2L))
+        LibrarySortOption.RANDOM -> {
+            val seed = randomShuffleNonce.toLong() * 31337L + groupedItems.size.toLong() * 1337L + if (asc) 1L else 2L
+            groupedItems.shuffled(java.util.Random(seed))
+        }
         LibrarySortOption.RECENT -> {
             if (asc) groupedItems.sortedBy { it.lastUpdated } else groupedItems.sortedByDescending { it.lastUpdated }
         }
@@ -3102,6 +3319,82 @@ private fun UnderlineFilterGroup(
                         .background(if (isSelected) AccentGold else androidx.compose.ui.graphics.Color.Transparent)
                 )
             }
+        }
+    }
+}
+
+private fun primaryCommunityRating(item: com.omnitrack.app.data.db.dto.MediaCardSummary): Float =
+    when (item.mediaType) {
+        MediaType.MOVIE, MediaType.SHOW ->
+            item.imdbScore ?: item.communityScore ?: item.traktScore ?: item.audienceScore ?: 0f
+        else ->
+            item.communityScore ?: item.imdbScore ?: 0f
+    }
+
+@Composable
+private fun IsolatedLibrarySearchBar(
+    externalQuery: String,
+    focusRequester: FocusRequester,
+    onQueryChange: (String) -> Unit
+) {
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(text = externalQuery, selection = TextRange(externalQuery.length)))
+    }
+    LaunchedEffect(externalQuery) {
+        if (externalQuery != fieldValue.text) {
+            fieldValue = TextFieldValue(text = externalQuery, selection = TextRange(externalQuery.length))
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = null,
+            tint = TextMuted,
+            modifier = Modifier.size(16.dp)
+        )
+        BasicTextField(
+            value = fieldValue,
+            onValueChange = { next ->
+                val textChanged = next.text != fieldValue.text
+                fieldValue = next
+                if (textChanged) {
+                    onQueryChange(next.text)
+                }
+            },
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester),
+            singleLine = true,
+            textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
+            cursorBrush = SolidColor(AccentGold),
+            decorationBox = { innerTextField ->
+                if (fieldValue.text.isEmpty()) {
+                    Text("Filter library titles, native names, creators...", color = TextMuted, fontSize = 13.5.sp)
+                }
+                innerTextField()
+            }
+        )
+        if (fieldValue.text.isNotEmpty()) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Clear search",
+                tint = TextMuted,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable {
+                        fieldValue = TextFieldValue("")
+                        onQueryChange("")
+                    }
+            )
         }
     }
 }

@@ -161,6 +161,13 @@ class HomeViewModel(
     var discoverGridScrollIndex: Int = 0
     var discoverGridScrollOffset: Int = 0
 
+    // Hoisted Library & Home scroll states so returning from Details preserves exact scroll position
+    val homeListState = androidx.compose.foundation.lazy.LazyListState()
+    val tabGridStates = mutableMapOf<String, androidx.compose.foundation.lazy.grid.LazyGridState>()
+    val tabListStates = mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>()
+    var cachedLibraryUnsearchedKey: Any? = null
+    var cachedLibraryUnsearchedItems: Map<String, List<MediaCardSummary>> = emptyMap()
+
     val uiState: StateFlow<HomeUiState> = combine(
         _selectedMediaType,
         _selectedStatus,

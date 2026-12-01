@@ -322,8 +322,8 @@ fun CustomEntryEditorSheet(
         else -> "Creator / Author" to "Studio / Publisher"
     }
     val formatPlaceholder = when (selectedType) {
-        MediaType.NOVEL -> "e.g. WEB_NOVEL, LIGHT_NOVEL"
-        MediaType.BOOK -> "e.g. HARDCOVER, EBOOK, AUDIOBOOK"
+        MediaType.NOVEL -> "e.g. Web Novel, Light Novel"
+        MediaType.BOOK -> "e.g. Hardcover, eBook, Audiobook"
         MediaType.COMIC -> "e.g. Issue, TPB, Graphic Novel"
         MediaType.GAME -> "e.g. PC, PS5, Switch"
         MediaType.MANGA -> "e.g. Manga, Manhwa, Manhua"

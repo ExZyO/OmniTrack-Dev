@@ -765,8 +765,11 @@ class OmniSearchRepository(
         preferType: MediaType? = null
     ): List<SearchResultItem> {
         val results = mutableListOf<SearchResultItem>()
-        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
-        results.addAll(searchTmdb(query, effectiveTmdbKey, preferType))
+        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
+        if (effectiveTmdbKey.isNotBlank()) {
+            results.addAll(searchTmdb(query, effectiveTmdbKey, preferType))
+        }
         if (results.isEmpty()) {
             // Keyless Public Fallbacks if TMDb is unreachable:
             // TV Shows -> TVMaze (zero-key open API)
@@ -989,7 +992,9 @@ class OmniSearchRepository(
     ): List<SearchResultItem> {
         val cacheKey = "tmdb_anime:${query.lowercase().trim()}"
         providerSearchCache[cacheKey]?.let { return it }
-        val apiKey = customTmdbKey?.takeIf { it.isNotBlank() } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+        val apiKey = customTmdbKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
+        if (apiKey.isBlank()) return emptyList()
         return NetworkPacer.coalesce(cacheKey) {
             providerSearchCache[cacheKey]?.let { return@coalesce it }
             coroutineScope {
@@ -2433,7 +2438,8 @@ class OmniSearchRepository(
         val pagedCacheKey = "${cacheKey}_p$safePage"
         discoverShelfCache[pagedCacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         val isMovie = targetType == MediaType.MOVIE
-        val key = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+        val key = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
         if (key.isNotBlank()) {
             val tmdbItems = NetworkPacer.withTmdbPacing {
                 try {
@@ -2618,8 +2624,10 @@ class OmniSearchRepository(
     private suspend fun searchComics(query: String): List<SearchResultItem> =
         com.omnitrack.app.data.enrichment.ComicEnrichmentSource(client).searchComics(query)
 
-    private fun buildTmdbRequest(pathAndQuery: String, tmdbApiKey: String?): Request {
-        val effectiveKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() } ?: "844dba0bfd8f3a4f3799f6130ef9e335"
+    private fun buildTmdbRequest(pathAndQuery: String, tmdbApiKey: String?): Request? {
+        val effectiveKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
+        if (effectiveKey.isBlank()) return null
         return if (TrackerAccountVerifier.isTmdbV4Jwt(effectiveKey)) {
             Request.Builder()
                 .url("https://api.themoviedb.org/3/$pathAndQuery")
@@ -2682,6 +2690,7 @@ class OmniSearchRepository(
         NetworkPacer.withTmdbPacing {
             try {
                 val req = buildTmdbRequest("watch/providers/tv?language=en-US&watch_region=$normRegion", tmdbApiKey)
+                    ?: return@withTmdbPacing emptyList()
                 val parsed = client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList()
                     val results = (json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject)
@@ -2731,7 +2740,7 @@ class OmniSearchRepository(
                             val req = buildTmdbRequest(
                                 "discover/movie?with_watch_providers=$providerId&watch_region=$normRegion&sort_by=popularity.desc&page=1",
                                 tmdbApiKey
-                            )
+                            ) ?: return@runCatching emptyList()
                             client.newCall(req).execute().use { resp ->
                                 if (!resp.isSuccessful) emptyList()
                                 else {
@@ -2752,7 +2761,7 @@ class OmniSearchRepository(
                             val req = buildTmdbRequest(
                                 "discover/tv?with_watch_providers=$providerId&watch_region=$normRegion&sort_by=popularity.desc&page=1$genreClause",
                                 tmdbApiKey
-                            )
+                            ) ?: return@runCatching emptyList()
                             client.newCall(req).execute().use { resp ->
                                 if (!resp.isSuccessful) emptyList()
                                 else {
@@ -2801,6 +2810,7 @@ class OmniSearchRepository(
                         else -> "all"
                     }
                     val req = buildTmdbRequest("trending/$seg/day?language=en-US", tmdbApiKey)
+                        ?: return@withTmdbPacing emptyList()
                     client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) emptyList()
                         else {
@@ -2836,7 +2846,7 @@ class OmniSearchRepository(
         }
         NetworkPacer.withTmdbPacing {
             try {
-                val req = buildTmdbRequest(endpoint, tmdbApiKey)
+                val req = buildTmdbRequest(endpoint, tmdbApiKey) ?: return@withTmdbPacing emptyList()
                 val items = client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) emptyList()
                     else {
@@ -2866,6 +2876,7 @@ class OmniSearchRepository(
                     runCatching {
                         val seg = if (seed.mediaType == MediaType.MOVIE) "movie" else "tv"
                         val req = buildTmdbRequest("$seg/${seed.tmdbId}/recommendations?language=en-US&page=1", tmdbApiKey)
+                            ?: return@runCatching emptyList()
                         client.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) emptyList()
                             else {
@@ -2965,6 +2976,7 @@ class OmniSearchRepository(
                         NetworkPacer.withTmdbPacing {
                             runCatching {
                                 val req = buildTmdbRequest("movie/top_rated?language=en-US&page=1", tmdbApiKey)
+                                    ?: return@runCatching emptyList()
                                 client.newCall(req).execute().use { resp ->
                                     if (!resp.isSuccessful) emptyList()
                                     else {
@@ -2980,6 +2992,7 @@ class OmniSearchRepository(
                         NetworkPacer.withTmdbPacing {
                             runCatching {
                                 val req = buildTmdbRequest("tv/top_rated?language=en-US&page=1", tmdbApiKey)
+                                    ?: return@runCatching emptyList()
                                 client.newCall(req).execute().use { resp ->
                                     if (!resp.isSuccessful) emptyList()
                                     else {

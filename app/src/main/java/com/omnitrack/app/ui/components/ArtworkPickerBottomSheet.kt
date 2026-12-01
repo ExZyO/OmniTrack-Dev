@@ -131,6 +131,24 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private fun canonicalArtSourceKey(raw: String): String = raw.trim().uppercase()
+    .removeSuffix(" GRAPHQL")
+    .removeSuffix(" API")
+    .removeSuffix(" KANA")
+    .trim()
+
+private fun relevantArtSourcesFor(mediaType: MediaType): List<String> = when (mediaType) {
+    MediaType.ANIME -> listOf("AniList", "Bangumi", "Kitsu", "MyAnimeList", "TMDb", "MangaDex")
+    MediaType.MANGA -> listOf("AniList", "MangaDex", "BookWalker", "Bangumi", "Kitsu", "MyAnimeList", "Comick", "Naver", "Kuaikan")
+    MediaType.NOVEL -> listOf("BookWalker", "AniList", "Apple Books", "Hardcover", "Open Library", "Google Books", "Bangumi", "RanobeDB", "MangaDex", "Kitsu", "MyAnimeList")
+    MediaType.BOOK -> listOf("Apple Books", "Hardcover", "Open Library", "Google Books", "Wikimedia Commons")
+    MediaType.COMIC -> listOf("Comic Vine", "Apple Books", "Open Library")
+    MediaType.SHOW, MediaType.MOVIE -> listOf("TMDb", "TVMaze", "Bangumi")
+    MediaType.GAME -> listOf("Steam", "Steam Hero", "Steam Background", "SteamGridDB", "IGDB", "IGDB Artwork", "IGDB Screenshot", "Bangumi")
+    MediaType.VISUAL_NOVEL -> listOf("VNDB", "VNDB Edition", "VNDB Screenshot", "Bangumi", "Steam", "Steam Hero")
+    MediaType.FANFICTION, MediaType.ALL -> emptyList()
+}
+
 private fun formatArtSourceBadgeLabel(sourceName: String): String = when {
     sourceName.contains("Wikimedia", ignoreCase = true) -> "Wikimedia"
     sourceName.contains("Open Library", ignoreCase = true) -> "OpenLib"
@@ -189,8 +207,8 @@ fun ArtworkPickerBottomSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var allCandidates by remember(title, mediaType, anilistId, malId, mangadexId, vndbId, steamAppId, openLibraryId, bookAuthor) { mutableStateOf(initialCandidates) }
     var isLoading by remember { mutableStateOf(false) }
-    var excludedSources by remember(mediaId, title, initialExcludedSources) {
-        mutableStateOf(initialExcludedSources.map { it.trim().uppercase() }.filter { it.isNotBlank() }.toSet())
+    var excludedSources by remember(mediaId, title) {
+        mutableStateOf(initialExcludedSources.map(::canonicalArtSourceKey).filter { it.isNotBlank() }.toSet())
     }
     var showDirectUrlInput by remember { mutableStateOf(false) }
     var customUrlInput by remember { mutableStateOf("") }
@@ -278,7 +296,7 @@ fun ArtworkPickerBottomSheet(
         val raw = if ("ALL" in excludedSources) {
             allCandidates.filter { !it.isBanner && it.sourceName.equals("Default", ignoreCase = true) && (!hideNsfwCandidates || !it.isNsfw) }
         } else {
-            allCandidates.filter { !it.isBanner && it.sourceName.uppercase() !in excludedSources && (!hideNsfwCandidates || !it.isNsfw) }
+            allCandidates.filter { !it.isBanner && canonicalArtSourceKey(it.sourceName) !in excludedSources && (!hideNsfwCandidates || !it.isNsfw) }
         }
         raw.distinctBy { it.url }
     }
@@ -288,7 +306,7 @@ fun ArtworkPickerBottomSheet(
             emptyList()
         } else {
             allCandidates
-                .filter { it.isBanner && it.sourceName.uppercase() !in excludedSources && (!hideNsfwCandidates || !it.isNsfw) }
+                .filter { it.isBanner && canonicalArtSourceKey(it.sourceName) !in excludedSources && (!hideNsfwCandidates || !it.isNsfw) }
                 .distinctBy { it.url }
         }
     }
@@ -451,7 +469,7 @@ fun ArtworkPickerBottomSheet(
                             modifier = Modifier.size(32.dp)
                         )
                         val loadingText = when (mediaType) {
-                            MediaType.NOVEL -> "Querying RanobeDB, AniList, Kitsu, BookWalker, Naver, Kuaikan & Bangumi..."
+                            MediaType.NOVEL -> "Querying BookWalker, AniList, Apple Books, Hardcover, Open Library, Bangumi & RanobeDB..."
                             MediaType.MANGA -> "Querying AniList, MangaDex, BookWalker, Naver, Kuaikan, Bangumi & Kitsu..."
                             MediaType.ANIME -> "Querying AniList, TMDb, Bangumi, Kitsu & MangaDex..."
                             MediaType.SHOW, MediaType.MOVIE -> "Querying TMDb, TVMaze & Bangumi..."
@@ -1415,21 +1433,15 @@ fun ArtworkPickerBottomSheet(
 
                     // TAB 2: EXCLUSIONS
                     2 -> {
-                        val availableSources = remember(allCandidates) {
-                            val standard = listOf(
-                                "Open Library", "Hardcover", "Apple Books", "Wikimedia Commons", "Google Books",
-                                "RanobeDB", "AniList", "MangaDex", "BookWalker", "Naver", "Kuaikan",
-                                "Bangumi", "Kitsu", "MyAnimeList", "Comick", "TMDb",
-                                "Steam", "Steam Hero", "Steam Background", "SteamGridDB",
-                                "IGDB", "IGDB Artwork", "TVMaze", "VNDB", "VNDB Edition", "VNDB Screenshot"
-                            )
+                        val availableSources = remember(allCandidates, mediaType) {
+                            val standard = relevantArtSourcesFor(mediaType)
                             val discovered = allCandidates
                                 .map { it.sourceName }
                                 .filter { it.isNotBlank() && !it.equals("Default", ignoreCase = true) }
                             val merged = (standard + discovered)
-                                .distinctBy { it.uppercase() }
-                            listOf("ALL" to "All Remote Sources (Keep Default only)") +
-                                merged.map { it.uppercase() to it }
+                                .distinctBy { canonicalArtSourceKey(it) }
+                            listOf("ALL" to "Mute All Remote Sources (Default only)") +
+                                merged.map { canonicalArtSourceKey(it) to it }
                         }
                         val allExcluded = "ALL" in excludedSources
                         Column(
@@ -1455,7 +1467,10 @@ fun ArtworkPickerBottomSheet(
 
                             LazyColumn(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(bottom = 96.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .navigationBarsPadding()
                             ) {
                                 items(availableSources, key = { it.first }) { (sourceKey, displayLabel) ->
                                     val isMasterAll = sourceKey == "ALL"
@@ -1464,6 +1479,16 @@ fun ArtworkPickerBottomSheet(
                                     } else {
                                         allExcluded || sourceKey in excludedSources
                                     }
+                                    val toggleRow = { checked: Boolean ->
+                                        val next = excludedSources.toMutableSet()
+                                        if (isMasterAll) {
+                                            if (checked) next.add("ALL") else next.remove("ALL")
+                                        } else {
+                                            if (checked) next.remove(sourceKey) else next.add(sourceKey)
+                                        }
+                                        excludedSources = next
+                                        onExcludedSourcesChanged(next)
+                                    }
 
                                     Row(
                                         modifier = Modifier
@@ -1471,13 +1496,17 @@ fun ArtworkPickerBottomSheet(
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(DarkSurfaceElevated)
                                             .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = isMasterAll || !allExcluded) {
+                                                val currentChecked = if (isMasterAll) allExcluded else !isExcluded
+                                                toggleRow(!currentChecked)
+                                            }
                                             .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
                                             text = displayLabel,
-                                            color = TextPrimary,
+                                            color = if (isMasterAll || !allExcluded) TextPrimary else TextMuted,
                                             fontSize = 14.sp,
                                             fontWeight = if (isMasterAll) FontWeight.SemiBold else FontWeight.Medium,
                                             modifier = Modifier.weight(1f)
@@ -1486,16 +1515,7 @@ fun ArtworkPickerBottomSheet(
                                         Switch(
                                             checked = if (isMasterAll) allExcluded else !isExcluded,
                                             enabled = isMasterAll || !allExcluded,
-                                            onCheckedChange = { checked ->
-                                                val next = excludedSources.toMutableSet()
-                                                if (isMasterAll) {
-                                                    if (checked) next.add("ALL") else next.remove("ALL")
-                                                } else {
-                                                    if (checked) next.remove(sourceKey) else next.add(sourceKey)
-                                                }
-                                                excludedSources = next
-                                                onExcludedSourcesChanged(next)
-                                            },
+                                            onCheckedChange = { checked -> toggleRow(checked) },
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = AmoledBlack,
                                                 checkedTrackColor = AccentGold,

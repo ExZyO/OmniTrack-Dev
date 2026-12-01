@@ -240,6 +240,12 @@ fun TmdbEntityBrowseScreen(
                     val targetId = entityId
                     val isNetwork = entityKind.equals("network", ignoreCase = true)
 
+                    if (apiKey.isBlank()) {
+                        rails = emptyList()
+                        isLoading = false
+                        return@LaunchedEffect
+                    }
+
                     if (targetId != null && targetId > 0) {
                         val detailsEndpoint = if (isNetwork) "network" else "company"
                         val detailsUrl = "https://api.themoviedb.org/3/$detailsEndpoint/$targetId?api_key=$apiKey"

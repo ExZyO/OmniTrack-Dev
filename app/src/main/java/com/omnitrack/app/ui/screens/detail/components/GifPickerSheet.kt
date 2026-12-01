@@ -57,6 +57,7 @@ import com.omnitrack.app.ui.theme.GlassBorder
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import kotlinx.coroutines.Dispatchers
+import com.omnitrack.app.data.preferences.PreferenceManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -66,7 +67,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import java.net.URLEncoder
 
-private const val KLIPY_KEY = "29Hflu9yLfJoQy9uVbrSg5pPkaGgIr7CDDpx0bCtVxQFBTnNWXb4moqYsR70Yzzv"
 private const val KLIPY_BASE = "https://api.klipy.com/v2"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,21 +77,28 @@ fun GifPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val klipyKey = remember { PreferenceManager.cachedKlipyApiKey.trim() }
     var searchQuery by remember { mutableStateOf("") }
     var gifs by remember { mutableStateOf<List<String>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(klipyKey.isNotBlank()) }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, klipyKey) {
+        if (klipyKey.isBlank()) {
+            gifs = emptyList()
+            isLoading = false
+            return@LaunchedEffect
+        }
         val query = searchQuery.trim()
         delay(if (query.isEmpty()) 0 else 400)
         isLoading = true
         gifs = withContext(Dispatchers.IO) {
             try {
+                val encKey = URLEncoder.encode(klipyKey, "UTF-8")
                 val url = if (query.isEmpty()) {
-                    "$KLIPY_BASE/featured?key=$KLIPY_KEY&media_filter=tinygif&limit=30&contentfilter=high"
+                    "$KLIPY_BASE/featured?key=$encKey&media_filter=tinygif&limit=30&contentfilter=high"
                 } else {
                     val encoded = URLEncoder.encode(query, "UTF-8")
-                    "$KLIPY_BASE/search?key=$KLIPY_KEY&q=$encoded&media_filter=tinygif&limit=30&contentfilter=high"
+                    "$KLIPY_BASE/search?key=$encKey&q=$encoded&media_filter=tinygif&limit=30&contentfilter=high"
                 }
                 val req = Request.Builder().url(url).build()
                 NetworkClient.getClient().newCall(req).execute().use { resp ->
@@ -223,6 +230,21 @@ fun GifPickerSheet(
                         modifier = Modifier.size(32.dp),
                         color = AccentArctic,
                         strokeWidth = 2.5.dp
+                    )
+                }
+            } else if (klipyKey.isBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Add your free KLIPY API key in Settings → API Keys & Integrations to search and attach GIFs.",
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 13.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             } else if (gifs.isEmpty()) {
