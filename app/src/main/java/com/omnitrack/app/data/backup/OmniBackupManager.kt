@@ -583,7 +583,7 @@ object OmniBackupManager {
                 }
             }
 
-            if (options.includeLibrary && libraryDump != null) {
+            if (options.includeLibrary && dump != null) {
                 fun remapOrClearLocalArt(rawPath: String?): String? {
                     val raw = rawPath?.trim()?.takeIf { it.isNotBlank() } ?: return rawPath
                     if (raw == "NONE" ||
