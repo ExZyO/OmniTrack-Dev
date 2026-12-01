@@ -264,7 +264,7 @@ class BookEnrichmentSource(
                     resolvedHardcoverId?.let {
                         val hcUrl = hc?.slug?.takeIf { it.isNotBlank() }
                             ?.let { slug -> "https://hardcover.app/books/$slug" }
-                            ?: "https://hardcover.app/search?q=${java.net.URLEncoder.encode(title, "UTF-8")}"
+                            ?: "https://hardcover.app/search?q=$encodedTitle"
                         add(ExternalLinkItem(id = 7002L, url = hcUrl, site = "Hardcover", type = "TRACKER"))
                     }
                     wiki?.pageUrl?.let { wp ->
