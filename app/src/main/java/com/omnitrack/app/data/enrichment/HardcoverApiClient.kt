@@ -140,6 +140,23 @@ class HardcoverApiClient(
         meObj["username"].str() ?: meObj["name"].str() ?: meObj["id"].str()
     }
 
+    suspend fun fetchBookSlug(token: String, hardcoverId: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = hardcoverId.trim()
+        if (trimmed.isBlank()) return@withContext null
+        if (trimmed.toIntOrNull() == null) return@withContext trimmed
+        val idNum = trimmed.toIntOrNull() ?: return@withContext null
+        if (token.isBlank()) return@withContext null
+        val gql = """
+            query BookSlug(${'$'}id: Int!) {
+              books(where: {id: {_eq: ${'$'}id}}, limit: 1) {
+                slug
+              }
+            }
+        """.trimIndent()
+        val data = executeGraphQl(token, gql, buildJsonObject { put("id", idNum) }) ?: return@withContext null
+        data["books"].arr()?.firstOrNull().obj()?.get("slug").str()
+    }
+
     private suspend fun searchBookIdsAndDocs(
         token: String,
         query: String,

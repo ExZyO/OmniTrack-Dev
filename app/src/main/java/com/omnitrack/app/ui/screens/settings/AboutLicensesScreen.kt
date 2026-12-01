@@ -1,6 +1,10 @@
 package com.omnitrack.app.ui.screens.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -35,12 +42,14 @@ import com.omnitrack.app.BuildConfig
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.DarkSurfaceElevated
+import com.omnitrack.app.ui.theme.GlassBorder
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
 /**
- * Full-screen About, Privacy / BYOK Notice, Disclaimers, Credits, and Open-Source Licenses page.
+ * Full-screen About, Privacy & Storage Notice, Disclaimers, Credits, Links, and Open-Source Licenses page.
  */
 @Composable
 fun AboutLicensesScreen(
@@ -106,9 +115,9 @@ fun AboutLicensesScreen(
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
             AboutSectionBlock(
-                eyebrow = "PRIVACY & BYOK",
-                title = "Bring-Your-Own-Key & On-Device Storage",
-                body = "Your library, custom artwork, notes, tracker tokens, and optional personal API keys (such as TMDb, OMDb, MDBList, IGDB, and Comic Vine) are stored locally on your device and sent only to the services you explicitly enable."
+                eyebrow = "PRIVACY & STORAGE",
+                title = "On-Device Storage & Personal Keys",
+                body = "Your library, custom artwork, notes, tracker accounts, and any optional personal keys you enter (such as TMDb, OMDb, MDBList, IGDB, Comic Vine, or Gemini) stay locally on your device and are only sent to the services you choose to enable."
             )
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
@@ -133,9 +142,9 @@ fun AboutLicensesScreen(
                 eyebrow = "COMMUNITY & METADATA CREDITS",
                 title = "Ecosystem Services & Inspiration",
                 body = listOf(
-                    "Community Comments: Dantotsu Comment DB API (comments posted under your AniList account subject to Dantotsu Community Rules).",
-                    "UI & Library Inspiration: Aniyomi / Mihon and Nuvio.",
-                    "Tracking & Metadata APIs: AniList, MyAnimeList, Kitsu, MangaUpdates, Bangumi, VNDB, RanobeDB, Hardcover, Open Library, TMDB, TVMaze, SeriesGraph, OMDb, MDBList, IGDB, Steam, Comic Vine, and Metron."
+                    "Community Comments: Dantotsu Comment DB (comments posted under your AniList account subject to Dantotsu Community Rules).",
+                    "UI & Library Inspiration: Chimanew and Nuvio.",
+                    "Tracking, Metadata & Reading Services: AniList, MyAnimeList, Kitsu, MangaUpdates, Bangumi, VNDB, RanobeDB, Hardcover, Open Library, Goodreads, Apple Books, Google Books, TMDB, TVMaze, SeriesGraph, OMDb, MDBList, Wikidata, IGDB, Steam, Comic Vine, Metron, Google Gemini, KLIPY, Archive of Our Own (AO3), FanFiction.net, SpaceBattles, Sufficient Velocity, Questionable Questing, and Wattpad."
                 ).joinToString("\n\n")
             )
 
@@ -147,13 +156,71 @@ fun AboutLicensesScreen(
                 body = listOf(
                     "OmniTrack is free open-source software licensed under GPL-3.0.",
                     "Core Libraries:",
-                    "• Android Jetpack (Compose, Material 3, Navigation, Room, DataStore, Lifecycle)",
+                    "• Android Jetpack (Compose, Material 3, Navigation, Room, DataStore, Lifecycle, Palette, WorkManager)",
+                    "• AndroidX Media3 ExoPlayer (Trailer & video playback)",
                     "• Coil 3 (Image loading & caching)",
-                    "• OkHttp & Kotlinx Serialization (Networking & JSON)",
-                    "• Reorderable (Drag-to-reorder lists)",
-                    "• Accompanist / Haze (Visual effects)"
+                    "• OkHttp, Kotlinx Coroutines & Serialization (Networking & JSON)",
+                    "• Jsoup (HTML metadata parsing)",
+                    "• Haze & Reorderable (Backdrop blur & drag-to-reorder lists)"
                 ).joinToString("\n")
             )
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "PROJECT & LEGAL LINKS",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.1.sp,
+                    color = AccentGold
+                )
+                val projectLinks = listOf(
+                    "GitHub Repository" to "https://github.com/ExZyO/OmniTrack",
+                    "Report a Bug / Request a Feature" to "https://github.com/ExZyO/OmniTrack/issues",
+                    "Chimanew (Inspiration)" to "https://github.com/ExZyO/Chimanew",
+                    "GNU GPL v3.0 License" to "https://github.com/ExZyO/OmniTrack/blob/main/LICENSE",
+                    "Privacy Policy" to "https://github.com/ExZyO/OmniTrack/blob/main/PRIVACY.md"
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                ) {
+                    projectLinks.forEachIndexed { index, (label, url) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open link",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (index < projectLinks.lastIndex) {
+                            HorizontalDivider(color = GlassBorder, thickness = 0.5.dp)
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

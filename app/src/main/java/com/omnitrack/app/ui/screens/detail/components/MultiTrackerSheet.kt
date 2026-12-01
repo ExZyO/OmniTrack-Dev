@@ -313,7 +313,10 @@ fun MultiTrackerSheet(
             supportsStatusLock = false,
             supportsPush = true,
             isSignedIn = !tokens.hardcoverToken.isNullOrBlank(),
-            browserUrlTemplate = { id -> "https://hardcover.app/books/$id" },
+            browserUrlTemplate = { id ->
+                if (id.trim().toIntOrNull() == null) "https://hardcover.app/books/${id.trim()}"
+                else "https://hardcover.app/search?q=${Uri.encode(src.title)}"
+            },
             onUpdateBoundId = { id -> src.copy(hardcoverId = id) }
         )
         "VNDB" -> TrackerDef(
@@ -1080,12 +1083,31 @@ fun MultiTrackerSheet(
                                     )
                                 }
                                 activeTracker.browserUrlTemplate?.let { urlGen ->
+                                    val boundId = activeTracker.boundId
+                                    val trkKey = activeTracker.key
                                     StudioActionPill(
                                         icon = Icons.Default.OpenInBrowser,
                                         label = "Open ↗",
                                         onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlGen(activeTracker.boundId))))
+                                            if (trkKey == "HARDCOVER" && boundId.trim().toIntOrNull() != null) {
+                                                scope.launch {
+                                                    val slug = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        com.omnitrack.app.data.enrichment.HardcoverApiClient()
+                                                            .fetchBookSlug(tokens.hardcoverToken.orEmpty(), boundId)
+                                                    }
+                                                    val targetUrl = if (!slug.isNullOrBlank()) {
+                                                        "https://hardcover.app/books/$slug"
+                                                    } else {
+                                                        "https://hardcover.app/search?q=${Uri.encode(localItem.title)}"
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                                    }
+                                                }
+                                            } else {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlGen(boundId))))
+                                                }
                                             }
                                         }
                                     )

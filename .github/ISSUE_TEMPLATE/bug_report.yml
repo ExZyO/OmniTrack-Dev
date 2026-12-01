@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a crash, sync issue, or visual bug in OmniTrack
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill out the details below so we can reproduce and fix it quickly.
+  - type: input
+    id: app_version
+    attributes:
+      label: App Version / Build
+      description: Found in Settings > About & Licenses (e.g. 1.0.0-b269)
+      placeholder: "1.0.0-b269"
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version & Device
+      description: e.g. Android 15, Pixel 8 / Galaxy S24
+      placeholder: "Android 15 · Galaxy S24"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of what went wrong and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we trigger the issue?
+      placeholder: |
+        1. Go to '...'
+        2. Tap on '...'
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Logs (Optional)
+      description: Attach screenshots or app logs (please remove any personal tokens/keys before pasting).

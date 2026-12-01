@@ -261,9 +261,11 @@ class BookEnrichmentSource(
                     resolvedWorkId?.let { wid ->
                         add(ExternalLinkItem(id = 7001L, url = "https://openlibrary.org/works/$wid", site = "Open Library", type = "INFO"))
                     }
-                    resolvedHardcoverId?.let { hid ->
-                        val path = hc?.slug?.takeIf { it.isNotBlank() } ?: hid
-                        add(ExternalLinkItem(id = 7002L, url = "https://hardcover.app/books/$path", site = "Hardcover", type = "TRACKER"))
+                    resolvedHardcoverId?.let {
+                        val hcUrl = hc?.slug?.takeIf { it.isNotBlank() }
+                            ?.let { slug -> "https://hardcover.app/books/$slug" }
+                            ?: "https://hardcover.app/search?q=${java.net.URLEncoder.encode(title, "UTF-8")}"
+                        add(ExternalLinkItem(id = 7002L, url = hcUrl, site = "Hardcover", type = "TRACKER"))
                     }
                     wiki?.pageUrl?.let { wp ->
                         add(ExternalLinkItem(id = 7003L, url = wp, site = "Wikipedia", type = "INFO"))

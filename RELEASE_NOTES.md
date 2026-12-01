@@ -1,4 +1,8 @@
 ### What's New (User-Friendly)
+- **Hardcover Link Fix & Public Launch Polish:**
+  - Fixed tapping **Open** on a book bound to Hardcover (in Tracker Menu and Entry Details links) so it opens the book's page cleanly instead of showing a 404 error.
+  - Updated **About & Licenses** with clean storage wording, Chimanew & Nuvio inspiration credits, complete metadata/reading service and open-source library attributions, and tappable links to the GitHub repository, issue tracker, Chimanew, License, and Privacy Policy.
+  - Updated the repository README, Privacy Policy, and GitHub bug report / feature request templates.
 - **Hardcover Search, Binding & Edition Page Sync Fixes:**
   - Fixed Hardcover book search, background book matching, and Tracker Menu **Search & Bind** returning empty results while logged in.
   - Switching editions or updating Total Pages / ISBN now automatically matches the closest Hardcover edition on your next sync and updates your active reading progress in place rather than creating duplicate read entries.
@@ -24,6 +28,10 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Hardcover Slug Resolution, About & Repository Documentation (`HardcoverApiClient.kt`, `MultiTrackerSheet.kt`, `BookEnrichmentSource.kt`, `AboutLicensesScreen.kt`, `README.md`, `PRIVACY.md`, `.github/ISSUE_TEMPLATE/`):**
+  - Added `HardcoverApiClient.fetchBookSlug` (`books(where: {id: {_eq: $id}}) { slug }`), updated `MultiTrackerSheet` **Open ↗** action + `browserUrlTemplate`, and updated `BookEnrichmentSource` Hardcover external links to resolve `slug` paths or fall back cleanly to `hardcover.app/search?q=...` instead of raw numeric `/books/<id>` URLs.
+  - Updated `AboutLicensesScreen` with Chimanew inspiration credit (`github.com/ExZyO/Chimanew`), full third-party service and AndroidX/Media3/Coil/Jsoup/Haze/Reorderable attributions, cleaner storage wording, and interactive GitHub/Legal link rows.
+  - Updated `README.md`, created `PRIVACY.md`, and added GitHub Issue templates (`bug_report.yml`, `feature_request.yml`, `config.yml`).
 - **Hardcover GraphQL API & Edition-Aware Sync (`HardcoverApiClient.kt`, `TrackerSyncEngine.kt`, `DetailViewModel.kt`):**
   - Replaced `_ilike` title queries and invalid `users_read_count` sort keys with Hardcover's `search(query: ..., query_type: "Book")` API + `books(where: {id: {_in: $ids}})` hydration in `searchBooks`, `fetchBookDetails`, and `fetchUpcomingBooks` (`order_by: {users_count: desc}`).
   - Hardened `cleanAuth` to strip quotes and case-insensitive `Bearer ` prefixes, and logged sanitized HTTP/GraphQL error snippets in `executeGraphQl`.

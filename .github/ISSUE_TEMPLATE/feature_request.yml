@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement, new tracker, or UI idea for OmniTrack
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make OmniTrack better? Share it below!
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to be able to do?
+      description: Describe the workflow, feature, or tracker support you want.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How should it work or look?
+      description: Describe where in the app it fits (Home, Library, Groups, Entry Details, Discover, Calendar, Settings).
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional Context or Examples (Optional)
+      description: Any mockups, references, or extra notes.
