@@ -3,6 +3,7 @@ package com.omnitrack.app.data.cache
 import android.content.Context
 import android.util.LruCache
 import coil3.disk.DiskCache
+import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -117,6 +118,7 @@ class CoverCache(private val context: Context) {
             customCoverDir.listFiles()?.forEach { file ->
                 if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg")) {
                     file.delete()
+                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
                 }
             }
 
@@ -131,6 +133,7 @@ class CoverCache(private val context: Context) {
                 }
             }
             bitmap.recycle()
+            ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
             com.omnitrack.app.util.AppLogger.i("CoverCache", "Saved custom cover for media $mediaId -> ${timestampedFile.absolutePath}")
             timestampedFile.absolutePath
         } catch (e: Exception) {
@@ -155,6 +158,7 @@ class CoverCache(private val context: Context) {
             customCoverDir.listFiles()?.forEach { file ->
                 if (file.isFile && file.name.startsWith("${mediaId}_banner_")) {
                     file.delete()
+                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
                 }
             }
 
@@ -169,6 +173,7 @@ class CoverCache(private val context: Context) {
                 }
             }
             bitmap.recycle()
+            ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
             com.omnitrack.app.util.AppLogger.i("CoverCache", "Saved custom banner for media $mediaId -> ${timestampedFile.absolutePath}")
             timestampedFile.absolutePath
         } catch (e: Exception) {
@@ -186,6 +191,7 @@ class CoverCache(private val context: Context) {
         customCoverDir.listFiles()?.forEach { file ->
             if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg")) {
                 file.delete()
+                ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
             }
         }
 
@@ -195,6 +201,7 @@ class CoverCache(private val context: Context) {
         timestampedFile.outputStream().use { out ->
             inputStream.copyTo(out)
         }
+        ArtworkModelResolver.invalidateLocalPathCache(timestampedFile.absolutePath)
         return timestampedFile
     }
 
@@ -292,7 +299,10 @@ class CoverCache(private val context: Context) {
         var deleted = false
         customCoverDir.listFiles()?.forEach { file ->
             if (file.isFile && (file.name.startsWith("${mediaId}_cover_") || file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") && !file.name.startsWith("${mediaId}_banner_")) {
-                if (file.delete()) deleted = true
+                if (file.delete()) {
+                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
+                    deleted = true
+                }
             }
         }
         return deleted
@@ -305,7 +315,10 @@ class CoverCache(private val context: Context) {
         var deleted = false
         customCoverDir.listFiles()?.forEach { file ->
             if (file.isFile && file.name.startsWith("${mediaId}_banner_")) {
-                if (file.delete()) deleted = true
+                if (file.delete()) {
+                    ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
+                    deleted = true
+                }
             }
         }
         return deleted

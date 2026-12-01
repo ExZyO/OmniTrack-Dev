@@ -36,7 +36,9 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
+import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.artwork.CoverAutoHealManager
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -63,6 +65,7 @@ fun NuvioRailPosterCard(
     cornerRadius: Dp = 14.dp,
     inLibraryBadge: Boolean = false,
     fallbackCoverUrl: String? = null,
+    healMediaId: Long? = null,
     isFanfic: Boolean = false,
     fanficAuthor: String? = null,
     fanficFandom: String? = null,
@@ -157,9 +160,19 @@ fun NuvioRailPosterCard(
                         .then(if (isBlurred) Modifier.blur(16.dp) else Modifier),
                     contentScale = ContentScale.Crop,
                     onError = { err ->
+                        (imageModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                            (context.applicationContext as? OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                        }
                         if (attemptIndex + 1 < imageCandidates.size) {
                             attemptIndex += 1
                         } else {
+                            if (healMediaId != null && healMediaId > 0L) {
+                                CoverAutoHealManager.requestHealLibraryCover(
+                                    context = context,
+                                    mediaId = healMediaId,
+                                    failedUrl = (imageModel as? String) ?: coverUrl
+                                )
+                            }
                             AppLogger.w(
                                 "NuvioRailPosterCard",
                                 "Failed loading cover for '$title' after ${imageCandidates.size} attempt(s): ${err.result.throwable.message}"

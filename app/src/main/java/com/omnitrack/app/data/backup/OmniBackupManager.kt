@@ -619,6 +619,7 @@ object OmniBackupManager {
                         )
                     }
                 }
+                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
 
             if (options.includeCachedCovers && cacheArtworks.isNotEmpty()) {

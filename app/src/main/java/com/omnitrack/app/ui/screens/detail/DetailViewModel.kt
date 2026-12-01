@@ -3659,10 +3659,26 @@ class DetailViewModel(
                                         currentSyn.endsWith("(") ||
                                         currentSyn.endsWith("[") ||
                                         (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
+                                    val freshAlCover = animeDetails.coverUrl?.takeIf { it.isNotBlank() }
+                                    val shouldRefreshCover = freshAlCover != null && (
+                                        currentItem.coverUrl.isBlank() ||
+                                            (currentItem.coverUrl.contains("anilist.co", ignoreCase = true) &&
+                                                currentItem.coverUrl != freshAlCover &&
+                                                (currentItem.customCoverPath.isNullOrBlank() ||
+                                                    currentItem.customCoverPath == currentItem.coverUrl ||
+                                                    currentItem.customCoverPath.contains("anilist.co", ignoreCase = true)))
+                                        )
+                                    val nextCustomCover = if (shouldRefreshCover &&
+                                        !currentItem.customCoverPath.isNullOrBlank() &&
+                                        (currentItem.customCoverPath == currentItem.coverUrl ||
+                                            currentItem.customCoverPath.contains("anilist.co", ignoreCase = true))
+                                    ) freshAlCover else currentItem.customCoverPath
                                     val updated = currentItem.copy(
                                         anilistId = currentItem.anilistId ?: animeDetails.anilistId,
                                         malId = currentItem.malId ?: animeDetails.malId,
                                         originCountry = currentItem.originCountry ?: animeDetails.countryOfOrigin,
+                                        coverUrl = if (shouldRefreshCover) freshAlCover!! else currentItem.coverUrl,
+                                        customCoverPath = nextCustomCover,
                                         totalProgress = if (currentItem.totalProgress == null || currentItem.totalProgress == 0.0) {
                                             alTotalProg ?: currentItem.totalProgress
                                         } else currentItem.totalProgress,
@@ -5849,6 +5865,7 @@ class DetailViewModel(
         if (path.isNullOrBlank() || path == "NONE" || path.startsWith("http://") || path.startsWith("https://")) return
         try {
             java.io.File(path).delete()
+            com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(path)
         } catch (_: Exception) {
         }
     }

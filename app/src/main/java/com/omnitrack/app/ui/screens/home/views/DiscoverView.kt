@@ -1794,6 +1794,7 @@ fun DiscoverView(
                                             title = item.title,
                                             coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                                             fallbackCoverUrl = item.coverUrl,
+                                            healMediaId = inLib?.id,
                                             subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
                                             rating = item.communityScore,
                                             inLibraryBadge = inLib != null,
@@ -1859,6 +1860,7 @@ fun DiscoverView(
                                         title = summary.title,
                                         coverUrl = ArtworkModelResolver.preferredCover(summary),
                                         fallbackCoverUrl = summary.coverUrl,
+                                        healMediaId = summary.id,
                                         subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
                                         rating = summary.userRating ?: summary.communityScore,
                                         isFanfic = summary.mediaType == MediaType.FANFICTION,
@@ -2206,8 +2208,17 @@ private fun DiscoverSpotlightBanner(
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         onError = {
+                            (coverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                (context.applicationContext as? OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                            }
                             if (coverAttempt + 1 < coverCandidates.size) {
                                 coverAttempt += 1
+                            } else if (libraryMatch != null && libraryMatch.id > 0L) {
+                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                    context = context,
+                                    mediaId = libraryMatch.id,
+                                    failedUrl = (coverModel as? String) ?: libraryMatch.customCoverPath ?: libraryMatch.coverUrl
+                                )
                             }
                         },
                         modifier = Modifier.fillMaxSize()

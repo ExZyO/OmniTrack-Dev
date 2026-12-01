@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,6 +140,7 @@ fun DailyCriticsPickCard(
     mediumLabel: String? = null,
     horizontalPadding: Dp = 16.dp
 ) {
+    val context = LocalContext.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -212,8 +214,17 @@ fun DailyCriticsPickCard(
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 onError = {
+                    (coverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                        (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                    }
                     if (coverAttempt + 1 < coverCandidates.size) {
                         coverAttempt += 1
+                    } else if (libraryMatch != null && libraryMatch.id > 0L) {
+                        com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                            context = context,
+                            mediaId = libraryMatch.id,
+                            failedUrl = (coverModel as? String) ?: libraryMatch.customCoverPath ?: libraryMatch.coverUrl
+                        )
                     }
                 },
                 modifier = Modifier
@@ -574,6 +585,7 @@ fun StreamingServiceDiscoverSection(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                         fallbackCoverUrl = item.coverUrl,
+                        healMediaId = inLib?.id,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,
@@ -632,6 +644,7 @@ fun Top10TodayDiscoverSection(
                             title = item.title,
                             coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                             fallbackCoverUrl = item.coverUrl,
+                            healMediaId = inLib?.id,
                             subtitle = item.releaseYear ?: item.mediaType.displayName,
                             rating = item.communityScore,
                             inLibraryBadge = inLib != null,
@@ -693,6 +706,7 @@ fun TasteMatchedDiscoverSection(
                     title = item.title,
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                     fallbackCoverUrl = item.coverUrl,
+                    healMediaId = inLib?.id,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
                     rating = item.communityScore,
                     inLibraryBadge = inLib != null,
@@ -802,6 +816,7 @@ fun CuratedFilterDiscoverSection(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                         fallbackCoverUrl = item.coverUrl,
+                        healMediaId = inLib?.id,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,

@@ -336,12 +336,22 @@ fun MediaCard(
                         .then(if (isFanficBlurred) Modifier.blur(16.dp) else Modifier),
                     contentScale = ContentScale.Crop,
                     onError = {
+                        if (activeModel is String && activeModel.startsWith("http", ignoreCase = true)) {
+                            coverCache?.deleteCover(activeModel)
+                        }
                         if (customPosterUrl != null && !customPosterFailed) {
                             customPosterFailed = true
                         } else if (!useRawFallback && rawFallbackModel != null && rawFallbackModel != primaryModel) {
                             useRawFallback = true
                         } else {
                             fanficArtFailed = true
+                            if (!isLandscape && item.id > 0L) {
+                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                    context = context,
+                                    mediaId = item.id,
+                                    failedUrl = (activeModel as? String) ?: item.customCoverPath ?: item.coverUrl
+                                )
+                            }
                         }
                     },
                     onSuccess = {

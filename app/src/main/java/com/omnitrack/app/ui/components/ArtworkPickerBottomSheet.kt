@@ -296,13 +296,19 @@ fun ArtworkPickerBottomSheet(
         com.omnitrack.app.data.preferences.PreferenceManager.cachedVnNsfwFilterMode ==
         com.omnitrack.app.data.model.VnNsfwFilterMode.SAFE_HIDE
 
-    val displayedCovers = remember(allCandidates, excludedSources, hideNsfwCandidates) {
+    val failedCount = failedCandidateUrls.size
+    val displayedCovers = remember(allCandidates, excludedSources, hideNsfwCandidates, failedCount) {
         val raw = if ("ALL" in excludedSources) {
             allCandidates.filter { !it.isBanner && it.sourceName.equals("Default", ignoreCase = true) && (!hideNsfwCandidates || !it.isNsfw) }
         } else {
             allCandidates.filter { !it.isBanner && canonicalArtSourceKey(it.sourceName) !in excludedSources && (!hideNsfwCandidates || !it.isNsfw) }
+        }.distinctBy { it.url }
+        val hasWorkingAlternative = raw.any { !it.sourceName.equals("Default", ignoreCase = true) && failedCandidateUrls[it.url] != true }
+        if (hasWorkingAlternative) {
+            raw.filterNot { it.sourceName.equals("Default", ignoreCase = true) && failedCandidateUrls[it.url] == true }
+        } else {
+            raw
         }
-        raw.distinctBy { it.url }
     }
 
     val displayedBanners = remember(allCandidates, excludedSources, hideNsfwCandidates) {
@@ -715,7 +721,10 @@ fun ArtworkPickerBottomSheet(
                                                 model = candidate.url,
                                                 contentDescription = candidate.description,
                                                 contentScale = ContentScale.Crop,
-                                                onError = { failedCandidateUrls[candidate.url] = true },
+                                                onError = {
+                                                    coverCache.deleteCover(candidate.url)
+                                                    failedCandidateUrls[candidate.url] = true
+                                                },
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .alpha(if (isFailed) 0.35f else 1f)
@@ -1392,7 +1401,10 @@ fun ArtworkPickerBottomSheet(
                                             model = candidate.url,
                                             contentDescription = candidate.description,
                                             contentScale = ContentScale.Crop,
-                                            onError = { failedCandidateUrls[candidate.url] = true },
+                                            onError = {
+                                                coverCache.deleteCover(candidate.url)
+                                                failedCandidateUrls[candidate.url] = true
+                                            },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .alpha(if (isFailed) 0.35f else 1f)

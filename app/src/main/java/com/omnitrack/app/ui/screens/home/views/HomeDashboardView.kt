@@ -4090,6 +4090,7 @@ private fun HomeDiscoverSearchShelf(
                     title = item.title,
                     coverUrl = libMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                     fallbackCoverUrl = item.coverUrl,
+                    healMediaId = libMatch?.id,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: (item.mediaType.displayName + (item.releaseYear?.let { " \u00B7 $it" } ?: "")),
                     rating = libMatch?.userRating ?: libMatch?.communityScore ?: item.communityScore,
                     onClick = {
@@ -4139,6 +4140,7 @@ private fun MediaSummaryRail(
                     title = summary.title,
                     coverUrl = cover,
                     fallbackCoverUrl = summary.coverUrl,
+                    healMediaId = summary.id,
                     subtitle = sub,
                     rating = summary.userRating ?: summary.communityScore,
                     onClick = { onItemClick(summary.id) },

@@ -4449,8 +4449,17 @@ private fun DetailCenteredCoverHeroSection(
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         onError = {
+                            (activeCoverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                            }
                             if (coverAttempt + 1 < coverCandidates.size) {
                                 coverAttempt += 1
+                            } else if (item.id > 0L) {
+                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                    context = context,
+                                    mediaId = item.id,
+                                    failedUrl = (activeCoverModel as? String) ?: item.customCoverPath ?: item.coverUrl
+                                )
                             }
                         },
                         modifier = Modifier.fillMaxSize()
@@ -4790,6 +4799,7 @@ private fun DetailClassicHeaderSection(
                     isBlurred = false
                 )
             } else {
+                val coverContext = LocalContext.current
                 val classicCoverCandidates = remember(coverImageModel, item.coverUrl) {
                     buildList {
                         if (coverImageModel != null && (coverImageModel !is String || coverImageModel.isNotBlank())) {
@@ -4811,8 +4821,17 @@ private fun DetailClassicHeaderSection(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     onError = {
+                        (activeClassicCover as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                            (coverContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                        }
                         if (classicCoverAttempt + 1 < classicCoverCandidates.size) {
                             classicCoverAttempt += 1
+                        } else if (item.id > 0L) {
+                            com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                context = coverContext,
+                                mediaId = item.id,
+                                failedUrl = (activeClassicCover as? String) ?: item.customCoverPath ?: item.coverUrl
+                            )
                         }
                     },
                     onSuccess = {
