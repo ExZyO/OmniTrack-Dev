@@ -723,7 +723,7 @@ class BookEnrichmentSource(
                     }?.obj() ?: docs.firstOrNull()?.obj()
                     val key = bestDoc?.get("key").str()?.substringAfterLast("/")?.trim()
                         ?.takeIf { it.isNotBlank() } ?: return@withOpenLibraryPacing null
-                    val resolvedName = bestDoc["name"].str()?.trim()?.takeIf { it.isNotBlank() } ?: cleanName
+                    val resolvedName = bestDoc?.get("name").str()?.trim()?.takeIf { it.isNotBlank() } ?: cleanName
                     key to resolvedName
                 }
             } catch (e: Exception) {

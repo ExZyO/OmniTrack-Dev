@@ -171,6 +171,7 @@ class HomeViewModel(
     private val _inFlightHeroLogoKeys = MutableStateFlow<Set<String>>(emptySet())
     val inFlightHeroLogoKeys: StateFlow<Set<String>> = _inFlightHeroLogoKeys.asStateFlow()
     private val _resolvedEmptyHeroLogoKeys = MutableStateFlow<Set<String>>(emptySet())
+    val resolvedEmptyHeroLogoKeys: StateFlow<Set<String>> = _resolvedEmptyHeroLogoKeys.asStateFlow()
     private val inFlightHeroLogos = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val heroLogoSemaphore = Semaphore(4)
     var discoverLastDebounceQuery: String? = null
