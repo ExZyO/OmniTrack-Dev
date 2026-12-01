@@ -1,4 +1,7 @@
 ### What's New (User-Friendly)
+- **Bound Trackers Popup Crash Fix & Backup Logo Rehydration:**
+  - Fixed a crash when opening the **Bound Trackers** popup on entries like Tokyo Ghoul manga in release builds.
+  - Restoring a backup now immediately refreshes your saved hero title logo links right away without needing to restart the app.
 - **Instant Hero Banner Swiping:**
   - Swiping across hero banners on Home and Discover now shows the wide backdrop, title art logo, and poster cover immediately without any fade-in delay.
 - **Localized Titles in Up Next & Airing:**
@@ -37,6 +40,10 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **MultiTrackerSheet VerifyError Fix & Backup Logo Cache Rehydration (`gradle.properties`, `MultiTrackerSheet.kt`, `OmniBackupManager.kt`):**
+  - Added `android.enableR8.fullMode=false` in `gradle.properties` to prevent AGP/R8 Full Mode register-allocator bytecode corruption (`VerifyError` on wide `Long` registers in large Compose functions).
+  - Extracted the large `ModalBottomSheet` content lambda in `MultiTrackerSheet.kt` into focused `@Composable` sections (`MultiTrackerSwitcherStrip`, `MultiTrackerStatusAndProgressSection`, `MultiTrackerRatingDatesNotesSection`, `MultiTrackerExtrasAndDangerSection`).
+  - Rehydrated `PreferenceManager.cachedShowHeroTitleLogos` and `PreferenceManager.cachedHeroClearLogos` inside `OmniBackupManager.rehydrateCaches`.
 - **Instant Hero Banner Rendering & Prefetch (`HeroLogoOrTitle.kt`, `BackdropFocus.kt`, `HomeDashboardView.kt`, `DiscoverView.kt`):**
   - Disabled Coil crossfade (`crossfade(false)`) on `HeroLogoOrTitle`, `ChimanewHeroBackdropLayer` (both authentic wide banner and fallback cover backdrop), `ChimanewHeroForegroundRow` poster covers, and `DiscoverSpotlightBanner` (banner, fallback backdrop, and cover images).
   - Added `prefetchBackdropFocus` (`memoryCachePolicy(CachePolicy.DISABLED)` + software 256px decode) and pre-enqueued nearby Home & Discover hero banners, covers, and clear logos via `SingletonImageLoader` before swiping; removed the zero-alpha wait gate (`focusAlpha`) in `ChimanewHeroBackdropLayer`.

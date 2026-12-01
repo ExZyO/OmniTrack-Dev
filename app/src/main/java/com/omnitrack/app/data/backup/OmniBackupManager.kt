@@ -767,6 +767,8 @@ object OmniBackupManager {
         PreferenceManager.cachedPreferredTitleLanguage = pm.preferredTitleLanguage.first()
         PreferenceManager.cachedVnSpoilerLevel = pm.vnSpoilerLevel.first()
         PreferenceManager.cachedVnNsfwFilterMode = pm.vnNsfwFilterMode.first()
+        PreferenceManager.cachedShowHeroTitleLogos = pm.showHeroTitleLogos.first()
+        PreferenceManager.cachedHeroClearLogos = pm.heroClearLogoCache.first()
         PreferenceManager.cachedTmdbApiKey = pm.tmdbApiKey.first()
         PreferenceManager.cachedSteamGridDbApiKey = pm.steamGridDbApiKey.first()
         PreferenceManager.cachedIgdbClientId = pm.igdbClientId.first()

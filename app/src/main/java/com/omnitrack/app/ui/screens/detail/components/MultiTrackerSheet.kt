@@ -162,7 +162,6 @@ fun MultiTrackerSheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val focusManager = LocalFocusManager.current
     val app = context.applicationContext as OmniTrackApplication
     val tokenManager = app.trackerTokenManager
     val syncEngine = app.trackerSyncEngine
@@ -670,218 +669,17 @@ fun MultiTrackerSheet(
                 }
 
                 // 2. Horizontal Matched-Artwork Switcher Strip (Universal first!)
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item(key = "UNIVERSAL_TILE") {
-                        val readyCount = universalTargetKeys.size
-                        Column(
-                            modifier = Modifier
-                                .width(66.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isUniversalMode) AccentGold.copy(alpha = 0.16f)
-                                    else Color.White.copy(alpha = 0.05f)
-                                )
-                                .clickable { selectedTrackerKey = "UNIVERSAL" }
-                                .padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            val uThumb = ArtworkModelResolver.toCoilModel(
-                                localItem.customCoverPath?.takeIf { it.isNotBlank() }
-                                    ?: localItem.coverUrl.takeIf { it.isNotBlank() }
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(46.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (uThumb != null) DarkSurfaceCard else Color.Transparent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (uThumb != null) {
-                                    AsyncImage(
-                                        model = uThumb,
-                                        contentDescription = "Universal",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(AmoledBlack.copy(alpha = 0.45f))
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.Sync,
-                                    contentDescription = "Universal Sync",
-                                    tint = AccentGold,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Text(
-                                text = "Universal",
-                                fontSize = 10.5.sp,
-                                fontWeight = if (isUniversalMode) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isUniversalMode) AccentGold else TextPrimary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = if (readyCount > 0) "$readyCount Ready" else "Setup",
-                                fontSize = 9.sp,
-                                color = if (readyCount > 0) AccentGold else TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    itemsIndexed(trackers, key = { _, t -> t.key }) { _, trk ->
-                        val selected = !isUniversalMode && trk.key == activeTracker.key
-                        val snap = matchedSnapshots[trk.key]
-                        val rawThumb = if (trk.boundId != null) {
-                            localItem.customCoverPath?.takeIf { it.isNotBlank() }
-                                ?: snap?.coverUrl?.takeIf { it.isNotBlank() }
-                                ?: localItem.coverUrl.takeIf { it.isNotBlank() }
-                        } else {
-                            snap?.coverUrl?.takeIf { it.isNotBlank() }
-                        }
-                        val thumbModel = ArtworkModelResolver.toCoilModel(rawThumb)
-                        val statusDotColor = when {
-                            trk.boundId == null -> Color.White.copy(alpha = 0.25f)
-                            !trk.isSignedIn && trk.supportsPush -> Color(0xFFEF4444)
-                            snap?.remoteProgress != null && snap.remoteProgress.toInt() != localItem.currentProgress.toInt() -> Color(0xFFF59E0B)
-                            else -> AccentGold
-                        }
-                        val statusWord = when {
-                            trk.boundId == null -> "Unlinked"
-                            !trk.isSignedIn && trk.supportsPush -> "Signed Out"
-                            snap?.remoteProgress != null && snap.remoteProgress.toInt() != localItem.currentProgress.toInt() -> "Diff"
-                            else -> "Linked"
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .width(66.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (selected) AccentGold.copy(alpha = 0.16f)
-                                    else Color.White.copy(alpha = 0.05f)
-                                )
-                                .clickable { selectedTrackerKey = trk.key }
-                                .padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(46.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (thumbModel != null) DarkSurfaceCard else Color.Transparent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (thumbModel != null) {
-                                    AsyncImage(
-                                        model = thumbModel,
-                                        contentDescription = trk.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    com.omnitrack.app.ui.components.TrackerBrandLogo(
-                                        serviceKey = trk.key,
-                                        size = 16.dp,
-                                        cornerRadius = 4.dp,
-                                        innerPadding = 2.dp,
-                                        showContainer = true,
-                                        containerColor = AmoledBlack.copy(alpha = 0.85f),
-                                        borderColor = Color.White.copy(alpha = 0.16f),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(3.dp)
-                                    )
-                                } else {
-                                    com.omnitrack.app.ui.components.TrackerBrandLogo(
-                                        serviceKey = trk.key,
-                                        size = 28.dp,
-                                        cornerRadius = 6.dp,
-                                        alpha = 0.85f
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(3.dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(statusDotColor)
-                                )
-                            }
-                            Text(
-                                text = trk.name,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentGold else TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = statusWord,
-                                fontSize = 9.sp,
-                                color = statusDotColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    // Trailing "+ All" cross-category expander tile
-                    item(key = "all_trackers_toggle") {
-                        Column(
-                            modifier = Modifier
-                                .width(64.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (showAllTrackers) AccentGold.copy(alpha = 0.18f)
-                                    else Color.White.copy(alpha = 0.05f)
-                                )
-                                .clickable { showAllTrackers = !showAllTrackers }
-                                .padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(46.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(Color.White.copy(alpha = 0.06f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (showAllTrackers) Icons.Default.Close else Icons.Default.Add,
-                                    contentDescription = "All Trackers",
-                                    tint = AccentGold,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Text(
-                                text = if (showAllTrackers) "Relevant" else "+ All",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentGold
-                            )
-                            Text(
-                                text = "11 Apps",
-                                fontSize = 9.sp,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
+                MultiTrackerSwitcherStrip(
+                    localItem = localItem,
+                    trackers = trackers,
+                    activeTracker = activeTracker,
+                    matchedSnapshots = matchedSnapshots,
+                    isUniversalMode = isUniversalMode,
+                    universalTargetKeys = universalTargetKeys,
+                    showAllTrackers = showAllTrackers,
+                    onSelectTracker = { selectedTrackerKey = it },
+                    onToggleShowAll = { showAllTrackers = !showAllTrackers }
+                )
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
 
@@ -1129,529 +927,29 @@ fun MultiTrackerSheet(
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
 
-                    // 3c. Status + Lock Status
-                    val (isLockedForTracker, lockedStatusForTracker) = if (isUniversalMode) {
-                        false to null
-                    } else when (activeTracker.key) {
-                        "ANILIST" -> localItem.isAnilistStatusLocked to localItem.anilistStatus
-                        "MAL" -> localItem.isMalStatusLocked to localItem.malStatus
-                        "BANGUMI" -> localItem.isBangumiStatusLocked to localItem.bangumiStatus
-                        "TRAKT" -> localItem.isTraktStatusLocked to localItem.traktStatus
-                        "SIMKL" -> localItem.isSimklStatusLocked to localItem.simklStatus
-                        "COMICK" -> localItem.isComickStatusLocked to localItem.comickStatus
-                        else -> false to null
-                    }
-                    val activeEffectiveStatus = if (isLockedForTracker && lockedStatusForTracker != null) {
-                        lockedStatusForTracker
-                    } else {
-                        localItem.status
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "STATUS",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSecondary,
-                                letterSpacing = 0.8.sp
-                            )
-                            if (!isUniversalMode && activeTracker.supportsStatusLock) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (isLockedForTracker) AccentGold.copy(alpha = 0.16f)
-                                            else Color.White.copy(alpha = 0.06f)
-                                        )
-                                        .clickable {
-                                            val nextLocked = !isLockedForTracker
-                                            val updated = when (activeTracker.key) {
-                                                "ANILIST" -> localItem.copy(isAnilistStatusLocked = nextLocked, anilistStatus = if (nextLocked) localItem.status else null)
-                                                "MAL" -> localItem.copy(isMalStatusLocked = nextLocked, malStatus = if (nextLocked) localItem.status else null)
-                                                "BANGUMI" -> localItem.copy(isBangumiStatusLocked = nextLocked, bangumiStatus = if (nextLocked) localItem.status else null)
-                                                "TRAKT" -> localItem.copy(isTraktStatusLocked = nextLocked, traktStatus = if (nextLocked) localItem.status else null)
-                                                "SIMKL" -> localItem.copy(isSimklStatusLocked = nextLocked, simklStatus = if (nextLocked) localItem.status else null)
-                                                "COMICK" -> localItem.copy(isComickStatusLocked = nextLocked, comickStatus = if (nextLocked) localItem.status else null)
-                                                else -> localItem
-                                            }
-                                            commitLocalUpdate(updated)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLockedForTracker) Icons.Default.Lock else Icons.Default.LockOpen,
-                                        contentDescription = "Lock Status",
-                                        tint = if (isLockedForTracker) AccentGold else TextSecondary,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = if (isLockedForTracker) "Status Locked to ${activeTracker.name}" else "Sync Status Globally",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isLockedForTracker) AccentGold else TextSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                TrackingStatus.IN_PROGRESS,
-                                TrackingStatus.PLAN_TO_TRACK,
-                                TrackingStatus.COMPLETED,
-                                TrackingStatus.ON_HOLD,
-                                TrackingStatus.DROPPED
-                            ).forEach { st ->
-                                val selected = activeEffectiveStatus == st
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) AccentGold else Color.White.copy(alpha = 0.08f))
-                                        .clickable {
-                                            val updated = if (isLockedForTracker) {
-                                                when (activeTracker.key) {
-                                                    "ANILIST" -> localItem.copy(anilistStatus = st)
-                                                    "MAL" -> localItem.copy(malStatus = st)
-                                                    "BANGUMI" -> localItem.copy(bangumiStatus = st)
-                                                    "TRAKT" -> localItem.copy(traktStatus = st)
-                                                    "SIMKL" -> localItem.copy(simklStatus = st)
-                                                    "COMICK" -> localItem.copy(comickStatus = st)
-                                                    else -> localItem.copy(status = st)
-                                                }
-                                            } else {
-                                                val now = System.currentTimeMillis()
-                                                localItem.copy(
-                                                    status = st,
-                                                    startedAtMs = localItem.startedAtMs ?: if (st == TrackingStatus.IN_PROGRESS) now else null,
-                                                    finishedAtMs = localItem.finishedAtMs ?: if (st == TrackingStatus.COMPLETED) now else null
-                                                )
-                                            }
-                                            commitLocalUpdate(updated)
-                                        }
-                                        .padding(horizontal = 13.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = st.labelFor(localItem.mediaType),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) AmoledBlack else TextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // 3c & 3d. Status + Lock Status + Progress + Volumes + Split-Cour Offset
+                    MultiTrackerStatusAndProgressSection(
+                        localItem = localItem,
+                        activeTracker = activeTracker,
+                        isUniversalMode = isUniversalMode,
+                        overridesMap = overridesMap,
+                        commitLocalUpdate = { commitLocalUpdate(it) },
+                        onOpenExactProgressDialog = { showExactProgressDialog = true }
+                    )
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
 
-                    // 3d. Progress + Volumes + Split-Cour Season Offset
-                    val curOverride = overridesMap[activeTracker.key] ?: TrackerOverrideConfig()
-                    val isDecimalHours = localItem.mediaType == MediaType.VISUAL_NOVEL || localItem.mediaType == MediaType.GAME
-                    val currentProgressDisplayVal = if (isDecimalHours) {
-                        maxOf(localItem.playtimeHours, localItem.currentProgress)
-                    } else {
-                        localItem.currentProgress
-                    }
-                    fun applyProgressValue(rawVal: Double) {
-                        val clampedMin = rawVal.coerceAtLeast(0.0)
-                        val maxT = localItem.totalProgress
-                        val clamped = if (maxT != null && maxT > 0.0) clampedMin.coerceAtMost(maxT) else clampedMin
-                        val finalVal = if (isDecimalHours) (clamped * 10.0).roundToInt() / 10.0 else clamped
-                        commitLocalUpdate(
-                            if (isDecimalHours) {
-                                localItem.copy(currentProgress = finalVal, playtimeHours = finalVal)
-                            } else {
-                                localItem.copy(currentProgress = finalVal)
-                            }
-                        )
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = if (isDecimalHours) "PLAYTIME & PROGRESS (HOLD −/+ TO REPEAT · TAP NUMBER)" else "PROGRESS & SPLIT-COUR OFFSET (HOLD −/+ TO REPEAT)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondary,
-                            letterSpacing = 0.8.sp
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { showExactProgressDialog = true }
-                                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                            ) {
-                                val totStr = localItem.totalProgress?.takeIf { it > 0.0 }?.let { t ->
-                                    if (isDecimalHours) " / ${String.format(Locale.US, "%.1f", t)}" else " / ${t.toInt()}"
-                                }.orEmpty()
-                                val valStr = if (isDecimalHours) {
-                                    String.format(Locale.US, "%.1f", currentProgressDisplayVal)
-                                } else {
-                                    currentProgressDisplayVal.toInt().toString()
-                                }
-                                Text(
-                                    text = "${localItem.mediaType.unitLabel}: $valStr$totStr",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                                if (curOverride.episodeOffset != 0) {
-                                    val pushed = (localItem.currentProgress.toInt() + curOverride.episodeOffset).coerceAtLeast(0)
-                                    Text(
-                                        text = "${activeTracker.name} pushes: $pushed (offset ${if (curOverride.episodeOffset > 0) "+" else ""}${curOverride.episodeOffset})",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = AccentGold
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Tap number to enter exact value",
-                                        fontSize = 10.5.sp,
-                                        color = TextSecondary.copy(alpha = 0.72f)
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SmallStepCircle(Icons.Default.Remove) {
-                                    val step = if (isDecimalHours) 0.5 else 1.0
-                                    applyProgressValue(currentProgressDisplayVal - step)
-                                }
-                                SmallStepCircle(Icons.Default.Add, accent = true) {
-                                    val step = if (isDecimalHours) 0.5 else 1.0
-                                    applyProgressValue(currentProgressDisplayVal + step)
-                                }
-                            }
-                        }
-
-                        // Volumes stepper for Manga / Novels / Comics
-                        if (localItem.mediaType == MediaType.MANGA || localItem.mediaType == MediaType.NOVEL || localItem.mediaType == MediaType.COMIC || activeTracker.key in listOf("ANILIST", "MAL", "BANGUMI")) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Volumes Read: ${localItem.volumesProgress}",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    SmallStepCircle(Icons.Default.Remove) {
-                                        commitLocalUpdate(localItem.copy(volumesProgress = (localItem.volumesProgress - 1).coerceAtLeast(0)))
-                                    }
-                                    SmallStepCircle(Icons.Default.Add, accent = true) {
-                                        commitLocalUpdate(localItem.copy(volumesProgress = localItem.volumesProgress + 1))
-                                    }
-                                }
-                            }
-                        }
-
-                        // Steam Playtime & Achievements read/edit row
-                        if (activeTracker.key == "STEAM" || localItem.mediaType == MediaType.GAME) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Playtime: ${String.format(Locale.US, "%.1f", localItem.playtimeHours)}h" +
-                                        (localItem.steamAchievementsUnlocked?.let { u ->
-                                            val t = localItem.steamAchievementsTotal ?: 0
-                                            " · $u/$t Achievements"
-                                        }.orEmpty()),
-                                    fontSize = 13.sp,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-
-                        // Split-cour offset controls for episode-indexed trackers (only shown per-tracker)
-                        if (!isUniversalMode && activeTracker.key in listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT")) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Offset:", fontSize = 11.5.sp, color = TextSecondary)
-                                listOf(-12, -1, 0, 1, 12).forEach { delta ->
-                                    val label = if (delta == 0) "Reset (0)" else if (delta > 0) "+$delta" else "$delta"
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White.copy(alpha = 0.08f))
-                                            .clickable {
-                                                val nextOffset = if (delta == 0) 0 else curOverride.episodeOffset + delta
-                                                val nextMap = overridesMap.toMutableMap()
-                                                nextMap[activeTracker.key] = curOverride.copy(episodeOffset = nextOffset)
-                                                commitLocalUpdate(
-                                                    localItem.copy(
-                                                        trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)
-                                                    )
-                                                )
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (delta == 0) AccentGold else TextPrimary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-
-                    // 3e. Rating & Native Scale Conversion
-                    var sliderVal by remember(localItem.id, localItem.userRating) {
-                        mutableFloatStateOf(
-                            localItem.userRating?.takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: 0f
-                        )
-                    }
-                    val nativePreview = remember(sliderVal, activeTracker.key, isUniversalMode, universalTargetKeys) {
-                        if (sliderVal < 0.5f) "Unrated"
-                        else if (isUniversalMode) {
-                            val parts = universalTargetKeys.map { k ->
-                                when (k) {
-                                    "ANILIST" -> "AL ${(sliderVal * 10f).roundToInt()}/100"
-                                    "MAL" -> "MAL ${sliderVal.roundToInt()}/10"
-                                    "BANGUMI" -> "BGM ${sliderVal.roundToInt()}/10"
-                                    "TRAKT" -> "Trakt ${sliderVal.roundToInt()}/10"
-                                    "SIMKL" -> "Simkl ${sliderVal.roundToInt()}/10"
-                                    "TMDB" -> "TMDb ${((sliderVal * 2f).roundToInt() / 2.0)}/10"
-                                    "HARDCOVER" -> "HC ${((sliderVal / 2f) * 2f).roundToInt() / 2.0}★"
-                                    "VNDB" -> "VNDB ${(sliderVal * 10f).roundToInt()}/100"
-                                    else -> k
-                                }
-                            }
-                            if (parts.isEmpty()) "No targets" else parts.joinToString(" · ")
-                        } else when (activeTracker.key) {
-                            "ANILIST", "VNDB", "IGDB" -> "${(sliderVal * 10f).roundToInt()}/100"
-                            "HARDCOVER" -> "${((sliderVal / 2f) * 2f).roundToInt() / 2.0}★ / 5"
-                            "TMDB" -> "${((sliderVal * 2f).roundToInt() / 2.0)}/10"
-                            else -> "${sliderVal.roundToInt()}/10"
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isUniversalMode) "UNIVERSAL RATING (AUTO-ADAPTED)" else "RATING · ${activeTracker.scoreFormat.uppercase()}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSecondary,
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = if (sliderVal < 0.5f) "Unrated" else "${String.format(Locale.US, "%.1f", sliderVal)}/10",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentGold
-                            )
-                        }
-                        if (sliderVal >= 0.5f) {
-                            Text(
-                                text = nativePreview,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Slider(
-                            value = sliderVal,
-                            onValueChange = { sliderVal = ((it * 10f).roundToInt()) / 10f },
-                            onValueChangeFinished = {
-                                val nextRating = if (sliderVal < 0.95f) null else sliderVal.coerceIn(1.0f, 10.0f)
-                                commitLocalUpdate(localItem.copy(userRating = nextRating))
-                            },
-                            valueRange = 0f..10f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = AccentGold,
-                                activeTrackColor = AccentGold,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
-                            )
-                        )
-                    }
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-
-                    // 3f. Dates & Rewatches 3-Column Row
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { datePickTarget = "START" },
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("STARTED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                            Text(formatSheetDate(localItem.startedAtMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { datePickTarget = "FINISH" },
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("FINISHED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                            Text(formatSheetDate(localItem.finishedAtMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                        }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("REWATCHES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "-", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextSecondary,
-                                    modifier = Modifier.repeatingClickable {
-                                        val nextR = (localItem.rewatchCount - 1).coerceAtLeast(0)
-                                        commitLocalUpdate(localItem.copy(rewatchCount = nextR, malRewatches = nextR))
-                                    }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                                Text("${localItem.rewatchCount}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentGold)
-                                Text(
-                                    "+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AccentGold,
-                                    modifier = Modifier.repeatingClickable {
-                                        val nextR = localItem.rewatchCount + 1
-                                        commitLocalUpdate(localItem.copy(rewatchCount = nextR, malRewatches = nextR))
-                                    }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-
-                    // 3g. Unified Personal Note + Custom Per-Tracker Override + Real Cap Counter
-                    val noteCap = if (isUniversalMode) 2000 else activeTracker.noteCap
-                    val isCustomOverride = !isUniversalMode && curOverride.useCustomNote
-                    val activeNoteText = if (isCustomOverride) {
-                        curOverride.customNote.orEmpty()
-                    } else {
-                        localItem.personalNotes ?: when (if (isUniversalMode) "ALL" else activeTracker.key) {
-                            "ANILIST" -> localItem.anilistNotes.orEmpty()
-                            "MAL" -> localItem.malComments.orEmpty()
-                            "BANGUMI" -> localItem.bangumiComment.orEmpty()
-                            "SIMKL" -> localItem.simklMemo.orEmpty()
-                            else -> ""
-                        }
-                    }
-                    var draftNote by remember(localItem.id, selectedTrackerKey, isCustomOverride, activeNoteText) {
-                        mutableStateOf(activeNoteText)
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "PERSONAL NOTE",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextSecondary,
-                                    letterSpacing = 0.8.sp
-                                )
-                                val capStr = if (noteCap > 0) "${draftNote.length}/$noteCap chars" else "${draftNote.length} chars"
-                                Text(
-                                    text = if (isUniversalMode) "Auto-adapted per service limit · $capStr"
-                                    else if (isCustomOverride) "Custom for ${activeTracker.name} · $capStr"
-                                    else "Mirrored with Details · $capStr",
-                                    fontSize = 10.5.sp,
-                                    color = if (noteCap > 0 && draftNote.length > noteCap) Color(0xFFF59E0B) else AccentGold.copy(alpha = 0.85f)
-                                )
-                            }
-                            if (!isUniversalMode) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCustomOverride) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
-                                        .clickable {
-                                            val nextOv = curOverride.copy(
-                                                useCustomNote = !isCustomOverride,
-                                                customNote = if (!isCustomOverride && curOverride.customNote.isNullOrBlank()) draftNote else curOverride.customNote
-                                            )
-                                            val nextMap = overridesMap.toMutableMap()
-                                            nextMap[activeTracker.key] = nextOv
-                                            commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (isCustomOverride) "Custom Override" else "Global Note",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isCustomOverride) AccentGold else TextSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            BasicTextField(
-                                value = draftNote,
-                                onValueChange = { next ->
-                                    draftNote = next
-                                    val clean = next.takeIf { it.isNotEmpty() }
-                                    if (isCustomOverride) {
-                                        val nextMap = overridesMap.toMutableMap()
-                                        nextMap[activeTracker.key] = curOverride.copy(useCustomNote = true, customNote = clean)
-                                        commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
-                                    } else {
-                                        commitLocalUpdate(
-                                            localItem.copy(
-                                                personalNotes = clean,
-                                                anilistNotes = clean?.take(2000),
-                                                malComments = clean?.take(1000),
-                                                bangumiComment = clean?.take(380),
-                                                simklMemo = clean?.take(140)
-                                            )
-                                        )
-                                    }
-                                },
-                                textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp, lineHeight = 19.sp),
-                                cursorBrush = SolidColor(AccentGold),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            if (draftNote.isEmpty()) {
-                                Text(
-                                    text = if (isUniversalMode) "Write a unified personal note..." else "Write a note for ${activeTracker.name}...",
-                                    fontSize = 13.sp,
-                                    color = TextSecondary.copy(alpha = 0.55f)
-                                )
-                            }
-                        }
-                    }
+                    // 3e, 3f & 3g. Rating + Dates & Rewatches + Personal Note
+                    MultiTrackerRatingDatesNotesSection(
+                        localItem = localItem,
+                        activeTracker = activeTracker,
+                        selectedTrackerKey = selectedTrackerKey,
+                        isUniversalMode = isUniversalMode,
+                        universalTargetKeys = universalTargetKeys,
+                        overridesMap = overridesMap,
+                        commitLocalUpdate = { commitLocalUpdate(it) },
+                        onOpenDatePicker = { datePickTarget = it }
+                    )
 
                     if (isUniversalMode) {
                         Button(
@@ -1678,158 +976,16 @@ fun MultiTrackerSheet(
                         }
                     }
 
-                    // 3h. Native Tracker Extras (per individual tracker)
-                    if (!isUniversalMode) when (activeTracker.key) {
-                        "ANILIST" -> {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("ANILIST EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                                TrackerToggleRow(
-                                    label = "Favorite on AniList",
-                                    leadingIcon = if (localItem.anilistFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    leadingIconTint = if (localItem.anilistFavorite) AccentGold else TextSecondary,
-                                    checked = localItem.anilistFavorite,
-                                    onToggle = { v ->
-                                        commitLocalUpdate(localItem.copy(anilistFavorite = v, isFavorite = v || localItem.isFavorite))
-                                    }
-                                )
-                                TrackerToggleRow(
-                                    label = "Private Entry",
-                                    checked = localItem.anilistPrivate,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistPrivate = v)) }
-                                )
-                                TrackerToggleRow(
-                                    label = "Hide from Status Lists",
-                                    checked = localItem.anilistHiddenFromStatus,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistHiddenFromStatus = v)) }
-                                )
-                            }
-                        }
-                        "MAL" -> {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("MYANIMELIST EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                                TrackerToggleRow(
-                                    label = "Currently Rewatching / Rereading",
-                                    checked = localItem.malRewatching,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(malRewatching = v)) }
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Priority:", fontSize = 12.5.sp, color = TextSecondary)
-                                    listOf(0 to "Low", 1 to "Medium", 2 to "High").forEach { (pVal, pLbl) ->
-                                        val sel = localItem.malPriority == pVal
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (sel) AccentGold else Color.White.copy(alpha = 0.08f))
-                                                .clickable { commitLocalUpdate(localItem.copy(malPriority = pVal)) }
-                                                .padding(horizontal = 11.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(pLbl, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) AmoledBlack else TextPrimary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        "BANGUMI" -> {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("BANGUMI EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                                TrackerToggleRow(
-                                    label = "Visible to Friends Only (Private)",
-                                    checked = localItem.bangumiPrivate,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(bangumiPrivate = v)) }
-                                )
-                            }
-                        }
-                        "SIMKL" -> {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("SIMKL EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                                TrackerToggleRow(
-                                    label = "Private Memo",
-                                    checked = localItem.simklPrivate,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(simklPrivate = v)) }
-                                )
-                            }
-                        }
-                        "HARDCOVER" -> {
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("HARDCOVER EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
-                                TrackerToggleRow(
-                                    label = "Private Shelf Entry",
-                                    checked = localItem.anilistPrivate,
-                                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistPrivate = v)) }
-                                )
-                            }
-                        }
-                    }
-
-                    // 3i. Danger Footer: Unlink Locally | Delete from Tracker
-                    if (!isUniversalMode && activeTracker.boundId != null) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.07f))
-                                    .clickable {
-                                        val unlinked = activeTracker.onUpdateBoundId(null)
-                                        val nextMap = matchedSnapshots.toMutableMap().apply { remove(activeTracker.key) }
-                                        val cleaned = unlinked.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextMap))
-                                        commitLocalUpdate(cleaned)
-                                        syncStatusBanner = true to "Unlinked ${activeTracker.name} locally"
-                                    }
-                                    .padding(horizontal = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.LinkOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "Unlink Locally",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFEF4444).copy(alpha = 0.16f))
-                                    .clickable { deleteDialogTracker = activeTracker }
-                                    .padding(horizontal = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "Delete Remote",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFCA5A5),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    // 3h & 3i. Native Tracker Extras & Danger Footer
+                    MultiTrackerExtrasAndDangerSection(
+                        localItem = localItem,
+                        activeTracker = activeTracker,
+                        isUniversalMode = isUniversalMode,
+                        matchedSnapshots = matchedSnapshots,
+                        commitLocalUpdate = { commitLocalUpdate(it) },
+                        onSyncStatusBanner = { syncStatusBanner = it },
+                        onRequestDeleteDialog = { deleteDialogTracker = it }
+                    )
                 }
             }
         }
@@ -2237,6 +1393,943 @@ fun SearchAndRebindBottomSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiTrackerSwitcherStrip(
+    localItem: MediaItemEntity,
+    trackers: List<TrackerDef>,
+    activeTracker: TrackerDef,
+    matchedSnapshots: Map<String, RemoteTrackerEntrySnapshot>,
+    isUniversalMode: Boolean,
+    universalTargetKeys: Set<String>,
+    showAllTrackers: Boolean,
+    onSelectTracker: (String) -> Unit,
+    onToggleShowAll: () -> Unit
+) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "UNIVERSAL_TILE") {
+            val readyCount = universalTargetKeys.size
+            Column(
+                modifier = Modifier
+                    .width(66.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isUniversalMode) AccentGold.copy(alpha = 0.16f)
+                        else Color.White.copy(alpha = 0.05f)
+                    )
+                    .clickable { onSelectTracker("UNIVERSAL") }
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                val uThumb = ArtworkModelResolver.toCoilModel(
+                    localItem.customCoverPath?.takeIf { it.isNotBlank() }
+                        ?: localItem.coverUrl.takeIf { it.isNotBlank() }
+                )
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (uThumb != null) DarkSurfaceCard else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (uThumb != null) {
+                        AsyncImage(
+                            model = uThumb,
+                            contentDescription = "Universal",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AmoledBlack.copy(alpha = 0.45f))
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Sync,
+                        contentDescription = "Universal Sync",
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "Universal",
+                    fontSize = 10.5.sp,
+                    fontWeight = if (isUniversalMode) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isUniversalMode) AccentGold else TextPrimary,
+                    maxLines = 1
+                )
+                Text(
+                    text = if (readyCount > 0) "$readyCount Ready" else "Setup",
+                    fontSize = 9.sp,
+                    color = if (readyCount > 0) AccentGold else TextSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+
+        itemsIndexed(trackers, key = { _, t -> t.key }) { _, trk ->
+            val selected = !isUniversalMode && trk.key == activeTracker.key
+            val snap = matchedSnapshots[trk.key]
+            val rawThumb = if (trk.boundId != null) {
+                localItem.customCoverPath?.takeIf { it.isNotBlank() }
+                    ?: snap?.coverUrl?.takeIf { it.isNotBlank() }
+                    ?: localItem.coverUrl.takeIf { it.isNotBlank() }
+            } else {
+                snap?.coverUrl?.takeIf { it.isNotBlank() }
+            }
+            val thumbModel = ArtworkModelResolver.toCoilModel(rawThumb)
+            val statusDotColor = when {
+                trk.boundId == null -> Color.White.copy(alpha = 0.25f)
+                !trk.isSignedIn && trk.supportsPush -> Color(0xFFEF4444)
+                snap?.remoteProgress != null && snap.remoteProgress.toInt() != localItem.currentProgress.toInt() -> Color(0xFFF59E0B)
+                else -> AccentGold
+            }
+            val statusWord = when {
+                trk.boundId == null -> "Unlinked"
+                !trk.isSignedIn && trk.supportsPush -> "Signed Out"
+                snap?.remoteProgress != null && snap.remoteProgress.toInt() != localItem.currentProgress.toInt() -> "Diff"
+                else -> "Linked"
+            }
+
+            Column(
+                modifier = Modifier
+                    .width(66.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) AccentGold.copy(alpha = 0.16f)
+                        else Color.White.copy(alpha = 0.05f)
+                    )
+                    .clickable { onSelectTracker(trk.key) }
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (thumbModel != null) DarkSurfaceCard else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (thumbModel != null) {
+                        AsyncImage(
+                            model = thumbModel,
+                            contentDescription = trk.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        com.omnitrack.app.ui.components.TrackerBrandLogo(
+                            serviceKey = trk.key,
+                            size = 16.dp,
+                            cornerRadius = 4.dp,
+                            innerPadding = 2.dp,
+                            showContainer = true,
+                            containerColor = AmoledBlack.copy(alpha = 0.85f),
+                            borderColor = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(3.dp)
+                        )
+                    } else {
+                        com.omnitrack.app.ui.components.TrackerBrandLogo(
+                            serviceKey = trk.key,
+                            size = 28.dp,
+                            cornerRadius = 6.dp,
+                            alpha = 0.85f
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                }
+                Text(
+                    text = trk.name,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) AccentGold else TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = statusWord,
+                    fontSize = 9.sp,
+                    color = statusDotColor,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Trailing "+ All" cross-category expander tile
+        item(key = "all_trackers_toggle") {
+            Column(
+                modifier = Modifier
+                    .width(64.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (showAllTrackers) AccentGold.copy(alpha = 0.18f)
+                        else Color.White.copy(alpha = 0.05f)
+                    )
+                    .clickable { onToggleShowAll() }
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color.White.copy(alpha = 0.06f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (showAllTrackers) Icons.Default.Close else Icons.Default.Add,
+                        contentDescription = "All Trackers",
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = if (showAllTrackers) "Relevant" else "+ All",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold
+                )
+                Text(
+                    text = "11 Apps",
+                    fontSize = 9.sp,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiTrackerStatusAndProgressSection(
+    localItem: MediaItemEntity,
+    activeTracker: TrackerDef,
+    isUniversalMode: Boolean,
+    overridesMap: Map<String, TrackerOverrideConfig>,
+    commitLocalUpdate: (MediaItemEntity) -> Unit,
+    onOpenExactProgressDialog: () -> Unit
+) {
+    // 3c. Status + Lock Status
+    val (isLockedForTracker, lockedStatusForTracker) = if (isUniversalMode) {
+        false to null
+    } else when (activeTracker.key) {
+        "ANILIST" -> localItem.isAnilistStatusLocked to localItem.anilistStatus
+        "MAL" -> localItem.isMalStatusLocked to localItem.malStatus
+        "BANGUMI" -> localItem.isBangumiStatusLocked to localItem.bangumiStatus
+        "TRAKT" -> localItem.isTraktStatusLocked to localItem.traktStatus
+        "SIMKL" -> localItem.isSimklStatusLocked to localItem.simklStatus
+        "COMICK" -> localItem.isComickStatusLocked to localItem.comickStatus
+        else -> false to null
+    }
+    val activeEffectiveStatus = if (isLockedForTracker && lockedStatusForTracker != null) {
+        lockedStatusForTracker
+    } else {
+        localItem.status
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "STATUS",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextSecondary,
+                letterSpacing = 0.8.sp
+            )
+            if (!isUniversalMode && activeTracker.supportsStatusLock) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isLockedForTracker) AccentGold.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.06f)
+                        )
+                        .clickable {
+                            val nextLocked = !isLockedForTracker
+                            val updated = when (activeTracker.key) {
+                                "ANILIST" -> localItem.copy(isAnilistStatusLocked = nextLocked, anilistStatus = if (nextLocked) localItem.status else null)
+                                "MAL" -> localItem.copy(isMalStatusLocked = nextLocked, malStatus = if (nextLocked) localItem.status else null)
+                                "BANGUMI" -> localItem.copy(isBangumiStatusLocked = nextLocked, bangumiStatus = if (nextLocked) localItem.status else null)
+                                "TRAKT" -> localItem.copy(isTraktStatusLocked = nextLocked, traktStatus = if (nextLocked) localItem.status else null)
+                                "SIMKL" -> localItem.copy(isSimklStatusLocked = nextLocked, simklStatus = if (nextLocked) localItem.status else null)
+                                "COMICK" -> localItem.copy(isComickStatusLocked = nextLocked, comickStatus = if (nextLocked) localItem.status else null)
+                                else -> localItem
+                            }
+                            commitLocalUpdate(updated)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isLockedForTracker) Icons.Default.Lock else Icons.Default.LockOpen,
+                        contentDescription = "Lock Status",
+                        tint = if (isLockedForTracker) AccentGold else TextSecondary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = if (isLockedForTracker) "Status Locked to ${activeTracker.name}" else "Sync Status Globally",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isLockedForTracker) AccentGold else TextSecondary
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                TrackingStatus.IN_PROGRESS,
+                TrackingStatus.PLAN_TO_TRACK,
+                TrackingStatus.COMPLETED,
+                TrackingStatus.ON_HOLD,
+                TrackingStatus.DROPPED
+            ).forEach { st ->
+                val selected = activeEffectiveStatus == st
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) AccentGold else Color.White.copy(alpha = 0.08f))
+                        .clickable {
+                            val updated = if (isLockedForTracker) {
+                                when (activeTracker.key) {
+                                    "ANILIST" -> localItem.copy(anilistStatus = st)
+                                    "MAL" -> localItem.copy(malStatus = st)
+                                    "BANGUMI" -> localItem.copy(bangumiStatus = st)
+                                    "TRAKT" -> localItem.copy(traktStatus = st)
+                                    "SIMKL" -> localItem.copy(simklStatus = st)
+                                    "COMICK" -> localItem.copy(comickStatus = st)
+                                    else -> localItem.copy(status = st)
+                                }
+                            } else {
+                                val now = System.currentTimeMillis()
+                                localItem.copy(
+                                    status = st,
+                                    startedAtMs = localItem.startedAtMs ?: if (st == TrackingStatus.IN_PROGRESS) now else null,
+                                    finishedAtMs = localItem.finishedAtMs ?: if (st == TrackingStatus.COMPLETED) now else null
+                                )
+                            }
+                            commitLocalUpdate(updated)
+                        }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = st.labelFor(localItem.mediaType),
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) AmoledBlack else TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+
+    // 3d. Progress + Volumes + Split-Cour Season Offset
+    val curOverride = overridesMap[activeTracker.key] ?: TrackerOverrideConfig()
+    val isDecimalHours = localItem.mediaType == MediaType.VISUAL_NOVEL || localItem.mediaType == MediaType.GAME
+    val currentProgressDisplayVal = if (isDecimalHours) {
+        maxOf(localItem.playtimeHours, localItem.currentProgress)
+    } else {
+        localItem.currentProgress
+    }
+    fun applyProgressValue(rawVal: Double) {
+        val clampedMin = rawVal.coerceAtLeast(0.0)
+        val maxT = localItem.totalProgress
+        val clamped = if (maxT != null && maxT > 0.0) clampedMin.coerceAtMost(maxT) else clampedMin
+        val finalVal = if (isDecimalHours) (clamped * 10.0).roundToInt() / 10.0 else clamped
+        commitLocalUpdate(
+            if (isDecimalHours) {
+                localItem.copy(currentProgress = finalVal, playtimeHours = finalVal)
+            } else {
+                localItem.copy(currentProgress = finalVal)
+            }
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = if (isDecimalHours) "PLAYTIME & PROGRESS (HOLD −/+ TO REPEAT · TAP NUMBER)" else "PROGRESS & SPLIT-COUR OFFSET (HOLD −/+ TO REPEAT)",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextSecondary,
+            letterSpacing = 0.8.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onOpenExactProgressDialog() }
+                    .padding(vertical = 2.dp, horizontal = 2.dp)
+            ) {
+                val totStr = localItem.totalProgress?.takeIf { it > 0.0 }?.let { t ->
+                    if (isDecimalHours) " / ${String.format(Locale.US, "%.1f", t)}" else " / ${t.toInt()}"
+                }.orEmpty()
+                val valStr = if (isDecimalHours) {
+                    String.format(Locale.US, "%.1f", currentProgressDisplayVal)
+                } else {
+                    currentProgressDisplayVal.toInt().toString()
+                }
+                Text(
+                    text = "${localItem.mediaType.unitLabel}: $valStr$totStr",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                if (curOverride.episodeOffset != 0) {
+                    val pushed = (localItem.currentProgress.toInt() + curOverride.episodeOffset).coerceAtLeast(0)
+                    Text(
+                        text = "${activeTracker.name} pushes: $pushed (offset ${if (curOverride.episodeOffset > 0) "+" else ""}${curOverride.episodeOffset})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentGold
+                    )
+                } else {
+                    Text(
+                        text = "Tap number to enter exact value",
+                        fontSize = 10.5.sp,
+                        color = TextSecondary.copy(alpha = 0.72f)
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallStepCircle(Icons.Default.Remove) {
+                    val step = if (isDecimalHours) 0.5 else 1.0
+                    applyProgressValue(currentProgressDisplayVal - step)
+                }
+                SmallStepCircle(Icons.Default.Add, accent = true) {
+                    val step = if (isDecimalHours) 0.5 else 1.0
+                    applyProgressValue(currentProgressDisplayVal + step)
+                }
+            }
+        }
+
+        // Volumes stepper for Manga / Novels / Comics
+        if (localItem.mediaType == MediaType.MANGA || localItem.mediaType == MediaType.NOVEL || localItem.mediaType == MediaType.COMIC || activeTracker.key in listOf("ANILIST", "MAL", "BANGUMI")) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Volumes Read: ${localItem.volumesProgress}",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallStepCircle(Icons.Default.Remove) {
+                        commitLocalUpdate(localItem.copy(volumesProgress = (localItem.volumesProgress - 1).coerceAtLeast(0)))
+                    }
+                    SmallStepCircle(Icons.Default.Add, accent = true) {
+                        commitLocalUpdate(localItem.copy(volumesProgress = localItem.volumesProgress + 1))
+                    }
+                }
+            }
+        }
+
+        // Steam Playtime & Achievements read/edit row
+        if (activeTracker.key == "STEAM" || localItem.mediaType == MediaType.GAME) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Playtime: ${String.format(Locale.US, "%.1f", localItem.playtimeHours)}h" +
+                        (localItem.steamAchievementsUnlocked?.let { u ->
+                            val t = localItem.steamAchievementsTotal ?: 0
+                            " · $u/$t Achievements"
+                        }.orEmpty()),
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        // Split-cour offset controls for episode-indexed trackers (only shown per-tracker)
+        if (!isUniversalMode && activeTracker.key in listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT")) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Offset:", fontSize = 11.5.sp, color = TextSecondary)
+                listOf(-12, -1, 0, 1, 12).forEach { delta ->
+                    val label = if (delta == 0) "Reset (0)" else if (delta > 0) "+$delta" else "$delta"
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                val nextOffset = if (delta == 0) 0 else curOverride.episodeOffset + delta
+                                val nextMap = overridesMap.toMutableMap()
+                                nextMap[activeTracker.key] = curOverride.copy(episodeOffset = nextOffset)
+                                commitLocalUpdate(
+                                    localItem.copy(
+                                        trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (delta == 0) AccentGold else TextPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiTrackerRatingDatesNotesSection(
+    localItem: MediaItemEntity,
+    activeTracker: TrackerDef,
+    selectedTrackerKey: String,
+    isUniversalMode: Boolean,
+    universalTargetKeys: Set<String>,
+    overridesMap: Map<String, TrackerOverrideConfig>,
+    commitLocalUpdate: (MediaItemEntity) -> Unit,
+    onOpenDatePicker: (String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val curOverride = overridesMap[activeTracker.key] ?: TrackerOverrideConfig()
+
+    // 3e. Rating & Native Scale Conversion
+    var sliderVal by remember(localItem.id, localItem.userRating) {
+        mutableFloatStateOf(
+            localItem.userRating?.takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: 0f
+        )
+    }
+    val nativePreview = remember(sliderVal, activeTracker.key, isUniversalMode, universalTargetKeys) {
+        if (sliderVal < 0.5f) "Unrated"
+        else if (isUniversalMode) {
+            val parts = universalTargetKeys.map { k ->
+                when (k) {
+                    "ANILIST" -> "AL ${(sliderVal * 10f).roundToInt()}/100"
+                    "MAL" -> "MAL ${sliderVal.roundToInt()}/10"
+                    "BANGUMI" -> "BGM ${sliderVal.roundToInt()}/10"
+                    "TRAKT" -> "Trakt ${sliderVal.roundToInt()}/10"
+                    "SIMKL" -> "Simkl ${sliderVal.roundToInt()}/10"
+                    "TMDB" -> "TMDb ${((sliderVal * 2f).roundToInt() / 2.0)}/10"
+                    "HARDCOVER" -> "HC ${((sliderVal / 2f) * 2f).roundToInt() / 2.0}★"
+                    "VNDB" -> "VNDB ${(sliderVal * 10f).roundToInt()}/100"
+                    else -> k
+                }
+            }
+            if (parts.isEmpty()) "No targets" else parts.joinToString(" · ")
+        } else when (activeTracker.key) {
+            "ANILIST", "VNDB", "IGDB" -> "${(sliderVal * 10f).roundToInt()}/100"
+            "HARDCOVER" -> "${((sliderVal / 2f) * 2f).roundToInt() / 2.0}★ / 5"
+            "TMDB" -> "${((sliderVal * 2f).roundToInt() / 2.0)}/10"
+            else -> "${sliderVal.roundToInt()}/10"
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isUniversalMode) "UNIVERSAL RATING (AUTO-ADAPTED)" else "RATING · ${activeTracker.scoreFormat.uppercase()}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextSecondary,
+                letterSpacing = 0.8.sp
+            )
+            Text(
+                text = if (sliderVal < 0.5f) "Unrated" else "${String.format(Locale.US, "%.1f", sliderVal)}/10",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AccentGold
+            )
+        }
+        if (sliderVal >= 0.5f) {
+            Text(
+                text = nativePreview,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Slider(
+            value = sliderVal,
+            onValueChange = { sliderVal = ((it * 10f).roundToInt()) / 10f },
+            onValueChangeFinished = {
+                val nextRating = if (sliderVal < 0.95f) null else sliderVal.coerceIn(1.0f, 10.0f)
+                commitLocalUpdate(localItem.copy(userRating = nextRating))
+            },
+            valueRange = 0f..10f,
+            colors = SliderDefaults.colors(
+                thumbColor = AccentGold,
+                activeTrackColor = AccentGold,
+                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+            )
+        )
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+
+    // 3f. Dates & Rewatches 3-Column Row
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onOpenDatePicker("START") },
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text("STARTED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+            Text(formatSheetDate(localItem.startedAtMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onOpenDatePicker("FINISH") },
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text("FINISHED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+            Text(formatSheetDate(localItem.finishedAtMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("REWATCHES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "-", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextSecondary,
+                    modifier = Modifier.repeatingClickable {
+                        val nextR = (localItem.rewatchCount - 1).coerceAtLeast(0)
+                        commitLocalUpdate(localItem.copy(rewatchCount = nextR, malRewatches = nextR))
+                    }.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text("${localItem.rewatchCount}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                Text(
+                    "+", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AccentGold,
+                    modifier = Modifier.repeatingClickable {
+                        val nextR = localItem.rewatchCount + 1
+                        commitLocalUpdate(localItem.copy(rewatchCount = nextR, malRewatches = nextR))
+                    }.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+
+    // 3g. Unified Personal Note + Custom Per-Tracker Override + Real Cap Counter
+    val noteCap = if (isUniversalMode) 2000 else activeTracker.noteCap
+    val isCustomOverride = !isUniversalMode && curOverride.useCustomNote
+    val activeNoteText = if (isCustomOverride) {
+        curOverride.customNote.orEmpty()
+    } else {
+        localItem.personalNotes ?: when (if (isUniversalMode) "ALL" else activeTracker.key) {
+            "ANILIST" -> localItem.anilistNotes.orEmpty()
+            "MAL" -> localItem.malComments.orEmpty()
+            "BANGUMI" -> localItem.bangumiComment.orEmpty()
+            "SIMKL" -> localItem.simklMemo.orEmpty()
+            else -> ""
+        }
+    }
+    var draftNote by remember(localItem.id, selectedTrackerKey, isCustomOverride, activeNoteText) {
+        mutableStateOf(activeNoteText)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "PERSONAL NOTE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary,
+                    letterSpacing = 0.8.sp
+                )
+                val capStr = if (noteCap > 0) "${draftNote.length}/$noteCap chars" else "${draftNote.length} chars"
+                Text(
+                    text = if (isUniversalMode) "Auto-adapted per service limit · $capStr"
+                    else if (isCustomOverride) "Custom for ${activeTracker.name} · $capStr"
+                    else "Mirrored with Details · $capStr",
+                    fontSize = 10.5.sp,
+                    color = if (noteCap > 0 && draftNote.length > noteCap) Color(0xFFF59E0B) else AccentGold.copy(alpha = 0.85f)
+                )
+            }
+            if (!isUniversalMode) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isCustomOverride) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+                        .clickable {
+                            val nextOv = curOverride.copy(
+                                useCustomNote = !isCustomOverride,
+                                customNote = if (!isCustomOverride && curOverride.customNote.isNullOrBlank()) draftNote else curOverride.customNote
+                            )
+                            val nextMap = overridesMap.toMutableMap()
+                            nextMap[activeTracker.key] = nextOv
+                            commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isCustomOverride) "Custom Override" else "Global Note",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCustomOverride) AccentGold else TextSecondary
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            BasicTextField(
+                value = draftNote,
+                onValueChange = { next ->
+                    draftNote = next
+                    val clean = next.takeIf { it.isNotEmpty() }
+                    if (isCustomOverride) {
+                        val nextMap = overridesMap.toMutableMap()
+                        nextMap[activeTracker.key] = curOverride.copy(useCustomNote = true, customNote = clean)
+                        commitLocalUpdate(localItem.copy(trackerOverridesJson = TrackerMetadataCodec.encodeOverrides(nextMap)))
+                    } else {
+                        commitLocalUpdate(
+                            localItem.copy(
+                                personalNotes = clean,
+                                anilistNotes = clean?.take(2000),
+                                malComments = clean?.take(1000),
+                                bangumiComment = clean?.take(380),
+                                simklMemo = clean?.take(140)
+                            )
+                        )
+                    }
+                },
+                textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp, lineHeight = 19.sp),
+                cursorBrush = SolidColor(AccentGold),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (draftNote.isEmpty()) {
+                Text(
+                    text = if (isUniversalMode) "Write a unified personal note..." else "Write a note for ${activeTracker.name}...",
+                    fontSize = 13.sp,
+                    color = TextSecondary.copy(alpha = 0.55f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiTrackerExtrasAndDangerSection(
+    localItem: MediaItemEntity,
+    activeTracker: TrackerDef,
+    isUniversalMode: Boolean,
+    matchedSnapshots: Map<String, RemoteTrackerEntrySnapshot>,
+    commitLocalUpdate: (MediaItemEntity) -> Unit,
+    onSyncStatusBanner: (Pair<Boolean, String>) -> Unit,
+    onRequestDeleteDialog: (TrackerDef) -> Unit
+) {
+    // 3h. Native Tracker Extras (per individual tracker)
+    if (!isUniversalMode) when (activeTracker.key) {
+        "ANILIST" -> {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ANILIST EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+                TrackerToggleRow(
+                    label = "Favorite on AniList",
+                    leadingIcon = if (localItem.anilistFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    leadingIconTint = if (localItem.anilistFavorite) AccentGold else TextSecondary,
+                    checked = localItem.anilistFavorite,
+                    onToggle = { v ->
+                        commitLocalUpdate(localItem.copy(anilistFavorite = v, isFavorite = v || localItem.isFavorite))
+                    }
+                )
+                TrackerToggleRow(
+                    label = "Private Entry",
+                    checked = localItem.anilistPrivate,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistPrivate = v)) }
+                )
+                TrackerToggleRow(
+                    label = "Hide from Status Lists",
+                    checked = localItem.anilistHiddenFromStatus,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistHiddenFromStatus = v)) }
+                )
+            }
+        }
+        "MAL" -> {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("MYANIMELIST EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+                TrackerToggleRow(
+                    label = "Currently Rewatching / Rereading",
+                    checked = localItem.malRewatching,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(malRewatching = v)) }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Priority:", fontSize = 12.5.sp, color = TextSecondary)
+                    listOf(0 to "Low", 1 to "Medium", 2 to "High").forEach { (pVal, pLbl) ->
+                        val sel = localItem.malPriority == pVal
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) AccentGold else Color.White.copy(alpha = 0.08f))
+                                .clickable { commitLocalUpdate(localItem.copy(malPriority = pVal)) }
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            Text(pLbl, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (sel) AmoledBlack else TextPrimary)
+                        }
+                    }
+                }
+            }
+        }
+        "BANGUMI" -> {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("BANGUMI EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+                TrackerToggleRow(
+                    label = "Visible to Friends Only (Private)",
+                    checked = localItem.bangumiPrivate,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(bangumiPrivate = v)) }
+                )
+            }
+        }
+        "SIMKL" -> {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SIMKL EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+                TrackerToggleRow(
+                    label = "Private Memo",
+                    checked = localItem.simklPrivate,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(simklPrivate = v)) }
+                )
+            }
+        }
+        "HARDCOVER" -> {
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("HARDCOVER EXTRAS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+                TrackerToggleRow(
+                    label = "Private Shelf Entry",
+                    checked = localItem.anilistPrivate,
+                    onToggle = { v -> commitLocalUpdate(localItem.copy(anilistPrivate = v)) }
+                )
+            }
+        }
+    }
+
+    // 3i. Danger Footer: Unlink Locally | Delete from Tracker
+    if (!isUniversalMode && activeTracker.boundId != null) {
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .clickable {
+                        val unlinked = activeTracker.onUpdateBoundId(null)
+                        val nextMap = matchedSnapshots.toMutableMap().apply { remove(activeTracker.key) }
+                        val cleaned = unlinked.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextMap))
+                        commitLocalUpdate(cleaned)
+                        onSyncStatusBanner(true to "Unlinked ${activeTracker.name} locally")
+                    }
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.LinkOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Unlink Locally",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                    .clickable { onRequestDeleteDialog(activeTracker) }
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Delete Remote",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFCA5A5),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
