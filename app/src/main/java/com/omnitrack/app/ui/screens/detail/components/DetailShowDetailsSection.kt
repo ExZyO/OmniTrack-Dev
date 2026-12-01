@@ -109,7 +109,7 @@ fun DetailGeneralInfoSection(
         else -> "Details"
     }
 
-    private fun titleCaseUnderscored(raw: String): String = raw.trim()
+    fun titleCaseUnderscored(raw: String): String = raw.trim()
         .replace('_', ' ')
         .lowercase()
         .split(Regex("""\s+"""))

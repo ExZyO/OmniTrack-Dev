@@ -3326,7 +3326,7 @@ private fun UnderlineFilterGroup(
 private fun primaryCommunityRating(item: com.omnitrack.app.data.db.dto.MediaCardSummary): Float =
     when (item.mediaType) {
         MediaType.MOVIE, MediaType.SHOW ->
-            item.imdbScore ?: item.communityScore ?: item.traktScore ?: item.audienceScore ?: 0f
+            item.imdbScore ?: item.communityScore ?: item.traktScore?.let { it / 10f } ?: item.audienceScore?.let { it / 10f } ?: 0f
         else ->
             item.communityScore ?: item.imdbScore ?: 0f
     }

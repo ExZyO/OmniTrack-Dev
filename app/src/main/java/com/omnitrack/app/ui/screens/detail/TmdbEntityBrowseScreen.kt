@@ -241,9 +241,7 @@ fun TmdbEntityBrowseScreen(
                     val isNetwork = entityKind.equals("network", ignoreCase = true)
 
                     if (apiKey.isBlank()) {
-                        rails = emptyList()
-                        isLoading = false
-                        return@LaunchedEffect
+                        return@withContext null
                     }
 
                     if (targetId != null && targetId > 0) {
