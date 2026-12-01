@@ -129,6 +129,9 @@ import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -157,10 +160,10 @@ fun DiscoverView(
     val scope = rememberCoroutineScope()
 
     val geminiKey by prefManager.geminiApiKey.collectAsState(initial = "")
-    val geminiModel by prefManager.geminiModel.collectAsState(initial = "gemini-2.5-flash")
+    val geminiModel by prefManager.geminiModel.collectAsState(initial = "gemini-4-hydrogen")
     val customGeminiModel by prefManager.customGeminiModel.collectAsState(initial = "")
     val useCustomGeminiModel by prefManager.useCustomGeminiModel.collectAsState(initial = false)
-    val activeGeminiModel by prefManager.activeGeminiModel.collectAsState(initial = "gemini-2.5-flash")
+    val activeGeminiModel by prefManager.activeGeminiModel.collectAsState(initial = "gemini-4-hydrogen")
     var showModelPickerSheet by remember { mutableStateOf(false) }
     val openRouterKey by prefManager.openRouterApiKey.collectAsState(initial = "")
     val tmdbKey by prefManager.tmdbApiKey.collectAsState(initial = "")
@@ -208,6 +211,10 @@ fun DiscoverView(
     )
     val heroClearLogosFlow = remember(homeViewModel) { homeViewModel?.heroClearLogos ?: MutableStateFlow(emptyMap()) }
     val heroClearLogos by heroClearLogosFlow.collectAsState()
+    val inFlightLogoKeysFlow = remember(homeViewModel) { homeViewModel?.inFlightHeroLogoKeys ?: MutableStateFlow(emptySet()) }
+    val inFlightHeroLogoKeys by inFlightLogoKeysFlow.collectAsState()
+    val resolvedEmptyLogoKeysFlow = remember(homeViewModel) { homeViewModel?.resolvedEmptyHeroLogoKeys ?: MutableStateFlow(emptySet()) }
+    val resolvedEmptyHeroLogoKeys by resolvedEmptyLogoKeysFlow.collectAsState()
     val streamingProvidersFlow = remember(homeViewModel) { homeViewModel?.streamingProviders ?: MutableStateFlow(emptyList()) }
     val selectedStreamingProviderIdFlow = remember(homeViewModel) { homeViewModel?.selectedStreamingProviderId ?: MutableStateFlow(null) }
     val streamingServiceTitlesFlow = remember(homeViewModel) { homeViewModel?.streamingServiceTitles ?: MutableStateFlow(emptyList()) }
@@ -345,6 +352,7 @@ fun DiscoverView(
             var queryToRun = trimmed
             var filterToRun = selectedFilter
             var resolvedBanner: String? = null
+            var aiResolvedTitles: List<String> = emptyList()
 
             if (useAiSearch && discoverSettings.showAiToggle) {
                 val aiResult = aiEngine.resolveQuery(
@@ -355,13 +363,18 @@ fun DiscoverView(
                 )
                 if (searchGenRef.get() != myGen) return@LaunchedEffect
                 if (aiResult.isAiResolved) {
-                    queryToRun = aiResult.resolvedTitle
-                    resolvedBanner = "AI [$activeGeminiModel]: \"${aiResult.resolvedTitle}\"" +
-                        (aiResult.detectedType?.let { " (${it.displayName})" } ?: "") +
-                        (aiResult.explanation?.let { " \u2022 $it" } ?: "")
+                    aiResolvedTitles = aiResult.resolvedTitles
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(5)
+                    queryToRun = aiResolvedTitles.firstOrNull() ?: aiResult.resolvedTitle
                     if (selectedFilter == MediaType.ALL && aiResult.detectedType != null) {
                         filterToRun = aiResult.detectedType
                     }
+                    val previewTitles = aiResolvedTitles.take(4).joinToString(" \u2022 ")
+                    resolvedBanner = "AI [${aiResult.usedModel ?: activeGeminiModel}]: $previewTitles" +
+                        (aiResult.explanation?.let { "\n$it" } ?: "")
                 } else {
                     if (aiResult.resolvedTitle != trimmed) {
                         queryToRun = aiResult.resolvedTitle
@@ -386,7 +399,7 @@ fun DiscoverView(
 
             val lastEffQuery = homeViewModel?.discoverLastEffectiveQuery ?: localLastEffectiveQuery
             val lastEffFilter = homeViewModel?.discoverLastEffectiveFilter ?: localLastEffectiveFilter
-            if (resultsFlow.value.isNotEmpty() && queryToRun == lastEffQuery && filterToRun == lastEffFilter) {
+            if (aiResolvedTitles.size <= 1 && resultsFlow.value.isNotEmpty() && queryToRun == lastEffQuery && filterToRun == lastEffFilter) {
                 localLastExecutedQuery = trimmed
                 localLastExecutedFilter = selectedFilter
                 localLastExecutedAi = useAiSearch
@@ -397,7 +410,12 @@ fun DiscoverView(
                 return@LaunchedEffect
             }
 
-            if (queryToRun != lastEffQuery) {
+            val effCacheKey = if (aiResolvedTitles.size > 1) {
+                aiResolvedTitles.joinToString("|")
+            } else {
+                queryToRun
+            }
+            if (effCacheKey != lastEffQuery) {
                 resultsFlow.value = emptyList()
             } else if (filterToRun != MediaType.ALL) {
                 resultsFlow.value = resultsFlow.value.filter { it.mediaType == filterToRun }
@@ -406,28 +424,89 @@ fun DiscoverView(
             localLastExecutedQuery = trimmed
             localLastExecutedFilter = selectedFilter
             localLastExecutedAi = useAiSearch
-            localLastEffectiveQuery = queryToRun
+            localLastEffectiveQuery = effCacheKey
             localLastEffectiveFilter = filterToRun
             homeViewModel?.discoverLastExecutedQuery = trimmed
             homeViewModel?.discoverLastExecutedFilter = selectedFilter
             homeViewModel?.discoverLastExecutedAi = useAiSearch
-            homeViewModel?.discoverLastEffectiveQuery = queryToRun
+            homeViewModel?.discoverLastEffectiveQuery = effCacheKey
             homeViewModel?.discoverLastEffectiveFilter = filterToRun
 
             isSearchingFlow.value = true
             try {
-                val results = searchRepository.searchAll(
-                    query = queryToRun,
-                    filter = filterToRun,
-                    tmdbApiKey = tmdbKey.ifBlank { null },
-                    onPartialResults = { partial ->
-                        if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
-                            resultsFlow.value = if (filterToRun == MediaType.ALL) partial else partial.filter { it.mediaType == filterToRun }
-                        }
+                if (aiResolvedTitles.size > 1) {
+                    val perTitleBatches = coroutineScope {
+                        aiResolvedTitles.mapIndexed { idx, candidateTitle ->
+                            async {
+                                val direct = searchRepository.searchAll(
+                                    query = candidateTitle,
+                                    filter = filterToRun,
+                                    tmdbApiKey = tmdbKey.ifBlank { null },
+                                    onPartialResults = if (idx == 0) {
+                                        { partial ->
+                                            if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
+                                                resultsFlow.value = if (filterToRun == MediaType.ALL) partial
+                                                else partial.filter { it.mediaType == filterToRun }
+                                            }
+                                        }
+                                    } else {
+                                        {}
+                                    }
+                                )
+                                val filteredDirect = if (filterToRun == MediaType.ALL) {
+                                    direct
+                                } else {
+                                    direct.filter { it.mediaType == filterToRun }
+                                }
+                                if (idx == 0 && filteredDirect.isEmpty() && filterToRun != MediaType.ALL && selectedFilter == MediaType.ALL) {
+                                    searchRepository.searchAll(
+                                        query = candidateTitle,
+                                        filter = MediaType.ALL,
+                                        tmdbApiKey = tmdbKey.ifBlank { null }
+                                    )
+                                } else {
+                                    filteredDirect
+                                }
+                            }
+                        }.awaitAll()
                     }
-                )
-                if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
-                    resultsFlow.value = if (filterToRun == MediaType.ALL) results else results.filter { it.mediaType == filterToRun }
+                    if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
+                        val seenKeys = HashSet<String>()
+                        val merged = ArrayList<SearchResultItem>()
+                        perTitleBatches.forEachIndexed { rankIdx, batch ->
+                            val limitForTitle = if (rankIdx == 0) 6 else 3
+                            batch.take(limitForTitle).forEach { entry ->
+                                val dedupKey = "${entry.mediaType.name}|${entry.anilistId ?: ""}|${entry.tmdbId ?: ""}|${entry.malId ?: ""}|${entry.vndbId ?: ""}|${entry.openLibraryId ?: ""}|${entry.steamAppId ?: ""}|${entry.title.trim().lowercase()}"
+                                if (seenKeys.add(dedupKey)) {
+                                    merged.add(entry)
+                                }
+                            }
+                        }
+                        resultsFlow.value = merged
+                    }
+                } else {
+                    var results = searchRepository.searchAll(
+                        query = queryToRun,
+                        filter = filterToRun,
+                        tmdbApiKey = tmdbKey.ifBlank { null },
+                        onPartialResults = { partial ->
+                            if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
+                                resultsFlow.value = if (filterToRun == MediaType.ALL) partial else partial.filter { it.mediaType == filterToRun }
+                            }
+                        }
+                    )
+                    if (useAiSearch && filterToRun != MediaType.ALL && selectedFilter == MediaType.ALL && results.isEmpty()) {
+                        results = searchRepository.searchAll(
+                            query = queryToRun,
+                            filter = MediaType.ALL,
+                            tmdbApiKey = tmdbKey.ifBlank { null }
+                        )
+                    } else if (filterToRun != MediaType.ALL) {
+                        results = results.filter { it.mediaType == filterToRun }
+                    }
+                    if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
+                        resultsFlow.value = results
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -737,7 +816,7 @@ fun DiscoverView(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (type == MediaType.ALL) "All Verticals" else type.displayName,
+                        text = if (type == MediaType.ALL) "All" else type.displayName,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = if (isSelected) TextPrimary else TextSecondary
@@ -1426,12 +1505,16 @@ fun DiscoverView(
                                         val lead = displayHeroPool.first()
                                         val match = findLibraryMatch(allMedia, lead)
                                         val logoKey = "T_${lead.mediaType.name}_${lead.title.lowercase()}"
-                                        val leadLogoUrl = if (!showHeroTitleLogos) null else (
+                                            val leadLogoUrl = if (!showHeroTitleLogos) null else (
                                             heroClearLogos[logoKey]
                                                 ?: match?.clearartUrl?.takeIf {
                                                     it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
                                                 }
                                         )
+                                        val leadEligible = (lead.mediaType == MediaType.MOVIE || lead.mediaType == MediaType.SHOW || lead.mediaType == MediaType.ANIME) &&
+                                            ((lead.tmdbId ?: 0L) > 0L || (lead.anilistId ?: 0L) > 0L)
+                                        val isResolvingLeadLogo = showHeroTitleLogos && leadLogoUrl.isNullOrBlank() && homeViewModel != null &&
+                                            (logoKey in inFlightHeroLogoKeys || (leadEligible && logoKey !in resolvedEmptyHeroLogoKeys))
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1442,6 +1525,7 @@ fun DiscoverView(
                                                 libraryMatch = match,
                                                 heroClearLogoUrl = leadLogoUrl,
                                                 showHeroTitleLogos = showHeroTitleLogos,
+                                                isResolvingLogo = isResolvingLeadLogo,
                                                 dimBanner = discoverSettings.dimHeroBanner,
                                                 bannerBlurDp = discoverSettings.resolveBannerBlurDp(lead.mediaType),
                                                 onDetails = {
@@ -1451,8 +1535,7 @@ fun DiscoverView(
                                                         EphemeralPreviewHolder.previewItem = lead.toMediaItemEntity()
                                                         onItemClick(-1L)
                                                     }
-                                                },
-                                                onAdd = { onAddMedia(lead) }
+                                                }
                                             )
                                         }
                                     }
@@ -1461,13 +1544,15 @@ fun DiscoverView(
                                             items = displayHeroPool,
                                             allMedia = allMedia,
                                             heroClearLogos = heroClearLogos,
+                                            inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                                            resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys,
+                                            hasHeroLogoResolver = homeViewModel != null,
                                             showHeroTitleLogos = showHeroTitleLogos,
                                             preferredTitleLang = preferredTitleLang,
                                             categoryKey = filterCacheKey,
                                             dimBanner = discoverSettings.dimHeroBanner,
                                             resolveBlurDp = { type -> discoverSettings.resolveBannerBlurDp(type) },
-                                            onItemClick = onItemClick,
-                                            onAddMedia = onAddMedia
+                                            onItemClick = onItemClick
                                         )
                                     }
                                     DiscoverLayoutStyle.MINIMAL_RAILS -> Unit
@@ -1921,10 +2006,10 @@ private fun DiscoverSpotlightBanner(
     libraryMatch: MediaCardSummary? = null,
     heroClearLogoUrl: String? = null,
     showHeroTitleLogos: Boolean = false,
+    isResolvingLogo: Boolean = false,
     dimBanner: Boolean = true,
     bannerBlurDp: Int = 0,
-    onDetails: () -> Unit,
-    onAdd: () -> Unit
+    onDetails: () -> Unit
 ) {
     val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
     val coverModel = remember(libraryMatch?.customCoverPath, libraryMatch?.coverUrl, item.coverUrl) {
@@ -2093,6 +2178,7 @@ private fun DiscoverSpotlightBanner(
                     title = item.title,
                     logoUrl = heroClearLogoUrl,
                     showLogoArt = showHeroTitleLogos,
+                    isResolvingLogo = isResolvingLogo,
                     maxLogoHeight = 46.dp,
                     maxLogoWidthFraction = 0.88f,
                     alignment = Alignment.CenterStart
@@ -2120,22 +2206,6 @@ private fun DiscoverSpotlightBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (libraryMatch != null) "In Library" else "+ Library",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(AccentGold.copy(alpha = 0.18f))
-                            .clickable(onClick = if (libraryMatch != null) onDetails else onAdd)
-                            .padding(horizontal = 11.dp, vertical = 6.dp)
-                    )
-                }
             }
         }
     }
@@ -2146,13 +2216,15 @@ private fun DiscoverHeroCarousel(
     items: List<SearchResultItem>,
     allMedia: List<MediaCardSummary>,
     heroClearLogos: Map<String, String> = emptyMap(),
+    inFlightHeroLogoKeys: Set<String> = emptySet(),
+    resolvedEmptyHeroLogoKeys: Set<String> = emptySet(),
+    hasHeroLogoResolver: Boolean = false,
     showHeroTitleLogos: Boolean = false,
     preferredTitleLang: PreferredTitleLanguage = PreferredTitleLanguage.ENGLISH,
     categoryKey: String = "",
     dimBanner: Boolean,
     resolveBlurDp: (MediaType?) -> Int = { 0 },
-    onItemClick: (Long) -> Unit,
-    onAddMedia: (SearchResultItem) -> Unit
+    onItemClick: (Long) -> Unit
 ) {
     if (items.isEmpty()) return
     val isLooping = items.size > 1
@@ -2204,6 +2276,10 @@ private fun DiscoverHeroCarousel(
                         it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
                     }
             )
+            val eligibleLogo = (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
+                ((item.tmdbId ?: 0L) > 0L || (item.anilistId ?: 0L) > 0L)
+            val isResolvingCarouselLogo = showHeroTitleLogos && carouselLogoUrl.isNullOrBlank() && hasHeroLogoResolver &&
+                (logoKey in inFlightHeroLogoKeys || (eligibleLogo && logoKey !in resolvedEmptyHeroLogoKeys))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2222,6 +2298,7 @@ private fun DiscoverHeroCarousel(
                     libraryMatch = match,
                     heroClearLogoUrl = carouselLogoUrl,
                     showHeroTitleLogos = showHeroTitleLogos,
+                    isResolvingLogo = isResolvingCarouselLogo,
                     dimBanner = dimBanner,
                     bannerBlurDp = resolveBlurDp(item.mediaType),
                     onDetails = {
@@ -2229,8 +2306,7 @@ private fun DiscoverHeroCarousel(
                             EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
                             onItemClick(-1L)
                         }
-                    },
-                    onAdd = { onAddMedia(item) }
+                    }
                 )
             }
         }

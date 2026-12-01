@@ -350,6 +350,7 @@ fun DetailScreen(
     val previewEpisodeMeta by viewModel.previewEpisodeMeta.collectAsState()
     val ranobeBookDetails by viewModel.ranobeBookDetails.collectAsState()
     val isTransitionLoading by viewModel.isTransitionLoading.collectAsState()
+    val isLoadingAuthorProfile by viewModel.isLoadingAuthorProfile.collectAsState()
     val revealGeneration by viewModel.revealGeneration.collectAsState()
     val seasonMetaMap by viewModel.seasonMetaMap.collectAsState()
     val crossMediumEditions by viewModel.crossMediumEditions.collectAsState()
@@ -981,6 +982,36 @@ fun DetailScreen(
                 if (!animateHeroScroll || supportsFanficPullRefresh) 0f else heroStretchState.stretchPx
             }
 
+            val openAuthorOnTap: (String, String?) -> Unit = { rawName, roleHint ->
+                val clean = rawName.removePrefix("by ").trim()
+                viewModel.resolveAuthorProfileOnTap(clean, roleHint) { resolved ->
+                    when (resolved) {
+                        is DetailViewModel.ResolvedAuthorProfile.BookAuthor -> {
+                            pushSheet(DetailSheetTarget.BookAuthor(resolved.profile))
+                        }
+                        is DetailViewModel.ResolvedAuthorProfile.AnimeStaff -> {
+                            pushSheet(DetailSheetTarget.AnimeStaff(resolved.staff))
+                        }
+                        is DetailViewModel.ResolvedAuthorProfile.ComicCreator -> {
+                            pushSheet(
+                                DetailSheetTarget.ComicCreatorOrCharacter(
+                                    name = resolved.name,
+                                    role = resolved.role,
+                                    imageUrl = resolved.imageUrl
+                                )
+                            )
+                        }
+                        null -> {
+                            Toast.makeText(
+                                context,
+                                "No author profile found for \"$clean\"",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
+
             val detailScrollBody: @Composable () -> Unit = {
                 val hasAuthenticBanner = hasAuthenticDetailBanner(item, effectiveCover, backdropTargetUrl)
                 val effectiveDetailLayout = when {
@@ -1033,10 +1064,7 @@ fun DetailScreen(
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
                                     onAuthorClick = { authorName ->
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        val opener = authorProfileOpener(clean)
-                                        if (opener != null) opener()
-                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                        openAuthorOnTap(authorName, item.mediaType.displayName)
                                     },
                                     onAuthorLongClick = { authorName ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1091,21 +1119,7 @@ fun DetailScreen(
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
                                     onAuthorClick = { authorName ->
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                        val opener: (() -> Unit)? = when {
-                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
-                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                            }
-                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
-                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                }
-                                            }
-                                            else -> null
-                                        }
-                                        if (opener != null) opener()
-                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                        openAuthorOnTap(authorName, item.mediaType.displayName)
                                     },
                                     onAuthorLongClick = { authorName ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1171,21 +1185,7 @@ fun DetailScreen(
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
                                     onAuthorClick = { authorName ->
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                        val opener: (() -> Unit)? = when {
-                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
-                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                            }
-                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
-                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                }
-                                            }
-                                            else -> null
-                                        }
-                                        if (opener != null) opener()
-                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                        openAuthorOnTap(authorName, item.mediaType.displayName)
                                     },
                                     onAuthorLongClick = { authorName ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1717,7 +1717,7 @@ fun DetailScreen(
                                                             if (item.mediaType != MediaType.VISUAL_NOVEL) {
                                                                 pushSheet(DetailSheetTarget.AnimeStaff(staff))
                                                             } else {
-                                                                authorActionTarget = Triple(staff.name, staff.role, null)
+                                                                openAuthorOnTap(staff.name, staff.role)
                                                             }
                                                         },
                                                         onStaffLongClick = { staff ->
@@ -1907,20 +1907,7 @@ fun DetailScreen(
                                             bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
                                             comicDetailMeta = if (item.mediaType == MediaType.COMIC) uiState.comicDetailMeta else null,
                                             onCreatorClick = { creatorName, roleLabel ->
-                                                val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                                val opener: (() -> Unit)? = when {
-                                                    bookProfile != null && (creatorName.equals(bookProfile.name, ignoreCase = true) || roleLabel == "Author") -> {
-                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                                    }
-                                                    item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                        uiState.animeStaff.firstOrNull { it.name.equals(creatorName, ignoreCase = true) }?.let { staff ->
-                                                            { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                        }
-                                                    }
-                                                    else -> null
-                                                }
-                                                if (opener != null) opener()
-                                                else authorActionTarget = Triple(creatorName, roleLabel, null)
+                                                openAuthorOnTap(creatorName, roleLabel)
                                             },
                                             onCreatorLongClick = { creatorName, roleLabel ->
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2413,11 +2400,12 @@ fun DetailScreen(
                     categories = emptyList(),
                     initialCategoryIds = emptySet(),
                     groups = allLibraryGroups,
-                    initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == item.id }?.groupId,
+                    initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == item.id }.map { it.groupId }.toSet(),
+                    dismissLabel = "Cancel",
                     onCreateCategory = { _, _ -> },
                     onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                    onConfirm = { _, chosenGroupId ->
-                        viewModel.assignMediaToGroup(item.id, chosenGroupId)
+                    onConfirm = { _, chosenGroupIds ->
+                        viewModel.setMediaGroups(item.id, chosenGroupIds)
                         showMoveToGroupSheet = false
                     },
                     onDismiss = { showMoveToGroupSheet = false }
@@ -2432,17 +2420,18 @@ fun DetailScreen(
                     categories = allCategories,
                     initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
                     groups = allLibraryGroups,
-                    initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == addedMediaId }?.groupId,
+                    initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
+                    dismissLabel = "Skip",
                     onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
                     onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                    onConfirm = { chosenCats, chosenGroupId ->
+                    onConfirm = { chosenCats, chosenGroupIds ->
                         if (promptCategoriesOnAdd) {
                             coroutineScope.launch {
                                 prefManager.setMediaCategories(addedMediaId, chosenCats)
                             }
                         }
                         if (promptGroupOnAdd) {
-                            viewModel.assignMediaToGroup(addedMediaId, chosenGroupId)
+                            viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
                         }
                         pendingOrganizeAdded = null
                     },
@@ -3470,6 +3459,24 @@ fun DetailScreen(
                     pushLibraryEntry(match)
                 }
             )
+        }
+        if (isLoadingAuthorProfile) {
+            BackHandler(enabled = true) {
+                viewModel.cancelAuthorProfileLoading()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AmoledBlack.copy(alpha = 0.72f))
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                com.omnitrack.app.ui.components.NuvioLoadingIndicator(size = 44.dp)
+            }
         }
 }
 

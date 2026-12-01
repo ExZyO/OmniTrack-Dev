@@ -97,6 +97,8 @@ object OmniBackupManager {
             val mediaItems = if (options.includeLibrary) database.mediaDao().getAllMedia().first() else emptyList()
             val categories = if (options.includeLibrary) database.categoryDao().getAllCategories().first() else emptyList()
             val syncQueue = if (options.includeLibrary) database.syncQueueDao().getPendingTasksSnapshot() else emptyList()
+            val libraryGroups = if (options.includeLibrary) database.libraryGroupDao().getAllGroupsOnce() else emptyList()
+            val libraryGroupItems = if (options.includeLibrary) database.libraryGroupDao().getAllMembershipsOnce() else emptyList()
 
             val vnRoutes = if (options.includeSubEntries) database.vnRouteDao().getAllRoutesOnce() else emptyList()
             val gameEntries = if (options.includeSubEntries) database.gameEntryDao().getAllEntriesOnce() else emptyList()
@@ -121,7 +123,9 @@ object OmniBackupManager {
                         episodeProgress = episodeProgress,
                         comicIssues = comicIssues,
                         fanficChapters = fanficChapters,
-                        seasonMeta = seasonMeta
+                        seasonMeta = seasonMeta,
+                        libraryGroups = libraryGroups,
+                        libraryGroupItems = libraryGroupItems
                     )
                 )
             } else null
@@ -209,6 +213,7 @@ object OmniBackupManager {
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
                 mediaCount = mediaItems.size,
                 categoryCount = categories.size,
+                libraryGroupCount = libraryGroups.size,
                 databaseChecksumSha256 = checksum,
                 episodeProgressCount = episodeProgress.size,
                 comicIssueCount = comicIssues.size,
@@ -357,6 +362,7 @@ object OmniBackupManager {
 
             val mediaCount = dump?.mediaItems?.size ?: manifest.mediaCount
             val categoryCount = dump?.categories?.size ?: manifest.categoryCount
+            val libraryGroupCount = dump?.libraryGroups?.size ?: manifest.libraryGroupCount
             val episodeCount = dump?.episodeProgress?.size ?: manifest.episodeProgressCount
             val comicCount = dump?.comicIssues?.size ?: manifest.comicIssueCount
             val subCount = dump?.let {
@@ -399,6 +405,7 @@ object OmniBackupManager {
                 createdAt = manifest.createdAt,
                 mediaCount = mediaCount,
                 categoryCount = categoryCount,
+                libraryGroupCount = libraryGroupCount,
                 episodeProgressCount = episodeCount,
                 comicIssueCount = comicCount,
                 subEntriesCount = subCount,
@@ -503,6 +510,8 @@ object OmniBackupManager {
             if (dump != null && (options.includeLibrary || options.includeSubEntries)) {
                 database.withTransaction {
                     if (options.includeLibrary) {
+                        database.libraryGroupDao().deleteAllMemberships()
+                        database.libraryGroupDao().deleteAllGroups()
                         database.mediaDao().deleteAllMedia()
                         database.categoryDao().deleteAllCategories()
                         database.syncQueueDao().clearQueue()
@@ -511,9 +520,15 @@ object OmniBackupManager {
                             database.categoryDao().insertAll(dump.categories)
                             restoredCategoryCount = dump.categories.size
                         }
+                        if (dump.libraryGroups.isNotEmpty()) {
+                            database.libraryGroupDao().insertAllGroups(dump.libraryGroups)
+                        }
                         if (dump.mediaItems.isNotEmpty()) {
                             database.mediaDao().insertAll(dump.mediaItems)
                             restoredMediaCount = dump.mediaItems.size
+                        }
+                        if (dump.libraryGroupItems.isNotEmpty()) {
+                            database.libraryGroupDao().upsertMemberships(dump.libraryGroupItems)
                         }
                         for (task in dump.syncQueue) {
                             database.syncQueueDao().enqueue(task)

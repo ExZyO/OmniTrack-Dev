@@ -5,6 +5,9 @@ import com.omnitrack.app.data.network.NetworkPacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -12,7 +15,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,20 +23,22 @@ import java.util.concurrent.TimeUnit
 
 data class AiQueryResult(
     val resolvedTitle: String,
+    val resolvedTitles: List<String> = listOf(resolvedTitle),
     val detectedType: MediaType? = null,
     val isAiResolved: Boolean = false,
-    val explanation: String? = null
+    val explanation: String? = null,
+    val usedModel: String? = null
 )
 
 /**
  * AI Natural Language Query Engine.
- * Resolves conversational, descriptive, or vague queries into exact media titles
- * using Google Gemini or OpenRouter semantic LLMs, with instant local heuristic fallback.
+ * Resolves conversational, descriptive, or vague queries into top 3–5 matching canonical media
+ * titles using Google Gemini 4 or OpenRouter LLMs, with fast local heuristic fallback.
  */
 class AiQueryEngine(
     private val client: OkHttpClient = com.omnitrack.app.data.network.NetworkClient.sharedClient.newBuilder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -64,6 +68,18 @@ class AiQueryEngine(
         resolveWithLocalHeuristics(trimmed)
     }
 
+    private fun buildSearchPrompt(query: String): String = """
+        You are an expert media identification assistant across ALL 10 verticals: ANIME, MANGA, NOVEL (light/web novels), BOOK, SHOW, MOVIE, GAME, VISUAL_NOVEL, COMIC, and FANFICTION.
+        User query: "$query"
+        Even if the query is descriptive (e.g. "smart guy with a book of death anime") OR broad (e.g. "psychological mind-game anime"), identify the top 3 to 5 best matching canonical titles ranked most relevant first (#1 must be the strongest match).
+        Return ONLY valid JSON with these exact keys:
+        {
+          "titles": ["Exact Canonical Title 1", "Exact Canonical Title 2", "Exact Canonical Title 3"],
+          "mediaType": "ANIME|MANGA|NOVEL|BOOK|SHOW|MOVIE|GAME|VISUAL_NOVEL|COMIC|FANFICTION or null",
+          "explanation": "One concise sentence describing the match"
+        }
+    """.trimIndent()
+
     private suspend fun resolveWithGemini(
         query: String,
         apiKey: String,
@@ -71,15 +87,7 @@ class AiQueryEngine(
     ): AiQueryResult? =
         NetworkPacer.withGeneralPacing {
             try {
-                val prompt = """
-                    You are a media identification expert for Anime, Manga, Light Novels, TV Shows, Movies, Games, and Visual Novels.
-                    User query: "$query"
-                    Identify the exact canonical title and medium the user is searching for.
-                    Return ONLY a JSON object with keys:
-                    "title": (string, official English or Romaji title),
-                    "mediaType": (one of "ANIME", "MANGA", "NOVEL", "SHOW", "MOVIE", "GAME", "VISUAL_NOVEL"),
-                    "explanation": (one short sentence explaining what was identified)
-                """.trimIndent()
+                val prompt = buildSearchPrompt(query)
 
                 val payload = buildJsonObject {
                     put("contents", buildJsonArray {
@@ -91,33 +99,45 @@ class AiQueryEngine(
                             })
                         })
                     })
+                    put("generationConfig", buildJsonObject {
+                        put("responseMimeType", "application/json")
+                        put("temperature", 0.2)
+                        put("maxOutputTokens", 700)
+                    })
                 }
 
                 val modelsToTry = listOfNotNull(
                     preferredModel?.trim()?.takeIf { it.isNotBlank() },
-                    "gemini-2.5-flash",
-                    "gemini-2.0-flash"
+                    "gemini-4-hydrogen",
+                    "gemini-2.5-flash"
                 ).distinct()
+                val reqBodyBytes = payload.toString().toRequestBody("application/json".toMediaType())
+
                 for (modelName in modelsToTry) {
                     val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey"
                     val request = Request.Builder()
                         .url(url)
-                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .post(reqBodyBytes)
                         .build()
 
                     client.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) return@use
                         val body = response.body?.string() ?: return@use
-                        val root = json.parseToJsonElement(body).jsonObject
+                        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@use
                         val candidates = root["candidates"]?.jsonArray ?: return@use
                         val candidate = candidates.firstOrNull()?.jsonObject ?: return@use
                         val parts = candidate["content"]?.jsonObject?.get("parts")?.jsonArray ?: return@use
-                        val answerPart = parts.firstOrNull {
-                            it.jsonObject["thought"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() != true
-                        } ?: parts.firstOrNull()
-                        val text = answerPart?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull ?: return@use
 
-                        val parsed = parseAiResponseJson(text)
+                        val nonThoughtText = parts
+                            .filter { it.jsonObject["thought"]?.jsonPrimitive?.booleanOrNull != true }
+                            .mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                            .joinToString("\n")
+                            .ifBlank {
+                                parts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }.joinToString("\n")
+                            }
+                        if (nonThoughtText.isBlank()) return@use
+
+                        val parsed = parseAiResponseJson(nonThoughtText, usedModel = modelName)
                         if (parsed != null) return@withGeneralPacing parsed
                     }
                 }
@@ -130,12 +150,7 @@ class AiQueryEngine(
     private suspend fun resolveWithOpenRouter(query: String, apiKey: String): AiQueryResult? =
         NetworkPacer.withGeneralPacing {
             try {
-                val prompt = """
-                    User query: "$query".
-                    Identify the canonical media title and category.
-                    Return ONLY valid JSON:
-                    {"title": "canonical title", "mediaType": "ANIME|MANGA|NOVEL|SHOW|MOVIE|GAME|VISUAL_NOVEL", "explanation": "short reason"}
-                """.trimIndent()
+                val prompt = buildSearchPrompt(query)
 
                 val payload = buildJsonObject {
                     put("model", "google/gemini-2.0-flash-001")
@@ -156,38 +171,83 @@ class AiQueryEngine(
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@withGeneralPacing null
                     val body = response.body?.string() ?: return@withGeneralPacing null
-                    val root = json.parseToJsonElement(body).jsonObject
+                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@withGeneralPacing null
                     val choices = root["choices"]?.jsonArray ?: return@withGeneralPacing null
                     val content = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject
-                        ?.get("content")?.jsonPrimitive?.content ?: return@withGeneralPacing null
+                        ?.get("content")?.jsonPrimitive?.contentOrNull ?: return@withGeneralPacing null
 
-                    parseAiResponseJson(content)
+                    parseAiResponseJson(content, usedModel = "openrouter")
                 }
             } catch (_: Exception) {
                 null
             }
         }
 
-    private fun parseAiResponseJson(rawText: String): AiQueryResult? {
-        return try {
-            // Extract json block if wrapped in markdown code fence
-            val cleaned = rawText
-                .replace(Regex("^```json\\s*", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("^```\\s*"), "")
-                .replace(Regex("```$"), "")
-                .trim()
+    private fun extractFirstJsonObject(raw: String): String? {
+        val cleaned = raw
+            .replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .trim()
+        val start = cleaned.indexOf('{')
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until cleaned.length) {
+            val ch = cleaned[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (ch == '{') depth++
+                else if (ch == '}') {
+                    depth--
+                    if (depth == 0) return cleaned.substring(start, i + 1)
+                }
+            }
+        }
+        return null
+    }
 
-            val obj = json.parseToJsonElement(cleaned).jsonObject
-            val title = obj["title"]?.jsonPrimitive?.content ?: return null
-            val typeStr = obj["mediaType"]?.jsonPrimitive?.content?.uppercase()
-            val detectedType = typeStr?.let { runCatching { MediaType.valueOf(it) }.getOrNull() }
-            val explanation = obj["explanation"]?.jsonPrimitive?.content
+    private fun parseAiResponseJson(rawText: String, usedModel: String? = null): AiQueryResult? {
+        return try {
+            val jsonSlice = extractFirstJsonObject(rawText) ?: rawText.trim()
+            val obj: JsonObject = json.parseToJsonElement(jsonSlice).jsonObject
+
+            val titleList = buildList {
+                val arr = obj["titles"] as? JsonArray
+                arr?.forEach { el ->
+                    el.jsonPrimitive.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+                obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { single ->
+                    if (none { it.equals(single, ignoreCase = true) }) add(0, single)
+                }
+            }.distinctBy { it.lowercase() }.take(5)
+
+            if (titleList.isEmpty()) return null
+
+            val typeStr = obj["mediaType"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()
+            val detectedType = typeStr?.takeIf { it != "NULL" && it != "ALL" }?.let {
+                runCatching { MediaType.valueOf(it) }.getOrNull()
+            }
+            val explanation = obj["explanation"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
 
             AiQueryResult(
-                resolvedTitle = title,
+                resolvedTitle = titleList.first(),
+                resolvedTitles = titleList,
                 detectedType = detectedType,
                 isAiResolved = true,
-                explanation = explanation
+                explanation = explanation,
+                usedModel = usedModel
             )
         } catch (_: Exception) {
             null
@@ -202,22 +262,25 @@ class AiQueryEngine(
         when {
             "fanfic" in lower || "ao3" in lower || "spacebattles" in lower || "sufficient velocity" in lower || "ff.net" in lower ->
                 detectedType = MediaType.FANFICTION
+            "visual novel" in lower || Regex("\\bvn\\b").containsMatchIn(lower) ->
+                detectedType = MediaType.VISUAL_NOVEL
             "anime" in lower -> detectedType = MediaType.ANIME
             "manga" in lower || "manhwa" in lower || "manhua" in lower -> detectedType = MediaType.MANGA
             "novel" in lower || "light novel" in lower || "web novel" in lower -> detectedType = MediaType.NOVEL
+            "book" in lower -> detectedType = MediaType.BOOK
+            "comic" in lower -> detectedType = MediaType.COMIC
             "show" in lower || "series" in lower || "tv" in lower -> detectedType = MediaType.SHOW
             "movie" in lower || "film" in lower -> detectedType = MediaType.MOVIE
             "game" in lower || "rpg" in lower -> detectedType = MediaType.GAME
-            "visual novel" in lower || "vn" in lower -> detectedType = MediaType.VISUAL_NOVEL
         }
 
-        // Strip conversational prefix stop-phrases
         val prefixes = listOf(
             "that anime where", "the anime where", "anime with", "anime about",
             "that manga where", "the manga where", "manga about", "manga with",
-            "that novel where", "the novel about", "novel with", "novel about",
-            "that show where", "the show about", "show with", "tv show about",
-            "that movie where", "the movie about", "movie with",
+            "that novel where", "the novel where", "novel about", "novel with",
+            "that book where", "the book where", "book about", "book with",
+            "that show where", "the show where", "show about", "show with", "tv show about",
+            "that movie where", "the movie where", "movie about", "movie with",
             "that game where", "the game where", "game about", "game with",
             "that visual novel where", "vn about", "visual novel with",
             "find me", "search for", "look up", "what is the name of", "what's the name of"
@@ -230,8 +293,10 @@ class AiQueryEngine(
             }
         }
 
+        val finalTitle = if (cleaned.isNotBlank()) cleaned else query
         return AiQueryResult(
-            resolvedTitle = if (cleaned.isNotBlank()) cleaned else query,
+            resolvedTitle = finalTitle,
+            resolvedTitles = listOf(finalTitle),
             detectedType = detectedType,
             isAiResolved = false
         )

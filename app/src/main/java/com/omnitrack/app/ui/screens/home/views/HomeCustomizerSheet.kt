@@ -649,7 +649,7 @@ fun HomeCustomizerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            "ALL" to "All Verticals",
+                            "ALL" to "All",
                             "FOLLOW_HOME" to "Follow Home Filter",
                             "CUSTOM" to "Pick Verticals",
                             "CUSTOM_CATEGORIES" to "Custom Categories"

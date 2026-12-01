@@ -49,7 +49,7 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         LibraryGroupEntity::class,
         LibraryGroupItemEntity::class
     ],
-    version = 26,
+    version = 27,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -386,6 +386,30 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS library_group_items_new (
+                        mediaId INTEGER NOT NULL,
+                        groupId INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        addedAtMs INTEGER NOT NULL,
+                        PRIMARY KEY(groupId, mediaId),
+                        FOREIGN KEY(groupId) REFERENCES library_groups(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(mediaId) REFERENCES media_items(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT OR IGNORE INTO library_group_items_new (mediaId, groupId, sortOrder, addedAtMs)
+                    SELECT mediaId, groupId, sortOrder, addedAtMs FROM library_group_items
+                """.trimIndent())
+                db.execSQL("DROP TABLE IF EXISTS library_group_items")
+                db.execSQL("ALTER TABLE library_group_items_new RENAME TO library_group_items")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_library_group_items_groupId_sortOrder ON library_group_items(groupId, sortOrder)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_library_group_items_mediaId ON library_group_items(mediaId)")
+            }
+        }
+
         fun getDatabase(context: Context): OmniTrackDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -393,7 +417,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
                     OmniTrackDatabase::class.java,
                     "omnitrack.db"
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {

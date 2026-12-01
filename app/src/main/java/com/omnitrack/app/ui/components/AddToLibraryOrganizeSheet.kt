@@ -67,7 +67,7 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
 /**
- * Centered post-add organization bottom sheet (multi-select Categories + optional single-select Group).
+ * Centered post-add / edit organization bottom sheet (multi-select Categories + multi-select Groups).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -78,15 +78,16 @@ fun AddToLibraryOrganizeSheet(
     categories: List<CategoryEntity>,
     initialCategoryIds: Set<Long>,
     groups: List<LibraryGroupEntity>,
-    initialGroupId: Long?,
+    initialGroupIds: Set<Long> = emptySet(),
+    dismissLabel: String = "Skip",
     onCreateCategory: (String, (Long) -> Unit) -> Unit,
     onCreateGroup: (String, (Long) -> Unit) -> Unit,
-    onConfirm: (selectedCategoryIds: Set<Long>, selectedGroupId: Long?) -> Unit,
+    onConfirm: (selectedCategoryIds: Set<Long>, selectedGroupIds: Set<Long>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedCategories by remember(initialCategoryIds) { mutableStateOf(initialCategoryIds) }
-    var selectedGroupId by remember(initialGroupId) { mutableStateOf(initialGroupId) }
+    var selectedGroupIds by remember(initialGroupIds) { mutableStateOf(initialGroupIds) }
 
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -320,8 +321,8 @@ fun AddToLibraryOrganizeSheet(
                         if (q.isEmpty()) {
                             GroupSelectionRow(
                                 label = "None (Keep loose in Library)",
-                                selected = selectedGroupId == null,
-                                onClick = { selectedGroupId = null }
+                                selected = selectedGroupIds.isEmpty(),
+                                onClick = { selectedGroupIds = emptySet() }
                             )
                         }
 
@@ -333,11 +334,16 @@ fun AddToLibraryOrganizeSheet(
                             )
                         } else {
                             filteredGroups.forEach { grp ->
+                                val isChecked = grp.id in selectedGroupIds
                                 GroupSelectionRow(
                                     label = grp.name,
-                                    selected = selectedGroupId == grp.id,
+                                    selected = isChecked,
                                     onClick = {
-                                        selectedGroupId = if (selectedGroupId == grp.id) null else grp.id
+                                        selectedGroupIds = if (isChecked) {
+                                            selectedGroupIds - grp.id
+                                        } else {
+                                            selectedGroupIds + grp.id
+                                        }
                                     }
                                 )
                             }
@@ -363,10 +369,10 @@ fun AddToLibraryOrganizeSheet(
                         .weight(1f)
                         .height(46.dp)
                 ) {
-                    Text("Skip", fontWeight = FontWeight.SemiBold)
+                    Text(dismissLabel, fontWeight = FontWeight.SemiBold)
                 }
                 Button(
-                    onClick = { onConfirm(selectedCategories, selectedGroupId) },
+                    onClick = { onConfirm(selectedCategories, selectedGroupIds) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AccentGold,
@@ -404,7 +410,7 @@ fun AddToLibraryOrganizeSheet(
             onCreate = { name ->
                 showNewGroupDialog = false
                 onCreateGroup(name) { createdId ->
-                    if (createdId > 0L) selectedGroupId = createdId
+                    if (createdId > 0L) selectedGroupIds = selectedGroupIds + createdId
                 }
             }
         )

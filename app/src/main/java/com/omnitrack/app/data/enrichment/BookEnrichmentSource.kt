@@ -694,6 +694,47 @@ class BookEnrichmentSource(
         )
     }
 
+    /**
+     * Resolves an author's Open Library profile by name when not already loaded from book enrichment.
+     */
+    suspend fun searchAuthorProfileByName(authorName: String): BookAuthorProfile? {
+        val cleanName = authorName.trim()
+        if (cleanName.isBlank()) return null
+
+        val matched = NetworkPacer.withOpenLibraryPacing {
+            try {
+                val encoded = URLEncoder.encode(cleanName, "UTF-8")
+                val req = Request.Builder()
+                    .url("https://openlibrary.org/search/authors.json?q=$encoded&limit=5")
+                    .header("User-Agent", "OmniTrack/1.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withOpenLibraryPacing null
+                    val docs = json.parseToJsonElement(resp.body?.string().orEmpty()).obj()
+                        ?.get("docs").arr().orEmpty()
+                    if (docs.isEmpty()) return@withOpenLibraryPacing null
+                    val targetLower = cleanName.lowercase()
+                    val bestDoc = docs.firstOrNull { el ->
+                        val obj = el.obj() ?: return@firstOrNull false
+                        val candidateName = obj["name"].str()?.trim()?.lowercase()
+                        val altNames = obj["alternate_names"].arr().orEmpty()
+                            .mapNotNull { it.str()?.trim()?.lowercase() }
+                        candidateName == targetLower || targetLower in altNames
+                    }?.obj() ?: docs.firstOrNull()?.obj()
+                    val key = bestDoc?.get("key").str()?.substringAfterLast("/")?.trim()
+                        ?.takeIf { it.isNotBlank() } ?: return@withOpenLibraryPacing null
+                    val resolvedName = bestDoc["name"].str()?.trim()?.takeIf { it.isNotBlank() } ?: cleanName
+                    key to resolvedName
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+        } ?: return null
+
+        return fetchOpenLibraryAuthorProfile(authorKey = matched.first, fallbackName = matched.second)
+    }
+
     private data class WikiResult(
         val pageTitle: String,
         val pageUrl: String? = null,

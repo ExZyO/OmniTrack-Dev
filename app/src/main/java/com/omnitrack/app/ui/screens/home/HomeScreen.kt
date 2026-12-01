@@ -95,6 +95,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -247,6 +248,7 @@ fun HomeScreen(
     val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = PreferenceManager.cachedPromptCategoriesOnAdd)
     val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = PreferenceManager.cachedPromptGroupOnAdd)
     val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
+    val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
     val homeRows by prefManager.homeRowOrder.collectAsState(initial = PreferenceManager.cachedHomeRows)
@@ -274,7 +276,8 @@ fun HomeScreen(
     var showDiscoverCustomizerSheet by remember { mutableStateOf(false) }
     var showReleaseCalendarSheet by remember { mutableStateOf(false) }
     var showActivityHeatmapSheet by remember { mutableStateOf(false) }
-    var showLibraryFilterSheet by remember { mutableStateOf(false) }
+    var showLibraryFilterSheet by rememberSaveable { mutableStateOf(false) }
+    var librarySheetActiveTab by rememberSaveable { mutableIntStateOf(0) }
     var showMultiSelectCategoriesSheet by remember { mutableStateOf(false) }
     var showBatchGroupSheet by remember { mutableStateOf(false) }
     var pendingOrganizeAdded by remember { mutableStateOf<Pair<Long, String>?>(null) }
@@ -282,6 +285,7 @@ fun HomeScreen(
     var customEntryInitTitle by remember { mutableStateOf("") }
     var customEntryInitType by remember { mutableStateOf(MediaType.NOVEL) }
     var isSearchVisible by rememberSaveable { mutableStateOf(false) }
+    var searchFocusTrigger by remember { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
     var randomShuffleNonce by rememberSaveable { mutableIntStateOf(0) }
@@ -292,19 +296,11 @@ fun HomeScreen(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var pendingLibraryTabKey by remember { mutableStateOf<String?>(null) }
     var savedLibraryTabKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var reopenFilterSheetOnReturn by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(searchQuery) {
         if (searchQuery == debouncedSearchQuery) return@LaunchedEffect
         delay(if (searchQuery.isBlank()) 45L else 120L)
         debouncedSearchQuery = searchQuery
-    }
-
-    LaunchedEffect(Unit) {
-        if (reopenFilterSheetOnReturn) {
-            reopenFilterSheetOnReturn = false
-            showLibraryFilterSheet = true
-        }
     }
 
     val undoEvent by viewModel.undoEvent.collectAsState()
@@ -341,6 +337,7 @@ fun HomeScreen(
     var fanficCrossoverOnly by rememberSaveable { mutableStateOf(false) }
     var fanficTagFilter by rememberSaveable { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
 
     // Automatic background update check (detects ready releases & active CI builds)
     LaunchedEffect(Unit) {
@@ -520,8 +517,8 @@ fun HomeScreen(
     }
 
     // Auto-focus search text field when opened
-    LaunchedEffect(isSearchVisible) {
-        if (isSearchVisible) {
+    LaunchedEffect(searchFocusTrigger) {
+        if (searchFocusTrigger > 0 && isSearchVisible) {
             delay(120)
             try {
                 searchFocusRequester.requestFocus()
@@ -619,6 +616,7 @@ fun HomeScreen(
                         onOpenSearch = {
                             currentNavDestination = NavDestination.LIBRARY
                             isSearchVisible = true
+                            searchFocusTrigger++
                         },
                         onOpenUpdate = {
                             if (availableUpdate != null) {
@@ -1063,7 +1061,10 @@ fun HomeScreen(
                                             .clickable {
                                                 val nextVisible = !isSearchVisible
                                                 if (!nextVisible) {
+                                                    focusManager.clearFocus(force = true)
                                                     searchQuery = ""
+                                                } else {
+                                                    searchFocusTrigger++
                                                 }
                                                 isSearchVisible = nextVisible
                                             },
@@ -1346,8 +1347,10 @@ fun HomeScreen(
                                     }
 
                                     val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
-                                    val groupIdByMediaId = remember(allLibraryGroupMemberships) {
-                                        allLibraryGroupMemberships.associate { it.mediaId to it.groupId }
+                                    val groupIdsByMediaId = remember(allLibraryGroupMemberships) {
+                                        allLibraryGroupMemberships
+                                            .groupBy({ it.mediaId }, { it.groupId })
+                                            .mapValues { it.value.toSet() }
                                     }
                                     val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
                                         allLibraryGroupMemberships
@@ -1362,7 +1365,7 @@ fun HomeScreen(
                                         displayedItems,
                                         allLibraryGroups,
                                         orderedMembersByGroupId,
-                                        groupIdByMediaId,
+                                        groupIdsByMediaId,
                                         summaryById,
                                         debouncedSearchQuery,
                                         libSettings.filterGroupsOnly,
@@ -1402,7 +1405,7 @@ fun HomeScreen(
                                         val loose = when {
                                             libSettings.filterGroupsOnly -> emptyList()
                                             q.isNotEmpty() -> displayedItems
-                                            else -> displayedItems.filter { it.id !in groupIdByMediaId }
+                                            else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
                                         }
                                         models to loose
                                     }
@@ -1474,7 +1477,10 @@ fun HomeScreen(
                                                             LibraryGroupListRow(
                                                                 group = grp,
                                                                 style = libSettings.groupCardStyle,
-                                                                onClick = { onOpenGroupDetail(grp.groupId) }
+                                                                onClick = {
+                                                                focusManager.clearFocus(force = true)
+                                                                onOpenGroupDetail(grp.groupId)
+                                                            }
                                                             )
                                                         }
                                                     }
@@ -1492,11 +1498,17 @@ fun HomeScreen(
                                                             showScoreBadge = libSettings.showScoreBadge,
                                                             isSelectionMode = isLibraryMultiSelect,
                                                             isSelected = isItemSelected,
-                                                            groupBadgeLabel = if (debouncedSearchQuery.isNotBlank()) groupById[groupIdByMediaId[item.id]]?.name else null,
+                                                            groupBadgeLabel = if (debouncedSearchQuery.isNotBlank()) {
+                                                                groupIdsByMediaId[item.id]
+                                                                    ?.mapNotNull { gid -> groupById[gid]?.name }
+                                                                    ?.takeIf { it.isNotEmpty() }
+                                                                    ?.joinToString(" • ")
+                                                            } else null,
                                                             onClick = {
                                                                 if (isLibraryMultiSelect) {
                                                                     selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
                                                                 } else {
+                                                                    focusManager.clearFocus(force = true)
                                                                     AppLogger.i("HomeScreen", "Tapped list item: ${item.title} (id: ${item.id})")
                                                                     com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
                                                                     onItemClick(item.id)
@@ -1545,7 +1557,10 @@ fun HomeScreen(
                                                             LibraryGroupGridCard(
                                                                 group = grp,
                                                                 style = libSettings.groupCardStyle,
-                                                                onClick = { onOpenGroupDetail(grp.groupId) }
+                                                                onClick = {
+                                                                focusManager.clearFocus(force = true)
+                                                                onOpenGroupDetail(grp.groupId)
+                                                            }
                                                             )
                                                         }
                                                     }
@@ -1566,7 +1581,12 @@ fun HomeScreen(
                                                             cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
                                                             cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
                                                             cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
-                                                            badgeText = if (debouncedSearchQuery.isNotBlank()) groupById[groupIdByMediaId[item.id]]?.name else null,
+                                                            badgeText = if (debouncedSearchQuery.isNotBlank()) {
+                                                                groupIdsByMediaId[item.id]
+                                                                    ?.mapNotNull { gid -> groupById[gid]?.name }
+                                                                    ?.takeIf { it.isNotEmpty() }
+                                                                    ?.joinToString(" • ")
+                                                            } else null,
                                                             showQuickProgressButton = libSettings.showQuickContinue && !isLibraryMultiSelect,
                                                             showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
                                                             displayMode = libSettings.displayMode,
@@ -1578,6 +1598,7 @@ fun HomeScreen(
                                                                 if (isLibraryMultiSelect) {
                                                                     selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
                                                                 } else {
+                                                                    focusManager.clearFocus(force = true)
                                                                     AppLogger.i("HomeScreen", "Tapped card: ${item.title} (id: ${item.id})")
                                                                     com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
                                                                     onItemClick(item.id)
@@ -1732,7 +1753,10 @@ fun HomeScreen(
                         }
                         val nextVisible = !isSearchVisible
                         if (!nextVisible) {
+                            focusManager.clearFocus(force = true)
                             searchQuery = ""
+                        } else {
+                            searchFocusTrigger++
                         }
                         isSearchVisible = nextVisible
                     }
@@ -2012,9 +2036,13 @@ fun HomeScreen(
                     coroutineScope.launch { prefManager.setPromptGroupOnAdd(enabled) }
                 },
                 onOpenManageCategories = {
-                    reopenFilterSheetOnReturn = true
-                    showLibraryFilterSheet = false
                     onNavigateToManageCategories()
+                },
+                activeTab = librarySheetActiveTab,
+                onTabChange = { librarySheetActiveTab = it },
+                groupGlobalDefaults = groupGlobalDefaults,
+                onUpdateGroupGlobalDefaults = { transform ->
+                    coroutineScope.launch { prefManager.updateGroupGlobalDefaults(transform) }
                 },
                 onResetFilters = {
                     viewModel.selectStatus(com.omnitrack.app.data.model.TrackingStatus.ALL)
@@ -2310,6 +2338,13 @@ fun HomeScreen(
 
         if (showBatchGroupSheet && selectedLibraryIds.isNotEmpty()) {
             val batchTargetIds = selectedLibraryIds.toList()
+            val commonGroupIds = remember(batchTargetIds, allLibraryGroupMemberships) {
+                val map = allLibraryGroupMemberships.groupBy({ it.mediaId }, { it.groupId })
+                    .mapValues { it.value.toSet() }
+                batchTargetIds.map { map[it].orEmpty() }
+                    .reduceOrNull { acc, set -> acc.intersect(set) }
+                    ?: emptySet()
+            }
             AddToLibraryOrganizeSheet(
                 entryTitle = "${batchTargetIds.size} selected entries",
                 showCategoriesSection = false,
@@ -2317,14 +2352,22 @@ fun HomeScreen(
                 categories = emptyList(),
                 initialCategoryIds = emptySet(),
                 groups = allLibraryGroups,
-                initialGroupId = null,
+                initialGroupIds = commonGroupIds,
+                dismissLabel = "Cancel",
                 onCreateCategory = { _, _ -> },
                 onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                onConfirm = { _, chosenGroupId ->
-                    viewModel.assignMediaListToGroup(batchTargetIds, chosenGroupId)
+                onConfirm = { _, chosenGroupIds ->
+                    val addIds = chosenGroupIds - commonGroupIds
+                    val removeIds = if (chosenGroupIds.isEmpty()) {
+                        allLibraryGroups.map { it.id }.toSet()
+                    } else {
+                        commonGroupIds - chosenGroupIds
+                    }
+                    viewModel.updateBatchMediaGroups(batchTargetIds, addIds, removeIds)
                     Toast.makeText(
                         context,
-                        if (chosenGroupId == null) "Removed ${batchTargetIds.size} entries from group" else "Moved ${batchTargetIds.size} entries to group",
+                        if (chosenGroupIds.isEmpty()) "Removed ${batchTargetIds.size} entries from groups"
+                        else "Updated groups for ${batchTargetIds.size} entries",
                         Toast.LENGTH_SHORT
                     ).show()
                     showBatchGroupSheet = false
@@ -2343,14 +2386,19 @@ fun HomeScreen(
                 categories = allCategories,
                 initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
                 groups = allLibraryGroups,
-                initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == addedMediaId }?.groupId,
+                initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
+                dismissLabel = "Skip",
                 onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
                 onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                onConfirm = { chosenCats, chosenGroupId ->
-                    coroutineScope.launch {
-                        prefManager.setMediaCategories(addedMediaId, chosenCats)
+                onConfirm = { chosenCats, chosenGroupIds ->
+                    if (promptCategoriesOnAdd) {
+                        coroutineScope.launch {
+                            prefManager.setMediaCategories(addedMediaId, chosenCats)
+                        }
                     }
-                    viewModel.assignMediaToGroup(addedMediaId, chosenGroupId)
+                    if (promptGroupOnAdd) {
+                        viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
+                    }
                     pendingOrganizeAdded = null
                 },
                 onDismiss = { pendingOrganizeAdded = null }
@@ -2443,7 +2491,7 @@ private fun ChimanewLibraryGroupTabRow(
     }
 }
 
-private fun itemMatchesTrackerKey(
+internal fun itemMatchesTrackerKey(
     item: com.omnitrack.app.data.db.dto.MediaCardSummary,
     trackerKey: String
 ): Boolean = when (trackerKey.uppercase()) {
@@ -3536,7 +3584,7 @@ private fun UnderlineFilterGroup(
     }
 }
 
-private fun primaryCommunityRating(item: com.omnitrack.app.data.db.dto.MediaCardSummary): Float =
+internal fun primaryCommunityRating(item: com.omnitrack.app.data.db.dto.MediaCardSummary): Float =
     when (item.mediaType) {
         MediaType.MOVIE, MediaType.SHOW ->
             item.imdbScore ?: item.communityScore ?: item.traktScore?.let { it / 10f } ?: item.audienceScore?.let { it / 10f } ?: 0f
@@ -3545,7 +3593,7 @@ private fun primaryCommunityRating(item: com.omnitrack.app.data.db.dto.MediaCard
     }
 
 @Composable
-private fun IsolatedLibrarySearchBar(
+internal fun IsolatedLibrarySearchBar(
     externalQuery: String,
     focusRequester: FocusRequester,
     onQueryChange: (String) -> Unit

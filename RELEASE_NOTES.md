@@ -1,38 +1,35 @@
 ### What's New (User-Friendly)
-- **Library Groups (Folders for Franchises & Collections):**
-  - Organize your anime, shows, movies, manga, novels, books, games, comics, visual novels, and fanfiction into themed folders right inside your Library.
-  - Mix multiple media formats inside one folder, search groups by name, filter to **Groups Only** in the Library filter menu, or batch-move selected entries into a folder.
-  - Choose between three visual folder card styles (with visual previews in **Library Options**) and optionally display format badges inside opened folders.
-  - Inside an opened Group, tap the title at the top to rename it directly, toggle between Grid and full-cover List views, or enter Reorder Mode to drag or move entries cleanly.
-- **Smart Organize Popup When Adding to Library:**
-  - Adding an entry from Home, Discover, Calendar, or Details opens a clean organization sheet where you can search and assign multiple Categories or place it into a Library Group right away (both prompts are individually toggleable in **Library Options**).
-- **Nuvio-Style Hero Title Logos & Smoother Hero Refresh:**
-  - Added **Hero Title Logo Art** on Home and Discover hero banners (toggleable in **Settings -> Visual Presentation**), falling back cleanly to crisp typography if no logo is available.
-  - Manual Home hero refreshes now dissolve smoothly instead of jumping or flashing blank placeholders.
-- **More Accurate Episode IMDb Ratings:**
-  - Individual episode ratings now pull directly from SeriesGraph first and fall back to OMDb when an OMDb or MDBList key is configured, fixing shifted Episode 1 scores (for example, *Invincible* S1E1 showing 9.0) and same-day premiere air-date collisions.
-- **Preferred Title Language Consistency:**
-  - Switching between English, Romaji, and Native titles now applies consistently across Home and Discover hero sliders from app launch.
-- **Reorderable Editions & Adaptations + Tappable Creators:**
-  - Drag and reorder linked adaptations and editions directly inside **Link / Combine Edition**, and tap or long-press authors, writers, mangaka, directors, and creators across Details to open their profile or copy and search for them in Library or Discover.
-- **Library & Details Polish Fixes:**
-  - Eliminated the back-exit delay when leaving entries from the Anime section, scrolled Library lists back to the top whenever you change sorting or reshuffle Random, ensured Covers and Banners scroll cleanly past the bottom in **Customize Art**, removed white outlines from List view rows, and fixed button wrapping in **Remove from Tracker & Library**.
-- **Public Launch Onboarding, Comment Rules & Credits:**
-  - Added a 5-step skippable **Welcome Guide & Tutorial** on first launch (re-openable anytime from Settings) plus an **About & Licenses** screen detailing GPL-3.0 licensing, privacy/BYOK storage, TMDB attribution, and open-source credits.
-  - Added a one-time **Community Comment Rules** acceptance prompt before posting comments under AniList discussions.
+- **Multi-Group Folders & Full Library Controls Inside Groups:**
+  - Any entry can now belong to multiple Library Groups at once (using checkboxes everywhere you organize groups), appearing inside each group folder you choose while keeping grouped items neatly tucked away from loose Library entries.
+  - Opened Groups now match your main Library experience: search within a group, apply Quick Filters, Status, Format, and Tracker filters, sort by Custom Order or any Library sort, switch between Grid and List layouts, adjust Portrait/Landscape column counts, and customize overlay badges (with clean labels like `VN` and `Fanfic`).
+  - Save your favorite group layout as the **Global Default** in Library Settings or right inside any group, or reset a group back to your global default anytime.
+  - Long-press entries inside any group to multi-select them for batch status updates, `+1` progress, Categories, Edit Groups, Artwork, Delete, or one-tap **Remove from Group**.
+  - When adding new entries, the post-add sheet offers a clean **Skip** option; when organizing existing entries, it offers **Cancel**.
+- **Smoother Hero Logos & Cleaner Discover Banner:**
+  - Hero title logos on Home and Discover now cache persistently across launches and never flash plain text underneath before rendering cleanly.
+  - Removed the redundant Library button from the Discover hero spotlight banner.
+- **Redesigned Editions Linking & Long-Press Options:**
+  - **Link / Combine Editions** now uses two full-height tabs (**Link / Unlink** and **Reorder**) instead of a split half-and-half sheet.
+  - Long titles in Editions text mode are no longer cut off, custom order is preserved properly, and long-pressing any linked edition lets you rename its label, open Link / Combine Editions, or unlink it.
+- **Author & Creator Tap vs. Hold Polish:**
+  - Tapping an author or creator now shows a smooth full-screen loading indicator while fetching their profile, and only long-pressing opens the 3-button quick actions menu (`Copy`, `Search in Library`, `Search in Discover`).
+- **Gemini 4 Models, Smarter Descriptive AI Search & Startup Polish:**
+  - Added **Gemini 4 Hydrogen** (new default), **Gemini 4 Argon**, **Gemini 4 Neon**, and **Gemini 4 Carbon** to the Gemini model selector.
+  - Fixed descriptive AI search across all media formats so vague or specific clues (such as describing a plot or characters) reliably return the top 3–5 matching results directly in Discover without auto-opening a page, and simplified the **"All Verticals"** tab label to **"All"**.
+  - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, removed unnecessary onboarding icons/AMOLED phrasing, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
-- **Library Groups Schema & UI (`OmniTrackDatabase.kt` v26, `LibraryGroupEntity.kt`, `LibraryGroupItemEntity.kt`, `LibraryGroupDao.kt`, `MediaRepository.kt`, `HomeViewModel.kt`, `HomeScreen.kt`, `LibraryGroupComponents.kt`, `LibraryGroupDetailScreen.kt`, `ChimanewLibrarySheet.kt`, `MultiSelectBatchBar.kt`, `DetailViewModel.kt`, `DetailScreen.kt`):**
-  - Added Room v26 `library_groups` and `library_group_items` (`@PrimaryKey val mediaId: Long`, cascading foreign keys, indexed by `(groupId, sortOrder)`) with `MIGRATION_25_26`.
-  - Added single-group-per-entry membership queries, cross-medium tab folding in `HomeScreen` (with pre-computed membership maps and fast unsearched/searched filtering), flush borderless List View rows, `LibraryGroupCardStyle` (`STACK_PEEK`, `SPLIT_SHOWCASE`, `BENTO_GRID`) visual picker, opened Group Grid/List persistence, tap-to-rename title dialog, and `sh.calvin.reorderable` Reorder Mode parity with `ArtworkPriorityScreen`.
-  - Added `AddToLibraryOrganizeSheet.kt` gated by `promptCategoriesOnAdd` and `promptGroupOnAdd`, wired to Home, Discover, Calendar, and all 3 Detail add-to-library entry points, plus `Move to Group` in `DetailOptionsMenuBottomSheet`.
-- **Hero Clear Logos & Refresh Stability (`HeroLogoOrTitle.kt`, `HomeViewModel.kt`, `HomeDashboardView.kt`, `DiscoverView.kt`, `VisualPresentationScreen.kt`):**
-  - Added bounded-concurrency `resolveHeroClearLogos()` (`Semaphore(4)`) backed by `EnrichmentRepository.resolveClearartFast()`, `HeroLogoOrTitle` crossfade wrapper, `SHOW_HERO_TITLE_LOGOS` preference, `Animatable` soft-dissolve hero refresh (`appliedRefreshNonce`), stable pager keying, and Discover `settledHeroPool` + `Crossfade`.
-- **Phase 1.1 Bug Fixes (`HomeScreen.kt`, `PreferenceManager.kt`, `OmniTrackApplication.kt`, `EnrichmentRepository.kt`, `DetailViewModel.kt`, `ArtworkPickerBottomSheet.kt`, `MultiTrackerSheet.kt`, `OmniSearchRepository.kt`, `ReleaseCalendarRepository.kt`, `DiscoverView.kt`):**
-  - Eagerly preloaded `categoryAssignments` and `preferredTitleLanguage` in `OmniTrackApplication`, hoisted `ANIME_FRANCHISE_NON_ALNUM_REGEX`, added Frame-1 `cachedLibraryUnsearchedItems` fallback, and added `sortScrollKey` reset to top index `0`.
-  - Added `seriesGraphSeasonCache` + `fetchSeriesGraphSeasonRatings(tmdbId)` (`seriesgraph.com/api/shows/$tmdbId/season-ratings`) and fixed episode `findMatch()` priority (`exact title -> exact S/E -> ±4d air date`), preserving BYOK gating (`omdbApiKey` or `mdblistApiKey`).
-  - Keyed Discover & Trending caches by `PreferredTitleLanguage.name` across AniList, Taste-Matched picks, and TMDb original titles; added `.navigationBarsPadding()` + bottom padding on `ArtworkPickerBottomSheet` Covers & Banners lists; fixed `MultiTrackerSheet` delete confirmation wrapping.
-- **Editions Reordering, Creator Actions, Onboarding, Dantotsu Compliance & Repo Hygiene:**
-  - Persisted `CROSS_MEDIUM_EDITION_ORDERS` in `PreferenceManager` and wired `ReorderableItem` sorting inside `LinkCrossMediumEditionSheet` (`CrossMediumEditionsSection.kt`).
-  - Added `AuthorActionBottomSheet.kt` and wired `combinedClickable` tap/long-press handlers across `DetailScreen`, `DetailBookAuthorSection`, `DetailAnimeStaffSection`, `DetailComicCreatorsCharactersSection`, and `DetailGeneralInfoSection`.
-  - Added `OnboardingScreen.kt` (`Routes.ONBOARDING` with empty-library first-run routing), `AboutLicensesScreen.kt` (`Routes.ABOUT_LICENSES`), full FSF GPL-3.0 `LICENSE`, polite `>=200ms` / `30s` HTTP 429 cooldown in `DantotsuCommentsRepository.kt`, and 10-rule acceptance modal in `DetailCommentsSection.kt`; removed unused source icons and obsolete internal planning docs.
+- **Multi-Group Schema v27 & Backup Parity (`LibraryGroupItemEntity.kt`, `LibraryGroupDao.kt`, `OmniTrackDatabase.kt`, `MediaRepository.kt`, `OmniBackupModels.kt`, `OmniBackupManager.kt`, `HomeScreen.kt`):**
+  - Migrated `library_group_items` to composite primary key `["groupId", "mediaId"]` with `Index(value = ["mediaId"])` in `OmniTrackDatabase` (`version = 27`, `MIGRATION_26_27`).
+  - Added multi-group DAO/Repository/ViewModel operations (`setLibraryGroupsForMedia`, `updateBatchMediaGroups`, `removeMediaFromSpecificGroup`, `removeMediaListFromSpecificGroup`), updated `HomeScreen` group folding to `Map<Long, Set<Long>>`, and added `libraryGroups` + `libraryGroupItems` export/restore in `.omnibk` archives alongside DataStore JSON settings.
+- **Group Options, Per-Group Settings & Multi-Select (`PreferenceManager.kt`, `OmniTrackApplication.kt`, `GroupOptionsSheet.kt`, `ChimanewLibrarySheet.kt`, `LibraryGroupDetailScreen.kt`, `AddToLibraryOrganizeSheet.kt`, `MultiSelectBatchBar.kt`):**
+  - Added `@Serializable GroupViewSettings`, `GROUP_GLOBAL_DEFAULTS`, and `PER_GROUP_VIEW_SETTINGS` flows/caches in `PreferenceManager`.
+  - Converted `ChimanewLibrarySheet` to an in-tree `zIndex` overlay preserving `activeTab` and independent per-tab `ScrollState` across Manage Categories navigation, and added `DEFAULT GROUP VIEW SETTINGS` to Tab 3.
+  - Upgraded `LibraryGroupDetailScreen` with `IsolatedLibrarySearchBar` focus-trigger handling, `GroupOptionsSheet`, `MediaCard` grid + borderless `GroupFullCoverListRow` rendering, `MultiSelectTopBar`, and `MultiSelectBottomActionDock` (`onRemoveFromGroup`).
+- **Hero Logo Persistence, Edition Linking & Author Profile Resolution (`HeroLogoOrTitle.kt`, `PreferenceManager.kt`, `HomeViewModel.kt`, `HomeDashboardView.kt`, `CrossMediumEditionsSection.kt`, `BookEnrichmentSource.kt`, `DetailViewModel.kt`, `DetailScreen.kt`):**
+  - Added `HERO_CLEAR_LOGO_CACHE` DataStore persistence + `isResolvingLogo` 550ms frame hold in `HeroLogoOrTitle`.
+  - Refactored `LinkCrossMediumEditionSheet` to a full-height 2-tab layout, removed `148.dp` label truncation in `SMART_LABELS`, removed conflicting UI sort, and added edition long-press actions sheet.
+  - Added `BookEnrichmentSource.searchAuthorProfileByName` and `DetailViewModel.resolveAuthorProfileOnTap` backed by `_isLoadingAuthorProfile`.
+- **Gemini 4 AI Search, Startup Pre-Draw Gate & Search Focus Fix (`AiQueryEngine.kt`, `DiscoverView.kt`, `MainActivity.kt`, `OmniTrackNavigation.kt`, `OnboardingScreen.kt`, `HomeScreen.kt`, `MediaCard.kt`):**
+  - Upgraded `AiQueryEngine` to `gemini-4-hydrogen` default, JSON mode (`responseMimeType = "application/json"`), 25s read timeout, balanced JSON extraction, and ranked multi-title (`titles` 3–5) parallel search in `DiscoverView`.
+  - Resolved `startDestination` (`Routes.ONBOARDING` vs `Routes.HOME`) inside `MainActivity`'s pre-draw startup coroutine before rendering `OmniTrackNavigation`, replaced `LaunchedEffect(isSearchVisible)` auto-focus with explicit `searchFocusTrigger` + `focusManager.clearFocus(force = true)`, and updated `MediaCard` badge labels (`VN`, `Fanfic`, etc.).

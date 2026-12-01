@@ -262,7 +262,7 @@ fun SettingsView(
             icon = Icons.Default.Info,
             title = "About OmniTrack & Licenses",
             keywords = "about schema version database library count license gpl credits tmdb dantotsu privacy",
-            trailingText = "v26",
+            trailingText = "v27",
             onClick = onOpenAboutLicenses
         )
     )

@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 @Immutable
 @Entity(
     tableName = "library_group_items",
+    primaryKeys = ["groupId", "mediaId"],
     foreignKeys = [
         ForeignKey(
             entity = LibraryGroupEntity::class,
@@ -26,11 +27,11 @@ import kotlinx.serialization.Serializable
         )
     ],
     indices = [
-        Index(value = ["groupId", "sortOrder"])
+        Index(value = ["groupId", "sortOrder"]),
+        Index(value = ["mediaId"])
     ]
 )
 data class LibraryGroupItemEntity(
-    @PrimaryKey
     val mediaId: Long,
     val groupId: Long,
     val sortOrder: Int = 0,

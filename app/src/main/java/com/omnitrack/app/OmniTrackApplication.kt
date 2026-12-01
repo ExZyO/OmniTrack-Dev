@@ -77,6 +77,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.promptCategoriesOnAdd.collect { } }
             launch { preferenceManager.promptGroupOnAdd.collect { } }
             launch { preferenceManager.showHeroTitleLogos.collect { } }
+            launch { preferenceManager.heroClearLogoCache.collect { } }
             launch { preferenceManager.hasCompletedOnboarding.collect { } }
             launch { preferenceManager.hasAcceptedDantotsuRules.collect { } }
             launch { preferenceManager.vnSpoilerLevel.collect { PreferenceManager.cachedVnSpoilerLevel = it } }
@@ -98,6 +99,8 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.performanceSettings.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
             launch { preferenceManager.chimanewLibrarySettings.collect { } }
+            launch { preferenceManager.groupGlobalDefaults.collect { } }
+            launch { preferenceManager.perGroupViewSettings.collect { } }
             launch { preferenceManager.watchProviderRegion.collect { } }
             launch {
                 preferenceManager.releaseAlertSettings.collect { alertCfg ->

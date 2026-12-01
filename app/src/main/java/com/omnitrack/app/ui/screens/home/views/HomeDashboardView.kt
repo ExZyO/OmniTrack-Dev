@@ -268,6 +268,12 @@ fun HomeDashboardView(
     val heroClearLogos by remember(homeViewModel) {
         homeViewModel?.heroClearLogos ?: MutableStateFlow(emptyMap())
     }.collectAsState()
+    val inFlightHeroLogoKeys by remember(homeViewModel) {
+        homeViewModel?.inFlightHeroLogoKeys ?: MutableStateFlow(emptySet())
+    }.collectAsState()
+    val resolvedEmptyHeroLogoKeys by remember(homeViewModel) {
+        homeViewModel?.resolvedEmptyHeroLogoKeys ?: MutableStateFlow(emptySet())
+    }.collectAsState()
     var heroRefreshNonce by remember { mutableIntStateOf(0) }
     var appliedRefreshNonce by remember { mutableIntStateOf(0) }
     val heroRefreshAlpha = remember { Animatable(1f) }
@@ -829,6 +835,14 @@ fun HomeDashboardView(
                             pagerState.currentPage.coerceIn(0, activeHeroSlides.lastIndex)
                         }
 
+                        LaunchedEffect(activeHeroSlides, showHeroTitleLogos) {
+                            if (!showHeroTitleLogos || activeHeroSlides.isEmpty() || homeViewModel == null) return@LaunchedEffect
+                            val initialPairs = activeHeroSlides.take(5).mapNotNull { it.toLogoLookupPair() }
+                            if (initialPairs.isNotEmpty()) {
+                                homeViewModel.resolveHeroClearLogos(initialPairs)
+                            }
+                        }
+
                         LaunchedEffect(currentActualIndex, activeHeroSlides, showHeroTitleLogos) {
                             if (!showHeroTitleLogos || activeHeroSlides.isEmpty() || homeViewModel == null) return@LaunchedEffect
                             val indices = buildList {
@@ -1042,7 +1056,9 @@ fun HomeDashboardView(
                                                 heroMultiRatingsCache = activeHeroRatingsCache,
                                                 heroSettings = activeHeroSettings,
                                                 showHeroTitleLogos = showHeroTitleLogos,
-                                                heroClearLogos = heroClearLogos
+                                                heroClearLogos = heroClearLogos,
+                                                inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                                                resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
                                             )
                                             Box(
                                                 modifier = Modifier
@@ -2054,6 +2070,7 @@ private fun heroPrimaryCtaLabel(item: MediaCardSummary): String = when (item.med
 private data class ResolvedHomeHeroSlide(
     val title: String,
     val heroClearLogoUrl: String? = null,
+    val isResolvingLogo: Boolean = false,
     val categoryBadge: String,
     val posterModel: Any?,
     val posterFallback: (@Composable () -> Unit)? = null,
@@ -2091,7 +2108,9 @@ private fun rememberResolvedHomeHeroSlide(
     heroMultiRatingsCache: Map<String, CachedMultiRatings>,
     heroSettings: HomeHeroSettings,
     showHeroTitleLogos: Boolean = false,
-    heroClearLogos: Map<String, String> = emptyMap()
+    heroClearLogos: Map<String, String> = emptyMap(),
+    inFlightHeroLogoKeys: Set<String> = emptySet(),
+    resolvedEmptyHeroLogoKeys: Set<String> = emptySet()
 ): ResolvedHomeHeroSlide {
     val localItem: MediaCardSummary? = remember(slide, allMedia) {
         when (slide) {
@@ -2138,9 +2157,13 @@ private fun rememberResolvedHomeHeroSlide(
                     it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
                 }
         )
+        val resolvingLogo = showHeroTitleLogos &&
+            resolvedLogo.isNullOrBlank() &&
+            (slide.slideKey() in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && slide.slideKey() !in resolvedEmptyHeroLogoKeys))
         ResolvedHomeHeroSlide(
             title = localItem.title,
             heroClearLogoUrl = resolvedLogo,
+            isResolvingLogo = resolvingLogo,
             categoryBadge = "${localItem.mediaType.displayName.uppercase()} \u00B7 ${localItem.status.labelFor(localItem.mediaType).uppercase()}",
             posterModel = coverModel,
             posterFallback = if (localItem.mediaType == MediaType.FANFICTION && coverModel == null) {
@@ -2197,9 +2220,13 @@ private fun rememberResolvedHomeHeroSlide(
         }
         val cachedRatings = heroMultiRatingsCache[heroRatingsCacheKey(null, item.mediaType, item.title)]
         val resolvedLogo = if (!showHeroTitleLogos) null else heroClearLogos[slide.slideKey()]
+        val resolvingLogo = showHeroTitleLogos &&
+            resolvedLogo.isNullOrBlank() &&
+            (slide.slideKey() in inFlightHeroLogoKeys || (slide.toLogoLookupPair() != null && slide.slideKey() !in resolvedEmptyHeroLogoKeys))
         ResolvedHomeHeroSlide(
             title = item.title,
             heroClearLogoUrl = resolvedLogo,
+            isResolvingLogo = resolvingLogo,
             categoryBadge = "TRENDING \u00B7 ${item.mediaType.displayName.uppercase()}",
             posterModel = coverModel,
             posterFallback = if (item.mediaType == MediaType.FANFICTION && coverModel == null) {
@@ -2461,6 +2488,7 @@ private fun ChimanewHeroForegroundRow(
                     title = title,
                     logoUrl = data.heroClearLogoUrl,
                     showLogoArt = showHeroTitleLogos,
+                    isResolvingLogo = data.isResolvingLogo,
                     maxLogoHeight = 58.dp,
                     maxLogoWidthFraction = 0.92f,
                     alignment = Alignment.BottomStart

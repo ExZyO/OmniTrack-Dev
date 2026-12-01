@@ -457,7 +457,7 @@ fun DiscoverCustomizerSheet(
                                         letterSpacing = 0.9.sp
                                     )
                                     Text(
-                                        text = "Hidden verticals are removed from Discover chips & All Verticals overview",
+                                        text = "Hidden verticals are removed from Discover chips & All overview",
                                         fontSize = 11.5.sp,
                                         color = TextSecondary
                                     )
@@ -480,7 +480,7 @@ fun DiscoverCustomizerSheet(
                             val isEnabled = cat.name !in settings.disabledCategories
                             val isLastActive = isEnabled && activeCount <= 1
                             DiscoverSwitchRow(
-                                title = if (cat == MediaType.ALL) "All Verticals" else cat.displayName,
+                                title = if (cat == MediaType.ALL) "All" else cat.displayName,
                                 subtitle = if (isLastActive) "At least 1 tab stays visible" else if (isEnabled) "Shown in Discover" else "Hidden",
                                 checked = isEnabled,
                                 onCheckedChange = { next ->
@@ -513,7 +513,7 @@ fun DiscoverCustomizerSheet(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (cat == MediaType.ALL) "ALL VERTICALS OVERVIEW" else cat.displayName.uppercase(),
+                                            text = if (cat == MediaType.ALL) "ALL OVERVIEW" else cat.displayName.uppercase(),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = AccentGold,

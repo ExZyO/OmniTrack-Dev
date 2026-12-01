@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Sync
@@ -173,6 +174,7 @@ fun MultiSelectBottomActionDock(
     onDeleteSelected: (() -> Unit)? = null,
     onOpenCategories: (() -> Unit)? = null,
     onMoveToGroup: (() -> Unit)? = null,
+    onRemoveFromGroup: (() -> Unit)? = null,
     onOpenDetails: (() -> Unit)? = null,
     onCustomizeArtwork: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
@@ -275,6 +277,17 @@ fun MultiSelectBottomActionDock(
                         tint = TextPrimary,
                         enabled = enabled,
                         onClick = onIncrementProgress,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (onRemoveFromGroup != null) {
+                    FlushBottomBarAction(
+                        icon = Icons.Default.RemoveCircleOutline,
+                        label = "Remove",
+                        tint = Color(0xFFFCA5A5),
+                        enabled = enabled,
+                        onClick = onRemoveFromGroup,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -419,11 +432,24 @@ fun MultiSelectBottomActionDock(
                 if (onMoveToGroup != null) {
                     SheetActionRow(
                         icon = Icons.Default.Folder,
-                        label = "Move to Group",
+                        label = "Edit Groups",
                         tint = AccentGold,
                         onClick = {
                             showMoreSheet = false
                             onMoveToGroup()
+                        }
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                }
+
+                if (onRemoveFromGroup != null) {
+                    SheetActionRow(
+                        icon = Icons.Default.RemoveCircleOutline,
+                        label = "Remove from Group",
+                        tint = Color(0xFFFCA5A5),
+                        onClick = {
+                            showMoreSheet = false
+                            onRemoveFromGroup()
                         }
                     )
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)

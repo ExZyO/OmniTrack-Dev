@@ -22,16 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,7 +55,6 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
 private data class OnboardingStep(
-    val icon: ImageVector,
     val eyebrow: String,
     val title: String,
     val description: String,
@@ -92,10 +83,9 @@ fun OnboardingScreen(
     val steps = remember {
         listOf(
             OnboardingStep(
-                icon = Icons.Default.AutoAwesome,
                 eyebrow = "STEP 1 OF 5",
                 title = "Track Everything in One Place",
-                description = "Follow anime, shows, movies, manga, novels, books, games, visual novels, comics, and fanfiction inside a clean AMOLED workspace.",
+                description = "Follow anime, shows, movies, manga, novels, books, games, visual novels, comics, and fanfiction inside a clean workspace.",
                 highlights = listOf(
                     "Automatic progress tracking across episodes, chapters, volumes, playtime, and pages.",
                     "Cross-medium editions link anime, manga, and novels of the same story together.",
@@ -103,7 +93,6 @@ fun OnboardingScreen(
                 )
             ),
             OnboardingStep(
-                icon = Icons.Default.CloudSync,
                 eyebrow = "STEP 2 OF 5",
                 title = "Connect Your Trackers",
                 description = "Link AniList, MyAnimeList, Trakt, Simkl, VNDB, Bangumi, Steam, or Hardcover so your progress stays in sync automatically.",
@@ -115,7 +104,6 @@ fun OnboardingScreen(
                 actionLabel = "Open Tracker Accounts"
             ),
             OnboardingStep(
-                icon = Icons.Default.Key,
                 eyebrow = "STEP 3 OF 5",
                 title = "Optional Metadata Keys (BYOK)",
                 description = "OmniTrack follows a strict Bring-Your-Own-Key model for optional APIs like TMDb, OMDb, MDBList, IGDB, and Comic Vine.",
@@ -127,7 +115,6 @@ fun OnboardingScreen(
                 actionLabel = "Configure API Keys"
             ),
             OnboardingStep(
-                icon = Icons.Default.Folder,
                 eyebrow = "STEP 4 OF 5",
                 title = "Organize with Categories & Groups",
                 description = "Use multi-select Categories for status lists and themed Groups to stack franchises, sagas, or trilogies cleanly into folders.",
@@ -138,7 +125,6 @@ fun OnboardingScreen(
                 )
             ),
             OnboardingStep(
-                icon = Icons.Default.Restore,
                 eyebrow = "STEP 5 OF 5",
                 title = "Restore Backup or Start Fresh",
                 description = "Switching devices? Restore an existing OmniTrack backup right now, or jump straight into your library.",
@@ -206,22 +192,6 @@ fun OnboardingScreen(
                     .padding(vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AccentGold.copy(alpha = 0.14f))
-                        .border(1.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = step.icon,
-                        contentDescription = null,
-                        tint = AccentGold,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = step.eyebrow,

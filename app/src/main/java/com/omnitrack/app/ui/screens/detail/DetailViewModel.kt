@@ -30,6 +30,7 @@ import com.omnitrack.app.data.enrichment.GameEnrichmentSource
 import com.omnitrack.app.data.enrichment.VisualNovelEnrichmentSource
 import com.omnitrack.app.data.enrichment.WatchProviderBundle
 import com.omnitrack.app.data.enrichment.WatchProvidersAndAwardsClient
+import com.omnitrack.app.data.model.BookAuthorProfile
 import com.omnitrack.app.data.model.BookDetailMeta
 import com.omnitrack.app.data.model.BookEditionItem
 import com.omnitrack.app.data.model.BookEntryType
@@ -398,6 +399,9 @@ class DetailViewModel(
     private var lastWatchAwardsKey: String? = null
     private val _isTransitionLoading = MutableStateFlow(false)
     val isTransitionLoading: StateFlow<Boolean> = _isTransitionLoading.asStateFlow()
+    private val _isLoadingAuthorProfile = MutableStateFlow(false)
+    val isLoadingAuthorProfile: StateFlow<Boolean> = _isLoadingAuthorProfile.asStateFlow()
+    private var authorResolveJob: kotlinx.coroutines.Job? = null
     private val _revealGeneration = MutableStateFlow(0)
     val revealGeneration: StateFlow<Int> = _revealGeneration.asStateFlow()
     private var transitionLoadingJob: kotlinx.coroutines.Job? = null
@@ -1718,6 +1722,13 @@ class DetailViewModel(
         }
     }
 
+    fun setMediaGroups(mediaId: Long, groupIds: Set<Long>) {
+        if (mediaId <= 0L) return
+        viewModelScope.launch {
+            repository.setLibraryGroupsForMedia(mediaId, groupIds)
+        }
+    }
+
     private val loadedAuxKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
     private fun resetAuxFields() {
@@ -2093,6 +2104,91 @@ class DetailViewModel(
                 _revealGeneration.update { it + 1 }
             }
             _isTransitionLoading.value = false
+        }
+    }
+
+    sealed class ResolvedAuthorProfile {
+        data class BookAuthor(val profile: BookAuthorProfile) : ResolvedAuthorProfile()
+        data class AnimeStaff(val staff: AnimeStaffItem) : ResolvedAuthorProfile()
+        data class ComicCreator(val name: String, val role: String, val imageUrl: String?) : ResolvedAuthorProfile()
+    }
+
+    fun cancelAuthorProfileLoading() {
+        authorResolveJob?.cancel()
+        authorResolveJob = null
+        _isLoadingAuthorProfile.value = false
+    }
+
+    fun resolveAuthorProfileOnTap(
+        authorName: String,
+        roleHint: String? = null,
+        onResult: (ResolvedAuthorProfile?) -> Unit
+    ) {
+        val cleanName = authorName.removePrefix("by ").trim()
+        if (cleanName.isBlank()) {
+            onResult(null)
+            return
+        }
+
+        fun findInLoadedState(): ResolvedAuthorProfile? {
+            val currentItem = _previewItem.value ?: mediaItemFlow.value
+            val mediaType = currentItem?.mediaType
+            val bookProfile = if (mediaType == MediaType.BOOK) _bookDetailMeta.value.authorProfile else null
+            if (bookProfile != null &&
+                (cleanName.equals(bookProfile.name, ignoreCase = true) ||
+                    cleanName.equals(currentItem?.bookAuthor, ignoreCase = true) ||
+                    roleHint.equals("Author", ignoreCase = true))
+            ) {
+                return ResolvedAuthorProfile.BookAuthor(bookProfile)
+            }
+            if (mediaType != MediaType.VISUAL_NOVEL) {
+                _animeStaff.value.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }?.let { staff ->
+                    return ResolvedAuthorProfile.AnimeStaff(staff)
+                }
+            }
+            _comicDetailMeta.value.creators.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }?.let { creator ->
+                return ResolvedAuthorProfile.ComicCreator(
+                    name = creator.name,
+                    role = roleHint ?: creator.role,
+                    imageUrl = null
+                )
+            }
+            return null
+        }
+
+        findInLoadedState()?.let { immediate ->
+            onResult(immediate)
+            return
+        }
+
+        authorResolveJob?.cancel()
+        _isLoadingAuthorProfile.value = true
+        authorResolveJob = viewModelScope.launch {
+            try {
+                val activeEnrich = enrichmentFetchJob
+                if (activeEnrich != null && activeEnrich.isActive) {
+                    kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                        activeEnrich.join()
+                    }
+                    findInLoadedState()?.let { loaded ->
+                        _isLoadingAuthorProfile.value = false
+                        onResult(loaded)
+                        return@launch
+                    }
+                }
+                val fetched = withContext(Dispatchers.IO) {
+                    bookEnrichmentSource.searchAuthorProfileByName(cleanName)
+                }
+                _isLoadingAuthorProfile.value = false
+                if (isActive) {
+                    onResult(fetched?.let { ResolvedAuthorProfile.BookAuthor(it) })
+                }
+            } catch (e: Exception) {
+                _isLoadingAuthorProfile.value = false
+                if (e !is kotlinx.coroutines.CancellationException && isActive) {
+                    onResult(null)
+                }
+            }
         }
     }
 

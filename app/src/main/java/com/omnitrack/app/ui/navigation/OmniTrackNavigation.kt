@@ -64,7 +64,8 @@ object Routes {
 @Composable
 fun OmniTrackNavigation(
     navController: NavHostController,
-    repository: MediaRepository
+    repository: MediaRepository,
+    startDestination: String = Routes.HOME
 ) {
     var lastNavTimeMs by remember { mutableLongStateOf(0L) }
     val navigateDebounced: (String) -> Unit = { route ->
@@ -77,25 +78,9 @@ fun OmniTrackNavigation(
         }
     }
 
-    val rootContext = LocalContext.current
-    LaunchedEffect(Unit) {
-        val app = rootContext.applicationContext as OmniTrackApplication
-        val completed = app.preferenceManager.hasCompletedOnboarding.first()
-        if (!completed) {
-            val existingCount = repository.getAllMediaSummaries().first().size
-            if (existingCount > 0) {
-                app.preferenceManager.setHasCompletedOnboarding(true)
-            } else {
-                navController.navigate(Routes.ONBOARDING) {
-                    launchSingleTop = true
-                }
-            }
-        }
-    }
-
     NavHost(
         navController = navController,
-        startDestination = Routes.HOME
+        startDestination = startDestination
     ) {
         composable(
             route = Routes.HOME,
@@ -244,6 +229,9 @@ fun OmniTrackNavigation(
                 onBack = { navController.popBackStack() },
                 onItemClick = { mediaId ->
                     navigateDebounced(Routes.detail(mediaId))
+                },
+                onNavigateToManageCategories = {
+                    navigateDebounced(Routes.MANAGE_CATEGORIES)
                 }
             )
         }

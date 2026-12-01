@@ -166,8 +166,11 @@ class HomeViewModel(
         .getAllLibraryGroupMemberships()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _heroClearLogos = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _heroClearLogos = MutableStateFlow<Map<String, String>>(PreferenceManager.cachedHeroClearLogos)
     val heroClearLogos: StateFlow<Map<String, String>> = _heroClearLogos.asStateFlow()
+    private val _inFlightHeroLogoKeys = MutableStateFlow<Set<String>>(emptySet())
+    val inFlightHeroLogoKeys: StateFlow<Set<String>> = _inFlightHeroLogoKeys.asStateFlow()
+    private val _resolvedEmptyHeroLogoKeys = MutableStateFlow<Set<String>>(emptySet())
     private val inFlightHeroLogos = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val heroLogoSemaphore = Semaphore(4)
     var discoverLastDebounceQuery: String? = null
@@ -586,14 +589,23 @@ class HomeViewModel(
     fun resolveHeroClearLogos(entries: List<Pair<String, MediaItemEntity>>) {
         val tmdbKey = PreferenceManager.cachedTmdbApiKey
         val fanartKey = ""
+        val cachedDiskLogos = PreferenceManager.cachedHeroClearLogos
+        if (cachedDiskLogos.isNotEmpty()) {
+            val missingFromMem = cachedDiskLogos.filterKeys { !_heroClearLogos.value.containsKey(it) }
+            if (missingFromMem.isNotEmpty()) {
+                _heroClearLogos.update { missingFromMem + it }
+            }
+        }
         val missing = entries.filter { (key, entity) ->
             key.isNotBlank() &&
                 !_heroClearLogos.value.containsKey(key) &&
+                key !in _resolvedEmptyHeroLogoKeys.value &&
                 (entity.mediaType == MediaType.MOVIE || entity.mediaType == MediaType.SHOW || entity.mediaType == MediaType.ANIME) &&
                 ((entity.tmdbId ?: 0L) > 0L || (entity.anilistId ?: 0L) > 0L) &&
                 inFlightHeroLogos.add(key)
         }
         if (missing.isEmpty()) return
+        _inFlightHeroLogoKeys.update { it + missing.map { (k, _) -> k } }
         viewModelScope.launch(Dispatchers.IO) {
             missing.forEach { (key, entity) ->
                 launch {
@@ -607,11 +619,17 @@ class HomeViewModel(
                         }
                         if (!url.isNullOrBlank()) {
                             _heroClearLogos.update { it + (key to url) }
+                            runCatching {
+                                com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.putHeroClearLogo(key, url)
+                            }
+                        } else {
+                            _resolvedEmptyHeroLogoKeys.update { it + key }
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                     } finally {
                         inFlightHeroLogos.remove(key)
+                        _inFlightHeroLogoKeys.update { it - key }
                     }
                 }
             }
@@ -1069,6 +1087,22 @@ class HomeViewModel(
 
     fun assignMediaListToGroup(mediaIds: List<Long>, groupId: Long?) {
         viewModelScope.launch { repository.assignMediaListToLibraryGroup(mediaIds, groupId) }
+    }
+
+    fun setMediaGroups(mediaId: Long, groupIds: Set<Long>) {
+        viewModelScope.launch { repository.setLibraryGroupsForMedia(mediaId, groupIds) }
+    }
+
+    fun updateBatchMediaGroups(mediaIds: List<Long>, addGroupIds: Set<Long>, removeGroupIds: Set<Long>) {
+        viewModelScope.launch { repository.updateBatchMediaGroups(mediaIds, addGroupIds, removeGroupIds) }
+    }
+
+    fun removeMediaFromGroup(groupId: Long, mediaId: Long) {
+        viewModelScope.launch { repository.removeMediaFromSpecificGroup(groupId, mediaId) }
+    }
+
+    fun removeMediaListFromGroup(groupId: Long, mediaIds: List<Long>) {
+        viewModelScope.launch { repository.removeMediaListFromSpecificGroup(groupId, mediaIds) }
     }
 
     fun reorderLibraryGroupMembers(groupId: Long, orderedMediaIds: List<Long>) {

@@ -100,7 +100,7 @@ fun AboutLicensesScreen(
             AboutSectionBlock(
                 eyebrow = "APP & DATABASE",
                 title = "OmniTrack v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                body = "Room Database Schema v26 • Tracking ${allMedia.size} titles across your personal library."
+                body = "Room Database Schema v27 • Tracking ${allMedia.size} titles across your personal library."
             )
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

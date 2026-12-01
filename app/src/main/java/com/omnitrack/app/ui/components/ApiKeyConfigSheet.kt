@@ -85,7 +85,7 @@ fun ApiKeyConfigSheet(
     val scope = rememberCoroutineScope()
 
     val currentGemini by preferenceManager.geminiApiKey.collectAsState(initial = "")
-    val currentGeminiModel by preferenceManager.geminiModel.collectAsState(initial = "gemini-2.5-flash")
+    val currentGeminiModel by preferenceManager.geminiModel.collectAsState(initial = "gemini-4-hydrogen")
     val currentCustomGeminiModel by preferenceManager.customGeminiModel.collectAsState(initial = "")
     val currentUseCustomGeminiModel by preferenceManager.useCustomGeminiModel.collectAsState(initial = false)
     val currentOpenRouter by preferenceManager.openRouterApiKey.collectAsState(initial = "")
@@ -887,7 +887,7 @@ fun GeminiModelSelectorSection(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = "e.g. gemini-3.8-flash",
+                            text = "e.g. gemini-4-hydrogen",
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                             color = TextSecondary.copy(alpha = 0.6f)

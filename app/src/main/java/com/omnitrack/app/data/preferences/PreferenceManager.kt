@@ -42,7 +42,11 @@ data class GeminiModelOption(
 )
 
 val DEFAULT_GEMINI_MODELS = listOf(
-    GeminiModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Official Flagship · Fast & High Quota"),
+    GeminiModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Recommended Default · Fastest Flagship Gemini 4"),
+    GeminiModelOption("gemini-4-argon", "Gemini 4 Argon", "Balanced Gemini 4 Reasoning & Search"),
+    GeminiModelOption("gemini-4-neon", "Gemini 4 Neon", "Lightweight Gemini 4 · High Quota"),
+    GeminiModelOption("gemini-4-carbon", "Gemini 4 Carbon", "Deep Gemini 4 Reasoning"),
+    GeminiModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Flagship Hybrid & Fast"),
     GeminiModelOption("gemini-3.7-flash", "Gemini 3.7 Flash", "Flagship Hybrid & Fast"),
     GeminiModelOption("gemini-3.5-flash", "Gemini 3.5 Flash", "Ultra Fast"),
     GeminiModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Highest Free Quota"),
@@ -627,6 +631,30 @@ data class ChimanewLibrarySettings(
     val openedGroupGridView: Boolean = false
 )
 
+@Serializable
+@Immutable
+data class GroupViewSettings(
+    val displayMode: String = LibraryDisplayMode.COMFORTABLE_GRID.name,
+    val portraitColumns: Int = 3,
+    val landscapeColumns: Int = 5,
+    val sortOption: String = "CUSTOM_ORDER",
+    val sortAscending: Boolean = true,
+    val selectedStatus: String = "ALL",
+    val filterStarted: String = TriStateFilter.OFF.name,
+    val filterCompleted: String = TriStateFilter.OFF.name,
+    val filterUnread: String = TriStateFilter.OFF.name,
+    val filterRated: String = TriStateFilter.OFF.name,
+    val filterFavorite: String = TriStateFilter.OFF.name,
+    val filterMediaTypes: Set<String> = emptySet(),
+    val filterTrackers: Set<String> = emptySet(),
+    val showTypeBadge: Boolean = false,
+    val showScoreBadge: Boolean = true,
+    val showRemainingBadge: Boolean = true,
+    val showQuickContinue: Boolean = false
+) {
+    fun resolvedDisplayMode(): LibraryDisplayMode = LibraryDisplayMode.fromName(displayMode)
+}
+
 @Immutable
 data class PerformanceSettings(
     val performanceModeEnabled: Boolean = false,
@@ -781,12 +809,15 @@ class PreferenceManager(private val context: Context) {
         val LIB_GROUP_CARD_STYLE = stringPreferencesKey("lib_group_card_style")
         val LIB_SHOW_GROUP_MEDIUM_LABELS = booleanPreferencesKey("lib_show_group_medium_labels")
         val LIB_OPENED_GROUP_GRID_VIEW = booleanPreferencesKey("lib_opened_group_grid_view")
+        val GROUP_GLOBAL_DEFAULTS = stringPreferencesKey("group_global_defaults")
+        val PER_GROUP_VIEW_SETTINGS = stringPreferencesKey("per_group_view_settings")
         val PROMPT_CATEGORIES_ON_ADD = booleanPreferencesKey("prompt_categories_on_add")
         val PROMPT_GROUP_ON_ADD = booleanPreferencesKey("prompt_group_on_add")
         val SHOW_HERO_TITLE_LOGOS = booleanPreferencesKey("show_hero_title_logos")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val HAS_ACCEPTED_DANTOTSU_RULES = booleanPreferencesKey("has_accepted_dantotsu_rules")
         val CROSS_MEDIUM_EDITION_ORDERS = stringPreferencesKey("cross_medium_edition_orders")
+        val HERO_CLEAR_LOGO_CACHE = stringPreferencesKey("hero_clear_logo_cache")
         val HERO_MULTI_RATINGS_CACHE = stringPreferencesKey("hero_multi_ratings_cache")
         val WATCH_PROVIDER_REGION = stringPreferencesKey("watch_provider_region")
         val ALERT_ENABLED = booleanPreferencesKey("release_alert_enabled")
@@ -1103,7 +1134,7 @@ class PreferenceManager(private val context: Context) {
 
     val geminiModel: Flow<String> = context.dataStore.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[PreferencesKeys.GEMINI_MODEL] ?: "gemini-2.5-flash" }
+        .map { it[PreferencesKeys.GEMINI_MODEL] ?: "gemini-4-hydrogen" }
 
     suspend fun updateGeminiModel(model: String) {
         context.dataStore.edit { it[PreferencesKeys.GEMINI_MODEL] = model }
@@ -1130,7 +1161,7 @@ class PreferenceManager(private val context: Context) {
         .map { prefs ->
             val useCustom = prefs[PreferencesKeys.USE_CUSTOM_GEMINI_MODEL] ?: false
             val custom = prefs[PreferencesKeys.CUSTOM_GEMINI_MODEL] ?: ""
-            val preset = prefs[PreferencesKeys.GEMINI_MODEL] ?: "gemini-2.5-flash"
+            val preset = prefs[PreferencesKeys.GEMINI_MODEL] ?: "gemini-4-hydrogen"
             if (useCustom && custom.isNotBlank()) custom.trim() else preset
         }
 
@@ -2322,6 +2353,97 @@ class PreferenceManager(private val context: Context) {
         context.dataStore.edit { it[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] = isGrid }
     }
 
+    private val groupViewJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    val groupGlobalDefaults: Flow<GroupViewSettings> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.GROUP_GLOBAL_DEFAULTS]
+            val parsed = if (raw.isNullOrBlank()) {
+                GroupViewSettings(
+                    displayMode = if (prefs[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] == true) {
+                        LibraryDisplayMode.COMFORTABLE_GRID.name
+                    } else {
+                        LibraryDisplayMode.LIST.name
+                    },
+                    showTypeBadge = prefs[PreferencesKeys.LIB_SHOW_GROUP_MEDIUM_LABELS] ?: false
+                )
+            } else {
+                runCatching { groupViewJson.decodeFromString<GroupViewSettings>(raw) }
+                    .getOrDefault(GroupViewSettings())
+            }
+            parsed.also { cachedGroupGlobalDefaults = it }
+        }
+        .distinctUntilChanged()
+
+    val perGroupViewSettings: Flow<Map<Long, GroupViewSettings>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS]
+            val decoded = if (raw.isNullOrBlank()) {
+                emptyMap()
+            } else {
+                runCatching {
+                    groupViewJson.decodeFromString<Map<String, GroupViewSettings>>(raw)
+                        .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to v } }
+                        .toMap()
+                }.getOrDefault(emptyMap())
+            }
+            decoded.also { cachedPerGroupViewSettings = it }
+        }
+        .distinctUntilChanged()
+
+    suspend fun updateGroupGlobalDefaults(transform: (GroupViewSettings) -> GroupViewSettings) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.GROUP_GLOBAL_DEFAULTS]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { groupViewJson.decodeFromString<GroupViewSettings>(raw) }.getOrNull()
+            } ?: cachedGroupGlobalDefaults
+            val updated = transform(current)
+            cachedGroupGlobalDefaults = updated
+            prefs[PreferencesKeys.GROUP_GLOBAL_DEFAULTS] = groupViewJson.encodeToString(updated)
+            prefs[PreferencesKeys.LIB_SHOW_GROUP_MEDIUM_LABELS] = updated.showTypeBadge
+            prefs[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] = updated.displayMode != LibraryDisplayMode.LIST.name
+        }
+    }
+
+    suspend fun applyGroupSettingsAsGlobalDefault(settings: GroupViewSettings) {
+        val cleanDefault = settings.copy(
+            selectedStatus = "ALL",
+            filterStarted = TriStateFilter.OFF.name,
+            filterCompleted = TriStateFilter.OFF.name,
+            filterUnread = TriStateFilter.OFF.name,
+            filterRated = TriStateFilter.OFF.name,
+            filterFavorite = TriStateFilter.OFF.name,
+            filterMediaTypes = emptySet(),
+            filterTrackers = emptySet()
+        )
+        updateGroupGlobalDefaults { cleanDefault }
+    }
+
+    suspend fun updatePerGroupSettings(groupId: Long, transform: (GroupViewSettings) -> GroupViewSettings) {
+        context.dataStore.edit { prefs ->
+            val map = prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { groupViewJson.decodeFromString<Map<String, GroupViewSettings>>(raw) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            val key = groupId.toString()
+            val base = map[key] ?: cachedPerGroupViewSettings[groupId] ?: cachedGroupGlobalDefaults
+            val updated = transform(base)
+            map[key] = updated
+            prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS] = groupViewJson.encodeToString(map)
+        }
+    }
+
+    suspend fun resetPerGroupSettings(groupId: Long) {
+        context.dataStore.edit { prefs ->
+            val map = prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { groupViewJson.decodeFromString<Map<String, GroupViewSettings>>(raw) }.getOrNull()
+            }?.toMutableMap() ?: return@edit
+            if (map.remove(groupId.toString()) != null) {
+                prefs[PreferencesKeys.PER_GROUP_VIEW_SETTINGS] = groupViewJson.encodeToString(map)
+            }
+        }
+    }
+
     val promptCategoriesOnAdd: Flow<Boolean> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { (it[PreferencesKeys.PROMPT_CATEGORIES_ON_ADD] ?: true).also { v -> cachedPromptCategoriesOnAdd = v } }
@@ -2538,6 +2660,39 @@ class PreferenceManager(private val context: Context) {
             }
         }
         .distinctUntilChanged()
+
+    val heroClearLogoCache: Flow<Map<String, String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.HERO_CLEAR_LOGO_CACHE]
+            val parsed = if (raw.isNullOrBlank()) emptyMap()
+            else try {
+                heroRatingsJson.decodeFromString<Map<String, String>>(raw)
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            cachedHeroClearLogos = parsed
+            parsed
+        }
+        .distinctUntilChanged()
+
+    suspend fun putHeroClearLogo(key: String, url: String) {
+        if (key.isBlank() || url.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.HERO_CLEAR_LOGO_CACHE]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { heroRatingsJson.decodeFromString<Map<String, String>>(it) }.getOrNull() }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            if (current[key] == url) return@edit
+            current[key] = url
+            val trimmed = if (current.size > 200) {
+                current.entries.drop(current.size - 200).associate { it.key to it.value }
+            } else current
+            cachedHeroClearLogos = trimmed
+            prefs[PreferencesKeys.HERO_CLEAR_LOGO_CACHE] = heroRatingsJson.encodeToString(trimmed)
+        }
+    }
 
     suspend fun mergeCachedMultiRatings(key: String, incoming: CachedMultiRatings) {
         if (key.isBlank() || !incoming.hasAnyScore()) return
@@ -2797,6 +2952,12 @@ class PreferenceManager(private val context: Context) {
         var cachedChimanewLibrarySettings: ChimanewLibrarySettings = ChimanewLibrarySettings()
 
         @Volatile
+        var cachedGroupGlobalDefaults: GroupViewSettings = GroupViewSettings()
+
+        @Volatile
+        var cachedPerGroupViewSettings: Map<Long, GroupViewSettings> = emptyMap()
+
+        @Volatile
         var cachedMediaCategoryPrefs: MediaCategoryPrefs = MediaCategoryPrefs()
 
         @Volatile
@@ -2822,6 +2983,9 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedShowHeroTitleLogos: Boolean = true
+
+        @Volatile
+        var cachedHeroClearLogos: Map<String, String> = emptyMap()
 
         @Volatile
         var cachedHasCompletedOnboarding: Boolean = false

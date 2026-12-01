@@ -9,11 +9,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
@@ -24,11 +27,14 @@ import com.omnitrack.app.data.sync.TrackerAccountVerifier
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.ui.components.LocalPerformanceSettings
 import com.omnitrack.app.ui.navigation.OmniTrackNavigation
+import com.omnitrack.app.ui.navigation.Routes
+import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.OmniThemeSettings
 import com.omnitrack.app.ui.theme.OmniThemeState
 import com.omnitrack.app.ui.theme.OmniTrackTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +73,8 @@ object SharedFanficUrlBus {
 }
 
 class MainActivity : ComponentActivity() {
+    private val startDestinationState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,17 +88,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeSettings by app.preferenceManager.themeSettings.collectAsState(initial = PreferenceManager.cachedThemeSettings)
             val perfSettings by app.preferenceManager.performanceSettings.collectAsState(initial = PreferenceManager.cachedPerformanceSettings)
+            val resolvedStart by startDestinationState
             LaunchedEffect(themeSettings) {
                 OmniThemeState.apply(themeSettings)
             }
             OmniTrackTheme {
                 CompositionLocalProvider(LocalPerformanceSettings provides perfSettings) {
-                    val navController = rememberNavController()
-
-                    OmniTrackNavigation(
-                        navController = navController,
-                        repository = app.repository
-                    )
+                    val startDest = resolvedStart
+                    if (startDest == null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AmoledBlack)
+                        )
+                    } else {
+                        val navController = rememberNavController()
+                        OmniTrackNavigation(
+                            navController = navController,
+                            repository = app.repository,
+                            startDestination = startDest
+                        )
+                    }
                 }
             }
         }
@@ -102,6 +120,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(Dispatchers.IO) {
+            var computedStart = Routes.HOME
             withTimeoutOrNull(450L) {
                 coroutineScope {
                     launch { runCatching { app.preferenceManager.themeSettings.firstOrNull() } }
@@ -109,12 +128,36 @@ class MainActivity : ComponentActivity() {
                     launch { runCatching { app.preferenceManager.presentationSettings.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.homeRowOrder.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.performanceSettings.firstOrNull() } }
-                    launch { runCatching { app.repository.getAllMediaSummaries().firstOrNull() } }
+                    val onboardingCheck = launch {
+                        runCatching {
+                            val completed = app.preferenceManager.hasCompletedOnboarding.firstOrNull() ?: false
+                            val summaries = app.repository.getAllMediaSummaries().firstOrNull().orEmpty()
+                            computedStart = if (!completed && summaries.isEmpty()) {
+                                Routes.ONBOARDING
+                            } else {
+                                if (!completed && summaries.isNotEmpty()) {
+                                    app.preferenceManager.setHasCompletedOnboarding(true)
+                                }
+                                Routes.HOME
+                            }
+                        }
+                    }
+                    onboardingCheck.join()
                 }
             }
-            markStartupReady()
+            withContext(Dispatchers.Main.immediate) {
+                if (startDestinationState.value == null) {
+                    startDestinationState.value = computedStart
+                }
+                markStartupReady()
+            }
         }
-        contentView?.postDelayed({ markStartupReady() }, 450L)
+        contentView?.postDelayed({
+            if (startDestinationState.value == null) {
+                startDestinationState.value = Routes.HOME
+            }
+            markStartupReady()
+        }, 450L)
         contentView?.viewTreeObserver?.addOnPreDrawListener(
             object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {

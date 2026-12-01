@@ -36,9 +36,11 @@ import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
@@ -60,6 +62,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,15 +112,11 @@ fun CrossMediumEditionsSection(
     if (isPreviewMode || currentItem.id <= 0L) return
 
     val sortedEditions = remember(currentItem.id, editions) {
-        val base = editions.ifEmpty { listOf(currentItem) }
-        base.distinctBy { it.id }.sortedWith(
-            compareByDescending<MediaItemEntity> { it.id == currentItem.id }
-                .thenBy { it.mediaType.displayName }
-                .thenBy { it.title }
-        )
+        editions.ifEmpty { listOf(currentItem) }.distinctBy { it.id }
     }
 
     var editingLabelItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var editionLongPressItem by remember { mutableStateOf<MediaItemEntity?>(null) }
 
     Column(
         modifier = Modifier
@@ -203,7 +202,7 @@ fun CrossMediumEditionsSection(
                                     .width(IntrinsicSize.Max)
                                     .combinedClickable(
                                         onClick = { if (!isSelected) onOpenEdition(edition) },
-                                        onLongClick = { editingLabelItem = edition }
+                                        onLongClick = { editionLongPressItem = edition }
                                     )
                                     .padding(top = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -214,8 +213,7 @@ fun CrossMediumEditionsSection(
                                     fontSize = 13.5.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 148.dp)
+                                    softWrap = false
                                 )
                                 if (mediumSub != null) {
                                     Text(
@@ -259,7 +257,7 @@ fun CrossMediumEditionsSection(
                                     .width(104.dp)
                                     .combinedClickable(
                                         onClick = { if (!isSelected) onOpenEdition(edition) },
-                                        onLongClick = { editingLabelItem = edition }
+                                        onLongClick = { editionLongPressItem = edition }
                                     ),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -377,7 +375,7 @@ fun CrossMediumEditionsSection(
                                         .width(IntrinsicSize.Max)
                                         .combinedClickable(
                                             onClick = { if (single.id != currentItem.id) onOpenEdition(single) },
-                                            onLongClick = { editingLabelItem = single }
+                                            onLongClick = { editionLongPressItem = single }
                                         )
                                         .padding(top = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
@@ -506,6 +504,91 @@ fun CrossMediumEditionsSection(
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
     }
 
+    editionLongPressItem?.let { target ->
+        val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { editionLongPressItem = null },
+            sheetState = actionSheetState,
+            containerColor = AmoledBlack,
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = customLabels[target.id]?.takeIf { it.isNotBlank() } ?: target.title,
+                    color = TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+                Text(
+                    text = target.mediaType.displayName,
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            editionLongPressItem = null
+                            editingLabelItem = target
+                        }
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, tint = AccentGold, modifier = Modifier.size(20.dp))
+                    Text("Rename Label", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            editionLongPressItem = null
+                            onOpenLinkPicker()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AccentGold, modifier = Modifier.size(20.dp))
+                    Text("Link / Combine Editions", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (sortedEditions.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                editionLongPressItem = null
+                                onUnlinkEdition(target)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(20.dp))
+                        Text("Unlink This Edition", color = Color(0xFFEF4444), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
     editingLabelItem?.let { target ->
         var labelInput by remember(target.id) { mutableStateOf(customLabels[target.id].orEmpty()) }
         AlertDialog(
@@ -626,6 +709,7 @@ fun LinkCrossMediumEditionSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Link / Unlink, 1 = Reorder
     var query by remember { mutableStateOf("") }
     val linkedIds = remember(currentlyLinked) { currentlyLinked.map { it.id }.toSet() }
     val haptic = LocalHapticFeedback.current
@@ -635,6 +719,11 @@ fun LinkCrossMediumEditionSheet(
         if (!isDraggingOrder) {
             orderedLinked.clear()
             orderedLinked.addAll(currentlyLinked)
+        }
+    }
+    LaunchedEffect(orderedLinked.size) {
+        if (orderedLinked.size < 2 && activeTab == 1) {
+            activeTab = 0
         }
     }
     val reorderListState = rememberLazyListState()
@@ -707,219 +796,242 @@ fun LinkCrossMediumEditionSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text("Search your library (Manga, Anime, Novel, Game...)", color = TextMuted, fontSize = 13.sp)
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentGold,
-                    unfocusedBorderColor = GlassBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedContainerColor = Color(0xFF0A0A0A),
-                    unfocusedContainerColor = Color(0xFF0A0A0A)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (orderedLinked.size >= 2 && query.isBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "LINKED ORDER",
-                        color = AccentGold,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp
-                    )
-                    LazyColumn(
-                        state = reorderListState,
+            // Full-height 2-tab strip (Link / Unlink & Reorder)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val tabs = if (orderedLinked.size >= 2) listOf("Link / Unlink", "Reorder (${orderedLinked.size})") else listOf("Link / Unlink")
+                tabs.forEachIndexed { idx, label ->
+                    val selected = activeTab == idx
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 190.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .width(IntrinsicSize.Max)
+                            .clickable { activeTab = idx },
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        itemsIndexed(orderedLinked, key = { _, ed -> ed.id }) { idx, ed ->
-                            ReorderableItem(reorderState, key = ed.id) { isDragging ->
-                                Row(
+                        Text(
+                            text = label,
+                            color = if (selected) TextPrimary else TextMuted,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (selected) AccentGold else Color.Transparent)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+            if (activeTab == 1 && orderedLinked.size >= 2) {
+                LazyColumn(
+                    state = reorderListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 440.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(orderedLinked, key = { _, ed -> ed.id }) { idx, ed ->
+                        ReorderableItem(reorderState, key = ed.id) { isDragging ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isDragging) 10f else 1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isDragging) DarkSurfaceElevated else Color(0xFF0A0A0A))
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isDragging) AccentGold else Color.White.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ed.customCoverPath ?: ed.coverUrl,
+                                    contentDescription = ed.title,
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .zIndex(if (isDragging) 10f else 1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isDragging) DarkSurfaceElevated else Color(0xFF0A0A0A))
-                                        .border(
-                                            width = 0.8.dp,
-                                            color = if (isDragging) AccentGold else Color.White.copy(alpha = 0.12f),
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .width(34.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(DarkSurfaceElevated)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ed.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = ed.mediaType.displayName,
+                                        color = TextMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx > 0) {
+                                            orderedLinked.apply { add(idx - 1, removeAt(idx)) }
+                                            onReorderLinked(orderedLinked.map { it.id })
+                                        }
+                                    },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(38.dp)
                                 ) {
-                                    AsyncImage(
-                                        model = ed.customCoverPath ?: ed.coverUrl,
-                                        contentDescription = ed.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(30.dp)
-                                            .aspectRatio(2f / 3f)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(DarkSurfaceElevated)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = ed.title,
-                                            color = TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = ed.mediaType.displayName,
-                                            color = TextMuted,
-                                            fontSize = 11.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (idx > 0) {
-                                                orderedLinked.apply { add(idx - 1, removeAt(idx)) }
-                                                onReorderLinked(orderedLinked.map { it.id })
-                                            }
-                                        },
-                                        enabled = idx > 0,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowUpward,
-                                            contentDescription = "Move Up",
-                                            tint = if (idx > 0) TextPrimary else TextMuted.copy(alpha = 0.3f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (idx < orderedLinked.lastIndex) {
-                                                orderedLinked.apply { add(idx + 1, removeAt(idx)) }
-                                                onReorderLinked(orderedLinked.map { it.id })
-                                            }
-                                        },
-                                        enabled = idx < orderedLinked.lastIndex,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowDownward,
-                                            contentDescription = "Move Down",
-                                            tint = if (idx < orderedLinked.lastIndex) TextPrimary else TextMuted.copy(alpha = 0.3f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
                                     Icon(
-                                        imageVector = Icons.Default.DragHandle,
-                                        contentDescription = "Drag to reorder",
-                                        tint = TextSecondary,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .padding(6.dp)
-                                            .draggableHandle(
-                                                onDragStarted = { isDraggingOrder = true },
-                                                onDragStopped = {
-                                                    isDraggingOrder = false
-                                                    onReorderLinked(orderedLinked.map { it.id })
-                                                }
-                                            )
+                                        imageVector = Icons.Default.ArrowUpward,
+                                        contentDescription = "Move Up",
+                                        tint = if (idx > 0) TextPrimary else TextMuted.copy(alpha = 0.3f),
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (idx < orderedLinked.lastIndex) {
+                                            orderedLinked.apply { add(idx + 1, removeAt(idx)) }
+                                            onReorderLinked(orderedLinked.map { it.id })
+                                        }
+                                    },
+                                    enabled = idx < orderedLinked.lastIndex,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDownward,
+                                        contentDescription = "Move Down",
+                                        tint = if (idx < orderedLinked.lastIndex) TextPrimary else TextMuted.copy(alpha = 0.3f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.DragHandle,
+                                    contentDescription = "Drag to reorder",
+                                    tint = TextSecondary,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .padding(6.dp)
+                                        .draggableHandle(
+                                            onDragStarted = { isDraggingOrder = true },
+                                            onDragStopped = {
+                                                isDraggingOrder = false
+                                                onReorderLinked(orderedLinked.map { it.id })
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = {
+                        Text("Search your library (Manga, Anime, Novel, Game...)", color = TextMuted, fontSize = 13.sp)
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentGold,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedContainerColor = Color(0xFF0A0A0A),
+                        unfocusedContainerColor = Color(0xFF0A0A0A)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 440.dp)
+                ) {
+                    items(candidates, key = { it.id }) { candidate ->
+                        val isLinked = candidate.id in linkedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isLinked) onUnlinkTarget(candidate) else onLinkTarget(candidate)
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AsyncImage(
+                                model = candidate.customCoverPath ?: candidate.coverUrl,
+                                contentDescription = candidate.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(38.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(DarkSurfaceElevated)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = candidate.title,
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${candidate.mediaType.displayName} • ${candidate.status.displayName}",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            if (isLinked) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LinkOff,
+                                        contentDescription = "Unlink",
+                                        tint = Color(0xFFEF4444),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text("Unlink", color = Color(0xFFEF4444), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(0.7.dp, AccentGold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(14.dp))
+                                    Text("Link", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.6.dp)
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-            ) {
-                items(candidates, key = { it.id }) { candidate ->
-                    val isLinked = candidate.id in linkedIds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                if (isLinked) onUnlinkTarget(candidate) else onLinkTarget(candidate)
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = candidate.customCoverPath ?: candidate.coverUrl,
-                            contentDescription = candidate.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(38.dp)
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DarkSurfaceElevated)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = candidate.title,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${candidate.mediaType.displayName} • ${candidate.status.displayName}",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
-                        }
-                        if (isLinked) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.LinkOff,
-                                    contentDescription = "Unlink",
-                                    tint = Color(0xFFEF4444),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text("Unlink", color = Color(0xFFEF4444), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .border(0.7.dp, AccentGold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(14.dp))
-                                Text("Link", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                 }
             }
         }

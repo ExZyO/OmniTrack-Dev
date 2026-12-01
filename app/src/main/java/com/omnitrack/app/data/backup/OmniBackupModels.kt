@@ -7,6 +7,8 @@ import com.omnitrack.app.data.db.entity.ComicIssueEntity
 import com.omnitrack.app.data.db.entity.EpisodeProgressEntity
 import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -33,6 +35,7 @@ data class BackupInspectionResult(
     val createdAt: Long = 0L,
     val mediaCount: Int = 0,
     val categoryCount: Int = 0,
+    val libraryGroupCount: Int = 0,
     val episodeProgressCount: Int = 0,
     val comicIssueCount: Int = 0,
     val subEntriesCount: Int = 0,
@@ -55,6 +58,7 @@ data class OmniBackupManifest(
     val device: String,
     val mediaCount: Int = 0,
     val categoryCount: Int = 0,
+    val libraryGroupCount: Int = 0,
     val databaseChecksumSha256: String = "",
     val episodeProgressCount: Int = 0,
     val comicIssueCount: Int = 0,
@@ -78,7 +82,9 @@ data class OmniDatabaseDump(
     val episodeProgress: List<EpisodeProgressEntity> = emptyList(),
     val comicIssues: List<ComicIssueEntity> = emptyList(),
     val fanficChapters: List<FanficChapterEntity> = emptyList(),
-    val seasonMeta: List<SeasonMetaEntity> = emptyList()
+    val seasonMeta: List<SeasonMetaEntity> = emptyList(),
+    val libraryGroups: List<LibraryGroupEntity> = emptyList(),
+    val libraryGroupItems: List<LibraryGroupItemEntity> = emptyList()
 )
 
 @Serializable

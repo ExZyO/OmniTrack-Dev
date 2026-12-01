@@ -466,8 +466,21 @@ fun MediaCard(
                                     .background(AmoledBlack.copy(alpha = 0.78f))
                                     .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             ) {
+                                val shortMediaBadge = when (item.mediaType) {
+                                    MediaType.VISUAL_NOVEL -> "VN"
+                                    MediaType.FANFICTION -> "Fanfic"
+                                    MediaType.ANIME -> "Anime"
+                                    MediaType.MANGA -> "Manga"
+                                    MediaType.NOVEL -> "Novel"
+                                    MediaType.BOOK -> "Book"
+                                    MediaType.SHOW -> "Show"
+                                    MediaType.MOVIE -> "Movie"
+                                    MediaType.GAME -> "Game"
+                                    MediaType.COMIC -> "Comic"
+                                    else -> item.mediaType.displayName
+                                }
                                 Text(
-                                    text = item.mediaType.displayName.take(5).uppercase(),
+                                    text = shortMediaBadge,
                                     color = Color.White.copy(alpha = 0.88f),
                                     fontSize = if (isDenseGrid) 8.sp else 9.sp,
                                     fontWeight = FontWeight.Bold

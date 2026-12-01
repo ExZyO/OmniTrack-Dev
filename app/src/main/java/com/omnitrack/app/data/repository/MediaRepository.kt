@@ -515,7 +515,7 @@ class MediaRepository(
 
     suspend fun clearSyncQueue() = syncQueueDao?.clearQueue()
 
-    // Library Groups (Room v26)
+    // Library Groups (Room v27 multi-group membership)
     fun getAllLibraryGroups(): Flow<List<LibraryGroupEntity>> =
         (libraryGroupDao?.getAllGroups() ?: emptyFlow()).distinctUntilChanged()
 
@@ -569,6 +569,34 @@ class MediaRepository(
         } else {
             dao.assignMediaIdsToGroup(groupId, validIds)
         }
+    }
+
+    suspend fun setLibraryGroupsForMedia(mediaId: Long, groupIds: Set<Long>) {
+        if (mediaId <= 0L) return
+        libraryGroupDao?.setGroupsForMedia(mediaId, groupIds)
+    }
+
+    suspend fun updateBatchMediaGroups(
+        mediaIds: List<Long>,
+        addGroupIds: Set<Long>,
+        removeGroupIds: Set<Long>
+    ) {
+        libraryGroupDao?.updateGroupsForMediaList(mediaIds, addGroupIds, removeGroupIds)
+    }
+
+    suspend fun removeMediaFromSpecificGroup(groupId: Long, mediaId: Long) {
+        if (groupId <= 0L || mediaId <= 0L) return
+        val dao = libraryGroupDao ?: return
+        dao.removeMediaFromSpecificGroup(groupId, mediaId)
+        dao.touchGroup(groupId)
+    }
+
+    suspend fun removeMediaListFromSpecificGroup(groupId: Long, mediaIds: List<Long>) {
+        val cleanIds = mediaIds.filter { it > 0L }.distinct()
+        if (groupId <= 0L || cleanIds.isEmpty()) return
+        val dao = libraryGroupDao ?: return
+        dao.removeMediaIdsFromSpecificGroup(groupId, cleanIds)
+        dao.touchGroup(groupId)
     }
 
     suspend fun reorderLibraryGroupMembers(groupId: Long, orderedMediaIds: List<Long>) {

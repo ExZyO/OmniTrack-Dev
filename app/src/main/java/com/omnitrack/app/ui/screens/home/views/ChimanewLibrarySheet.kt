@@ -1,8 +1,11 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +15,14 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,19 +33,17 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -60,6 +63,7 @@ import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.preferences.ChimanewLibrarySettings
 import com.omnitrack.app.data.preferences.DEFAULT_MEDIA_TYPE_ORDER
+import com.omnitrack.app.data.preferences.GroupViewSettings
 import com.omnitrack.app.data.preferences.LibraryDisplayMode
 import com.omnitrack.app.data.preferences.LibraryGroupMode
 import com.omnitrack.app.data.preferences.LibrarySortOption
@@ -118,7 +122,7 @@ data class LibraryCategorySubFilters(
 /**
  * 4-Tab Chimanew Library Settings Sheet (Filter, Sort, Display, Group) in Option A Frameless AMOLED style.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChimanewLibrarySheet(
     settings: ChimanewLibrarySettings,
@@ -147,26 +151,54 @@ fun ChimanewLibrarySheet(
     onTogglePromptGroupOnAdd: (Boolean) -> Unit = {},
     onOpenManageCategories: () -> Unit,
     onResetFilters: () -> Unit,
+    activeTab: Int = 0,
+    onTabChange: (Int) -> Unit = {},
+    groupGlobalDefaults: GroupViewSettings = GroupViewSettings(),
+    onUpdateGroupGlobalDefaults: ((GroupViewSettings) -> GroupViewSettings) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var activeTab by remember { mutableIntStateOf(0) }
+    val tabScrollStates = remember { List(4) { ScrollState(0) } }
+    val safeTab = activeTab.coerceIn(0, 3)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = AmoledBlack,
-        contentColor = TextPrimary,
-        dragHandle = null
+    BackHandler(enabled = true) { onDismiss() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(25f)
     ) {
-        Column(
+        Box(
             modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .fillMaxHeight(0.84f)
-                .background(AmoledBlack)
-                .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 12.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            color = AmoledBlack,
+            contentColor = TextPrimary
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AmoledBlack)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = 12.dp)
+            ) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -212,11 +244,11 @@ fun ChimanewLibrarySheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf("Filter", "Sort", "Display", "Group").forEachIndexed { idx, label ->
-                    val selected = activeTab == idx
+                    val selected = safeTab == idx
                     Column(
                         modifier = Modifier
                             .width(IntrinsicSize.Max)
-                            .clickable { activeTab = idx },
+                            .clickable { onTabChange(idx) },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -241,11 +273,11 @@ fun ChimanewLibrarySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(tabScrollStates[safeTab])
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                when (activeTab) {
+                when (safeTab) {
                     0 -> {
                         // Contextual per-category sub-filters right at top when inside a specific media tab
                         val activeCat = subFilters.activeMediaTabType
@@ -322,7 +354,6 @@ fun ChimanewLibrarySheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
-                                        onDismiss()
                                         onOpenManageCategories()
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -389,7 +420,6 @@ fun ChimanewLibrarySheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
-                                        onDismiss()
                                         onOpenManageCategories()
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -634,7 +664,6 @@ fun ChimanewLibrarySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    onDismiss()
                                     onOpenManageCategories()
                                 }
                                 .padding(vertical = 10.dp),
@@ -717,11 +746,129 @@ fun ChimanewLibrarySheet(
                             selectedStyle = settings.groupCardStyle,
                             onSelectStyle = onSelectGroupCardStyle
                         )
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                        SheetSectionLabel("GLOBAL DEFAULT VIEW INSIDE GROUPS")
+                        val defMode = groupGlobalDefaults.resolvedDisplayMode()
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LibraryDisplayMode.entries.forEach { mode ->
+                                LibChoiceChip(
+                                    label = mode.displayName,
+                                    selected = defMode == mode,
+                                    onClick = {
+                                        onUpdateGroupGlobalDefaults { it.copy(displayMode = mode.name) }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (defMode != LibraryDisplayMode.LIST) {
+                            Text(
+                                text = "Portrait Columns: ${groupGlobalDefaults.portraitColumns}",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Slider(
+                                value = groupGlobalDefaults.portraitColumns.toFloat(),
+                                onValueChange = { raw ->
+                                    val col = kotlin.math.round(raw).toInt().coerceIn(2, 6)
+                                    onUpdateGroupGlobalDefaults { it.copy(portraitColumns = col) }
+                                },
+                                valueRange = 2f..6f,
+                                steps = 3,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = AccentGold,
+                                    activeTrackColor = AccentGold,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                )
+                            )
+                            Text(
+                                text = "Landscape Columns: ${groupGlobalDefaults.landscapeColumns}",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Slider(
+                                value = groupGlobalDefaults.landscapeColumns.toFloat(),
+                                onValueChange = { raw ->
+                                    val col = kotlin.math.round(raw).toInt().coerceIn(4, 8)
+                                    onUpdateGroupGlobalDefaults { it.copy(landscapeColumns = col) }
+                                },
+                                valueRange = 4f..8f,
+                                steps = 3,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = AccentGold,
+                                    activeTrackColor = AccentGold,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                )
+                            )
+                        }
+
+                        SheetSectionLabel("DEFAULT GROUP SORT")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val groupSortChoices = listOf("CUSTOM_ORDER" to "Custom Order") +
+                                LibrarySortOption.entries.map { it.name to it.displayName }
+                            groupSortChoices.forEach { (key, label) ->
+                                LibChoiceChip(
+                                    label = label,
+                                    selected = groupGlobalDefaults.sortOption == key,
+                                    onClick = {
+                                        onUpdateGroupGlobalDefaults { cur ->
+                                            if (cur.sortOption == key && key != "CUSTOM_ORDER") {
+                                                cur.copy(sortAscending = !cur.sortAscending)
+                                            } else {
+                                                cur.copy(
+                                                    sortOption = key,
+                                                    sortAscending = key == "ALPHA" || key == "CUSTOM_ORDER"
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
                         LibSwitchRow(
-                            title = "Show Medium Labels in Opened Groups",
-                            subtitle = "Display Anime, Novel, or Visual Novel tags inside groups",
-                            checked = settings.showGroupMediumLabels,
-                            onCheckedChange = onToggleShowGroupMediumLabels
+                            title = "Media Type Tag Inside Groups",
+                            subtitle = "Show Anime, Manga, Novel, VN, Book, or Fanfic badges",
+                            checked = groupGlobalDefaults.showTypeBadge,
+                            onCheckedChange = { enabled ->
+                                onUpdateGroupGlobalDefaults { it.copy(showTypeBadge = enabled) }
+                                onToggleShowGroupMediumLabels(enabled)
+                            }
+                        )
+                        LibSwitchRow(
+                            title = "Score Badge Inside Groups",
+                            subtitle = "Show your score or community score on group entries",
+                            checked = groupGlobalDefaults.showScoreBadge,
+                            onCheckedChange = { enabled ->
+                                onUpdateGroupGlobalDefaults { it.copy(showScoreBadge = enabled) }
+                            }
+                        )
+                        LibSwitchRow(
+                            title = "Remaining Count Badge Inside Groups",
+                            subtitle = "Show remaining count badge on group entries",
+                            checked = groupGlobalDefaults.showRemainingBadge,
+                            onCheckedChange = { enabled ->
+                                onUpdateGroupGlobalDefaults { it.copy(showRemainingBadge = enabled) }
+                            }
+                        )
+                        LibSwitchRow(
+                            title = "Quick +1 Button Inside Groups",
+                            subtitle = "Show quick progress button on group cards",
+                            checked = groupGlobalDefaults.showQuickContinue,
+                            onCheckedChange = { enabled ->
+                                onUpdateGroupGlobalDefaults { it.copy(showQuickContinue = enabled) }
+                            }
                         )
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
@@ -752,7 +899,6 @@ fun ChimanewLibrarySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    onDismiss()
                                     onOpenManageCategories()
                                 }
                                 .padding(vertical = 10.dp),
@@ -775,6 +921,7 @@ fun ChimanewLibrarySheet(
                     }
                 }
             }
+        }
         }
     }
 }
