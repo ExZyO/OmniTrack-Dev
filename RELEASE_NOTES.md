@@ -40,8 +40,8 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
-- **MultiTrackerSheet VerifyError Fix & Backup Logo Cache Rehydration (`gradle.properties`, `MultiTrackerSheet.kt`, `OmniBackupManager.kt`):**
-  - Added `android.enableR8.fullMode=false` in `gradle.properties` to prevent AGP/R8 Full Mode register-allocator bytecode corruption (`VerifyError` on wide `Long` registers in large Compose functions).
+- **MultiTrackerSheet VerifyError Fix & Backup Logo Cache Rehydration (`gradle/libs.versions.toml`, `MultiTrackerSheet.kt`, `OmniBackupManager.kt`):**
+  - Upgraded AGP from `8.8.2` to `8.13.2` with R8 Full Mode enabled (matching Nuvio's build toolchain) to eliminate R8 register-allocator `VerifyError` bytecode corruption on large Compose screens.
   - Extracted the large `ModalBottomSheet` content lambda in `MultiTrackerSheet.kt` into focused `@Composable` sections (`MultiTrackerSwitcherStrip`, `MultiTrackerStatusAndProgressSection`, `MultiTrackerRatingDatesNotesSection`, `MultiTrackerExtrasAndDangerSection`).
   - Rehydrated `PreferenceManager.cachedShowHeroTitleLogos` and `PreferenceManager.cachedHeroClearLogos` inside `OmniBackupManager.rehydrateCaches`.
 - **Instant Hero Banner Rendering & Prefetch (`HeroLogoOrTitle.kt`, `BackdropFocus.kt`, `HomeDashboardView.kt`, `DiscoverView.kt`):**
