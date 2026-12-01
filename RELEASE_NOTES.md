@@ -1,4 +1,7 @@
 ### What's New (User-Friendly)
+- **Season Ordering & Poster Match Fixes (e.g. Re:ZERO):**
+  - Fixed multi-season anime showing **Specials** in the Season 1 slot and shifting Seasons 1–4 up by one (where Season 2 listed Season 1's episodes).
+  - Fixed season poster lookups accidentally matching unrelated shows (like showing a Tokyo Ghoul poster on Re:ZERO) when an anime title contains a colon.
 - **Bound Trackers Popup Crash Fix & Backup Logo Rehydration:**
   - Fixed a crash when opening the **Bound Trackers** popup on entries like Tokyo Ghoul manga in release builds.
   - Restoring a backup now immediately refreshes your saved hero title logo links right away without needing to restart the app.
@@ -40,6 +43,9 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Anime Episode Group Ordering & Season Poster Identity Validation (`EnrichmentRepository.kt`):**
+  - Updated `fetchBestTmdbAnimeEpisodeGroup` to skip `order == 0`, Specials/OVA/Recap-named, and all-`season_number == 0` TMDb Episode Groups (and stopped falling back to `rawEps` when regular episodes are empty) so regular seasons remain 1-indexed without shifting Season 1 into Season 2.
+  - Added `extractSeriesBaseTitle` and `isTitleMatchingBase` to preserve colon-joined prefixes (such as `Re:ZERO`) instead of splitting on `:` into `"Re"`, and validated returned AniList/Kitsu titles against the base title in `fetchAniListSeasonPoster`, `fetchKitsuSeasonData`, `fetchAniListNextAiring`, and `fetchAniListDetails`.
 - **MultiTrackerSheet VerifyError Fix & Backup Logo Cache Rehydration (`gradle/libs.versions.toml`, `MultiTrackerSheet.kt`, `OmniBackupManager.kt`):**
   - Upgraded AGP from `8.8.2` to `8.13.2` with R8 Full Mode enabled (matching Nuvio's build toolchain) to eliminate R8 register-allocator `VerifyError` bytecode corruption on large Compose screens.
   - Extracted the large `ModalBottomSheet` content lambda in `MultiTrackerSheet.kt` into focused `@Composable` sections (`MultiTrackerSwitcherStrip`, `MultiTrackerStatusAndProgressSection`, `MultiTrackerRatingDatesNotesSection`, `MultiTrackerExtrasAndDangerSection`).

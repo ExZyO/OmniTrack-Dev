@@ -1540,16 +1540,24 @@ class EnrichmentRepository(
                         }.sortedBy { it.first }.map { it.second }
 
                         val nonAsciiOrGenericSeasonRegex = Regex("(?i)^(?:cour|season|part)\\s*\\d+$")
+                        val specialsNameRegex = Regex("(?i)^(?:specials?|ovas?|oads?|extras?|bonus|mini|shorts?|recaps?|movies?|films?)\\b.*")
                         val out = mutableListOf<TmdbEpisodeGroupSeason>()
-                        sortedGroups.forEachIndexed { idx, grpObj ->
+                        sortedGroups.forEach { grpObj ->
+                            val grpOrder = grpObj["order"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                            val rawName = grpObj["name"].cleanString().orEmpty()
                             val rawEps = grpObj["episodes"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
-                            if (rawEps.isEmpty()) return@forEachIndexed
+                            if (rawEps.isEmpty()) return@forEach
+                            val allSpecials = rawEps.all { ep ->
+                                (ep["season_number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1) == 0
+                            }
+                            val isSpecialsName = specialsNameRegex.matches(rawName.trim())
+                            if (grpOrder == 0 || allSpecials || isSpecialsName) return@forEach
                             val regularEps = rawEps.filter { ep ->
                                 (ep["season_number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1) != 0
-                            }.ifEmpty { rawEps }
+                            }
+                            if (regularEps.isEmpty()) return@forEach
 
                             val sNum = out.size + 1
-                            val rawName = grpObj["name"].cleanString().orEmpty()
                             val hasNonAscii = rawName.any { it.code > 127 }
                             val seasonName = if (rawName.isBlank() || hasNonAscii || nonAsciiOrGenericSeasonRegex.matches(rawName)) {
                                 "Season $sNum"
@@ -1593,7 +1601,7 @@ class EnrichmentRepository(
                                 )
                             }
                         }
-                        out
+                        if (out.size >= 2) out else emptyList()
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
@@ -2272,6 +2280,66 @@ class EnrichmentRepository(
         return emptyList()
     }
 
+    private fun extractSeriesBaseTitle(title: String): String {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val stripped = trimmed
+            .replace(
+                Regex("(?i)(?:\\s*[:\\-–]\\s*|\\s+)(?:(?:the\\s+)?final\\s+season|season\\s*\\d+|\\d+(?:st|nd|rd|th)\\s+season|part\\s*\\d+|cour\\s*\\d+).*$"),
+                ""
+            )
+            .trim()
+            .trimEnd(':', '-', '–')
+            .trim()
+        return stripped.takeIf { it.length >= 2 } ?: trimmed
+    }
+
+    private fun isTitleMatchingBase(baseTitle: String, vararg candidates: String?): Boolean {
+        val stopwords = setOf(
+            "the", "and", "of", "in", "to", "a", "an", "no", "wa", "ga", "ni", "wo", "de",
+            "season", "part", "cour", "final", "tv", "ova", "movie", "special", "specials",
+            "2nd", "3rd", "4th", "5th"
+        )
+        fun tokenize(raw: String): Pair<String, List<String>> {
+            val cleaned = raw.lowercase()
+                .replace(Regex("(?<=[a-z0-9])[:;](?=[a-z0-9])"), "")
+                .replace(Regex("[^a-z0-9]+"), " ")
+                .trim()
+            val compact = cleaned.replace(" ", "")
+            val words = cleaned.split(Regex("\\s+"))
+                .filter { it.length >= 2 && it !in stopwords }
+                .distinct()
+            return compact to words
+        }
+        val (compactBase, baseWords) = tokenize(baseTitle)
+        val dashPrefixRaw = Regex("""^(.+?)\s+[-–]\s*.*$""").find(baseTitle.trim())?.groupValues?.getOrNull(1)?.trim()
+        val prefixCompact = dashPrefixRaw?.let { tokenize(it).first }?.takeIf { it.length >= 6 }
+
+        for (rawCand in candidates) {
+            val cand = rawCand?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val (candCompact, candWordsList) = tokenize(cand)
+            val candWords = candWordsList.toSet()
+            if (compactBase.length >= 4 && (candCompact.contains(compactBase) || (candCompact.length >= 4 && compactBase.contains(candCompact)))) {
+                return true
+            }
+            if (prefixCompact != null && candCompact.startsWith(prefixCompact)) {
+                return true
+            }
+            if (baseWords.isNotEmpty()) {
+                val anchor = baseWords.first()
+                val anchorMatch = anchor in candWords || (anchor.length >= 4 && candCompact.contains(anchor))
+                if (anchorMatch) {
+                    if (baseWords.size == 1) return true
+                    val matchedCount = baseWords.count { it in candWords || (it.length >= 4 && candCompact.contains(it)) }
+                    if (matchedCount >= minOf(2, baseWords.size)) return true
+                }
+            } else if (compactBase.length >= 3 && candCompact.contains(compactBase)) {
+                return true
+            }
+        }
+        return false
+    }
+
     data class KitsuSeasonData(
         val posterUrl: String? = null,
         val stills: Map<Int, String> = emptyMap()
@@ -2281,13 +2349,16 @@ class EnrichmentRepository(
         val cacheKey = "$title:$seasonNumber"
         kitsuSeasonDataCache[cacheKey]?.let { return@withContext it }
         try {
-            val baseTitle = title.split(":", "-", "–").firstOrNull()?.trim() ?: title
-            val candidateQueries = listOfNotNull(
-                baseTitle,
-                if (seasonNumber > 1) "$baseTitle Season $seasonNumber" else null,
-                if (seasonNumber > 1) "$baseTitle $seasonNumber" else null,
-                title
-            ).distinct()
+            val baseTitle = extractSeriesBaseTitle(title)
+            val candidateQueries = if (seasonNumber > 1) {
+                listOfNotNull(
+                    "$baseTitle Season $seasonNumber",
+                    "$baseTitle $seasonNumber",
+                    baseTitle
+                ).distinct()
+            } else {
+                listOf(baseTitle, title).distinct()
+            }
 
             var matchedAnime: kotlinx.serialization.json.JsonObject? = null
 
@@ -2310,17 +2381,25 @@ class EnrichmentRepository(
                 if (items.isEmpty()) continue
 
                 if (seasonNumber <= 1) {
-                    matchedAnime = items.firstOrNull()
+                    matchedAnime = items.firstOrNull { item ->
+                        val attrs = item["attributes"]?.jsonObject
+                        val canonical = attrs?.get("canonicalTitle")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val titlesObj = attrs?.get("titles")?.jsonObject
+                        val allTitles = titlesObj?.values?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty() + canonical
+                        isTitleMatchingBase(baseTitle, *allTitles.toTypedArray())
+                    }
                     if (matchedAnime != null) break
                 } else {
                     for (item in items) {
                         val attrs = item["attributes"]?.jsonObject
-                        val canonical = attrs?.get("canonicalTitle")?.jsonPrimitive?.content?.lowercase() ?: ""
+                        val canonical = attrs?.get("canonicalTitle")?.jsonPrimitive?.contentOrNull?.lowercase() ?: ""
                         val titlesObj = attrs?.get("titles")?.jsonObject
-                        val allTitles = (titlesObj?.values?.mapNotNull { it.jsonPrimitive.content.lowercase() }.orEmpty() + canonical)
+                        val allTitlesRaw = titlesObj?.values?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty() + canonical
+                        if (!isTitleMatchingBase(baseTitle, *allTitlesRaw.toTypedArray())) continue
+                        val allTitles = allTitlesRaw.map { it.lowercase() }
                         val posterObj = attrs?.get("posterImage")?.jsonObject
-                        val hasPoster = posterObj?.get("large")?.jsonPrimitive?.content != null ||
-                            posterObj?.get("original")?.jsonPrimitive?.content != null
+                        val hasPoster = posterObj?.get("large")?.jsonPrimitive?.contentOrNull != null ||
+                            posterObj?.get("original")?.jsonPrimitive?.contentOrNull != null
                         val isSeasonMatch = allTitles.any { t ->
                             t.contains("${seasonNumber}nd") ||
                             t.contains("${seasonNumber}rd") ||
@@ -2343,11 +2422,10 @@ class EnrichmentRepository(
 
             if (matchedAnime == null) return@withContext null
 
-            val animeId = matchedAnime["id"]?.jsonPrimitive?.content ?: return@withContext null
             val posterObj = matchedAnime["attributes"]?.jsonObject?.get("posterImage")?.jsonObject
-            val posterUrl = posterObj?.get("large")?.jsonPrimitive?.content
-                ?: posterObj?.get("original")?.jsonPrimitive?.content
-                ?: posterObj?.get("medium")?.jsonPrimitive?.content
+            val posterUrl = posterObj?.get("large")?.jsonPrimitive?.contentOrNull
+                ?: posterObj?.get("original")?.jsonPrimitive?.contentOrNull
+                ?: posterObj?.get("medium")?.jsonPrimitive?.contentOrNull
 
             val result = KitsuSeasonData(posterUrl = posterUrl, stills = emptyMap())
             kitsuSeasonDataCache[cacheKey] = result
@@ -2358,25 +2436,18 @@ class EnrichmentRepository(
     }
 
     suspend fun fetchAniListSeasonPoster(title: String, seasonNumber: Int): String? = withContext(Dispatchers.IO) {
-        val afterColon = title.substringAfter(":", "").trim()
-        val strippedBase = if (afterColon.contains("season", ignoreCase = true) || afterColon.contains("part", ignoreCase = true)) {
-            title.substringBefore(":").trim()
-        } else {
-            title
-        }
-        val strippedTitle = strippedBase
-            .replace(Regex("(?i)\\s*(?:season|\\d+(?:st|nd|rd|th)\\s+season|part)\\s*\\d*.*"), "")
-            .trim()
-            .takeIf { it.isNotBlank() } ?: title
+        val strippedTitle = extractSeriesBaseTitle(title)
         val cacheKey = "$strippedTitle:$seasonNumber"
         aniListSeasonPosterCache[cacheKey]?.let { return@withContext it }
 
         try {
             val query = """
                 query (${'$'}search: String) {
-                  Media(search: ${'$'}search, type: ANIME) {
-                    title { romaji english }
-                    coverImage { extraLarge large }
+                  Page(page: 1, perPage: 6) {
+                    media(search: ${'$'}search, type: ANIME) {
+                      title { romaji english }
+                      coverImage { extraLarge large }
+                    }
                   }
                 }
             """.trimIndent()
@@ -2411,23 +2482,29 @@ class EnrichmentRepository(
                         if (!resp.isSuccessful) return@withAniListPacing null
                         val body = resp.body?.string() ?: return@withAniListPacing null
                         val root = json.parseToJsonElement(body).jsonObject
-                        val media = root["data"]?.jsonObject?.get("Media")?.jsonObject
-                        if (seasonNumber >= 2) {
-                            val titleObj = media?.get("title")?.jsonObject
+                        val mediaList = root["data"]?.jsonObject?.get("Page")?.jsonObject?.get("media")?.jsonArray.orEmpty()
+                        for (itemElem in mediaList) {
+                            val media = itemElem.jsonObject
+                            val titleObj = media["title"]?.jsonObject
                             val rTitle = titleObj?.get("romaji")?.jsonPrimitive?.contentOrNull.orEmpty()
                             val eTitle = titleObj?.get("english")?.jsonPrimitive?.contentOrNull.orEmpty()
-                            val combined = "$rTitle $eTitle".lowercase()
-                            val hasSeason = combined.contains("season $seasonNumber") ||
-                                combined.contains("${seasonNumber}nd") ||
-                                combined.contains("${seasonNumber}rd") ||
-                                combined.contains("${seasonNumber}th") ||
-                                combined.contains("part $seasonNumber") ||
-                                combined.contains(" $seasonNumber")
-                            if (!hasSeason) return@withAniListPacing null
+                            if (!isTitleMatchingBase(strippedTitle, rTitle, eTitle)) continue
+                            if (seasonNumber >= 2) {
+                                val combined = "$rTitle $eTitle".lowercase()
+                                val hasSeason = combined.contains("season $seasonNumber") ||
+                                    combined.contains("${seasonNumber}nd") ||
+                                    combined.contains("${seasonNumber}rd") ||
+                                    combined.contains("${seasonNumber}th") ||
+                                    combined.contains("part $seasonNumber") ||
+                                    combined.contains(" $seasonNumber")
+                                if (!hasSeason) continue
+                            }
+                            val cover = media["coverImage"]?.jsonObject
+                            val url = cover?.get("extraLarge")?.jsonPrimitive?.contentOrNull
+                                ?: cover?.get("large")?.jsonPrimitive?.contentOrNull
+                            if (!url.isNullOrBlank()) return@withAniListPacing url
                         }
-                        val cover = media?.get("coverImage")?.jsonObject
-                        cover?.get("extraLarge")?.jsonPrimitive?.contentOrNull
-                            ?: cover?.get("large")?.jsonPrimitive?.contentOrNull
+                        null
                     }
                 }
                 if (!foundImg.isNullOrBlank()) {
@@ -2462,7 +2539,7 @@ class EnrichmentRepository(
                 }
             """.trimIndent()
 
-            val baseTitle = title.split(":", "-", "–").firstOrNull()?.trim() ?: title
+            val baseTitle = extractSeriesBaseTitle(title)
             val cleanTitle = title.replace(Regex("[:\\-_–]"), " ").trim()
             val searchQueries = mutableListOf<String>()
             if (seasonNumber != null && seasonNumber > 1) {
@@ -2493,13 +2570,16 @@ class EnrichmentRepository(
                         val mediaList = root["data"]?.jsonObject?.get("Page")?.jsonObject?.get("media")?.jsonArray.orEmpty()
                         for (itemElem in mediaList) {
                             val mediaObj = itemElem.jsonObject
+                            val tObj = mediaObj["title"]?.jsonObject
+                            val eng = tObj?.get("english")?.jsonPrimitive?.contentOrNull
+                            val rom = tObj?.get("romaji")?.jsonPrimitive?.contentOrNull
+                            if (!isTitleMatchingBase(baseTitle, eng, rom)) continue
                             val nextAiring = mediaObj["nextAiringEpisode"]?.let { if (it is kotlinx.serialization.json.JsonObject) it else null }
                             if (nextAiring != null) {
                                 val ep = nextAiring["episode"]?.jsonPrimitive?.content?.toIntOrNull() ?: continue
                                 val airingAt = nextAiring["airingAt"]?.jsonPrimitive?.content?.toLongOrNull()
                                 val timeUntil = nextAiring["timeUntilAiring"]?.jsonPrimitive?.content?.toLongOrNull()
-                                val mediaTitle = mediaObj["title"]?.jsonObject?.get("english")?.jsonPrimitive?.content
-                                    ?: mediaObj["title"]?.jsonObject?.get("romaji")?.jsonPrimitive?.content
+                                val mediaTitle = eng ?: rom
 
                                 return@withContext com.omnitrack.app.data.model.NextAiringEpisode(
                                     seasonNumber = seasonNumber,
@@ -2725,7 +2805,7 @@ class EnrichmentRepository(
             if (!title.isNullOrBlank()) {
                 val strippedTitle = title.replace(Regex("""\s*\((Light Novel|Web Novel|Novel|LN|WN)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
                 val cleanTitle = strippedTitle.replace(Regex("[:\\-_–]"), " ").trim()
-                val baseTitle = strippedTitle.split(":", "-", "–").firstOrNull()?.trim() ?: strippedTitle
+                val baseTitle = extractSeriesBaseTitle(strippedTitle)
                 candidateVars.add(buildJsonObject {
                     put("search", strippedTitle)
                     put("type", anilistMediaType)
