@@ -763,7 +763,7 @@ fun LinkCrossMediumEditionSheet(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     AsyncImage(
-                                        model = ArtworkModelResolver.preferredCover(ed),
+                                        model = ed.customCoverPath ?: ed.coverUrl,
                                         contentDescription = ed.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier

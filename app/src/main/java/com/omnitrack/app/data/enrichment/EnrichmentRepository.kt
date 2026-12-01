@@ -1764,9 +1764,9 @@ class EnrichmentRepository(
                             val sObj = sNode as? JsonObject ?: return@flatMap emptyList()
                             sObj["episodes"]?.jsonArray.orEmpty().mapNotNull { epEl ->
                                 val ep = epEl as? JsonObject ?: return@mapNotNull null
-                                val sNum = ep["season_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                                val eNum = ep["episode_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                                val vote = ep["vote_average"]?.jsonPrimitive?.floatOrNull
+                                val sNum = ep["season_number"].cleanString()?.toIntOrNull() ?: return@mapNotNull null
+                                val eNum = ep["episode_number"].cleanString()?.toIntOrNull() ?: return@mapNotNull null
+                                val vote = ep["vote_average"].cleanString()?.toFloatOrNull()
                                     ?.takeIf { it > 0f }
                                     ?: return@mapNotNull null
                                 ExternalEpisodeRating(
@@ -1774,7 +1774,7 @@ class EnrichmentRepository(
                                     episode = eNum,
                                     title = ep["name"].cleanString().orEmpty(),
                                     airDate = ep["air_date"].cleanString()?.take(10),
-                                    rating = kotlin.math.round(vote * 10f) / 10f,
+                                    rating = kotlin.math.round(vote * 10f).toFloat() / 10f,
                                     votes = null,
                                     source = "IMDb"
                                 )

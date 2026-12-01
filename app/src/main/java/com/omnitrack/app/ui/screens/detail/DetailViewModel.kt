@@ -1707,7 +1707,7 @@ class DetailViewModel(
         if (clean.isBlank()) return
         viewModelScope.launch {
             val newId = repository.createLibraryGroup(clean)
-            if (newId > 0L) onCreated(newId)
+            if (newId != null && newId > 0L) onCreated(newId)
         }
     }
 

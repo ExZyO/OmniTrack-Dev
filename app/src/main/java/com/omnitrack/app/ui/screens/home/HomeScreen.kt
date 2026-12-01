@@ -1537,11 +1537,11 @@ fun HomeScreen(
                                                     modifier = Modifier.fillMaxSize()
                                                 ) {
                                                     if (pageGroupModels.isNotEmpty()) {
-                                                        items(
+                                                        itemsIndexed(
                                                             items = pageGroupModels,
-                                                            key = { "lib_grp_grid_${it.groupId}" },
-                                                            contentType = { "library_group_card" }
-                                                        ) { grp ->
+                                                            key = { _, grp -> "lib_grp_grid_${grp.groupId}" },
+                                                            contentType = { _, _ -> "library_group_card" }
+                                                        ) { _, grp ->
                                                             LibraryGroupGridCard(
                                                                 group = grp,
                                                                 style = libSettings.groupCardStyle,
