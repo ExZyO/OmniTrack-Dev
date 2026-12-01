@@ -1437,7 +1437,9 @@ class TrackerSyncEngine(
             rating10 = item.userRating,
             currentPage = item.currentProgress.toInt().takeIf { it > 0 },
             reviewNote = effNote,
-            isPrivate = item.anilistPrivate
+            isPrivate = item.anilistPrivate,
+            totalPages = item.totalProgress?.toInt()?.takeIf { it > 0 },
+            isbn13 = item.isbn?.trim()?.takeIf { it.isNotBlank() }
         )
         return if (ok) {
             TrackerSyncOutcome("HARDCOVER", true, code ?: 200, "Hardcover synced")

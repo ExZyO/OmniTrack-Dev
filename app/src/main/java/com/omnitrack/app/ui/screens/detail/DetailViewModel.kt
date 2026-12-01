@@ -7499,6 +7499,9 @@ class DetailViewModel(
                 studioOrNetwork = edition.publisher ?: latest.studioOrNetwork
             )
             repository.updateMedia(updated)
+            if (!updated.hardcoverId.isNullOrBlank()) {
+                trackerSyncEngine?.enqueueProgressUpdate(updated, updated.currentProgress)
+            }
             _bookDetailMeta.update { meta ->
                 meta.copy(
                     publisher = edition.publisher ?: meta.publisher,

@@ -1,4 +1,7 @@
 ### What's New (User-Friendly)
+- **Hardcover Search, Binding & Edition Page Sync Fixes:**
+  - Fixed Hardcover book search, background book matching, and Tracker Menu **Search & Bind** returning empty results while logged in.
+  - Switching editions or updating Total Pages / ISBN now automatically matches the closest Hardcover edition on your next sync and updates your active reading progress in place rather than creating duplicate read entries.
 - **Multi-Group Folders & Full Library Controls Inside Groups:**
   - Any entry can now belong to multiple Library Groups at once (using checkboxes everywhere you organize groups), appearing inside each group folder you choose while keeping grouped items neatly tucked away from loose Library entries.
   - Opened Groups now match your main Library experience: search within a group, apply Quick Filters, Status, Format, and Tracker filters, sort by Custom Order or any Library sort, switch between Grid and List layouts, adjust Portrait/Landscape column counts, and customize overlay badges (with clean labels like `VN` and `Fanfic`).
@@ -21,6 +24,10 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Hardcover GraphQL API & Edition-Aware Sync (`HardcoverApiClient.kt`, `TrackerSyncEngine.kt`, `DetailViewModel.kt`):**
+  - Replaced `_ilike` title queries and invalid `users_read_count` sort keys with Hardcover's `search(query: ..., query_type: "Book")` API + `books(where: {id: {_in: $ids}})` hydration in `searchBooks`, `fetchBookDetails`, and `fetchUpcomingBooks` (`order_by: {users_count: desc}`).
+  - Hardened `cleanAuth` to strip quotes and case-insensitive `Bearer ` prefixes, and logged sanitized HTTP/GraphQL error snippets in `executeGraphQl`.
+  - Updated `pullUserBooks` and `fetchUserBookEntry` to pull `edition { id pages isbn_13 }` (with fallback), added `resolveBestEditionId` (ISBN-13/ISBN-10 → exact page count → closest ±10 pages) and `update_user_book_read` in `syncReadProgress`, wired `totalPages`/`isbn13` in `TrackerSyncEngine.pushHardcover`, and triggered Hardcover sync when switching editions in `DetailViewModel.applyBookEdition`.
 - **Multi-Group Schema v27 & Backup Parity (`LibraryGroupItemEntity.kt`, `LibraryGroupDao.kt`, `OmniTrackDatabase.kt`, `MediaRepository.kt`, `OmniBackupModels.kt`, `OmniBackupManager.kt`, `HomeScreen.kt`):**
   - Migrated `library_group_items` to composite primary key `["groupId", "mediaId"]` with `Index(value = ["mediaId"])` in `OmniTrackDatabase` (`version = 27`, `MIGRATION_26_27`).
   - Added multi-group DAO/Repository/ViewModel operations (`setLibraryGroupsForMedia`, `updateBatchMediaGroups`, `removeMediaFromSpecificGroup`, `removeMediaListFromSpecificGroup`), updated `HomeScreen` group folding to `Map<Long, Set<Long>>`, and added `libraryGroups` + `libraryGroupItems` export/restore in `.omnibk` archives alongside DataStore JSON settings.
