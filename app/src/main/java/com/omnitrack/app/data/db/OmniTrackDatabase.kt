@@ -14,6 +14,7 @@ import com.omnitrack.app.data.db.dao.ComicIssueDao
 import com.omnitrack.app.data.db.dao.EpisodeProgressDao
 import com.omnitrack.app.data.db.dao.FanficChapterDao
 import com.omnitrack.app.data.db.dao.GameEntryDao
+import com.omnitrack.app.data.db.dao.LibraryGroupDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
@@ -25,6 +26,8 @@ import com.omnitrack.app.data.db.entity.ComicIssueEntity
 import com.omnitrack.app.data.db.entity.EpisodeProgressEntity
 import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -42,9 +45,11 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         BookQuoteEntity::class,
         ComicIssueEntity::class,
         FanficChapterEntity::class,
-        SeasonMetaEntity::class
+        SeasonMetaEntity::class,
+        LibraryGroupEntity::class,
+        LibraryGroupItemEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -61,6 +66,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
     abstract fun comicIssueDao(): ComicIssueDao
     abstract fun fanficChapterDao(): FanficChapterDao
     abstract fun seasonMetaDao(): SeasonMetaDao
+    abstract fun libraryGroupDao(): LibraryGroupDao
 
     companion object {
         @Volatile
@@ -355,6 +361,31 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS library_groups (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        createdAtMs INTEGER NOT NULL,
+                        updatedAtMs INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS library_group_items (
+                        mediaId INTEGER NOT NULL,
+                        groupId INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        addedAtMs INTEGER NOT NULL,
+                        PRIMARY KEY(mediaId),
+                        FOREIGN KEY(groupId) REFERENCES library_groups(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(mediaId) REFERENCES media_items(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_library_group_items_groupId_sortOrder ON library_group_items(groupId, sortOrder)")
+            }
+        }
+
         fun getDatabase(context: Context): OmniTrackDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -362,7 +393,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
                     OmniTrackDatabase::class.java,
                     "omnitrack.db"
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
@@ -132,7 +133,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import com.omnitrack.app.ui.components.AddToLibraryOrganizeSheet
 import com.omnitrack.app.ui.components.ArtworkPickerBottomSheet
+import com.omnitrack.app.ui.screens.detail.components.AuthorActionBottomSheet
 import com.omnitrack.app.ui.components.BackgroundMode
 import com.omnitrack.app.ui.components.ChapterStepper
 import com.omnitrack.app.ui.components.CoverGlowBox
@@ -320,7 +323,14 @@ fun DetailScreen(
     val prefManager = app.preferenceManager
     val allCategories by app.repository.getAllCategories().collectAsState(initial = emptyList())
     val allLibrarySummaries by app.repository.getAllMediaSummaries().collectAsState(initial = emptyList())
-    val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = emptyMap())
+    val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
+    val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = true)
+    val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = true)
+    val allLibraryGroups by viewModel.allLibraryGroups.collectAsState()
+    val allLibraryGroupMemberships by viewModel.allLibraryGroupMemberships.collectAsState()
+    var pendingOrganizeAdded by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var showMoveToGroupSheet by remember { mutableStateOf(false) }
+    var authorActionTarget by remember { mutableStateOf<Triple<String, String?, (() -> Unit)?>?>(null) }
     val presentationSettings by prefManager.presentationSettings.collectAsState(initial = PreferenceManager.cachedPresentationSettings)
     val episodeLayoutMode by prefManager.episodeLayoutMode.collectAsState(initial = com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL)
     val episodeLayoutScale by prefManager.episodeLayoutScale.collectAsState(initial = 1.0f)
@@ -987,6 +997,20 @@ fun DetailScreen(
                         // PRESENTATION MODES: HERO (centered, no cover), CENTERED_COVER (centered cover, no banner), CLASSIC (left poster + right text)
                         when (effectiveDetailLayout) {
                             DetailsPagePresentation.CENTERED_COVER -> {
+                                val bookAuthorProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                val authorProfileOpener: (String) -> (() -> Unit)? = { name ->
+                                    when {
+                                        bookAuthorProfile != null && (name.equals(bookAuthorProfile.name, ignoreCase = true) || name.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                            { pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
+                                        }
+                                        item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                            uiState.animeStaff.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { staff ->
+                                                { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                            }
+                                        }
+                                        else -> null
+                                    }
+                                }
                                 DetailCenteredCoverHeroSection(
                                     item = item,
                                     coverImageModel = coverImageModel,
@@ -1008,6 +1032,17 @@ fun DetailScreen(
                                         showTitleActionSheet = true
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
+                                    onAuthorClick = { authorName ->
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        val opener = authorProfileOpener(clean)
+                                        if (opener != null) opener()
+                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                    },
+                                    onAuthorLongClick = { authorName ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        authorActionTarget = Triple(clean, item.mediaType.displayName, authorProfileOpener(clean))
+                                    },
                                     onOptionsClick = { showOptionsMenu = true },
                                     onEditProgress = {
                                         if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
@@ -1022,7 +1057,11 @@ fun DetailScreen(
                                     isPreviewMode = uiState.isPreviewMode,
                                     onAddToLibrary = {
                                         navHistory.clear()
-                                        viewModel.addToLibrary(item)
+                                        viewModel.addToLibrary(item) { newId ->
+                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                                pendingOrganizeAdded = newId to item.title
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -1051,6 +1090,40 @@ fun DetailScreen(
                                         showTitleActionSheet = true
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
+                                    onAuthorClick = { authorName ->
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                        val opener: (() -> Unit)? = when {
+                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                            }
+                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                        if (opener != null) opener()
+                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                    },
+                                    onAuthorLongClick = { authorName ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                        val opener: (() -> Unit)? = when {
+                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                            }
+                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                        authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
+                                    },
                                     onOptionsClick = { showOptionsMenu = true },
                                     onEditProgress = {
                                         if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
@@ -1065,7 +1138,11 @@ fun DetailScreen(
                                     isPreviewMode = uiState.isPreviewMode,
                                     onAddToLibrary = {
                                         navHistory.clear()
-                                        viewModel.addToLibrary(item)
+                                        viewModel.addToLibrary(item) { newId ->
+                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                                pendingOrganizeAdded = newId to item.title
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -1093,6 +1170,40 @@ fun DetailScreen(
                                         showTitleActionSheet = true
                                     },
                                     onSearchInDiscover = onSearchInDiscover,
+                                    onAuthorClick = { authorName ->
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                        val opener: (() -> Unit)? = when {
+                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                            }
+                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                        if (opener != null) opener()
+                                        else authorActionTarget = Triple(clean, item.mediaType.displayName, null)
+                                    },
+                                    onAuthorLongClick = { authorName ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val clean = authorName.removePrefix("by ").trim()
+                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                        val opener: (() -> Unit)? = when {
+                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                            }
+                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                        authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
+                                    },
                                     onCoverClick = { showFullScreenCover = true },
                                     onCoverLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1120,7 +1231,11 @@ fun DetailScreen(
                                     isPreviewMode = uiState.isPreviewMode,
                                     onAddToLibrary = {
                                         navHistory.clear()
-                                        viewModel.addToLibrary(item)
+                                        viewModel.addToLibrary(item) { newId ->
+                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                                pendingOrganizeAdded = newId to item.title
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -1601,7 +1716,16 @@ fun DetailScreen(
                                                         onStaffClick = { staff ->
                                                             if (item.mediaType != MediaType.VISUAL_NOVEL) {
                                                                 pushSheet(DetailSheetTarget.AnimeStaff(staff))
+                                                            } else {
+                                                                authorActionTarget = Triple(staff.name, staff.role, null)
                                                             }
+                                                        },
+                                                        onStaffLongClick = { staff ->
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            val opener: (() -> Unit)? = if (item.mediaType != MediaType.VISUAL_NOVEL) {
+                                                                { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                            } else null
+                                                            authorActionTarget = Triple(staff.name, staff.role, opener)
                                                         }
                                                     )
                                                 }
@@ -1627,6 +1751,14 @@ fun DetailScreen(
                                                 onSelectWork = { rec -> pushPreview(rec) },
                                                 onOpenAuthorProfile = {
                                                     pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile))
+                                                },
+                                                onLongClickAuthor = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    authorActionTarget = Triple(
+                                                        bookAuthorProfile.name,
+                                                        "Author",
+                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
+                                                    )
                                                 }
                                             )
                                             Spacer(modifier = Modifier.height(20.dp))
@@ -1650,6 +1782,22 @@ fun DetailScreen(
                                                             role = role,
                                                             imageUrl = avatarUrl
                                                         )
+                                                    )
+                                                },
+                                                onCreatorLongClick = { name, role, avatarUrl ->
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    authorActionTarget = Triple(
+                                                        name,
+                                                        role,
+                                                        {
+                                                            pushSheet(
+                                                                DetailSheetTarget.ComicCreatorOrCharacter(
+                                                                    name = name,
+                                                                    role = role,
+                                                                    imageUrl = avatarUrl
+                                                                )
+                                                            )
+                                                        }
                                                     )
                                                 },
                                                 onCharacterClick = { name, role, avatarUrl ->
@@ -1757,7 +1905,39 @@ fun DetailScreen(
                                             vnDetailMeta = if (item.mediaType == MediaType.VISUAL_NOVEL) uiState.vnDetailMeta else null,
                                             gameDetailMeta = if (item.mediaType == MediaType.GAME) uiState.gameDetailMeta else null,
                                             bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
-                                            comicDetailMeta = if (item.mediaType == MediaType.COMIC) uiState.comicDetailMeta else null
+                                            comicDetailMeta = if (item.mediaType == MediaType.COMIC) uiState.comicDetailMeta else null,
+                                            onCreatorClick = { creatorName, roleLabel ->
+                                                val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                                val opener: (() -> Unit)? = when {
+                                                    bookProfile != null && (creatorName.equals(bookProfile.name, ignoreCase = true) || roleLabel == "Author") -> {
+                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                                    }
+                                                    item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                        uiState.animeStaff.firstOrNull { it.name.equals(creatorName, ignoreCase = true) }?.let { staff ->
+                                                            { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                        }
+                                                    }
+                                                    else -> null
+                                                }
+                                                if (opener != null) opener()
+                                                else authorActionTarget = Triple(creatorName, roleLabel, null)
+                                            },
+                                            onCreatorLongClick = { creatorName, roleLabel ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                                val opener: (() -> Unit)? = when {
+                                                    bookProfile != null && (creatorName.equals(bookProfile.name, ignoreCase = true) || roleLabel == "Author") -> {
+                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                                    }
+                                                    item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                                        uiState.animeStaff.firstOrNull { it.name.equals(creatorName, ignoreCase = true) }?.let { staff ->
+                                                            { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                                        }
+                                                    }
+                                                    else -> null
+                                                }
+                                                authorActionTarget = Triple(creatorName, roleLabel, opener)
+                                            }
                                         )
                                         Spacer(modifier = Modifier.height(20.dp))
                                     }
@@ -2131,6 +2311,7 @@ fun DetailScreen(
                     presentationSettings = presentationSettings,
                     isCustomEntry = item.isCustomEntry,
                     canLinkEditions = !uiState.isPreviewMode && item.id > 0L,
+                    canMoveToGroup = !uiState.isPreviewMode && item.id > 0L,
                     canManageSeasons = canCustomizeSeasons,
                     onDismiss = { showOptionsMenu = false },
                     onManageSeasons = {
@@ -2140,6 +2321,10 @@ fun DetailScreen(
                     onLinkEditions = {
                         showOptionsMenu = false
                         showLinkEditionSheet = true
+                    },
+                    onMoveToGroup = {
+                        showOptionsMenu = false
+                        showMoveToGroupSheet = true
                     },
                     onToggleTitleLanguage = {
                         showOptionsMenu = false
@@ -2217,6 +2402,67 @@ fun DetailScreen(
                             Text("Keep", color = TextSecondary)
                         }
                     }
+                )
+            }
+
+            if (showMoveToGroupSheet && item != null && item.id > 0L) {
+                AddToLibraryOrganizeSheet(
+                    entryTitle = item.title,
+                    showCategoriesSection = false,
+                    showGroupSection = true,
+                    categories = emptyList(),
+                    initialCategoryIds = emptySet(),
+                    groups = allLibraryGroups,
+                    initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == item.id }?.groupId,
+                    onCreateCategory = { _, _ -> },
+                    onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+                    onConfirm = { _, chosenGroupId ->
+                        viewModel.assignMediaToGroup(item.id, chosenGroupId)
+                        showMoveToGroupSheet = false
+                    },
+                    onDismiss = { showMoveToGroupSheet = false }
+                )
+            }
+
+            pendingOrganizeAdded?.let { (addedMediaId, addedTitle) ->
+                AddToLibraryOrganizeSheet(
+                    entryTitle = addedTitle,
+                    showCategoriesSection = promptCategoriesOnAdd,
+                    showGroupSection = promptGroupOnAdd,
+                    categories = allCategories,
+                    initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
+                    groups = allLibraryGroups,
+                    initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == addedMediaId }?.groupId,
+                    onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
+                    onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+                    onConfirm = { chosenCats, chosenGroupId ->
+                        if (promptCategoriesOnAdd) {
+                            coroutineScope.launch {
+                                prefManager.setMediaCategories(addedMediaId, chosenCats)
+                            }
+                        }
+                        if (promptGroupOnAdd) {
+                            viewModel.assignMediaToGroup(addedMediaId, chosenGroupId)
+                        }
+                        pendingOrganizeAdded = null
+                    },
+                    onDismiss = { pendingOrganizeAdded = null }
+                )
+            }
+
+            authorActionTarget?.let { (creatorName, creatorRole, openProfileFn) ->
+                AuthorActionBottomSheet(
+                    creatorName = creatorName,
+                    subtitle = creatorRole,
+                    onOpenProfile = openProfileFn,
+                    onCopy = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Creator", creatorName))
+                        Toast.makeText(context, "Copied \"$creatorName\"", Toast.LENGTH_SHORT).show()
+                    },
+                    onSearchInLibrary = { onSearchInLibrary(creatorName) },
+                    onSearchInDiscover = { onSearchInDiscover(creatorName) },
+                    onDismiss = { authorActionTarget = null }
                 )
             }
 
@@ -3159,6 +3405,7 @@ fun DetailScreen(
                 currentlyLinked = crossMediumEditions,
                 onLinkTarget = { target -> viewModel.linkCrossMediumEdition(target) },
                 onUnlinkTarget = { target -> viewModel.unlinkCrossMediumEdition(target) },
+                onReorderLinked = { orderedIds -> viewModel.updateCrossMediumEditionOrder(orderedIds) },
                 onDismiss = { showLinkEditionSheet = false }
             )
         }
@@ -3754,6 +4001,8 @@ private fun DetailHeroHeaderSection(
     showInlineOptionsButton: Boolean = false,
     onToggleTitle: (() -> Unit)? = null,
     onSearchInDiscover: (String) -> Unit = {},
+    onAuthorClick: ((String) -> Unit)? = null,
+    onAuthorLongClick: ((String) -> Unit)? = null,
     onOptionsClick: () -> Unit,
     onEditProgress: () -> Unit,
     onEditStatus: () -> Unit,
@@ -3953,14 +4202,22 @@ private fun DetailHeroHeaderSection(
                     )
                 }
                 if (!item.bookAuthor.isNullOrBlank() && item.mediaType !in setOf(MediaType.BOOK, MediaType.FANFICTION)) {
+                    val rawAuthor = item.bookAuthor
                     Text(
-                        text = "by ${item.bookAuthor}",
+                        text = "by $rawAuthor",
                         color = AccentGold.copy(alpha = 0.92f),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .combinedClickable(
+                                onClick = { onAuthorClick?.invoke(rawAuthor) },
+                                onLongClick = { onAuthorLongClick?.invoke(rawAuthor) }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
                 Row(
@@ -4083,6 +4340,8 @@ private fun DetailCenteredCoverHeroSection(
     onCoverLongClick: (() -> Unit)? = null,
     onToggleTitle: (() -> Unit)? = null,
     onSearchInDiscover: (String) -> Unit = {},
+    onAuthorClick: ((String) -> Unit)? = null,
+    onAuthorLongClick: ((String) -> Unit)? = null,
     onOptionsClick: () -> Unit,
     onEditProgress: () -> Unit,
     onEditStatus: () -> Unit,
@@ -4222,13 +4481,25 @@ private fun DetailCenteredCoverHeroSection(
                     else -> item.bookAuthor?.let { "by $it" } ?: item.studioOrNetwork
                 }
                 if (!creditSub.isNullOrBlank()) {
+                    val cleanCreator = creditSub.removePrefix("by ").trim()
+                    val isClickableCredit = creditSub.startsWith("by ") ||
+                        (item.mediaType in setOf(MediaType.BOOK, MediaType.FANFICTION) && !item.bookAuthor.isNullOrBlank())
                     Text(
                         text = creditSub,
                         color = AccentGold,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = if (isClickableCredit) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .combinedClickable(
+                                    onClick = { onAuthorClick?.invoke(cleanCreator) },
+                                    onLongClick = { onAuthorLongClick?.invoke(cleanCreator) }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        } else Modifier
                     )
                 }
                 val centeredTypeBadge = when (item.mediaType) {
@@ -4357,6 +4628,8 @@ private fun DetailClassicHeaderSection(
     animateOnScroll: Boolean = true,
     onToggleTitle: (() -> Unit)? = null,
     onSearchInDiscover: (String) -> Unit = {},
+    onAuthorClick: ((String) -> Unit)? = null,
+    onAuthorLongClick: ((String) -> Unit)? = null,
     onCoverClick: () -> Unit,
     onCoverLongClick: (() -> Unit)? = null,
     onCoverLoaded: (String) -> Unit,
@@ -4568,13 +4841,21 @@ private fun DetailClassicHeaderSection(
                         )
                     }
                     if (!item.bookAuthor.isNullOrBlank() && item.mediaType !in setOf(MediaType.BOOK, MediaType.FANFICTION)) {
+                        val rawAuthor = item.bookAuthor
                         Text(
-                            text = "by ${item.bookAuthor}",
+                            text = "by $rawAuthor",
                             color = AccentGold.copy(alpha = 0.92f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .combinedClickable(
+                                    onClick = { onAuthorClick?.invoke(rawAuthor) },
+                                    onLongClick = { onAuthorLongClick?.invoke(rawAuthor) }
+                                )
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
                 }
@@ -5045,10 +5326,12 @@ private fun DetailOptionsMenuBottomSheet(
     presentationSettings: PresentationSettings,
     isCustomEntry: Boolean = false,
     canLinkEditions: Boolean = false,
+    canMoveToGroup: Boolean = false,
     canManageSeasons: Boolean = false,
     onDismiss: () -> Unit,
     onManageSeasons: () -> Unit = {},
     onLinkEditions: () -> Unit = {},
+    onMoveToGroup: () -> Unit = {},
     onToggleTitleLanguage: () -> Unit = {},
     onEditDetails: () -> Unit = {},
     onMatchAndEnrich: () -> Unit = {},
@@ -5338,6 +5621,38 @@ private fun DetailOptionsMenuBottomSheet(
                         )
                         Text(
                             text = "Connect Anime, Manga, Novel, Book, or Game adaptations together",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            if (canMoveToGroup) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onMoveToGroup() }
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = AccentGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Move to Group",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Place this entry inside a themed folder in your library",
                             color = TextMuted,
                             fontSize = 12.sp
                         )

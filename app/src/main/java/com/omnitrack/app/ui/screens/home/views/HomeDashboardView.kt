@@ -1,5 +1,8 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -114,6 +117,7 @@ import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.CategoryEntity
+import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.model.BookTrackingMode
 import com.omnitrack.app.data.model.MediaType
@@ -127,12 +131,14 @@ import com.omnitrack.app.data.preferences.HomeRowItem
 import com.omnitrack.app.data.preferences.HomeRowKey
 import com.omnitrack.app.data.preferences.PosterCardStyle
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.PreferredTitleLanguage
 import com.omnitrack.app.data.preferences.heroRatingsCacheKey
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.ui.components.FanficTypographicCover
 import com.omnitrack.app.ui.components.focusedAlignment
 import com.omnitrack.app.ui.components.HERO_BACKGROUND_PARALLAX
 import com.omnitrack.app.ui.components.HERO_CONTENT_PARALLAX
+import com.omnitrack.app.ui.components.HeroLogoOrTitle
 import com.omnitrack.app.ui.components.HeroPageLayer
 import com.omnitrack.app.ui.components.LocalPerformanceSettings
 import com.omnitrack.app.ui.components.NuvioRailPosterCard
@@ -181,6 +187,23 @@ private sealed interface HomeHeroSlide {
 private fun HomeHeroSlide.slideKey(): String = when (this) {
     is HomeHeroSlide.LocalSlide -> "L_${item.id}"
     is HomeHeroSlide.TrendingSlide -> "T_${item.mediaType.name}_${item.title.lowercase()}"
+}
+
+private fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = when (this) {
+    is HomeHeroSlide.LocalSlide -> {
+        if (!item.clearartUrl.isNullOrBlank()) null
+        else slideKey() to MediaItemEntity(
+            id = item.id,
+            title = item.title,
+            mediaType = item.mediaType,
+            coverUrl = item.coverUrl,
+            bannerUrl = item.bannerUrl,
+            tmdbId = item.tmdbId,
+            anilistId = item.anilistId,
+            malId = item.malId
+        )
+    }
+    is HomeHeroSlide.TrendingSlide -> slideKey() to item.toMediaItemEntity()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -239,12 +262,30 @@ fun HomeDashboardView(
     val hiddenRatingSourcesMap by remember(heroPrefManager) {
         heroPrefManager?.hiddenRatingSourcesMap ?: kotlinx.coroutines.flow.flowOf(emptyMap())
     }.collectAsState(initial = emptyMap())
+    val showHeroTitleLogos by remember(heroPrefManager) {
+        heroPrefManager?.showHeroTitleLogos ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedShowHeroTitleLogos)
+    }.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
+    val heroClearLogos by remember(homeViewModel) {
+        homeViewModel?.heroClearLogos ?: MutableStateFlow(emptyMap())
+    }.collectAsState()
     var heroRefreshNonce by remember { mutableIntStateOf(0) }
+    var appliedRefreshNonce by remember { mutableIntStateOf(0) }
+    val heroRefreshAlpha = remember { Animatable(1f) }
     var heroSessionSeed by rememberSaveable { mutableLongStateOf(System.nanoTime() xor (System.currentTimeMillis() shl 16)) }
     var lastVisibleHeroKey by remember { mutableStateOf<String?>(null) }
     var avoidFirstHeroKeyOnRefresh by remember { mutableStateOf<String?>(null) }
     var lastHandledRefreshNonce by remember { mutableIntStateOf(0) }
     var localRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(heroRefreshNonce) {
+        if (heroRefreshNonce > 0) {
+            heroRefreshAlpha.animateTo(0.28f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            heroSessionSeed = System.nanoTime() xor (heroRefreshNonce.toLong() * 2654435761L)
+            appliedRefreshNonce = heroRefreshNonce
+            delay(45L)
+            heroRefreshAlpha.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+    }
     val pullState = rememberPullToRefreshState()
     var selectedCategory by remember { mutableStateOf(heroSettings.defaultCategory) }
     LaunchedEffect(heroSettings.defaultCategory) {
@@ -413,7 +454,7 @@ fun HomeDashboardView(
         visibleAllMedia,
         customCategories,
         categoryAssignments,
-        heroRefreshNonce,
+        appliedRefreshNonce,
         heroSessionSeed
     ) {
         fun matchesHeroCategory(type: MediaType, mediaId: Long? = null): Boolean = when (heroSettings.heroCategoryMode.uppercase()) {
@@ -584,10 +625,10 @@ fun HomeDashboardView(
                         }
                     }
                 )
-                if (heroRefreshNonce > 0) base.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else base
+                if (appliedRefreshNonce > 0) base.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else base
             }
             "INTERLEAVED" -> {
-                if (heroRefreshNonce > 0) resolved.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else resolved
+                if (appliedRefreshNonce > 0) resolved.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else resolved
             }
             "TOP_RATED" -> {
                 val base = resolved.sortedByDescending { slide ->
@@ -596,16 +637,16 @@ fun HomeDashboardView(
                         is HomeHeroSlide.TrendingSlide -> slide.item.communityScore ?: 0f
                     }
                 }
-                if (heroRefreshNonce > 0) base.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else base
+                if (appliedRefreshNonce > 0) base.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else base
             }
             "SHUFFLE" -> {
                 resolved.shuffleFresh(
                     seed = heroSessionSeed,
-                    avoidFirstKey = if (heroRefreshNonce > 0) avoidFirstHeroKeyOnRefresh else null
+                    avoidFirstKey = if (appliedRefreshNonce > 0) avoidFirstHeroKeyOnRefresh else null
                 )
             }
             else -> {
-                if (heroRefreshNonce > 0) resolved.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else resolved
+                if (appliedRefreshNonce > 0) resolved.shuffleFresh(heroSessionSeed, avoidFirstHeroKeyOnRefresh) else resolved
             }
         }
 
@@ -645,11 +686,10 @@ fun HomeDashboardView(
         onRefresh = {
             localRefreshing = true
             avoidFirstHeroKeyOnRefresh = lastVisibleHeroKey
-            heroSessionSeed = System.nanoTime() xor ((heroRefreshNonce + 1).toLong() * 2654435761L)
             heroRefreshNonce++
             onRefresh()
             scope.launch {
-                delay(550L)
+                delay(520L)
                 localRefreshing = false
             }
         },
@@ -720,7 +760,7 @@ fun HomeDashboardView(
                             } else 0
                         }
                         val heroKeys = remember(activeHeroSlides) { activeHeroSlides.map { it.slideKey() } }
-                        val pagerState = androidx.compose.runtime.key(isLooping, activeHeroSlides.size) {
+                        val pagerState = androidx.compose.runtime.key(isLooping) {
                             rememberPagerState(
                                 initialPage = startIndex,
                                 pageCount = { virtualCount }
@@ -735,10 +775,10 @@ fun HomeDashboardView(
                             }
                         }
 
-                        LaunchedEffect(heroKeys, heroRefreshNonce) {
+                        LaunchedEffect(heroKeys, appliedRefreshNonce) {
                             if (activeHeroSlides.isEmpty()) return@LaunchedEffect
-                            if (heroRefreshNonce != lastHandledRefreshNonce) {
-                                lastHandledRefreshNonce = heroRefreshNonce
+                            if (appliedRefreshNonce != lastHandledRefreshNonce) {
+                                lastHandledRefreshNonce = appliedRefreshNonce
                                 runCatching { pagerState.scrollToPage(startIndex) }
                                 return@LaunchedEffect
                             }
@@ -789,6 +829,21 @@ fun HomeDashboardView(
                             pagerState.currentPage.coerceIn(0, activeHeroSlides.lastIndex)
                         }
 
+                        LaunchedEffect(currentActualIndex, activeHeroSlides, showHeroTitleLogos) {
+                            if (!showHeroTitleLogos || activeHeroSlides.isEmpty() || homeViewModel == null) return@LaunchedEffect
+                            val indices = buildList {
+                                add(currentActualIndex)
+                                if (activeHeroSlides.size > 1) add((currentActualIndex + 1) % activeHeroSlides.size)
+                                if (activeHeroSlides.size > 2) add((currentActualIndex + 2) % activeHeroSlides.size)
+                            }
+                            val lookupPairs = indices.mapNotNull { idx ->
+                                activeHeroSlides.getOrNull(idx)?.toLogoLookupPair()
+                            }
+                            if (lookupPairs.isNotEmpty()) {
+                                homeViewModel.resolveHeroClearLogos(lookupPairs)
+                            }
+                        }
+
                         LaunchedEffect(currentActualIndex, activeHeroSlides, activeHeroSettings.showRatings) {
                             if (!activeHeroSettings.showRatings || activeHeroSlides.isEmpty()) return@LaunchedEffect
                             val targetIndices = if (activeHeroSlides.size > 1) {
@@ -826,6 +881,13 @@ fun HomeDashboardView(
                         BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .graphicsLayer {
+                                    val rAlpha = heroRefreshAlpha.value
+                                    alpha = rAlpha
+                                    val rScale = 0.99f + 0.01f * rAlpha
+                                    scaleX = rScale
+                                    scaleY = rScale
+                                }
                                 .homeHeroPagerGesture(
                                     pagerState = pagerState,
                                     itemCount = activeHeroSlides.size,
@@ -978,7 +1040,9 @@ fun HomeDashboardView(
                                                 slide = slide,
                                                 allMedia = activeAllMedia,
                                                 heroMultiRatingsCache = activeHeroRatingsCache,
-                                                heroSettings = activeHeroSettings
+                                                heroSettings = activeHeroSettings,
+                                                showHeroTitleLogos = showHeroTitleLogos,
+                                                heroClearLogos = heroClearLogos
                                             )
                                             Box(
                                                 modifier = Modifier
@@ -993,6 +1057,7 @@ fun HomeDashboardView(
                                                 ChimanewHeroForegroundRow(
                                                     data = resolved,
                                                     heroSettings = activeHeroSettings,
+                                                    showHeroTitleLogos = showHeroTitleLogos,
                                                     hiddenSources = hiddenRatingSourcesMap[resolved.ratingKey] ?: emptySet()
                                                 )
                                             }
@@ -1988,6 +2053,7 @@ private fun heroPrimaryCtaLabel(item: MediaCardSummary): String = when (item.med
 
 private data class ResolvedHomeHeroSlide(
     val title: String,
+    val heroClearLogoUrl: String? = null,
     val categoryBadge: String,
     val posterModel: Any?,
     val posterFallback: (@Composable () -> Unit)? = null,
@@ -2023,7 +2089,9 @@ private fun rememberResolvedHomeHeroSlide(
     slide: HomeHeroSlide,
     allMedia: List<MediaCardSummary>,
     heroMultiRatingsCache: Map<String, CachedMultiRatings>,
-    heroSettings: HomeHeroSettings
+    heroSettings: HomeHeroSettings,
+    showHeroTitleLogos: Boolean = false,
+    heroClearLogos: Map<String, String> = emptyMap()
 ): ResolvedHomeHeroSlide {
     val localItem: MediaCardSummary? = remember(slide, allMedia) {
         when (slide) {
@@ -2063,8 +2131,16 @@ private fun rememberResolvedHomeHeroSlide(
         }
         val progressLabel = remember(localItem) { formatConciseProgress(localItem) }
         val cachedRatings = heroMultiRatingsCache[heroRatingsCacheKey(localItem.id, localItem.mediaType, localItem.title)]
+        val prefLang = PreferenceManager.cachedPreferredTitleLanguage
+        val resolvedLogo = if (!showHeroTitleLogos) null else (
+            heroClearLogos[slide.slideKey()]
+                ?: localItem.clearartUrl?.takeIf {
+                    it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
+                }
+        )
         ResolvedHomeHeroSlide(
             title = localItem.title,
+            heroClearLogoUrl = resolvedLogo,
             categoryBadge = "${localItem.mediaType.displayName.uppercase()} \u00B7 ${localItem.status.labelFor(localItem.mediaType).uppercase()}",
             posterModel = coverModel,
             posterFallback = if (localItem.mediaType == MediaType.FANFICTION && coverModel == null) {
@@ -2120,8 +2196,10 @@ private fun rememberResolvedHomeHeroSlide(
             listOfNotNull(item.releaseYear, item.bookAuthor).joinToString(" \u00B7 ")
         }
         val cachedRatings = heroMultiRatingsCache[heroRatingsCacheKey(null, item.mediaType, item.title)]
+        val resolvedLogo = if (!showHeroTitleLogos) null else heroClearLogos[slide.slideKey()]
         ResolvedHomeHeroSlide(
             title = item.title,
+            heroClearLogoUrl = resolvedLogo,
             categoryBadge = "TRENDING \u00B7 ${item.mediaType.displayName.uppercase()}",
             posterModel = coverModel,
             posterFallback = if (item.mediaType == MediaType.FANFICTION && coverModel == null) {
@@ -2283,6 +2361,7 @@ private fun ChimanewHeroBackdropLayer(
 private fun ChimanewHeroForegroundRow(
     data: ResolvedHomeHeroSlide,
     heroSettings: HomeHeroSettings,
+    showHeroTitleLogos: Boolean = false,
     hiddenSources: Set<String> = emptySet()
 ) {
     val showUnread = heroSettings.showUnreadBadge && data.remainingCount > 0
@@ -2377,21 +2456,30 @@ private fun ChimanewHeroForegroundRow(
                     }
                 }
 
-                // Title
-                Text(
-                    text = title,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.85f),
-                            blurRadius = 6f
+                // Title or Clear Logo Art
+                HeroLogoOrTitle(
+                    title = title,
+                    logoUrl = data.heroClearLogoUrl,
+                    showLogoArt = showHeroTitleLogos,
+                    maxLogoHeight = 58.dp,
+                    maxLogoWidthFraction = 0.92f,
+                    alignment = Alignment.BottomStart
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                blurRadius = 6f
+                            )
                         )
                     )
-                )
+                }
 
                 // Middle Tier (Ratings & Progress per metadataLayout 0..3)
                 when (heroSettings.metadataLayout) {

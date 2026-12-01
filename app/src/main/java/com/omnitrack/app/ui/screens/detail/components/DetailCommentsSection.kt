@@ -25,16 +25,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -53,19 +56,28 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,14 +98,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.theme.AccentArctic
+import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.GlassBorder
+import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 enum class CommentSortOrder(val displayName: String, val apiValue: String) {
     NEWEST("Newest", "newest"),
@@ -166,6 +183,14 @@ fun DetailCommentsSection(
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as OmniTrackApplication }
+    val prefManager = app.preferenceManager
+    val scope = rememberCoroutineScope()
+    val hasAcceptedDantotsuRules by prefManager.hasAcceptedDantotsuRules.collectAsState(
+        initial = PreferenceManager.cachedHasAcceptedDantotsuRules
+    )
+    var showDantotsuRulesDialog by remember { mutableStateOf(false) }
+    var dantotsuRulesChecked by remember { mutableStateOf(false) }
 
     // Dynamic Filter Rail: "Ep" for Anime/Shows, "Ch" for Manga/Novels (1:1 Dartotsu parity: tag 1..N, null for All)
     val tagPrefix = if (mediaType == MediaType.MANGA || mediaType == MediaType.NOVEL) "Ch" else "Ep"
@@ -252,7 +277,7 @@ fun DetailCommentsSection(
         flattenCommentTree(filteredComments, collapsedIds)
     }
 
-    fun submitComment() {
+    fun performSubmitComment() {
         var trimmed = newCommentText.trim()
         if (trimmed.isNotBlank()) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -304,6 +329,147 @@ fun DetailCommentsSection(
             composerTag = null
             focusManager.clearFocus()
         }
+    }
+
+    fun submitComment() {
+        if (newCommentText.trim().isBlank()) return
+        if (!hasAcceptedDantotsuRules) {
+            dantotsuRulesChecked = false
+            showDantotsuRulesDialog = true
+            return
+        }
+        performSubmitComment()
+    }
+
+    if (showDantotsuRulesDialog) {
+        val rules = remember {
+            listOf(
+                "Keep comments in English so moderators and readers can follow.",
+                "No NSFW, explicit, or inappropriate content.",
+                "No spam, self-promotion, or repetitive flooding.",
+                "No hate speech, harassment, or personal attacks.",
+                "Always wrap plot spoilers inside spoiler tags.",
+                "Do not share piracy links or extension repositories.",
+                "Stay on topic for the title or episode being discussed.",
+                "Respect moderators and community guidelines.",
+                "Your AniList account is used to post; violations can lead to a comment ban.",
+                "Be kind and contribute constructively."
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showDantotsuRulesDialog = false },
+            containerColor = AmoledBlack,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Community Comment Rules",
+                        color = TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Please read and accept before posting comments",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 310.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        rules.forEachIndexed { idx, ruleText ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = "${idx + 1}.",
+                                    color = AccentGold,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(20.dp)
+                                )
+                                Text(
+                                    text = ruleText,
+                                    color = TextPrimary.copy(alpha = 0.9f),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (idx < rules.lastIndex) {
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    thickness = 0.5.dp
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { dantotsuRulesChecked = !dantotsuRulesChecked }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = dantotsuRulesChecked,
+                            onCheckedChange = { dantotsuRulesChecked = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = AccentGold,
+                                checkmarkColor = OnAccentColor,
+                                uncheckedColor = TextMuted
+                            )
+                        )
+                        Text(
+                            text = "I agree to follow these community rules",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            prefManager.setHasAcceptedDantotsuRules(true)
+                            showDantotsuRulesDialog = false
+                            performSubmitComment()
+                        }
+                    },
+                    enabled = dantotsuRulesChecked,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentGold,
+                        contentColor = OnAccentColor,
+                        disabledContainerColor = Color.White.copy(alpha = 0.1f),
+                        disabledContentColor = TextMuted
+                    )
+                ) {
+                    Text("Agree & Post", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDantotsuRulesDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 
     if (showGifPicker) {

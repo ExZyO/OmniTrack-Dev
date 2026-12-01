@@ -26,14 +26,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Search
@@ -53,7 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,12 +68,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
@@ -610,11 +622,30 @@ fun LinkCrossMediumEditionSheet(
     currentlyLinked: List<MediaItemEntity>,
     onLinkTarget: (MediaItemEntity) -> Unit,
     onUnlinkTarget: (MediaItemEntity) -> Unit,
+    onReorderLinked: (List<Long>) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val linkedIds = remember(currentlyLinked) { currentlyLinked.map { it.id }.toSet() }
+    val haptic = LocalHapticFeedback.current
+    val orderedLinked = remember { mutableStateListOf<MediaItemEntity>() }
+    var isDraggingOrder by remember { mutableStateOf(false) }
+    LaunchedEffect(currentlyLinked, isDraggingOrder) {
+        if (!isDraggingOrder) {
+            orderedLinked.clear()
+            orderedLinked.addAll(currentlyLinked)
+        }
+    }
+    val reorderListState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(reorderListState) { from, to ->
+        val fromIdx = orderedLinked.indexOfFirst { it.id == from.key }
+        val toIdx = orderedLinked.indexOfFirst { it.id == to.key }
+        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+            orderedLinked.apply { add(toIdx, removeAt(fromIdx)) }
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     val candidates = remember(allLibraryItems, currentItem.id, query, linkedIds) {
         val q = query.trim().lowercase()
@@ -697,6 +728,122 @@ fun LinkCrossMediumEditionSheet(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (orderedLinked.size >= 2 && query.isBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "LINKED ORDER",
+                        color = AccentGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
+                    )
+                    LazyColumn(
+                        state = reorderListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 190.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemsIndexed(orderedLinked, key = { _, ed -> ed.id }) { idx, ed ->
+                            ReorderableItem(reorderState, key = ed.id) { isDragging ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .zIndex(if (isDragging) 10f else 1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isDragging) DarkSurfaceElevated else Color(0xFF0A0A0A))
+                                        .border(
+                                            width = 0.8.dp,
+                                            color = if (isDragging) AccentGold else Color.White.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = ArtworkModelResolver.preferredCover(ed),
+                                        contentDescription = ed.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(30.dp)
+                                            .aspectRatio(2f / 3f)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(DarkSurfaceElevated)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ed.title,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = ed.mediaType.displayName,
+                                            color = TextMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (idx > 0) {
+                                                orderedLinked.apply { add(idx - 1, removeAt(idx)) }
+                                                onReorderLinked(orderedLinked.map { it.id })
+                                            }
+                                        },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowUpward,
+                                            contentDescription = "Move Up",
+                                            tint = if (idx > 0) TextPrimary else TextMuted.copy(alpha = 0.3f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (idx < orderedLinked.lastIndex) {
+                                                orderedLinked.apply { add(idx + 1, removeAt(idx)) }
+                                                onReorderLinked(orderedLinked.map { it.id })
+                                            }
+                                        },
+                                        enabled = idx < orderedLinked.lastIndex,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDownward,
+                                            contentDescription = "Move Down",
+                                            tint = if (idx < orderedLinked.lastIndex) TextPrimary else TextMuted.copy(alpha = 0.3f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = "Drag to reorder",
+                                        tint = TextSecondary,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .padding(6.dp)
+                                            .draggableHandle(
+                                                onDragStarted = { isDraggingOrder = true },
+                                                onDragStopped = {
+                                                    isDraggingOrder = false
+                                                    onReorderLinked(orderedLinked.map { it.id })
+                                                }
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.6.dp)
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier

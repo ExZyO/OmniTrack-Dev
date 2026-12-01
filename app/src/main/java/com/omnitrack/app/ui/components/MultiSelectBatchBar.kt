@@ -172,6 +172,7 @@ fun MultiSelectBottomActionDock(
     onHideFromHistory: (() -> Unit)? = null,
     onDeleteSelected: (() -> Unit)? = null,
     onOpenCategories: (() -> Unit)? = null,
+    onMoveToGroup: (() -> Unit)? = null,
     onOpenDetails: (() -> Unit)? = null,
     onCustomizeArtwork: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
@@ -410,6 +411,19 @@ fun MultiSelectBottomActionDock(
                         onClick = {
                             showMoreSheet = false
                             onCustomizeArtwork()
+                        }
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                }
+
+                if (onMoveToGroup != null) {
+                    SheetActionRow(
+                        icon = Icons.Default.Folder,
+                        label = "Move to Group",
+                        tint = AccentGold,
+                        onClick = {
+                            showMoreSheet = false
+                            onMoveToGroup()
                         }
                     )
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)

@@ -677,10 +677,12 @@ fun ArtworkPickerBottomSheet(
                             } else {
                                 LazyVerticalGrid(
                                     columns = GridCells.Adaptive(minSize = 104.dp),
-                                    contentPadding = PaddingValues(bottom = 24.dp),
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .navigationBarsPadding()
                                 ) {
                                     gridItemsIndexed(displayedCovers, key = { idx, item -> "${idx}_${item.url}" }) { _, candidate ->
                                         val isCurrent = candidate.url == currentCoverUrl
@@ -799,8 +801,9 @@ fun ArtworkPickerBottomSheet(
                             state = bannerListState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+                                .weight(1f)
+                                .navigationBarsPadding(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item(key = "banner_actions") {

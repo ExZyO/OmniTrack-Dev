@@ -7,6 +7,7 @@ import com.omnitrack.app.data.db.dao.ComicIssueDao
 import com.omnitrack.app.data.db.dao.EpisodeProgressDao
 import com.omnitrack.app.data.db.dao.FanficChapterDao
 import com.omnitrack.app.data.db.dao.GameEntryDao
+import com.omnitrack.app.data.db.dao.LibraryGroupDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
@@ -19,6 +20,8 @@ import com.omnitrack.app.data.db.entity.ComicIssueEntity
 import com.omnitrack.app.data.db.entity.EpisodeProgressEntity
 import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -40,7 +43,8 @@ class MediaRepository(
     private val bookQuoteDao: BookQuoteDao? = null,
     private val comicIssueDao: ComicIssueDao? = null,
     private val fanficChapterDao: FanficChapterDao? = null,
-    private val seasonMetaDao: SeasonMetaDao? = null
+    private val seasonMetaDao: SeasonMetaDao? = null,
+    private val libraryGroupDao: LibraryGroupDao? = null
 ) {
     fun getFanficChapters(mediaId: Long): Flow<List<FanficChapterEntity>> =
         (fanficChapterDao?.getChaptersForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
@@ -510,6 +514,67 @@ class MediaRepository(
         episodeProgressDao?.getAllProgressForMediaOnce(mediaId) ?: emptyList()
 
     suspend fun clearSyncQueue() = syncQueueDao?.clearQueue()
+
+    // Library Groups (Room v26)
+    fun getAllLibraryGroups(): Flow<List<LibraryGroupEntity>> =
+        (libraryGroupDao?.getAllGroups() ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAllLibraryGroupsOnce(): List<LibraryGroupEntity> =
+        libraryGroupDao?.getAllGroupsOnce() ?: emptyList()
+
+    fun observeLibraryGroupById(groupId: Long): Flow<LibraryGroupEntity?> =
+        (libraryGroupDao?.observeGroupById(groupId) ?: emptyFlow()).distinctUntilChanged()
+
+    fun getAllLibraryGroupMemberships(): Flow<List<LibraryGroupItemEntity>> =
+        (libraryGroupDao?.getAllMemberships() ?: emptyFlow()).distinctUntilChanged()
+
+    fun observeMembershipsForGroup(groupId: Long): Flow<List<LibraryGroupItemEntity>> =
+        (libraryGroupDao?.observeMembershipsForGroup(groupId) ?: emptyFlow()).distinctUntilChanged()
+
+    fun observeGroupMembershipForMedia(mediaId: Long): Flow<LibraryGroupItemEntity?> =
+        (libraryGroupDao?.observeMembershipForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun createLibraryGroup(name: String): Long? {
+        val clean = name.trim()
+        if (clean.isBlank()) return null
+        val now = System.currentTimeMillis()
+        return libraryGroupDao?.insertGroup(LibraryGroupEntity(name = clean, createdAtMs = now, updatedAtMs = now))
+    }
+
+    suspend fun renameLibraryGroup(groupId: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isNotBlank()) libraryGroupDao?.renameGroup(groupId, clean)
+    }
+
+    suspend fun deleteLibraryGroup(groupId: Long) {
+        libraryGroupDao?.deleteGroupById(groupId)
+    }
+
+    suspend fun assignMediaToLibraryGroup(mediaId: Long, groupId: Long?) {
+        if (mediaId <= 0L) return
+        val dao = libraryGroupDao ?: return
+        if (groupId == null || groupId <= 0L) {
+            dao.removeMediaFromGroup(mediaId)
+        } else {
+            dao.assignMediaIdsToGroup(groupId, listOf(mediaId))
+        }
+    }
+
+    suspend fun assignMediaListToLibraryGroup(mediaIds: List<Long>, groupId: Long?) {
+        val validIds = mediaIds.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return
+        val dao = libraryGroupDao ?: return
+        if (groupId == null || groupId <= 0L) {
+            dao.removeMediaIdsFromGroups(validIds)
+        } else {
+            dao.assignMediaIdsToGroup(groupId, validIds)
+        }
+    }
+
+    suspend fun reorderLibraryGroupMembers(groupId: Long, orderedMediaIds: List<Long>) {
+        if (groupId <= 0L || orderedMediaIds.isEmpty()) return
+        libraryGroupDao?.reorderGroupMembers(groupId, orderedMediaIds)
+    }
 
     /**
      * Saves a parsed fanfiction work into the library or merges its metadata + chapters

@@ -1,8 +1,10 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,12 +44,14 @@ import com.omnitrack.app.ui.theme.TextSecondary
  * 100% unboxed AMOLED horizontal rail displaying anime production staff
  * (Director, Original Creator, Music, Character Designer, etc.).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DetailAnimeStaffSection(
     staff: List<AnimeStaffItem>,
     modifier: Modifier = Modifier,
     isMangaOrNovel: Boolean = false,
-    onStaffClick: ((AnimeStaffItem) -> Unit)? = null
+    onStaffClick: ((AnimeStaffItem) -> Unit)? = null,
+    onStaffLongClick: ((AnimeStaffItem) -> Unit)? = null
 ) {
     if (staff.isEmpty()) return
     val context = LocalContext.current
@@ -87,7 +91,14 @@ fun DetailAnimeStaffSection(
                 Column(
                     modifier = Modifier
                         .width(76.dp)
-                        .then(if (onStaffClick != null) Modifier.clickable { onStaffClick(item) } else Modifier),
+                        .then(
+                            if (onStaffClick != null || onStaffLongClick != null) {
+                                Modifier.combinedClickable(
+                                    onClick = { onStaffClick?.invoke(item) },
+                                    onLongClick = { onStaffLongClick?.invoke(item) }
+                                )
+                            } else Modifier
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {

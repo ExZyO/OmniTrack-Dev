@@ -21,6 +21,9 @@ temp_release/
 TRACKER.md
 build-artifacts/
 build_artifacts/
+.build-artifacts/
+build-output/
+build_downloads/
 scratch/
 bug_logs/
 keystore/

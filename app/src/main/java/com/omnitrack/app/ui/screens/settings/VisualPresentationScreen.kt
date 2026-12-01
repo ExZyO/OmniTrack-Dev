@@ -72,6 +72,7 @@ import com.omnitrack.app.data.preferences.FallbackBackgroundStyle
 import com.omnitrack.app.data.preferences.HeroBannerBlurLevel
 import com.omnitrack.app.data.preferences.PerformanceSettings
 import com.omnitrack.app.data.preferences.PresentationSettings
+import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.AmbientAuraWireframe
 import com.omnitrack.app.ui.components.BannerSizingWireframe
 import com.omnitrack.app.ui.components.DetailsLayoutWireframe
@@ -99,6 +100,7 @@ fun VisualPresentationScreen(
     val presentationSettings by prefManager.presentationSettings.collectAsState(initial = PresentationSettings())
     val discoverLayoutStyle by prefManager.discoverLayoutStyle.collectAsState(initial = DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT)
     val themeSettings by prefManager.themeSettings.collectAsState(initial = OmniThemeSettings())
+    val showHeroTitleLogos by prefManager.showHeroTitleLogos.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
 
     Column(
         modifier = modifier
@@ -272,6 +274,47 @@ fun VisualPresentationScreen(
                     onCheckedChange = { enabled ->
                         scope.launch {
                             prefManager.updateAutoCenterCoverWhenNoBanner(enabled)
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnAccentColor,
+                        checkedTrackColor = AccentGold,
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch {
+                            prefManager.setShowHeroTitleLogos(!showHeroTitleLogos)
+                        }
+                    }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hero Title Logo Art",
+                        color = TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Display stylized title artwork logos on Home & Discover hero banners",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = showHeroTitleLogos,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefManager.setShowHeroTitleLogos(enabled)
                         }
                     },
                     colors = SwitchDefaults.colors(

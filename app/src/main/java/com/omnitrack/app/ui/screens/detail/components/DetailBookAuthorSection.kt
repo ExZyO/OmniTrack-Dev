@@ -1,8 +1,10 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,11 +45,13 @@ import com.omnitrack.app.ui.theme.GlassBorder
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DetailBookAuthorSection(
     authorProfile: BookAuthorProfile,
     onSelectWork: (RecommendationItem) -> Unit,
     onOpenAuthorProfile: () -> Unit = {},
+    onLongClickAuthor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var bioExpanded by remember(authorProfile.name) { mutableStateOf(false) }
@@ -72,7 +76,10 @@ fun DetailBookAuthorSection(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpenAuthorProfile() }
+                .combinedClickable(
+                    onClick = { onOpenAuthorProfile() },
+                    onLongClick = { onLongClickAuthor?.invoke() }
+                )
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)

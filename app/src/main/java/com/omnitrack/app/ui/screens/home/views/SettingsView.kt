@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -35,11 +36,9 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +95,8 @@ fun SettingsView(
     onOpenHomeCustomizer: () -> Unit = {},
     onOpenDiscoverCustomizer: () -> Unit = {},
     onOpenFanficSites: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {},
+    onOpenAboutLicenses: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -134,7 +135,6 @@ fun SettingsView(
     var showEpisodeLayoutSheet by remember { mutableStateOf(false) }
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showReleaseAlertsSheet by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
 
     val accountRows = listOf(
         SettingRowEntry(
@@ -253,11 +253,17 @@ fun SettingsView(
             onClick = onOpenDiagnostics
         ),
         SettingRowEntry(
+            icon = Icons.Default.AutoAwesome,
+            title = "Welcome Guide & Tutorial",
+            keywords = "welcome onboarding tutorial guide setup getting started help",
+            onClick = onOpenOnboarding
+        ),
+        SettingRowEntry(
             icon = Icons.Default.Info,
-            title = "About OmniTrack",
-            keywords = "about schema version database library count",
-            trailingText = "v24",
-            onClick = { showAboutDialog = true }
+            title = "About OmniTrack & Licenses",
+            keywords = "about schema version database library count license gpl credits tmdb dantotsu privacy",
+            trailingText = "v26",
+            onClick = onOpenAboutLicenses
         )
     )
 
@@ -418,53 +424,6 @@ fun SettingsView(
         ReleaseAlertsSheet(
             preferenceManager = prefManager,
             onDismiss = { showReleaseAlertsSheet = false }
-        )
-    }
-
-    if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            containerColor = AmoledBlack,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = {
-                Text(
-                    text = "About OmniTrack",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Version ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-                        fontSize = 13.5.sp,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Room Database Schema v25",
-                        fontSize = 13.sp,
-                        color = AccentGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Tracking ${allMedia.size} titles across 10 media categories.",
-                        fontSize = 12.5.sp,
-                        color = TextSecondary
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAboutDialog = false }) {
-                    Text(
-                        text = "Close",
-                        color = AccentGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
         )
     }
 }

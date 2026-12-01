@@ -91,6 +91,9 @@ class ReleaseCalendarRepository(
         private var cachedTrendingItems: List<SearchResultItem> = emptyList()
 
         @Volatile
+        private var cachedTrendingLang: String = ""
+
+        @Volatile
         private var cachedTrendingAtMs: Long = 0L
 
         private const val CACHE_TTL_MS = 30 * 60 * 1000L
@@ -856,8 +859,9 @@ class ReleaseCalendarRepository(
         }
 
     suspend fun fetchTrendingAniList(force: Boolean = false): List<SearchResultItem> = withContext(Dispatchers.IO) {
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         val nowMs = System.currentTimeMillis()
-        if (!force && cachedTrendingItems.isNotEmpty() && (nowMs - cachedTrendingAtMs) < CACHE_TTL_MS) {
+        if (!force && cachedTrendingLang == pref.name && cachedTrendingItems.isNotEmpty() && (nowMs - cachedTrendingAtMs) < CACHE_TTL_MS) {
             return@withContext cachedTrendingItems
         }
 
@@ -918,8 +922,13 @@ class ReleaseCalendarRepository(
                             else -> MediaType.ANIME
                         }
                         val titleObj = m["title"] as? JsonObject
-                        val title = listOf("english", "romaji", "native").firstNotNullOfOrNull { k ->
-                            (titleObj?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val eng = (titleObj?.get("english") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val rom = (titleObj?.get("romaji") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val nat = (titleObj?.get("native") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val title = when (pref) {
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> eng ?: rom ?: nat
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rom ?: eng ?: nat
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
                         } ?: return@mapNotNull null
                         val nativeTitle = (titleObj?.get("native") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
                         val coverObj = m["coverImage"] as? JsonObject
@@ -960,6 +969,7 @@ class ReleaseCalendarRepository(
             }
         }
         if (items.isNotEmpty()) {
+            cachedTrendingLang = pref.name
             cachedTrendingItems = items
             cachedTrendingAtMs = System.currentTimeMillis()
         }

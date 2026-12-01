@@ -6,6 +6,7 @@ import com.omnitrack.app.data.network.NetworkClient
 import com.omnitrack.app.ui.screens.detail.components.DiscussionComment
 import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,6 +45,15 @@ class DantotsuCommentsRepository(
         private const val SESSION_LIFETIME_MS = 6L * 24 * 60 * 60 * 1000L // 6 days
 
         private val authMutex = Mutex()
+        private val requestPacingMutex = Mutex()
+        private const val MIN_REQUEST_GAP_MS = 200L
+        private const val RATE_LIMIT_COOLDOWN_MS = 30_000L
+
+        @Volatile
+        private var lastRequestAtMs: Long = 0L
+
+        @Volatile
+        private var rateLimitedUntilMs: Long = 0L
 
         @Volatile
         private var cachedAuthToken: String? = null
@@ -88,6 +98,30 @@ class DantotsuCommentsRepository(
             val prefs = OmniTrackApplication.instance.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().clear().apply()
         } catch (_: Exception) {}
+    }
+
+    private suspend fun awaitPolitePacing(): Boolean = requestPacingMutex.withLock {
+        val now = System.currentTimeMillis()
+        if (now < rateLimitedUntilMs) {
+            val remainingSec = ((rateLimitedUntilMs - now) / 1000L).coerceAtLeast(1L)
+            AppLogger.w(TAG, "Dantotsu 429 cooldown active (${remainingSec}s remaining)")
+            return@withLock false
+        }
+        val elapsed = now - lastRequestAtMs
+        if (elapsed in 0L until MIN_REQUEST_GAP_MS) {
+            delay(MIN_REQUEST_GAP_MS - elapsed)
+        }
+        lastRequestAtMs = System.currentTimeMillis()
+        true
+    }
+
+    private fun markRateLimitIfNeeded(code: Int): Boolean {
+        if (code == 429) {
+            rateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+            AppLogger.w(TAG, "Dantotsu HTTP 429 received - enforcing 30s cooldown")
+            return true
+        }
+        return false
     }
 
     /**
@@ -141,7 +175,9 @@ class DantotsuCommentsRepository(
                     .post(body)
                     .build()
 
+                if (!awaitPolitePacing()) return@withLock false
                 client.newCall(request).execute().use { response ->
+                    markRateLimitIfNeeded(response.code)
                     if (!response.isSuccessful) {
                         AppLogger.w(TAG, "Dantotsu authenticate HTTP ${response.code}")
                         return@withLock false
@@ -230,7 +266,11 @@ class DantotsuCommentsRepository(
 
             cachedAuthToken?.let { reqBuilder.header("Authorization", it) }
 
+            if (!awaitPolitePacing()) return@withContext emptyList()
             client.newCall(reqBuilder.build()).execute().use { response ->
+                if (markRateLimitIfNeeded(response.code)) {
+                    return@withContext emptyList()
+                }
                 if (response.code == 401 && !retried && !anilistToken.isNullOrBlank()) {
                     AppLogger.w(TAG, "Dantotsu 401 Unauthorized - re-authenticating with force=true")
                     cachedAuthToken = null
@@ -347,7 +387,11 @@ class DantotsuCommentsRepository(
 
             cachedAuthToken?.let { reqBuilder.header("Authorization", it) }
 
+            if (!awaitPolitePacing()) return@withContext emptyList()
             client.newCall(reqBuilder.build()).execute().use { response ->
+                if (markRateLimitIfNeeded(response.code)) {
+                    return@withContext emptyList()
+                }
                 if (response.code == 401 && !retried && !anilistToken.isNullOrBlank()) {
                     cachedAuthToken = null
                     val authSuccess = authenticate(anilistToken, force = true)
@@ -453,7 +497,9 @@ class DantotsuCommentsRepository(
                 .post(formBuilder.build())
                 .build()
 
+            if (!awaitPolitePacing()) return@withContext null
             val parsed = client.newCall(request).execute().use { response ->
+                markRateLimitIfNeeded(response.code)
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body?.string() ?: return@withContext null
                 json.parseToJsonElement(body).jsonObject
@@ -499,7 +545,9 @@ class DantotsuCommentsRepository(
                 .post(FormBody.Builder().build())
                 .build()
 
+            if (!awaitPolitePacing()) return@withContext false
             client.newCall(request).execute().use { response ->
+                markRateLimitIfNeeded(response.code)
                 response.isSuccessful
             }
         } catch (e: Exception) {
@@ -522,7 +570,9 @@ class DantotsuCommentsRepository(
                 .post(body)
                 .build()
 
+            if (!awaitPolitePacing()) return@withContext false
             client.newCall(request).execute().use { response ->
+                markRateLimitIfNeeded(response.code)
                 response.isSuccessful
             }
         } catch (e: Exception) {
@@ -541,7 +591,9 @@ class DantotsuCommentsRepository(
                 .delete()
                 .build()
 
+            if (!awaitPolitePacing()) return@withContext false
             client.newCall(request).execute().use { response ->
+                markRateLimitIfNeeded(response.code)
                 response.isSuccessful
             }
         } catch (e: Exception) {

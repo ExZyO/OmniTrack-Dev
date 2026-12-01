@@ -130,10 +130,15 @@ import com.omnitrack.app.data.preferences.PosterCardStyle
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.TriStateFilter
 import com.omnitrack.app.data.preferences.heroRatingsCacheKey
+import com.omnitrack.app.ui.components.AddToLibraryOrganizeSheet
 import com.omnitrack.app.ui.components.ArtworkPickerBottomSheet
+import com.omnitrack.app.ui.components.CreateQuickNameDialog
 import com.omnitrack.app.ui.components.CustomEntryEditorSheet
 import com.omnitrack.app.ui.components.DiagnosticsSheet
 import com.omnitrack.app.ui.components.LibraryFastScroller
+import com.omnitrack.app.ui.components.LibraryGroupCardModel
+import com.omnitrack.app.ui.components.LibraryGroupGridCard
+import com.omnitrack.app.ui.components.LibraryGroupListRow
 import com.omnitrack.app.ui.components.LocalPerformanceSettings
 import com.omnitrack.app.ui.components.MediaCard
 import com.omnitrack.app.ui.components.MultiSelectBottomActionDock
@@ -197,10 +202,13 @@ private data class LibraryGroupTab(
 fun HomeScreen(
     viewModel: HomeViewModel,
     onItemClick: (Long) -> Unit,
+    onOpenGroupDetail: (Long) -> Unit = {},
     onNavigateToArtworkPriority: () -> Unit = {},
     onNavigateToVisualPresentation: () -> Unit = {},
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {},
+    onOpenAboutLicenses: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -234,9 +242,13 @@ fun HomeScreen(
 
     val uiState by viewModel.uiState.collectAsState()
     val allCategories by viewModel.allCategories.collectAsState()
+    val allLibraryGroups by viewModel.allLibraryGroups.collectAsState()
+    val allLibraryGroupMemberships by viewModel.allLibraryGroupMemberships.collectAsState()
+    val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = PreferenceManager.cachedPromptCategoriesOnAdd)
+    val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = PreferenceManager.cachedPromptGroupOnAdd)
     val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
     val perfSettings = LocalPerformanceSettings.current
-    val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = emptyMap())
+    val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
     val homeRows by prefManager.homeRowOrder.collectAsState(initial = PreferenceManager.cachedHomeRows)
     val heroSettings by prefManager.homeHeroSettings.collectAsState(initial = PreferenceManager.cachedHomeHeroSettings)
     val continueTrackingStyle by prefManager.continueTrackingStyle.collectAsState(initial = ContinueTrackingStyle.CARD)
@@ -264,6 +276,8 @@ fun HomeScreen(
     var showActivityHeatmapSheet by remember { mutableStateOf(false) }
     var showLibraryFilterSheet by remember { mutableStateOf(false) }
     var showMultiSelectCategoriesSheet by remember { mutableStateOf(false) }
+    var showBatchGroupSheet by remember { mutableStateOf(false) }
+    var pendingOrganizeAdded by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var showCustomEntrySheet by remember { mutableStateOf(false) }
     var customEntryInitTitle by remember { mutableStateOf("") }
     var customEntryInitType by remember { mutableStateOf(MediaType.NOVEL) }
@@ -627,7 +641,14 @@ fun HomeScreen(
                             currentNavDestination = NavDestination.LIBRARY
                         },
                         onNavigateToDiscover = { currentNavDestination = NavDestination.DISCOVER },
-                        onNavigateToHistory = { currentNavDestination = NavDestination.HISTORY }
+                        onNavigateToHistory = { currentNavDestination = NavDestination.HISTORY },
+                        onAddSearchResult = { searchItem ->
+                            viewModel.addMediaFromSearch(searchItem) { newId ->
+                                if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                    pendingOrganizeAdded = newId to searchItem.title
+                                }
+                            }
+                        }
                     )
                 }
 
@@ -751,11 +772,24 @@ fun HomeScreen(
 
                     val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
                     val activeTab = dynamicTabs.getOrNull(settledTabIndex)
+                    val sortScrollKey = Triple(libSettings.sortOption, libSettings.sortAscending, randomShuffleNonce)
+                    var lastAppliedSortScrollKey by remember { mutableStateOf(sortScrollKey) }
+                    LaunchedEffect(sortScrollKey) {
+                        if (lastAppliedSortScrollKey != sortScrollKey) {
+                            lastAppliedSortScrollKey = sortScrollKey
+                            activeTab?.key?.let { k ->
+                                tabGridStates[k]?.scrollToItem(0)
+                                tabListStates[k]?.scrollToItem(0)
+                            }
+                        }
+                    }
                     val activeTabFilteredItems = remember(activeTab?.key, debouncedSearchQuery, libraryBaseKey, unsearchedItemsByTabKey[activeTab?.key]) {
                         if (activeTab == null) {
                             emptyList()
                         } else if (debouncedSearchQuery.isBlank()) {
-                            unsearchedItemsByTabKey[activeTab.key] ?: computeLibraryTabItems(
+                            unsearchedItemsByTabKey[activeTab.key]
+                                ?: viewModel.cachedLibraryUnsearchedItems[activeTab.key]
+                                ?: computeLibraryTabItems(
                                 allSummaries = uiState.allMediaSummaries,
                                 tab = activeTab,
                                 selectedStatus = uiState.selectedStatus,
@@ -887,7 +921,8 @@ fun HomeScreen(
                             libSettings.filterMediaTypes.isNotEmpty() ||
                             libSettings.filterTrackers.isNotEmpty() ||
                             libSettings.filterIncludeCategoryIds.isNotEmpty() ||
-                            libSettings.filterExcludeCategoryIds.isNotEmpty()
+                            libSettings.filterExcludeCategoryIds.isNotEmpty() ||
+                            libSettings.filterGroupsOnly
                     }
                     val scrollerSortMode = remember(libSettings.sortOption) {
                         when (libSettings.sortOption) {
@@ -1249,7 +1284,9 @@ fun HomeScreen(
                                         tabListStates.getOrPut(pageTab.key) { LazyListState() }
                                     }
                                     val displayedItems = if (debouncedSearchQuery.isBlank()) {
-                                        unsearchedItemsByTabKey[pageTab.key] ?: remember(pageTab.key, libraryBaseKey) {
+                                        unsearchedItemsByTabKey[pageTab.key]
+                                            ?: viewModel.cachedLibraryUnsearchedItems[pageTab.key]
+                                            ?: remember(pageTab.key, libraryBaseKey) {
                                             computeLibraryTabItems(
                                                 allSummaries = uiState.allMediaSummaries,
                                                 tab = pageTab,
@@ -1308,6 +1345,68 @@ fun HomeScreen(
                                         }
                                     }
 
+                                    val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
+                                    val groupIdByMediaId = remember(allLibraryGroupMemberships) {
+                                        allLibraryGroupMemberships.associate { it.mediaId to it.groupId }
+                                    }
+                                    val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
+                                        allLibraryGroupMemberships
+                                            .groupBy { it.groupId }
+                                            .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs })) }
+                                    }
+                                    val summaryById = remember(uiState.allMediaSummaries) {
+                                        uiState.allMediaSummaries.associateBy { it.id }
+                                    }
+
+                                    val (pageGroupModels, pageLooseItems) = remember(
+                                        displayedItems,
+                                        allLibraryGroups,
+                                        orderedMembersByGroupId,
+                                        groupIdByMediaId,
+                                        summaryById,
+                                        debouncedSearchQuery,
+                                        libSettings.filterGroupsOnly,
+                                        pageTab.key
+                                    ) {
+                                        val isAllTab = pageTab.key == "ALL"
+                                        val q = debouncedSearchQuery.trim().lowercase()
+                                        val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
+
+                                        val models = allLibraryGroups.mapNotNull { g ->
+                                            val members = orderedMembersByGroupId[g.id].orEmpty()
+                                            val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
+                                            val showInTab = if (q.isNotEmpty()) {
+                                                g.name.lowercase().contains(q) && (isAllTab || matchingMembersInTab.isNotEmpty())
+                                            } else {
+                                                matchingMembersInTab.isNotEmpty() || (isAllTab && members.isEmpty())
+                                            }
+                                            if (!showInTab) {
+                                                null
+                                            } else {
+                                                val orderedCoverMembers = (if (matchingMembersInTab.isNotEmpty() && !isAllTab) matchingMembersInTab else members)
+                                                val previewCovers = orderedCoverMembers.take(4).mapNotNull { m ->
+                                                    val s = summaryById[m.mediaId] ?: return@mapNotNull null
+                                                    (s.customCoverPath?.takeIf { it.isNotBlank() } ?: s.coverUrl).takeIf { it.isNotBlank() }
+                                                }
+                                                val countForTab = if (isAllTab) members.size else matchingMembersInTab.size
+                                                LibraryGroupCardModel(
+                                                    groupId = g.id,
+                                                    name = g.name,
+                                                    itemCount = countForTab,
+                                                    previewCoverUrls = previewCovers,
+                                                    updatedAtMs = g.updatedAtMs
+                                                )
+                                            }
+                                        }
+
+                                        val loose = when {
+                                            libSettings.filterGroupsOnly -> emptyList()
+                                            q.isNotEmpty() -> displayedItems
+                                            else -> displayedItems.filter { it.id !in groupIdByMediaId }
+                                        }
+                                        models to loose
+                                    }
+
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1322,7 +1421,7 @@ fun HomeScreen(
                                                 } else Modifier
                                             )
                                     ) {
-                                        if (displayedItems.isEmpty()) {
+                                        if (pageGroupModels.isEmpty() && pageLooseItems.isEmpty()) {
                                             Box(
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentAlignment = Alignment.Center
@@ -1341,6 +1440,7 @@ fun HomeScreen(
                                                     Text(
                                                         text = when {
                                                             searchQuery.isNotEmpty() -> "No results matching \"$searchQuery\""
+                                                            libSettings.filterGroupsOnly -> "No groups match this view"
                                                             uiState.allMediaSummaries.isEmpty() -> "Your library is empty"
                                                             else -> "No items in ${pageTab.label}"
                                                         },
@@ -1365,8 +1465,21 @@ fun HomeScreen(
                                                     contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 6.dp, bottom = if (isLibraryMultiSelect) 128.dp else 112.dp),
                                                     modifier = Modifier.fillMaxSize()
                                                 ) {
+                                                    if (pageGroupModels.isNotEmpty()) {
+                                                        items(
+                                                            items = pageGroupModels,
+                                                            key = { "lib_grp_list_${it.groupId}" },
+                                                            contentType = { "library_group_row" }
+                                                        ) { grp ->
+                                                            LibraryGroupListRow(
+                                                                group = grp,
+                                                                style = libSettings.groupCardStyle,
+                                                                onClick = { onOpenGroupDetail(grp.groupId) }
+                                                            )
+                                                        }
+                                                    }
                                                     items(
-                                                        items = displayedItems,
+                                                        items = pageLooseItems,
                                                         key = { "lib_list_${it.id}" },
                                                         contentType = { "library_list_row" }
                                                     ) { item ->
@@ -1379,12 +1492,13 @@ fun HomeScreen(
                                                             showScoreBadge = libSettings.showScoreBadge,
                                                             isSelectionMode = isLibraryMultiSelect,
                                                             isSelected = isItemSelected,
+                                                            groupBadgeLabel = if (debouncedSearchQuery.isNotBlank()) groupById[groupIdByMediaId[item.id]]?.name else null,
                                                             onClick = {
                                                                 if (isLibraryMultiSelect) {
                                                                     selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
                                                                 } else {
                                                                     AppLogger.i("HomeScreen", "Tapped list item: ${item.title} (id: ${item.id})")
-                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(displayedItems.map { it.id })
+                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
                                                                     onItemClick(item.id)
                                                                 }
                                                             },
@@ -1401,7 +1515,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                                 LibraryFastScroller(
-                                                    items = displayedItems,
+                                                    items = pageLooseItems,
                                                     sortMode = scrollerSortMode,
                                                     listState = pageListState,
                                                     columnsCount = 1
@@ -1422,8 +1536,21 @@ fun HomeScreen(
                                                     verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
                                                     modifier = Modifier.fillMaxSize()
                                                 ) {
+                                                    if (pageGroupModels.isNotEmpty()) {
+                                                        items(
+                                                            items = pageGroupModels,
+                                                            key = { "lib_grp_grid_${it.groupId}" },
+                                                            contentType = { "library_group_card" }
+                                                        ) { grp ->
+                                                            LibraryGroupGridCard(
+                                                                group = grp,
+                                                                style = libSettings.groupCardStyle,
+                                                                onClick = { onOpenGroupDetail(grp.groupId) }
+                                                            )
+                                                        }
+                                                    }
                                                     itemsIndexed(
-                                                        items = displayedItems,
+                                                        items = pageLooseItems,
                                                         key = { _, item -> item.id },
                                                         contentType = { _, _ -> "library_grid_card" }
                                                     ) { _, item ->
@@ -1439,6 +1566,7 @@ fun HomeScreen(
                                                             cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
                                                             cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
                                                             cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
+                                                            badgeText = if (debouncedSearchQuery.isNotBlank()) groupById[groupIdByMediaId[item.id]]?.name else null,
                                                             showQuickProgressButton = libSettings.showQuickContinue && !isLibraryMultiSelect,
                                                             showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
                                                             displayMode = libSettings.displayMode,
@@ -1451,7 +1579,7 @@ fun HomeScreen(
                                                                     selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
                                                                 } else {
                                                                     AppLogger.i("HomeScreen", "Tapped card: ${item.title} (id: ${item.id})")
-                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(displayedItems.map { it.id })
+                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
                                                                     onItemClick(item.id)
                                                                 }
                                                             },
@@ -1468,7 +1596,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                                 LibraryFastScroller(
-                                                    items = displayedItems,
+                                                    items = pageLooseItems,
                                                     sortMode = scrollerSortMode,
                                                     gridState = pageGridState,
                                                     columnsCount = resolvedCols
@@ -1486,7 +1614,13 @@ fun HomeScreen(
                     DiscoverView(
                         allMedia = uiState.allMediaSummaries,
                         onItemClick = onItemClick,
-                        onAddMedia = { viewModel.addMediaFromSearch(it) },
+                        onAddMedia = { searchItem ->
+                            viewModel.addMediaFromSearch(searchItem) { newId ->
+                                if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                    pendingOrganizeAdded = newId to searchItem.title
+                                }
+                            }
+                        },
                         onCreateCustomEntry = { initialTitle, suggestedType ->
                             customEntryInitTitle = initialTitle
                             customEntryInitType = suggestedType
@@ -1569,7 +1703,9 @@ fun HomeScreen(
                             fanficImportInitialUrl = ""
                             fanficImportInitialTab = 1
                             showFanficImportSheet = true
-                        }
+                        },
+                        onOpenOnboarding = onOpenOnboarding,
+                        onOpenAboutLicenses = onOpenAboutLicenses
                     )
                 }
             }
@@ -1730,25 +1866,28 @@ fun HomeScreen(
                     onItemClick(-1L)
                 },
                 onAddRelease = { rel ->
-                    viewModel.addMediaFromSearch(
-                        com.omnitrack.app.data.search.SearchResultItem(
-                            title = rel.title,
-                            coverUrl = rel.coverUrl,
-                            mediaType = rel.mediaType,
-                            sourceProvider = calendarSourceLabel(rel.mediaType),
-                            anilistId = rel.anilistId,
-                            malId = rel.malId,
-                            tmdbId = rel.tmdbId,
-                            imdbId = rel.imdbId,
-                            vndbId = rel.vndbId,
-                            steamAppId = rel.steamAppId,
-                            igdbId = rel.igdbId,
-                            hardcoverId = rel.hardcoverId,
-                            mangadexId = rel.mangadexId,
-                            metronId = rel.metronId,
-                            comicPublisher = if (rel.mediaType == MediaType.COMIC) rel.formatLabel else null
-                        )
+                    val draft = com.omnitrack.app.data.search.SearchResultItem(
+                        title = rel.title,
+                        coverUrl = rel.coverUrl,
+                        mediaType = rel.mediaType,
+                        sourceProvider = calendarSourceLabel(rel.mediaType),
+                        anilistId = rel.anilistId,
+                        malId = rel.malId,
+                        tmdbId = rel.tmdbId,
+                        imdbId = rel.imdbId,
+                        vndbId = rel.vndbId,
+                        steamAppId = rel.steamAppId,
+                        igdbId = rel.igdbId,
+                        hardcoverId = rel.hardcoverId,
+                        mangadexId = rel.mangadexId,
+                        metronId = rel.metronId,
+                        comicPublisher = if (rel.mediaType == MediaType.COMIC) rel.formatLabel else null
                     )
+                    viewModel.addMediaFromSearch(draft) { newId ->
+                        if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                            pendingOrganizeAdded = newId to draft.title
+                        }
+                    }
                 },
                 onDismiss = { showReleaseCalendarSheet = false }
             )
@@ -1854,6 +1993,23 @@ fun HomeScreen(
                 },
                 onSelectGroupMode = { mode ->
                     coroutineScope.launch { prefManager.setChimanewGroupMode(mode) }
+                },
+                onToggleGroupsOnly = { enabled ->
+                    coroutineScope.launch { prefManager.setFilterGroupsOnly(enabled) }
+                },
+                onSelectGroupCardStyle = { style ->
+                    coroutineScope.launch { prefManager.setLibraryGroupCardStyle(style) }
+                },
+                onToggleShowGroupMediumLabels = { enabled ->
+                    coroutineScope.launch { prefManager.setShowGroupMediumLabels(enabled) }
+                },
+                promptCategoriesOnAdd = promptCategoriesOnAdd,
+                onTogglePromptCategoriesOnAdd = { enabled ->
+                    coroutineScope.launch { prefManager.setPromptCategoriesOnAdd(enabled) }
+                },
+                promptGroupOnAdd = promptGroupOnAdd,
+                onTogglePromptGroupOnAdd = { enabled ->
+                    coroutineScope.launch { prefManager.setPromptGroupOnAdd(enabled) }
                 },
                 onOpenManageCategories = {
                     reopenFilterSheetOnReturn = true
@@ -1965,6 +2121,9 @@ fun HomeScreen(
                 singleMediaType = singleSelectedType,
                 onOpenCategories = {
                     showMultiSelectCategoriesSheet = true
+                },
+                onMoveToGroup = {
+                    showBatchGroupSheet = true
                 },
                 onOpenDetails = {
                     val singleId = selectedLibraryIds.firstOrNull()
@@ -2148,6 +2307,55 @@ fun HomeScreen(
                 }
             )
         }
+
+        if (showBatchGroupSheet && selectedLibraryIds.isNotEmpty()) {
+            val batchTargetIds = selectedLibraryIds.toList()
+            AddToLibraryOrganizeSheet(
+                entryTitle = "${batchTargetIds.size} selected entries",
+                showCategoriesSection = false,
+                showGroupSection = true,
+                categories = emptyList(),
+                initialCategoryIds = emptySet(),
+                groups = allLibraryGroups,
+                initialGroupId = null,
+                onCreateCategory = { _, _ -> },
+                onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+                onConfirm = { _, chosenGroupId ->
+                    viewModel.assignMediaListToGroup(batchTargetIds, chosenGroupId)
+                    Toast.makeText(
+                        context,
+                        if (chosenGroupId == null) "Removed ${batchTargetIds.size} entries from group" else "Moved ${batchTargetIds.size} entries to group",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    showBatchGroupSheet = false
+                    isLibraryMultiSelect = false
+                    selectedLibraryIds = emptySet()
+                },
+                onDismiss = { showBatchGroupSheet = false }
+            )
+        }
+
+        pendingOrganizeAdded?.let { (addedMediaId, addedTitle) ->
+            AddToLibraryOrganizeSheet(
+                entryTitle = addedTitle,
+                showCategoriesSection = promptCategoriesOnAdd,
+                showGroupSection = promptGroupOnAdd,
+                categories = allCategories,
+                initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
+                groups = allLibraryGroups,
+                initialGroupId = allLibraryGroupMemberships.firstOrNull { it.mediaId == addedMediaId }?.groupId,
+                onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
+                onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+                onConfirm = { chosenCats, chosenGroupId ->
+                    coroutineScope.launch {
+                        prefManager.setMediaCategories(addedMediaId, chosenCats)
+                    }
+                    viewModel.assignMediaToGroup(addedMediaId, chosenGroupId)
+                    pendingOrganizeAdded = null
+                },
+                onDismiss = { pendingOrganizeAdded = null }
+            )
+        }
     }
     }
 }
@@ -2288,7 +2496,8 @@ private fun HomeTabContent(
     onNavigateToLibraryCategory: (MediaType) -> Unit,
     onNavigateToCustomCategory: (Long) -> Unit,
     onNavigateToDiscover: () -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onAddSearchResult: (SearchResultItem) -> Unit = { viewModel.addMediaFromSearch(it) }
 ) {
     HomeDashboardView(
         allMedia = allMedia,
@@ -2308,7 +2517,7 @@ private fun HomeTabContent(
         onQuickProgress = { viewModel.incrementProgress(it) },
         onMarkCompleted = { viewModel.markCompleted(it) },
         onSetStatus = { summary, status -> viewModel.setMediaStatus(summary, status) },
-        onAddSearchItem = { viewModel.addMediaFromSearch(it) },
+        onAddSearchItem = { onAddSearchResult(it) },
         onRequestDiscoverShelf = { rowKey ->
             viewModel.loadHomeDiscoverShelf(rowKey, tmdbKey)
         },
@@ -2616,6 +2825,8 @@ private fun detectAnimeSeasonHint(rawTitle: String): Int? {
     }
 }
 
+private val ANIME_FRANCHISE_NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{Nd}]")
+
 private fun parseAnimeFranchiseKey(rawTitle: String): Pair<String, Boolean> {
     var working = rawTitle.trim()
     var hadSuffix = false
@@ -2625,7 +2836,7 @@ private fun parseAnimeFranchiseKey(rawTitle: String): Pair<String, Boolean> {
         working = next
         hadSuffix = true
     }
-    val key = working.lowercase().replace(Regex("[^\\p{L}\\p{Nd}]"), "")
+    val key = working.lowercase().replace(ANIME_FRANCHISE_NON_ALNUM_REGEX, "")
     return key to hadSuffix
 }
 
@@ -2785,6 +2996,7 @@ private fun LibraryListRow(
     showScoreBadge: Boolean = false,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    groupBadgeLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onQuickProgress: () -> Unit
@@ -2890,6 +3102,7 @@ private fun LibraryListRow(
                 } else 0
             }
             val subParts = buildList {
+                if (!groupBadgeLabel.isNullOrBlank()) add("Group: $groupBadgeLabel")
                 if (showTypeBadge) add(item.mediaType.displayName)
                 progressLabel.takeIf { it.isNotBlank() }?.let { add(it) }
                 if (showRemainingBadge && remLeft > 0) add("+$remLeft left")

@@ -7,7 +7,8 @@
 - **10 Media Verticals in One App**: Anime, Manga, Comics, Light & Web Novels, Fanfiction, Books, TV Shows, Movies, Games, and Visual Novels — hide or reorder any category globally to fit your library.
 - **Universal Multi-Tracker Sync**: Enter status, progress, 0.1-precision ratings, dates, and notes once in Universal Mode and sync in parallel across **AniList**, **MyAnimeList**, **Bangumi**, **Comick**, **Trakt.tv**, **SIMKL**, **TMDb**, **Steam**, **VNDB**, and **Hardcover**, plus CSV/XML imports (Goodreads, Letterboxd, MAL XML).
 - **Rich Vertical-Specific & Cross-Medium Tracking**:
-  - **Season Ratings & Notes + Combine Editions**: Rate individual seasons with a 0.1-precision slider and personal notes, and link Manga, Anime, Light Novel, Book, or Game adaptations together with an inline switcher.
+  - **Library Groups & Collections**: Organize franchises, sagas, and series across all 10 media types inside visual stacked folder cards with customizable layouts, fast search, drag-to-reorder entries, and optional post-add organization prompts.
+  - **Season Ratings & Notes + Combine Editions**: Rate individual seasons with a 0.1-precision slider and personal notes, link Manga, Anime, Light Novel, Book, or Game adaptations together, and drag to customize edition order.
   - **Where to Watch & Awards**: Regional streaming service logos (Netflix, Crunchyroll, Disney+, Prime, Apple TV+, Max & more) with automatic country detection + searchable country selector, plus Wikidata & OMDb Awards & Honors with a browsable winners list.
   - **Visual Novels**: Character routes & endings with custom route photos (pinch-to-zoom & drag reframing), spoiler masking, playtime tracking, and VNDB metadata.
   - **Games**: Playtime steppers, completion tiers, platform tags, DLC/sub-entries, and Steam/IGDB metadata.
@@ -27,14 +28,21 @@
 
 ## Building & OAuth Configuration
 
-OAuth client credentials are injected via `local.properties` or GitHub Actions Secrets (`TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `MAL_CLIENT_ID`, `SIMKL_CLIENT_ID`, `SIMKL_CLIENT_SECRET`, `BANGUMI_CLIENT_ID`, `BANGUMI_CLIENT_SECRET`, `COMICK_CLIENT_ID`). All OAuth redirect callbacks use the `omnitrack://auth/<service>` deep-link scheme.
+OAuth client credentials are injected via `local.properties` or GitHub Actions Secrets (`ANILIST_CLIENT_ID`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `MAL_CLIENT_ID`, `SIMKL_CLIENT_ID`, `SIMKL_CLIENT_SECRET`, `BANGUMI_CLIENT_ID`, `BANGUMI_CLIENT_SECRET`, `COMICK_CLIENT_ID`). All OAuth redirect callbacks use the `omnitrack://auth/<service>` deep-link scheme.
+
+## Privacy, BYOK & Disclaimers
+
+- **Bring Your Own Key (BYOK)**: OmniTrack ships without hardcoded third-party metadata keys for optional services such as TMDb, OMDb, MDBList, IGDB, KLIPY, and Comic Vine. Personal API keys and tracker tokens stay on your device.
+- **Hosts No Media**: OmniTrack is a personal library tracker and discovery client only — it does not host, stream, upload, or distribute copyrighted media files.
+- **TMDB Notice**: This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Credits & Acknowledgments
 
-OmniTrack draws inspiration from and adapts ideas and open-source mechanics from these great GPL-3.0 Android projects:
+OmniTrack draws inspiration from and integrates with these open-source projects and community services:
 
-- [**NuvioMobile**](https://github.com/tapframe/NuvioStreaming) — hero carousel crossfade/parallax scroll motion and visual polish concepts.
-- [**Chimanew**](https://github.com/chimanew) / Tachiyomi / Mihon ecosystem — library display/filter sheet organization and Compose/Coil performance optimizations.
+- [**Dantotsu Comments DB**](https://dantotsu-comment-db.vercel.app/docs.html) — community discussion backend (posted using your AniList account under Dantotsu's 10 Community Rules).
+- [**NuvioMobile**](https://github.com/tapframe/NuvioStreaming) — hero carousel crossfade/parallax scroll motion, clear title logos, and visual polish concepts.
+- [**Aniyomi**](https://github.com/aniyomiorg/aniyomi) / Tachiyomi / Mihon ecosystem — library display/filter sheet organization and Compose/Coil performance optimizations.
 
 ## License
 

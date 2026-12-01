@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -105,10 +106,12 @@ import com.omnitrack.app.data.preferences.DiscoverShelfCatalog
 import com.omnitrack.app.data.preferences.DiscoverShelfDef
 import com.omnitrack.app.data.preferences.PosterCardStyle
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.PreferredTitleLanguage
 import com.omnitrack.app.data.search.OmniSearchRepository
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.ui.components.FanficTypographicCover
 import com.omnitrack.app.ui.components.GeminiModelSelectorSection
+import com.omnitrack.app.ui.components.HeroLogoOrTitle
 import com.omnitrack.app.ui.components.HeroPageLayer
 import com.omnitrack.app.ui.components.MediaCard
 import com.omnitrack.app.ui.components.NuvioRailPosterCard
@@ -197,6 +200,14 @@ fun DiscoverView(
     val watchRegionPref by prefManager.watchProviderRegion.collectAsState(
         initial = PreferenceManager.cachedWatchProviderRegion
     )
+    val preferredTitleLang by prefManager.preferredTitleLanguage.collectAsState(
+        initial = PreferenceManager.cachedPreferredTitleLanguage
+    )
+    val showHeroTitleLogos by prefManager.showHeroTitleLogos.collectAsState(
+        initial = PreferenceManager.cachedShowHeroTitleLogos
+    )
+    val heroClearLogosFlow = remember(homeViewModel) { homeViewModel?.heroClearLogos ?: MutableStateFlow(emptyMap()) }
+    val heroClearLogos by heroClearLogosFlow.collectAsState()
     val streamingProvidersFlow = remember(homeViewModel) { homeViewModel?.streamingProviders ?: MutableStateFlow(emptyList()) }
     val selectedStreamingProviderIdFlow = remember(homeViewModel) { homeViewModel?.selectedStreamingProviderId ?: MutableStateFlow(null) }
     val streamingServiceTitlesFlow = remember(homeViewModel) { homeViewModel?.streamingServiceTitles ?: MutableStateFlow(emptyList()) }
@@ -272,13 +283,15 @@ fun DiscoverView(
         tmdbKey,
         discoverSettings.disabledCategories,
         discoverSettings.disabledShelves,
-        watchRegionPref
+        watchRegionPref,
+        preferredTitleLang
     ) {
         homeViewModel?.loadDiscoverCategoryShelves(
             filter = selectedFilter,
             tmdbApiKey = tmdbKey,
             disabledCategories = discoverSettings.disabledCategories,
-            disabledShelves = discoverSettings.disabledShelves
+            disabledShelves = discoverSettings.disabledShelves,
+            titleLanguage = preferredTitleLang
         )
         homeViewModel?.loadDiscoverHighlights(
             mediaFilter = selectedFilter,
@@ -1286,8 +1299,24 @@ fun DiscoverView(
             val isAnyActiveShelfLoading = remember(activeDefs, discoverShelves) {
                 activeDefs.any { discoverShelves[it.id] == null || discoverShelves[it.id]?.isLoading == true }
             }
-            LaunchedEffect(selectedFilter, heroPool.isNotEmpty()) {
-                if (heroPool.isNotEmpty() && browseListState.firstVisibleItemIndex <= 1) {
+            val filterCacheKey = "${selectedFilter.name}_${selectedMangaSubFilter}_${selectedNovelSubFilter}"
+            var settledHeroPool by remember(filterCacheKey) { mutableStateOf(heroPool) }
+            LaunchedEffect(heroPool, filterCacheKey) {
+                if (heroPool.isNotEmpty()) {
+                    settledHeroPool = heroPool
+                }
+            }
+            val displayHeroPool = heroPool.ifEmpty { settledHeroPool }
+            LaunchedEffect(displayHeroPool, showHeroTitleLogos) {
+                if (showHeroTitleLogos && displayHeroPool.isNotEmpty() && homeViewModel != null) {
+                    val pairs = displayHeroPool.map { item ->
+                        "T_${item.mediaType.name}_${item.title.lowercase()}" to item.toMediaItemEntity()
+                    }
+                    homeViewModel.resolveHeroClearLogos(pairs)
+                }
+            }
+            LaunchedEffect(selectedFilter, displayHeroPool.isNotEmpty()) {
+                if (displayHeroPool.isNotEmpty() && browseListState.firstVisibleItemIndex <= 1) {
                     browseListState.scrollToItem(0)
                 }
             }
@@ -1380,50 +1409,69 @@ fun DiscoverView(
                 // Top Spotlight or Hero Carousel based on Layout A / B / C setting
                 if (discoverSettings.showSpotlightBanner &&
                     discoverSettings.layoutStyle != DiscoverLayoutStyle.MINIMAL_RAILS &&
-                    (heroPool.isNotEmpty() || isAnyActiveShelfLoading)
+                    (displayHeroPool.isNotEmpty() || isAnyActiveShelfLoading)
                 ) {
                     item(key = "discover_top_showcase") {
-                        if (heroPool.isEmpty()) {
-                            DiscoverHeroSkeletonBanner()
-                        } else {
-                            when (discoverSettings.layoutStyle) {
-                                DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT -> {
-                                    val lead = heroPool.first()
-                                    val match = findLibraryMatch(allMedia, lead)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp)
-                                    ) {
-                                        DiscoverSpotlightBanner(
-                                            item = lead,
-                                            libraryMatch = match,
-                                            dimBanner = discoverSettings.dimHeroBanner,
-                                            bannerBlurDp = discoverSettings.resolveBannerBlurDp(lead.mediaType),
-                                            onDetails = {
-                                                if (match != null) {
-                                                    onItemClick(match.id)
-                                                } else {
-                                                    EphemeralPreviewHolder.previewItem = lead.toMediaItemEntity()
-                                                    onItemClick(-1L)
+                        val showcaseKey = Triple(displayHeroPool.isEmpty(), discoverSettings.layoutStyle, filterCacheKey)
+                        Crossfade(
+                            targetState = showcaseKey,
+                            animationSpec = tween(durationMillis = 300),
+                            label = "discoverShowcaseCrossfade"
+                        ) { (isEmptyPool, activeLayoutStyle, _) ->
+                            if (isEmptyPool) {
+                                DiscoverHeroSkeletonBanner()
+                            } else {
+                                when (activeLayoutStyle) {
+                                    DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT -> {
+                                        val lead = displayHeroPool.first()
+                                        val match = findLibraryMatch(allMedia, lead)
+                                        val logoKey = "T_${lead.mediaType.name}_${lead.title.lowercase()}"
+                                        val leadLogoUrl = if (!showHeroTitleLogos) null else (
+                                            heroClearLogos[logoKey]
+                                                ?: match?.clearartUrl?.takeIf {
+                                                    it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
                                                 }
-                                            },
-                                            onAdd = { onAddMedia(lead) }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
+                                        ) {
+                                            DiscoverSpotlightBanner(
+                                                item = lead,
+                                                libraryMatch = match,
+                                                heroClearLogoUrl = leadLogoUrl,
+                                                showHeroTitleLogos = showHeroTitleLogos,
+                                                dimBanner = discoverSettings.dimHeroBanner,
+                                                bannerBlurDp = discoverSettings.resolveBannerBlurDp(lead.mediaType),
+                                                onDetails = {
+                                                    if (match != null) {
+                                                        onItemClick(match.id)
+                                                    } else {
+                                                        EphemeralPreviewHolder.previewItem = lead.toMediaItemEntity()
+                                                        onItemClick(-1L)
+                                                    }
+                                                },
+                                                onAdd = { onAddMedia(lead) }
+                                            )
+                                        }
+                                    }
+                                    DiscoverLayoutStyle.HERO_CAROUSEL -> {
+                                        DiscoverHeroCarousel(
+                                            items = displayHeroPool,
+                                            allMedia = allMedia,
+                                            heroClearLogos = heroClearLogos,
+                                            showHeroTitleLogos = showHeroTitleLogos,
+                                            preferredTitleLang = preferredTitleLang,
+                                            categoryKey = filterCacheKey,
+                                            dimBanner = discoverSettings.dimHeroBanner,
+                                            resolveBlurDp = { type -> discoverSettings.resolveBannerBlurDp(type) },
+                                            onItemClick = onItemClick,
+                                            onAddMedia = onAddMedia
                                         )
                                     }
+                                    DiscoverLayoutStyle.MINIMAL_RAILS -> Unit
                                 }
-                                DiscoverLayoutStyle.HERO_CAROUSEL -> {
-                                    DiscoverHeroCarousel(
-                                        items = heroPool,
-                                        allMedia = allMedia,
-                                        categoryKey = "${selectedFilter.name}_${selectedMangaSubFilter}_${selectedNovelSubFilter}",
-                                        dimBanner = discoverSettings.dimHeroBanner,
-                                        resolveBlurDp = { type -> discoverSettings.resolveBannerBlurDp(type) },
-                                        onItemClick = onItemClick,
-                                        onAddMedia = onAddMedia
-                                    )
-                                }
-                                DiscoverLayoutStyle.MINIMAL_RAILS -> Unit
                             }
                         }
                     }
@@ -1871,6 +1919,8 @@ private fun DiscoverHeroSkeletonBanner() {
 private fun DiscoverSpotlightBanner(
     item: SearchResultItem,
     libraryMatch: MediaCardSummary? = null,
+    heroClearLogoUrl: String? = null,
+    showHeroTitleLogos: Boolean = false,
     dimBanner: Boolean = true,
     bannerBlurDp: Int = 0,
     onDetails: () -> Unit,
@@ -2039,14 +2089,23 @@ private fun DiscoverSpotlightBanner(
                     color = AccentGold,
                     letterSpacing = 0.9.sp
                 )
-                Text(
-                    text = item.title,
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                HeroLogoOrTitle(
+                    title = item.title,
+                    logoUrl = heroClearLogoUrl,
+                    showLogoArt = showHeroTitleLogos,
+                    maxLogoHeight = 46.dp,
+                    maxLogoWidthFraction = 0.88f,
+                    alignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = item.title,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 val meta = listOfNotNull(
                     item.releaseYear,
                     item.communityScore?.takeIf { it > 0f }?.let { "\u2605 ${formatSmartRating(it.toDouble())}" },
@@ -2086,6 +2145,9 @@ private fun DiscoverSpotlightBanner(
 private fun DiscoverHeroCarousel(
     items: List<SearchResultItem>,
     allMedia: List<MediaCardSummary>,
+    heroClearLogos: Map<String, String> = emptyMap(),
+    showHeroTitleLogos: Boolean = false,
+    preferredTitleLang: PreferredTitleLanguage = PreferredTitleLanguage.ENGLISH,
     categoryKey: String = "",
     dimBanner: Boolean,
     resolveBlurDp: (MediaType?) -> Int = { 0 },
@@ -2135,6 +2197,13 @@ private fun DiscoverHeroCarousel(
             }
             val item = items[idx]
             val match = findLibraryMatch(allMedia, item)
+            val logoKey = "T_${item.mediaType.name}_${item.title.lowercase()}"
+            val carouselLogoUrl = if (!showHeroTitleLogos) null else (
+                heroClearLogos[logoKey]
+                    ?: match?.clearartUrl?.takeIf {
+                        it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
+                    }
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2151,6 +2220,8 @@ private fun DiscoverHeroCarousel(
                 DiscoverSpotlightBanner(
                     item = item,
                     libraryMatch = match,
+                    heroClearLogoUrl = carouselLogoUrl,
+                    showHeroTitleLogos = showHeroTitleLogos,
                     dimBanner = dimBanner,
                     bannerBlurDp = resolveBlurDp(item.mediaType),
                     onDetails = {

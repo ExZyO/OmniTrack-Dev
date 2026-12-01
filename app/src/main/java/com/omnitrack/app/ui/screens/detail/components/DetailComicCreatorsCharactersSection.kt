@@ -1,7 +1,9 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +44,12 @@ import com.omnitrack.app.ui.theme.TextSecondary
  * Matches DetailCastSection / Book author styling — tapping any creator or character opens
  * ComicCreatorCharacterSheet.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun DetailComicCreatorsCharactersSection(
     comicDetailMeta: ComicDetailMeta,
     onCreatorClick: (name: String, role: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
+    onCreatorLongClick: ((name: String, role: String, avatarUrl: String?) -> Unit)? = null,
     onCharacterClick: (name: String, role: String, avatarUrl: String?) -> Unit = { _, _, _ -> },
     onSetAsCover: (String) -> Unit,
     onSetAsBanner: (String) -> Unit,
@@ -83,7 +86,10 @@ fun DetailComicCreatorsCharactersSection(
                             modifier = Modifier
                                 .width(78.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onCreatorClick(creator.name, creator.role, null) }
+                                .combinedClickable(
+                                    onClick = { onCreatorClick(creator.name, creator.role, null) },
+                                    onLongClick = { onCreatorLongClick?.invoke(creator.name, creator.role, null) }
+                                )
                                 .padding(vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)

@@ -7,10 +7,13 @@ import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
+import com.omnitrack.app.data.db.entity.CategoryEntity
 import com.omnitrack.app.data.db.entity.ComicIssueEntity
 import com.omnitrack.app.data.db.entity.EpisodeProgressEntity
 import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
@@ -1642,15 +1645,78 @@ class DetailViewModel(
         .distinctUntilChanged()
         .flatMapLatest { groupId ->
             if (!groupId.isNullOrBlank()) {
-                repository.observeCrossMediumEditions(groupId)
+                val prefs = preferenceManager
+                    ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                if (prefs != null) {
+                    combine(
+                        repository.observeCrossMediumEditions(groupId),
+                        prefs.crossMediumEditionOrders
+                    ) { editions, ordersMap ->
+                        val order = ordersMap[groupId].orEmpty()
+                        if (order.isEmpty()) editions
+                        else {
+                            val rank = order.withIndex().associate { (idx, id) -> id to idx }
+                            editions.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+                        }
+                    }
+                } else {
+                    repository.observeCrossMediumEditions(groupId)
+                }
             } else {
                 flowOf(emptyList())
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    fun updateCrossMediumEditionOrder(orderedMediaIds: List<Long>) {
+        val groupId = uiState.value.item?.crossMediumGroupId?.takeIf { it.isNotBlank() } ?: return
+        val prefs = preferenceManager
+            ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+            ?: return
+        viewModelScope.launch {
+            prefs.updateCrossMediumEditionOrder(groupId, orderedMediaIds)
+        }
+    }
+
     val allLibraryMedia: StateFlow<List<MediaItemEntity>> = repository.getAllMedia()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allCategories: StateFlow<List<CategoryEntity>> = repository.getAllCategories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allLibraryGroups: StateFlow<List<LibraryGroupEntity>> = repository.getAllLibraryGroups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allLibraryGroupMemberships: StateFlow<List<LibraryGroupItemEntity>> = repository.getAllLibraryGroupMemberships()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun createCategory(name: String, onCreated: (Long) -> Unit = {}) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val nextOrder = (allCategories.value.maxOfOrNull { it.orderIndex } ?: -1) + 1
+            val insertedId = repository.insertCategory(
+                CategoryEntity(name = trimmed, orderIndex = nextOrder, isVisible = true)
+            )
+            if (insertedId > 0L) onCreated(insertedId)
+        }
+    }
+
+    fun createLibraryGroup(name: String, onCreated: (Long) -> Unit = {}) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val newId = repository.createLibraryGroup(clean)
+            if (newId > 0L) onCreated(newId)
+        }
+    }
+
+    fun assignMediaToGroup(mediaId: Long, groupId: Long?) {
+        if (mediaId <= 0L) return
+        viewModelScope.launch {
+            repository.assignMediaToLibraryGroup(mediaId, groupId)
+        }
+    }
 
     private val loadedAuxKeys = Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -2248,7 +2314,7 @@ class DetailViewModel(
         _previewStack.value = emptyList()
     }
 
-    fun addToLibrary(item: MediaItemEntity) {
+    fun addToLibrary(item: MediaItemEntity, onAdded: (Long) -> Unit = {}) {
         viewModelScope.launch {
             val isWebFic = item.mediaType == MediaType.FANFICTION || !item.fanficSourceUrl.isNullOrBlank()
             val existing = if (isWebFic) {
@@ -2267,6 +2333,14 @@ class DetailViewModel(
                 }
             }
             if (newId > 0L) {
+                val prefs = preferenceManager
+                    ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                if (existing == null && prefs != null) {
+                    val defCat = prefs.chimanewLibrarySettings.firstOrNull()?.defaultCategoryId
+                    if (defCat != null && defCat > 0L) {
+                        prefs.setMediaCategories(newId, setOf(defCat))
+                    }
+                }
                 val savedItem = (existing ?: item).copy(id = newId)
                 latestRoomItemCache[newId] = savedItem
                 val prevKey = DetailAuxMemoryCache.getCacheKey(item)
@@ -2294,6 +2368,9 @@ class DetailViewModel(
             EphemeralPreviewHolder.previewItem = null
             _previewStack.value = emptyList()
             _previewItem.value = null
+            if (newId > 0L) {
+                onAdded(newId)
+            }
         }
     }
 
@@ -4155,7 +4232,7 @@ class DetailViewModel(
                             val matched = aniZipBySeason[seasonToSelect] ?: aniZipAll
                             if (matched.isNotEmpty()) {
                                 selectedEps = enrichmentRepository.enrichEpisodesWithAccurateRatings(
-                                    matched, resolvedImdbId, seasonToSelect, omdbApiKey = omdbKey, showTitle = item.title
+                                    matched, resolvedImdbId, seasonToSelect, omdbApiKey = omdbKey, showTitle = item.title, tmdbId = item.tmdbId
                                 )
                             }
                         }
@@ -4352,10 +4429,13 @@ class DetailViewModel(
     private fun areEpisodeRatingsCacheValid(
         eps: List<MediaEpisode>,
         omdbKey: String
-    ): Boolean = if (omdbKey.isBlank()) {
-        eps.all { it.voteAverage == null }
-    } else {
-        eps.any { it.ratingSource == "IMDb" } || eps.all { it.voteAverage == null }
+    ): Boolean {
+        val hasKey = omdbKey.isNotBlank() || com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank()
+        return if (!hasKey) {
+            eps.all { it.voteAverage == null }
+        } else {
+            eps.any { it.ratingSource == "IMDb" } || eps.all { it.voteAverage == null }
+        }
     }
 
     fun selectSeason(seasonNumber: Int) {
@@ -6198,7 +6278,7 @@ class DetailViewModel(
                 val reindexed = regularOrAll.mapIndexed { idx, ep ->
                     ep.copy(seasonNumber = targetSeasonNumber, episodeNumber = idx + 1)
                 }
-                return enrichmentRepository.enrichEpisodesWithAccurateRatings(reindexed, effectiveImdbId, 1)
+                return enrichmentRepository.enrichEpisodesWithAccurateRatings(reindexed, effectiveImdbId, 1, tmdbId = entity.tmdbId)
             }
             if (entity.tmdbId != null && entity.tmdbId > 0L) {
                 val tvEps = enrichmentRepository.fetchTvSeasonEpisodes(

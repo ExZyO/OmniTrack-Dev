@@ -138,6 +138,13 @@ fun ChimanewLibrarySheet(
     onSetLandscapeColumns: (Int) -> Unit,
     onToggleOverlay: (String, Boolean) -> Unit,
     onSelectGroupMode: (LibraryGroupMode) -> Unit,
+    onToggleGroupsOnly: (Boolean) -> Unit = {},
+    onSelectGroupCardStyle: (com.omnitrack.app.data.preferences.LibraryGroupCardStyle) -> Unit = {},
+    onToggleShowGroupMediumLabels: (Boolean) -> Unit = {},
+    promptCategoriesOnAdd: Boolean = true,
+    onTogglePromptCategoriesOnAdd: (Boolean) -> Unit = {},
+    promptGroupOnAdd: Boolean = true,
+    onTogglePromptGroupOnAdd: (Boolean) -> Unit = {},
     onOpenManageCategories: () -> Unit,
     onResetFilters: () -> Unit,
     onDismiss: () -> Unit
@@ -251,7 +258,16 @@ fun ChimanewLibrarySheet(
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                         }
 
-                        // TAB 0: FILTER (Tri-state Quick Filters + Status + Categories + Media Types + Trackers)
+                        // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Status + Categories + Media Types + Trackers)
+                        LibSwitchRow(
+                            title = "Show Groups Only",
+                            subtitle = "Show only your Library groups and hide loose entries",
+                            checked = settings.filterGroupsOnly,
+                            onCheckedChange = onToggleGroupsOnly
+                        )
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
                         SheetSectionLabel("QUICK FILTERS (TAP TO CYCLE INCLUDE / EXCLUDE)")
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -694,6 +710,34 @@ fun ChimanewLibrarySheet(
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                             }
                         }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                        SheetSectionLabel("FOLDER CARD APPEARANCE")
+                        com.omnitrack.app.ui.components.VisualGroupStylePicker(
+                            selectedStyle = settings.groupCardStyle,
+                            onSelectStyle = onSelectGroupCardStyle
+                        )
+                        LibSwitchRow(
+                            title = "Show Medium Labels in Opened Groups",
+                            subtitle = "Display Anime, Novel, or Visual Novel tags inside groups",
+                            checked = settings.showGroupMediumLabels,
+                            onCheckedChange = onToggleShowGroupMediumLabels
+                        )
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                        SheetSectionLabel("ADD TO LIBRARY POPUPS")
+                        LibSwitchRow(
+                            title = "Ask for Categories on Add",
+                            subtitle = "Prompt to assign categories when adding an entry",
+                            checked = promptCategoriesOnAdd,
+                            onCheckedChange = onTogglePromptCategoriesOnAdd
+                        )
+                        LibSwitchRow(
+                            title = "Ask for Group on Add",
+                            subtitle = "Prompt to place newly added entries into a group",
+                            checked = promptGroupOnAdd,
+                            onCheckedChange = onTogglePromptGroupOnAdd
+                        )
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
                         SheetSectionLabel("MULTI-SEASON GROUPING")

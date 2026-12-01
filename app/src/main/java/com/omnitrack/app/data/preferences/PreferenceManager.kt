@@ -464,6 +464,20 @@ enum class LibraryDisplayMode(val displayName: String) {
     }
 }
 
+enum class LibraryGroupCardStyle(val title: String) {
+    STACK_PEEK("Layered Stack"),
+    SPLIT_SHOWCASE("Split Collage"),
+    BENTO_GRID("Bento Mosaic");
+
+    companion object {
+        fun fromName(name: String?): LibraryGroupCardStyle = when (name?.uppercase()) {
+            "SPLIT_SHOWCASE" -> SPLIT_SHOWCASE
+            "BENTO_GRID" -> BENTO_GRID
+            else -> STACK_PEEK
+        }
+    }
+}
+
 enum class LibraryGroupMode(val displayName: String, val subtitle: String) {
     BY_MEDIA_TYPE("By Media Type", "Tabs for All, Anime, Manga, TV, Books..."),
     BY_CATEGORY("By Custom Category", "Tabs for your visible custom categories"),
@@ -606,7 +620,11 @@ data class ChimanewLibrarySettings(
     val showTabItemCounts: Boolean = true,
     val showHiddenCategories: Boolean = false,
     val groupAnimeSeasonsInLibrary: Boolean = false,
-    val defaultCategoryId: Long? = null
+    val defaultCategoryId: Long? = null,
+    val filterGroupsOnly: Boolean = false,
+    val groupCardStyle: LibraryGroupCardStyle = LibraryGroupCardStyle.STACK_PEEK,
+    val showGroupMediumLabels: Boolean = false,
+    val openedGroupGridView: Boolean = false
 )
 
 @Immutable
@@ -759,6 +777,16 @@ class PreferenceManager(private val context: Context) {
         val CHIMANEW_LIB_GROUP_ANIME_SEASONS = booleanPreferencesKey("chimanew_lib_group_anime_seasons")
         val CHIMANEW_LIB_DEFAULT_CATEGORY_ID = longPreferencesKey("chimanew_lib_default_category_id")
         val CHIMANEW_CATEGORY_ASSIGNMENTS = stringPreferencesKey("chimanew_category_assignments")
+        val LIB_FILTER_GROUPS_ONLY = booleanPreferencesKey("lib_filter_groups_only")
+        val LIB_GROUP_CARD_STYLE = stringPreferencesKey("lib_group_card_style")
+        val LIB_SHOW_GROUP_MEDIUM_LABELS = booleanPreferencesKey("lib_show_group_medium_labels")
+        val LIB_OPENED_GROUP_GRID_VIEW = booleanPreferencesKey("lib_opened_group_grid_view")
+        val PROMPT_CATEGORIES_ON_ADD = booleanPreferencesKey("prompt_categories_on_add")
+        val PROMPT_GROUP_ON_ADD = booleanPreferencesKey("prompt_group_on_add")
+        val SHOW_HERO_TITLE_LOGOS = booleanPreferencesKey("show_hero_title_logos")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val HAS_ACCEPTED_DANTOTSU_RULES = booleanPreferencesKey("has_accepted_dantotsu_rules")
+        val CROSS_MEDIUM_EDITION_ORDERS = stringPreferencesKey("cross_medium_edition_orders")
         val HERO_MULTI_RATINGS_CACHE = stringPreferencesKey("hero_multi_ratings_cache")
         val WATCH_PROVIDER_REGION = stringPreferencesKey("watch_provider_region")
         val ALERT_ENABLED = booleanPreferencesKey("release_alert_enabled")
@@ -2165,14 +2193,21 @@ class PreferenceManager(private val context: Context) {
                 showTabItemCounts = prefs[PreferencesKeys.CHIMANEW_LIB_SHOW_TAB_COUNTS] ?: true,
                 showHiddenCategories = prefs[PreferencesKeys.CHIMANEW_LIB_SHOW_HIDDEN_CATS] ?: false,
                 groupAnimeSeasonsInLibrary = prefs[PreferencesKeys.CHIMANEW_LIB_GROUP_ANIME_SEASONS] ?: false,
-                defaultCategoryId = rawDefCat?.takeIf { it > 0L }
+                defaultCategoryId = rawDefCat?.takeIf { it > 0L },
+                filterGroupsOnly = prefs[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] ?: false,
+                groupCardStyle = LibraryGroupCardStyle.fromName(prefs[PreferencesKeys.LIB_GROUP_CARD_STYLE]),
+                showGroupMediumLabels = prefs[PreferencesKeys.LIB_SHOW_GROUP_MEDIUM_LABELS] ?: false,
+                openedGroupGridView = prefs[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] ?: false
             ).also { cachedChimanewLibrarySettings = it }
         }
         .distinctUntilChanged()
 
     val categoryAssignments: Flow<Map<Long, Set<Long>>> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
-        .map { prefs -> parseCategoryAssignments(prefs[PreferencesKeys.CHIMANEW_CATEGORY_ASSIGNMENTS]) }
+        .map { prefs ->
+            parseCategoryAssignments(prefs[PreferencesKeys.CHIMANEW_CATEGORY_ASSIGNMENTS])
+                .also { cachedCategoryAssignments = it }
+        }
         .distinctUntilChanged()
 
     suspend fun setChimanewDisplayMode(mode: LibraryDisplayMode) {
@@ -2267,6 +2302,94 @@ class PreferenceManager(private val context: Context) {
             it[PreferencesKeys.CHIMANEW_LIB_FILTER_TRACKERS] = emptySet()
             it[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_INC] = emptySet()
             it[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_EXC] = emptySet()
+            it[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] = false
+        }
+    }
+
+    suspend fun setFilterGroupsOnly(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] = enabled }
+    }
+
+    suspend fun setLibraryGroupCardStyle(style: LibraryGroupCardStyle) {
+        context.dataStore.edit { it[PreferencesKeys.LIB_GROUP_CARD_STYLE] = style.name }
+    }
+
+    suspend fun setShowGroupMediumLabels(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.LIB_SHOW_GROUP_MEDIUM_LABELS] = enabled }
+    }
+
+    suspend fun setOpenedGroupGridView(isGrid: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] = isGrid }
+    }
+
+    val promptCategoriesOnAdd: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.PROMPT_CATEGORIES_ON_ADD] ?: true).also { v -> cachedPromptCategoriesOnAdd = v } }
+        .distinctUntilChanged()
+
+    suspend fun setPromptCategoriesOnAdd(enabled: Boolean) {
+        cachedPromptCategoriesOnAdd = enabled
+        context.dataStore.edit { it[PreferencesKeys.PROMPT_CATEGORIES_ON_ADD] = enabled }
+    }
+
+    val promptGroupOnAdd: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.PROMPT_GROUP_ON_ADD] ?: true).also { v -> cachedPromptGroupOnAdd = v } }
+        .distinctUntilChanged()
+
+    suspend fun setPromptGroupOnAdd(enabled: Boolean) {
+        cachedPromptGroupOnAdd = enabled
+        context.dataStore.edit { it[PreferencesKeys.PROMPT_GROUP_ON_ADD] = enabled }
+    }
+
+    val showHeroTitleLogos: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.SHOW_HERO_TITLE_LOGOS] ?: true).also { v -> cachedShowHeroTitleLogos = v } }
+        .distinctUntilChanged()
+
+    suspend fun setShowHeroTitleLogos(enabled: Boolean) {
+        cachedShowHeroTitleLogos = enabled
+        context.dataStore.edit { it[PreferencesKeys.SHOW_HERO_TITLE_LOGOS] = enabled }
+    }
+
+    val hasCompletedOnboarding: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.HAS_COMPLETED_ONBOARDING] ?: false).also { v -> cachedHasCompletedOnboarding = v } }
+        .distinctUntilChanged()
+
+    suspend fun setHasCompletedOnboarding(completed: Boolean) {
+        cachedHasCompletedOnboarding = completed
+        context.dataStore.edit { it[PreferencesKeys.HAS_COMPLETED_ONBOARDING] = completed }
+    }
+
+    val hasAcceptedDantotsuRules: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.HAS_ACCEPTED_DANTOTSU_RULES] ?: false).also { v -> cachedHasAcceptedDantotsuRules = v } }
+        .distinctUntilChanged()
+
+    suspend fun setHasAcceptedDantotsuRules(accepted: Boolean) {
+        cachedHasAcceptedDantotsuRules = accepted
+        context.dataStore.edit { it[PreferencesKeys.HAS_ACCEPTED_DANTOTSU_RULES] = accepted }
+    }
+
+    private fun parseEditionOrders(raw: String?): Map<String, List<Long>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<Map<String, List<Long>>>(raw)
+        }.getOrDefault(emptyMap())
+    }
+
+    val crossMediumEditionOrders: Flow<Map<String, List<Long>>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { parseEditionOrders(it[PreferencesKeys.CROSS_MEDIUM_EDITION_ORDERS]) }
+        .distinctUntilChanged()
+
+    suspend fun updateCrossMediumEditionOrder(groupId: String, orderedMediaIds: List<Long>) {
+        if (groupId.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = parseEditionOrders(prefs[PreferencesKeys.CROSS_MEDIUM_EDITION_ORDERS]).toMutableMap()
+            if (orderedMediaIds.isEmpty()) current.remove(groupId) else current[groupId] = orderedMediaIds.distinct()
+            prefs[PreferencesKeys.CROSS_MEDIUM_EDITION_ORDERS] = Json.encodeToString(current)
         }
     }
 
@@ -2687,6 +2810,24 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedPreferredTitleLanguage: PreferredTitleLanguage = PreferredTitleLanguage.ROMAJI
+
+        @Volatile
+        var cachedCategoryAssignments: Map<Long, Set<Long>> = emptyMap()
+
+        @Volatile
+        var cachedPromptCategoriesOnAdd: Boolean = true
+
+        @Volatile
+        var cachedPromptGroupOnAdd: Boolean = true
+
+        @Volatile
+        var cachedShowHeroTitleLogos: Boolean = true
+
+        @Volatile
+        var cachedHasCompletedOnboarding: Boolean = false
+
+        @Volatile
+        var cachedHasAcceptedDantotsuRules: Boolean = false
 
         @Volatile
         var cachedVnSpoilerLevel: VnSpoilerLevel = VnSpoilerLevel.MINOR

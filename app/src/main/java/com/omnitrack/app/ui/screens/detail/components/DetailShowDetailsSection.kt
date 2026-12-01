@@ -1,9 +1,11 @@
 package com.omnitrack.app.ui.screens.detail.components
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +78,7 @@ private fun formatCompactNumber(n: Int): String {
  * General Overview & Statistics Section:
  * Format, Status, Season & Year, Source, Aired Range, Broadcast Time, Total Episodes, Runtime, Popularity, Favorites, Certification.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DetailGeneralInfoSection(
     item: MediaItemEntity,
@@ -94,6 +97,8 @@ fun DetailGeneralInfoSection(
     gameDetailMeta: GameDetailMeta? = null,
     bookDetailMeta: BookDetailMeta? = null,
     comicDetailMeta: ComicDetailMeta? = null,
+    onCreatorClick: ((name: String, role: String) -> Unit)? = null,
+    onCreatorLongClick: ((name: String, role: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isSeries = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME
@@ -436,10 +441,34 @@ fun DetailGeneralInfoSection(
         )
 
         Column(modifier = Modifier.fillMaxWidth()) {
+            val creatorRowLabels = remember {
+                setOf(
+                    "Author",
+                    "Translator",
+                    "Mangaka / Author",
+                    "Original Author / Mangaka",
+                    "Creator / Showrunner",
+                    "Director / Writer",
+                    "Writer / Artist",
+                    "Developer / Director",
+                    "Scenario Writer"
+                )
+            }
             rows.forEachIndexed { index, (label, value) ->
+                val isCreatorRow = label in creatorRowLabels && (onCreatorClick != null || onCreatorLongClick != null)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (isCreatorRow) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = { onCreatorClick?.invoke(value, label) },
+                                        onLongClick = { onCreatorLongClick?.invoke(value, label) }
+                                    )
+                            } else Modifier
+                        )
                         .padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
@@ -457,7 +486,7 @@ fun DetailGeneralInfoSection(
                             .padding(start = 16.dp),
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
-                        color = Color.White,
+                        color = if (isCreatorRow) AccentGold else Color.White,
                         textAlign = TextAlign.End,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis

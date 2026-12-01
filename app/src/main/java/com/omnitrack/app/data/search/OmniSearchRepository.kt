@@ -2195,9 +2195,9 @@ class OmniSearchRepository(
         page: Int = 1
     ): List<SearchResultItem> {
         val safePage = page.coerceAtLeast(1)
-        val pagedCacheKey = "${cacheKey}_p$safePage"
-        discoverShelfCache[pagedCacheKey]?.takeIf { it.isNotEmpty() }?.let { return it }
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val pagedCacheKey = "${cacheKey}_${pref.name}_p$safePage"
+        discoverShelfCache[pagedCacheKey]?.takeIf { it.isNotEmpty() }?.let { return it }
         val args = buildList {
             add("type: $aniType")
             add("sort: [$sort]")
@@ -2435,7 +2435,8 @@ class OmniSearchRepository(
         page: Int = 1
     ): List<SearchResultItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
-        val pagedCacheKey = "${cacheKey}_p$safePage"
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val pagedCacheKey = "${cacheKey}_${pref.name}_p$safePage"
         discoverShelfCache[pagedCacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         val isMovie = targetType == MediaType.MOVIE
         val key = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
@@ -2456,7 +2457,9 @@ class OmniSearchRepository(
                             ?.get("results") as? JsonArray ?: return@withTmdbPacing emptyList()
                         results.take(20).mapNotNull { el ->
                             val o = el as? JsonObject ?: return@mapNotNull null
-                            val title = o["name"].cleanString() ?: o["title"].cleanString() ?: return@mapNotNull null
+                            val localizedTitle = o["name"].cleanString() ?: o["title"].cleanString() ?: return@mapNotNull null
+                            val origTitle = o["original_name"].cleanString() ?: o["original_title"].cleanString()
+                            val title = if (pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE && !origTitle.isNullOrBlank()) origTitle else localizedTitle
                             val posterPath = o["poster_path"].cleanString() ?: return@mapNotNull null
                             val backdropPath = o["backdrop_path"].cleanString()
                             val date = o["first_air_date"].cleanString() ?: o["release_date"].cleanString()
@@ -2538,11 +2541,11 @@ class OmniSearchRepository(
 
     suspend fun fetchDiscoverVisualNovelsShelves(shelf: String, page: Int = 1): List<SearchResultItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
-        val cacheKey = "vn:${shelf.lowercase()}_p$safePage"
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val cacheKey = "vn:${shelf.lowercase()}_${pref.name}_p$safePage"
         discoverShelfCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         val hideNsfw = com.omnitrack.app.data.preferences.PreferenceManager.cachedVnNsfwFilterMode ==
             com.omnitrack.app.data.model.VnNsfwFilterMode.SAFE_HIDE
-        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         NetworkPacer.withVndbPacing {
             try {
                 val payload = buildJsonObject {
@@ -2649,10 +2652,13 @@ class OmniSearchRepository(
         results: JsonArray,
         forcedMediaType: MediaType? = null
     ): List<SearchResultItem> {
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         return results.take(20).mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val mediaStr = o["media_type"].cleanString()?.lowercase()
-            val title = o["name"].cleanString() ?: o["title"].cleanString() ?: return@mapNotNull null
+            val localizedTitle = o["name"].cleanString() ?: o["title"].cleanString() ?: return@mapNotNull null
+            val origTitle = o["original_name"].cleanString() ?: o["original_title"].cleanString()
+            val title = if (pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE && !origTitle.isNullOrBlank()) origTitle else localizedTitle
             val posterPath = o["poster_path"].cleanString() ?: return@mapNotNull null
             val backdropPath = o["backdrop_path"].cleanString()
             val date = o["first_air_date"].cleanString() ?: o["release_date"].cleanString()
@@ -2868,7 +2874,8 @@ class OmniSearchRepository(
         seed: MediaCardSummary,
         tmdbApiKey: String? = null
     ): List<SearchResultItem> = withContext(Dispatchers.IO) {
-        val cacheKey = "taste_${seed.id}_${seed.mediaType.name}_${seed.tmdbId}_${seed.anilistId}"
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val cacheKey = "taste_${pref.name}_${seed.id}_${seed.mediaType.name}_${seed.tmdbId}_${seed.anilistId}"
         discoverShelfCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         val items = when {
             seed.tmdbId != null && seed.tmdbId > 0L && (seed.mediaType == MediaType.MOVIE || seed.mediaType == MediaType.SHOW) -> {
@@ -2925,7 +2932,14 @@ class OmniSearchRepository(
                                 nodes.mapNotNull { n ->
                                     val rec = (n as? JsonObject)?.get("mediaRecommendation") as? JsonObject ?: return@mapNotNull null
                                     val titleObj = rec["title"]?.jsonObject
-                                    val t = titleObj?.get("english").cleanString() ?: titleObj?.get("romaji").cleanString() ?: return@mapNotNull null
+                                    val eng = titleObj?.get("english").cleanString()
+                                    val rom = titleObj?.get("romaji").cleanString()
+                                    val nat = titleObj?.get("native").cleanString()
+                                    val t = when (pref) {
+                                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> eng ?: rom ?: nat
+                                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rom ?: eng ?: nat
+                                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
+                                    } ?: return@mapNotNull null
                                     val cov = rec["coverImage"]?.jsonObject?.get("extraLarge").cleanString()
                                         ?: rec["coverImage"]?.jsonObject?.get("large").cleanString()
                                         ?: return@mapNotNull null
@@ -2966,7 +2980,8 @@ class OmniSearchRepository(
     ): SearchResultItem? = withContext(Dispatchers.IO) {
         if (mediaType == MediaType.FANFICTION) return@withContext null
         val dayKey = java.time.LocalDate.now().toEpochDay()
-        val cacheKey = "${dayKey}_${mediaType.name}"
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val cacheKey = "${dayKey}_${mediaType.name}_${pref.name}"
         cachedCriticsPickByKey[cacheKey]?.let { return@withContext it }
 
         val rawPool: List<SearchResultItem> = when (mediaType) {

@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.CategoryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
@@ -40,6 +42,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 data class ProgressUndoEvent(
     val mediaId: Long,
@@ -141,6 +145,7 @@ class HomeViewModel(
     val skippedSwipeKeys: StateFlow<Set<String>> = _skippedSwipeKeys.asStateFlow()
     private var loadedHighlightsKey: String? = null
     private var loadedCalendarWindowDays: Int = 14
+    private var loadedDiscoverLanguage: com.omnitrack.app.data.preferences.PreferredTitleLanguage? = null
 
     private val _undoEvent = MutableStateFlow<ProgressUndoEvent?>(null)
     val undoEvent: StateFlow<ProgressUndoEvent?> = _undoEvent.asStateFlow()
@@ -152,6 +157,19 @@ class HomeViewModel(
     val allCategories: StateFlow<List<CategoryEntity>> = repository
         .getAllCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allLibraryGroups: StateFlow<List<LibraryGroupEntity>> = repository
+        .getAllLibraryGroups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allLibraryGroupMemberships: StateFlow<List<LibraryGroupItemEntity>> = repository
+        .getAllLibraryGroupMemberships()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _heroClearLogos = MutableStateFlow<Map<String, String>>(emptyMap())
+    val heroClearLogos: StateFlow<Map<String, String>> = _heroClearLogos.asStateFlow()
+    private val inFlightHeroLogos = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val heroLogoSemaphore = Semaphore(4)
     var discoverLastDebounceQuery: String? = null
     var discoverLastExecutedQuery: String? = null
     var discoverLastExecutedFilter: MediaType? = null
@@ -539,7 +557,11 @@ class HomeViewModel(
         setMediaStatus(summary, TrackingStatus.COMPLETED)
     }
 
-    fun addMediaFromSearch(searchResult: SearchResultItem, status: TrackingStatus = TrackingStatus.PLAN_TO_TRACK) {
+    fun addMediaFromSearch(
+        searchResult: SearchResultItem,
+        status: TrackingStatus = TrackingStatus.PLAN_TO_TRACK,
+        onAdded: (Long) -> Unit = {}
+    ) {
         viewModelScope.launch {
             val entity = searchResult.toMediaItemEntity(status)
             val newId = repository.insertMedia(entity)
@@ -554,6 +576,44 @@ class HomeViewModel(
             }
             if (coverCache != null && diskCache != null) {
                 coverCache.promoteFromDiskCache(entity.coverUrl, diskCache)
+            }
+            if (newId > 0L) {
+                onAdded(newId)
+            }
+        }
+    }
+
+    fun resolveHeroClearLogos(entries: List<Pair<String, MediaItemEntity>>) {
+        val tmdbKey = PreferenceManager.cachedTmdbApiKey
+        val fanartKey = ""
+        val missing = entries.filter { (key, entity) ->
+            key.isNotBlank() &&
+                !_heroClearLogos.value.containsKey(key) &&
+                (entity.mediaType == MediaType.MOVIE || entity.mediaType == MediaType.SHOW || entity.mediaType == MediaType.ANIME) &&
+                ((entity.tmdbId ?: 0L) > 0L || (entity.anilistId ?: 0L) > 0L) &&
+                inFlightHeroLogos.add(key)
+        }
+        if (missing.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            missing.forEach { (key, entity) ->
+                launch {
+                    try {
+                        val url = heroLogoSemaphore.withPermit {
+                            heroEnrichmentRepository.resolveClearartFast(
+                                item = entity,
+                                fanartApiKey = fanartKey.takeIf { it.isNotBlank() },
+                                tmdbApiKey = tmdbKey.takeIf { it.isNotBlank() }
+                            )
+                        }
+                        if (!url.isNullOrBlank()) {
+                            _heroClearLogos.update { it + (key to url) }
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                    } finally {
+                        inFlightHeroLogos.remove(key)
+                    }
+                }
             }
         }
     }
@@ -672,7 +732,8 @@ class HomeViewModel(
         filter: MediaType,
         tmdbApiKey: String? = null,
         disabledCategories: Set<String> = emptySet(),
-        disabledShelves: Set<String> = emptySet()
+        disabledShelves: Set<String> = emptySet(),
+        titleLanguage: com.omnitrack.app.data.preferences.PreferredTitleLanguage = PreferenceManager.cachedPreferredTitleLanguage
     ) {
         val targetDefs = DiscoverShelfCatalog.shelvesForCategory(filter).filter { def ->
             if (def.id in disabledShelves) return@filter false
@@ -681,11 +742,18 @@ class HomeViewModel(
         }
         if (targetDefs.isEmpty()) return
 
+        val languageChanged = loadedDiscoverLanguage != null && loadedDiscoverLanguage != titleLanguage
+        loadedDiscoverLanguage = titleLanguage
+        if (languageChanged) {
+            _discoverShelves.value = emptyMap()
+            _dailyCriticsPicksByMedia.value = emptyMap()
+        }
+
         val effectiveTmdbKey = tmdbApiKey?.takeIf { it.isNotBlank() } ?: PreferenceManager.cachedTmdbApiKey
         viewModelScope.launch {
             val pendingDefs = targetDefs.filter { def ->
                 val cur = _discoverShelves.value[def.id]
-                (cur == null || cur.items.isEmpty()) && loadingDiscoverIds.add(def.id)
+                (languageChanged || cur == null || cur.items.isEmpty()) && loadingDiscoverIds.add(def.id)
             }
             if (pendingDefs.isEmpty()) return@launch
             val loadingUpdates = pendingDefs.associate { def ->
@@ -976,6 +1044,35 @@ class HomeViewModel(
             repository.deleteCategory(category)
             prefManager.removeCategoryFromAllMedia(category.id)
         }
+    }
+
+    fun createLibraryGroup(name: String, onCreated: (Long) -> Unit = {}) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val newId = repository.createLibraryGroup(clean)
+            if (newId != null && newId > 0L) onCreated(newId)
+        }
+    }
+
+    fun renameLibraryGroup(groupId: Long, newName: String) {
+        viewModelScope.launch { repository.renameLibraryGroup(groupId, newName) }
+    }
+
+    fun deleteLibraryGroup(groupId: Long) {
+        viewModelScope.launch { repository.deleteLibraryGroup(groupId) }
+    }
+
+    fun assignMediaToGroup(mediaId: Long, groupId: Long?) {
+        viewModelScope.launch { repository.assignMediaToLibraryGroup(mediaId, groupId) }
+    }
+
+    fun assignMediaListToGroup(mediaIds: List<Long>, groupId: Long?) {
+        viewModelScope.launch { repository.assignMediaListToLibraryGroup(mediaIds, groupId) }
+    }
+
+    fun reorderLibraryGroupMembers(groupId: Long, orderedMediaIds: List<Long>) {
+        viewModelScope.launch { repository.reorderLibraryGroupMembers(groupId, orderedMediaIds) }
     }
 
     fun createCustomMediaEntry(
@@ -1325,7 +1422,7 @@ class HomeViewModel(
         } else {
             regionPref.trim().uppercase()
         }
-        val key = "${mediaFilter.name}_$effectiveRegion"
+        val key = "${mediaFilter.name}_${effectiveRegion}_${PreferenceManager.cachedPreferredTitleLanguage.name}"
         if (!force && loadedHighlightsKey == key && _top10TodayItems.value.isNotEmpty()) return
         loadedHighlightsKey = key
         val tmdbKey = tmdbApiKey?.takeIf { it.isNotBlank() } ?: PreferenceManager.cachedTmdbApiKey

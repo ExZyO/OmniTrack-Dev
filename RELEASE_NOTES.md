@@ -1,38 +1,38 @@
-### ✨ What's New (User-Friendly)
-- **Faster, Lag-Free Library Searching & Scrolling:** Typing or erasing in the Library search box no longer stalls the screen—search filtering runs smoothly off the main thread, tab switches prioritize what you're viewing, and clearing the last character snaps cleanly back to your cached shelves. Returning from a Details page also keeps your exact scroll position instead of jumping back to the top.
-- **Better Library Sort Controls:** Split **Rating** sorting into **Community Rating** and **My Rating**, and tapping **Random** now reshuffles your library order again cleanly.
-- **Bring Your Own Key (BYOK) Privacy & Setup:** Removed embedded shared API keys for TMDb and KLIPY so the app ships clean for public use. You can enter your own free optional **TMDb** and **KLIPY GIF** API keys in **Settings → API Keys & Integrations**, with helpful setup prompts when a feature needs a key.
-- **Strict, Accurate Ratings & Episode Scores:** Ratings now come exclusively from **MDBList** or your **OMDb** key—if neither is configured, third-party critic/IMDb ratings stay hidden instead of showing inaccurate or flat fallback numbers. Season episode ratings match per-episode IMDb scores accurately using OMDb when available.
-- **Smarter Novel & Cover Matching:**
-  - Fixed a title-matching bug where short web novels like *The Perfect Run* could accidentally get overwritten with a different AniList title and overview after adding them to your library.
-  - Items added from the **Novels** section in **Discover** now pull rich Book covers (Apple Books, Open Library, Google Books, Hardcover) alongside light novel sources, with sharper sources ranked ahead of RanobeDB.
-  - **Customize Art → Exclusions** now shows only providers relevant to that category, lets toggling off/on work reliably across covers and banners, and scrolls all the way past the bottom row above the navigation bar.
-- **Smoother Details Transitions & Artwork Polishing:**
-  - Adding an entry to your library no longer flashes a loading screen, and removing an entry from your library keeps you right on the Details page (ready to re-add if you change your mind) instead of kicking you back or flashing black.
-  - Turning off the hero banner while **Cinematic Blur** is active now uses the entry's cover art as the softly blurred background instead of falling back to solid black.
-  - Cleaned up internal format labels like `WEB_NOVEL` into readable labels like **Web Novel**.
-  - Made tracker status pills and delete confirmation dialog buttons uniform and clean without awkward wrapping, and eliminated the layout jump when opening **Details Page Layout & Order**.
+### What's New (User-Friendly)
+- **Library Groups (Folders for Franchises & Collections):**
+  - Organize your anime, shows, movies, manga, novels, books, games, comics, visual novels, and fanfiction into themed folders right inside your Library.
+  - Mix multiple media formats inside one folder, search groups by name, filter to **Groups Only** in the Library filter menu, or batch-move selected entries into a folder.
+  - Choose between three visual folder card styles (with visual previews in **Library Options**) and optionally display format badges inside opened folders.
+  - Inside an opened Group, tap the title at the top to rename it directly, toggle between Grid and full-cover List views, or enter Reorder Mode to drag or move entries cleanly.
+- **Smart Organize Popup When Adding to Library:**
+  - Adding an entry from Home, Discover, Calendar, or Details opens a clean organization sheet where you can search and assign multiple Categories or place it into a Library Group right away (both prompts are individually toggleable in **Library Options**).
+- **Nuvio-Style Hero Title Logos & Smoother Hero Refresh:**
+  - Added **Hero Title Logo Art** on Home and Discover hero banners (toggleable in **Settings -> Visual Presentation**), falling back cleanly to crisp typography if no logo is available.
+  - Manual Home hero refreshes now dissolve smoothly instead of jumping or flashing blank placeholders.
+- **More Accurate Episode IMDb Ratings:**
+  - Individual episode ratings now pull directly from SeriesGraph first and fall back to OMDb when an OMDb or MDBList key is configured, fixing shifted Episode 1 scores (for example, *Invincible* S1E1 showing 9.0) and same-day premiere air-date collisions.
+- **Preferred Title Language Consistency:**
+  - Switching between English, Romaji, and Native titles now applies consistently across Home and Discover hero sliders from app launch.
+- **Reorderable Editions & Adaptations + Tappable Creators:**
+  - Drag and reorder linked adaptations and editions directly inside **Link / Combine Edition**, and tap or long-press authors, writers, mangaka, directors, and creators across Details to open their profile or copy and search for them in Library or Discover.
+- **Library & Details Polish Fixes:**
+  - Eliminated the back-exit delay when leaving entries from the Anime section, scrolled Library lists back to the top whenever you change sorting or reshuffle Random, ensured Covers and Banners scroll cleanly past the bottom in **Customize Art**, removed white outlines from List view rows, and fixed button wrapping in **Remove from Tracker & Library**.
+- **Public Launch Onboarding, Comment Rules & Credits:**
+  - Added a 5-step skippable **Welcome Guide & Tutorial** on first launch (re-openable anytime from Settings) plus an **About & Licenses** screen detailing GPL-3.0 licensing, privacy/BYOK storage, TMDB attribution, and open-source credits.
+  - Added a one-time **Community Comment Rules** acceptance prompt before posting comments under AniList discussions.
 
-### 🔧 Technical Details
-- **Library Search & Scroll Performance (`HomeScreen.kt`, `HomeViewModel.kt`, `OmniTrackNavigation.kt`, `DiscoverView.kt`, `ChimanewLibrarySheet.kt`):**
-  - Hoisted `homeListState`, `tabGridStates`, `tabListStates`, and cached unsearched tab item maps (`unsearchedItemsByTabKey`) onto `HomeViewModel` so navigating back preserves exact scroll offsets and clearing search avoids recomputing season groups.
-  - Extracted `@Composable private fun IsolatedLibrarySearchBar` to isolate IME focus/cursor recompositions from the main `HomeScreen` tree, added a short typing debounce (`120ms`/`45ms`), moved filtering/sorting onto `Dispatchers.Default`, and prioritized active + adjacent tabs.
-  - Replaced heavy spring transitions on `Routes.HOME` / `Routes.DETAIL` in `OmniTrackNavigation` with `tween(180-220ms, FastOutSlowInEasing)`; added `LaunchedEffect` grid scroll-to-top on active search in `DiscoverView`.
-  - Split `LibrarySortOption.RATING` into `COMMUNITY_RATING` and `MY_RATING` in `PreferenceManager.kt` (with legacy `"RATING"` migration) and added `randomShuffleNonce` + UI reshuffle indicator in `ChimanewLibrarySheet.kt`.
-- **BYOK TMDb & KLIPY Cleanup (`PreferenceManager.kt`, `OmniTrackApplication.kt`, `SettingsView.kt`, `ApiKeyConfigSheet.kt`, `GifPickerSheet.kt`, `DiscoverView.kt`, `EnrichmentRepository.kt`, `WatchProvidersAndAwardsClient.kt`, `OmniSearchRepository.kt`, `BookEnrichmentSource.kt`, `ArtworkWaterfallRepository.kt`, `PersonDetailScreen.kt`, `TmdbEntityBrowseScreen.kt`, `DetailScreen.kt`, `DetailViewModel.kt`):**
-  - Stripped all hardcoded TMDb demo keys and hardcoded `KLIPY_KEY`, guarded blank-key call paths across search/discovery/people/watch-providers/artwork, surfaced a BYOK TMDb prompt card in `DiscoverView`, and added a `KLIPY_API_KEY` preference slot with Settings empty-state guidance in `GifPickerSheet`.
-- **Ratings & Episode Accuracy (`EnrichmentRepository.kt`, `DetailViewModel.kt`, `ApiKeyConfigSheet.kt`):**
-  - Removed the zero-key Cinemeta IMDb fallback in `EnrichmentRepository.enrich()` / `fetchHeroMultiRatings()`.
-  - Updated `enrichEpisodesWithAccurateRatings()` to use OMDb exclusively (with `resolveImdbIdByTitleViaOmdb()` title resolution, non-empty key-hashed season cache, and explicit clearing of unverified/flat fallback scores), and cleared `SeriesContentMemoryCache` when API keys are saved.
-- **Metadata & Cover Guardrails (`EnrichmentRepository.kt`, `DetailViewModel.kt`, `CustomPosterUrlResolver.kt`, `ArtworkWaterfallRepository.kt`, `ArtworkPickerBottomSheet.kt`):**
-  - Restricted `CustomPosterUrlResolver.resolveForMediaItem` and `resolveForSummary` to `MediaType.MOVIE` and `MediaType.SHOW` only.
-  - Added stopword-aware symmetric coverage `isStrictAniListTitleMatch()` and tightened `isNovelTitleMatch()` in `EnrichmentRepository.kt`; guarded `_englishTitle`, `_romajiTitle`, and synopsis/entity overwrites on unbound web novels in `DetailViewModel.kt`.
-  - Ranked `BookWalker`, `AniList`, `Apple Books`, `Hardcover`, `Bangumi`, `Open Library`, and `MangaDex` above `RanobeDB` in `MANGA_COVER_PRIORITY` & `PreferenceManager.getDefaultSourcesFor(MediaType.NOVEL)`; added Book artwork providers to `MediaType.NOVEL` in `ArtworkWaterfallRepository.kt`.
-  - Scoped `ArtworkPickerBottomSheet` Exclusions to per-`MediaType` `relevantArtSourcesFor(mediaType)`, normalized keys via `canonicalArtSourceKey` / `canonicalArtExclusionKey` + expanded `inferArtSourceFromUrl`, stabilized `excludedSources` `remember(mediaId, title)`, made rows clickable, and added `navigationBarsPadding()` + `PaddingValues(bottom = 96.dp)` to the exclusions `LazyColumn`.
-- **Detail Lifecycle, Visual & Layout Fixes (`DetailViewModel.kt`, `DetailScreen.kt`, `MultiTrackerSheet.kt`, `DetailShowDetailsSection.kt`, `CustomEntryEditorSheet.kt`, `DetailsPageLayoutScreen.kt`):**
-  - Seeded `latestRoomItemCache`, `DetailAuxMemoryCache`, `activeSeriesFetchKey`, and transition/enrichment skip sets inside `DetailViewModel.addToLibrary()` before switching `_mediaId`.
-  - Added `removeFromLibraryKeepingPreview()` and updated `deleteFromRemoteTracker()` + all 3 removal callbacks in `DetailScreen.kt` so local deletion transitions smoothly into an intact ephemeral preview instead of exiting or flashing black.
-  - Enabled cover fallback for both `rememberArtworkBackdrop` instances in `DetailScreen.kt` when `DISABLE_BANNER` is set alongside `CINEMATIC_BLUR`.
-  - Standardized `MultiTrackerSheet` status pills (`maxLines = 1, softWrap = false`) and Delete Confirmation `AlertDialog` full-width `44.dp` buttons.
-  - Added `titleCaseUnderscored()` and `formatReadablePlatformBadge()` across `DetailShowDetailsSection.kt`, `DetailScreen.kt`, and `CustomEntryEditorSheet.kt`.
-  - Collected `mediaCategoryPrefs`, `detailsPageSectionOrdersByMedia`, and `editionsSwitcherStyle` with `initial = null` over an `AmoledBlack` placeholder in `DetailsPageLayoutScreen.kt` to prevent initial layout jump.
+### Technical Details
+- **Library Groups Schema & UI (`OmniTrackDatabase.kt` v26, `LibraryGroupEntity.kt`, `LibraryGroupItemEntity.kt`, `LibraryGroupDao.kt`, `MediaRepository.kt`, `HomeViewModel.kt`, `HomeScreen.kt`, `LibraryGroupComponents.kt`, `LibraryGroupDetailScreen.kt`, `ChimanewLibrarySheet.kt`, `MultiSelectBatchBar.kt`, `DetailViewModel.kt`, `DetailScreen.kt`):**
+  - Added Room v26 `library_groups` and `library_group_items` (`@PrimaryKey val mediaId: Long`, cascading foreign keys, indexed by `(groupId, sortOrder)`) with `MIGRATION_25_26`.
+  - Added single-group-per-entry membership queries, cross-medium tab folding in `HomeScreen` (with pre-computed membership maps and fast unsearched/searched filtering), flush borderless List View rows, `LibraryGroupCardStyle` (`STACK_PEEK`, `SPLIT_SHOWCASE`, `BENTO_GRID`) visual picker, opened Group Grid/List persistence, tap-to-rename title dialog, and `sh.calvin.reorderable` Reorder Mode parity with `ArtworkPriorityScreen`.
+  - Added `AddToLibraryOrganizeSheet.kt` gated by `promptCategoriesOnAdd` and `promptGroupOnAdd`, wired to Home, Discover, Calendar, and all 3 Detail add-to-library entry points, plus `Move to Group` in `DetailOptionsMenuBottomSheet`.
+- **Hero Clear Logos & Refresh Stability (`HeroLogoOrTitle.kt`, `HomeViewModel.kt`, `HomeDashboardView.kt`, `DiscoverView.kt`, `VisualPresentationScreen.kt`):**
+  - Added bounded-concurrency `resolveHeroClearLogos()` (`Semaphore(4)`) backed by `EnrichmentRepository.resolveClearartFast()`, `HeroLogoOrTitle` crossfade wrapper, `SHOW_HERO_TITLE_LOGOS` preference, `Animatable` soft-dissolve hero refresh (`appliedRefreshNonce`), stable pager keying, and Discover `settledHeroPool` + `Crossfade`.
+- **Phase 1.1 Bug Fixes (`HomeScreen.kt`, `PreferenceManager.kt`, `OmniTrackApplication.kt`, `EnrichmentRepository.kt`, `DetailViewModel.kt`, `ArtworkPickerBottomSheet.kt`, `MultiTrackerSheet.kt`, `OmniSearchRepository.kt`, `ReleaseCalendarRepository.kt`, `DiscoverView.kt`):**
+  - Eagerly preloaded `categoryAssignments` and `preferredTitleLanguage` in `OmniTrackApplication`, hoisted `ANIME_FRANCHISE_NON_ALNUM_REGEX`, added Frame-1 `cachedLibraryUnsearchedItems` fallback, and added `sortScrollKey` reset to top index `0`.
+  - Added `seriesGraphSeasonCache` + `fetchSeriesGraphSeasonRatings(tmdbId)` (`seriesgraph.com/api/shows/$tmdbId/season-ratings`) and fixed episode `findMatch()` priority (`exact title -> exact S/E -> ±4d air date`), preserving BYOK gating (`omdbApiKey` or `mdblistApiKey`).
+  - Keyed Discover & Trending caches by `PreferredTitleLanguage.name` across AniList, Taste-Matched picks, and TMDb original titles; added `.navigationBarsPadding()` + bottom padding on `ArtworkPickerBottomSheet` Covers & Banners lists; fixed `MultiTrackerSheet` delete confirmation wrapping.
+- **Editions Reordering, Creator Actions, Onboarding, Dantotsu Compliance & Repo Hygiene:**
+  - Persisted `CROSS_MEDIUM_EDITION_ORDERS` in `PreferenceManager` and wired `ReorderableItem` sorting inside `LinkCrossMediumEditionSheet` (`CrossMediumEditionsSection.kt`).
+  - Added `AuthorActionBottomSheet.kt` and wired `combinedClickable` tap/long-press handlers across `DetailScreen`, `DetailBookAuthorSection`, `DetailAnimeStaffSection`, `DetailComicCreatorsCharactersSection`, and `DetailGeneralInfoSection`.
+  - Added `OnboardingScreen.kt` (`Routes.ONBOARDING` with empty-library first-run routing), `AboutLicensesScreen.kt` (`Routes.ABOUT_LICENSES`), full FSF GPL-3.0 `LICENSE`, polite `>=200ms` / `30s` HTTP 429 cooldown in `DantotsuCommentsRepository.kt`, and 10-rule acceptance modal in `DetailCommentsSection.kt`; removed unused source icons and obsolete internal planning docs.
