@@ -189,7 +189,7 @@ fun MediaCard(
     // In landscape mode, prioritize bannerUrl (16:9 backdrop) over portrait cover
     // CONTRACT: Manual customBannerPath / customCoverPath strictly takes top priority
     val downsampleCovers = perf.downsampleGridCovers
-    val activeModel = remember(
+    val primaryModel = remember(
         isLandscape,
         item.customBannerPath,
         item.bannerUrl,
@@ -201,23 +201,35 @@ fun MediaCard(
         downsampleCovers
     ) {
         if (isLandscape) {
-            item.customBannerPath?.takeIf { it != "NONE" && it.isNotBlank() }?.let {
-                com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(it)
-            }
+            com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                item.customBannerPath?.takeIf { it != "NONE" && it.isNotBlank() },
+                preferGridThumbnail = downsampleCovers
+            )
                 ?: if (!customPosterFailed && customPosterUrl != null) customPosterUrl
                 else (item.bannerUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl).let {
                     if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(it) else LosslessCoverMapper.toLosslessUrl(it)
                 }
         } else {
-            item.customCoverPath?.takeIf { it.isNotBlank() }?.let {
-                com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(it)
-            }
+            com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                item.customCoverPath?.takeIf { it.isNotBlank() },
+                preferGridThumbnail = downsampleCovers
+            )
                 ?: if (!customPosterFailed && customPosterUrl != null) customPosterUrl
                 else {
                     if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(item.coverUrl)
                     else LosslessCoverMapper.toLosslessUrl(item.coverUrl)
                 }
         }
+    }
+    val rawFallbackModel: Any? = remember(isLandscape, item.coverUrl, item.bannerUrl) {
+        val candidate = if (isLandscape) (item.bannerUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl) else item.coverUrl
+        candidate.trim().takeIf { it.isNotBlank() }
+    }
+    var useRawFallback by remember(primaryModel, rawFallbackModel) { mutableStateOf(false) }
+    val activeModel = if (useRawFallback && rawFallbackModel != null && rawFallbackModel != primaryModel) {
+        rawFallbackModel
+    } else {
+        primaryModel
     }
 
     val isInitiallyInLibrary = badgeText == "IN LIBRARY" || (!isDiscoverCard && item.id > 0L)
@@ -326,6 +338,8 @@ fun MediaCard(
                     onError = {
                         if (customPosterUrl != null && !customPosterFailed) {
                             customPosterFailed = true
+                        } else if (!useRawFallback && rawFallbackModel != null && rawFallbackModel != primaryModel) {
+                            useRawFallback = true
                         } else {
                             fanficArtFailed = true
                         }

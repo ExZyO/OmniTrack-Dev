@@ -52,6 +52,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,39 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
+private fun findDiscoverLibraryMatch(
+    allMedia: List<MediaCardSummary>,
+    item: SearchResultItem
+): MediaCardSummary? = ArtworkModelResolver.findLibraryMatch(
+    library = allMedia,
+    mediaType = item.mediaType,
+    anilistId = item.anilistId,
+    malId = item.malId,
+    tmdbId = item.tmdbId,
+    imdbId = item.imdbId,
+    vndbId = item.vndbId,
+    steamAppId = item.steamAppId,
+    comicVineId = item.comicVineId,
+    metronId = item.metronId,
+    openLibraryId = item.openLibraryId,
+    fanficWorkId = item.fanficWorkId,
+    fanficSourceUrl = item.fanficSourceUrl,
+    title = item.title,
+    nativeTitle = item.nativeTitle
+)
+
+private fun buildArtworkCandidates(vararg rawUrls: String?): List<Any> = buildList {
+    for (raw in rawUrls) {
+        val lossless = ArtworkModelResolver.toCoilModel(raw)
+        if (lossless != null && !contains(lossless)) add(lossless)
+        val trimmed = raw?.trim()?.takeIf {
+            it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("https://", ignoreCase = true)
+        }
+        if (trimmed != null && !contains(trimmed)) add(trimmed)
+    }
+}
+
 @Composable
 fun DailyCriticsPickCard(
     item: SearchResultItem,
@@ -115,11 +149,17 @@ fun DailyCriticsPickCard(
             .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
             .clickable { onOpenDetails() }
     ) {
-        val coverModel = remember(libraryMatch?.customCoverPath, libraryMatch?.coverUrl, item.coverUrl) {
-            ArtworkModelResolver.toCoilModel(libraryMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl)
+        val coverCandidates = remember(libraryMatch?.customCoverPath, libraryMatch?.artworkRole, libraryMatch?.coverUrl, item.coverUrl) {
+            buildArtworkCandidates(
+                libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+                libraryMatch?.coverUrl,
+                item.coverUrl
+            )
         }
+        var coverAttempt by remember(coverCandidates) { mutableIntStateOf(0) }
+        val coverModel = coverCandidates.getOrNull(coverAttempt)
         val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
-        val backdrop = remember(
+        val backdropCandidates = remember(
             libraryMatch?.customBannerPath,
             libraryMatch?.bannerUrl,
             libraryMatch?.artworkRole,
@@ -128,18 +168,25 @@ fun DailyCriticsPickCard(
             item.coverUrl,
             bannerDisabled
         ) {
-            if (bannerDisabled) null
-            else ArtworkModelResolver.toCoilModel(
-                libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) }
-                    ?: item.bannerUrl?.takeIf { it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it) }
-                    ?: libraryMatch?.let { ArtworkModelResolver.preferredCover(it) }
-                    ?: item.coverUrl
+            if (bannerDisabled) emptyList()
+            else buildArtworkCandidates(
+                libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) },
+                item.bannerUrl?.takeIf { it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it) },
+                libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+                item.coverUrl
             )
         }
+        var backdropAttempt by remember(backdropCandidates) { mutableIntStateOf(0) }
+        val backdrop = backdropCandidates.getOrNull(backdropAttempt)
         AsyncImage(
             model = backdrop,
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
+            onError = {
+                if (backdropAttempt + 1 < backdropCandidates.size) {
+                    backdropAttempt += 1
+                }
+            },
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -164,6 +211,11 @@ fun DailyCriticsPickCard(
                 model = coverModel,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                onError = {
+                    if (coverAttempt + 1 < coverCandidates.size) {
+                        coverAttempt += 1
+                    }
+                },
                 modifier = Modifier
                     .width(74.dp)
                     .aspectRatio(2f / 3f)
@@ -517,19 +569,11 @@ fun StreamingServiceDiscoverSection(
                     titles,
                     key = { idx, item -> "stream_${selectedProviderId}_${idx}_${item.tmdbId}_${item.title}" }
                 ) { _, item ->
-                    val inLib = ArtworkModelResolver.findLibraryMatch(
-                        library = allMedia,
-                        mediaType = item.mediaType,
-                        anilistId = item.anilistId,
-                        malId = item.malId,
-                        tmdbId = item.tmdbId,
-                        vndbId = item.vndbId,
-                        openLibraryId = item.openLibraryId,
-                        title = item.title
-                    )
+                    val inLib = findDiscoverLibraryMatch(allMedia, item)
                     NuvioRailPosterCard(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                        fallbackCoverUrl = item.coverUrl,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,
@@ -581,20 +625,13 @@ fun Top10TodayDiscoverSection(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             lazyRowItemsIndexed(items.take(10), key = { idx, item -> "top10_${idx}_${item.tmdbId}_${item.title}" }) { idx, item ->
-                val inLib = ArtworkModelResolver.findLibraryMatch(
-                    library = allMedia,
-                    mediaType = item.mediaType,
-                    anilistId = item.anilistId,
-                    malId = item.malId,
-                    tmdbId = item.tmdbId,
-                    openLibraryId = item.openLibraryId,
-                    title = item.title
-                )
+                val inLib = findDiscoverLibraryMatch(allMedia, item)
                 Box(modifier = Modifier.width(134.dp)) {
                     Box(modifier = Modifier.padding(start = 20.dp)) {
                         NuvioRailPosterCard(
                             title = item.title,
-                            coverUrl = inLib?.customCoverPath ?: inLib?.coverUrl ?: item.coverUrl,
+                            coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                            fallbackCoverUrl = item.coverUrl,
                             subtitle = item.releaseYear ?: item.mediaType.displayName,
                             rating = item.communityScore,
                             inLibraryBadge = inLib != null,
@@ -651,19 +688,11 @@ fun TasteMatchedDiscoverSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             lazyRowItemsIndexed(items, key = { idx, item -> "taste_${seed.id}_${idx}_${item.tmdbId}_${item.anilistId}_${item.title}" }) { _, item ->
-                val inLib = ArtworkModelResolver.findLibraryMatch(
-                    library = allMedia,
-                    mediaType = item.mediaType,
-                    anilistId = item.anilistId,
-                    malId = item.malId,
-                    tmdbId = item.tmdbId,
-                    vndbId = item.vndbId,
-                    openLibraryId = item.openLibraryId,
-                    title = item.title
-                )
+                val inLib = findDiscoverLibraryMatch(allMedia, item)
                 NuvioRailPosterCard(
                     title = item.title,
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                    fallbackCoverUrl = item.coverUrl,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
                     rating = item.communityScore,
                     inLibraryBadge = inLib != null,
@@ -768,19 +797,11 @@ fun CuratedFilterDiscoverSection(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 lazyRowItemsIndexed(items, key = { idx, item -> "curated_${selectedRowKey}_${idx}_${item.tmdbId}_${item.title}" }) { _, item ->
-                    val inLib = ArtworkModelResolver.findLibraryMatch(
-                        library = allMedia,
-                        mediaType = item.mediaType,
-                        anilistId = item.anilistId,
-                        malId = item.malId,
-                        tmdbId = item.tmdbId,
-                        vndbId = item.vndbId,
-                        openLibraryId = item.openLibraryId,
-                        title = item.title
-                    )
+                    val inLib = findDiscoverLibraryMatch(allMedia, item)
                     NuvioRailPosterCard(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                        fallbackCoverUrl = item.coverUrl,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,

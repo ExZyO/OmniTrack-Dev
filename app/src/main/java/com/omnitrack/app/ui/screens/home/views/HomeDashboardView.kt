@@ -1928,7 +1928,7 @@ fun HomeDashboardView(
         // Long-press quick-action sheet for Continue Tracking cards
         val sheetTarget = actionSheetItem
         if (sheetTarget != null) {
-            val coverThumb = remember(sheetTarget.customCoverPath, sheetTarget.coverUrl) {
+            val coverThumb = remember(sheetTarget.customCoverPath, sheetTarget.customBannerPath, sheetTarget.artworkRole, sheetTarget.coverUrl, sheetTarget.bannerUrl) {
                 ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(sheetTarget))
             }
             ModalBottomSheet(
@@ -2231,10 +2231,10 @@ private fun rememberResolvedHomeHeroSlide(
         }
     }
     return if (localItem != null) {
-        val coverModel: Any? = remember(localItem.customCoverPath, localItem.coverUrl) {
+        val coverModel: Any? = remember(localItem.customCoverPath, localItem.customBannerPath, localItem.artworkRole, localItem.coverUrl, localItem.bannerUrl) {
             ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(localItem))
         }
-        val authenticBannerModel = remember(localItem.customBannerPath, localItem.bannerUrl, localItem.artworkRole, localItem.coverUrl) {
+        val authenticBannerModel = remember(localItem.customBannerPath, localItem.bannerUrl, localItem.artworkRole, localItem.customCoverPath, localItem.coverUrl) {
             ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(localItem))
         }
         val remainingCount = remember(localItem.totalProgress, localItem.currentProgress, localItem.mediaType) {
@@ -3432,10 +3432,10 @@ private fun ContinueTrackingCard(
     onQuickProgress: () -> Unit
 ) {
     val perf = LocalPerformanceSettings.current
-    val coverModel = remember(item.customCoverPath, item.coverUrl) {
+    val coverModel = remember(item.customCoverPath, item.customBannerPath, item.artworkRole, item.coverUrl, item.bannerUrl) {
         ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(item))
     }
-    val bannerModel = remember(item.customBannerPath, item.bannerUrl, item.artworkRole, item.coverUrl) {
+    val bannerModel = remember(item.customBannerPath, item.bannerUrl, item.artworkRole, item.customCoverPath, item.coverUrl) {
         ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(item))
     }
     val hasWideBanner = bannerModel != null
@@ -4069,18 +4069,27 @@ private fun HomeDiscoverSearchShelf(
                 items = items,
                 key = { "hdisc_${title}_${it.mediaType}_${it.sourceProvider}_${it.anilistId ?: it.steamAppId ?: it.openLibraryId ?: it.comicVineId ?: it.metronId ?: it.vndbId ?: it.title}" }
             ) { item ->
-                val libMatch = allMedia.firstOrNull { local ->
-                    local.mediaType == item.mediaType && (
-                        (item.anilistId != null && local.anilistId == item.anilistId) ||
-                            (item.tmdbId != null && local.tmdbId == item.tmdbId) ||
-                            (item.steamAppId != null && local.steamAppId == item.steamAppId) ||
-                            (item.openLibraryId != null && local.openLibraryId == item.openLibraryId) ||
-                            local.title.equals(item.title, ignoreCase = true)
-                        )
-                }
+                val libMatch = ArtworkModelResolver.findLibraryMatch(
+                    library = allMedia,
+                    mediaType = item.mediaType,
+                    anilistId = item.anilistId,
+                    malId = item.malId,
+                    tmdbId = item.tmdbId,
+                    imdbId = item.imdbId,
+                    vndbId = item.vndbId,
+                    steamAppId = item.steamAppId,
+                    comicVineId = item.comicVineId,
+                    metronId = item.metronId,
+                    openLibraryId = item.openLibraryId,
+                    fanficWorkId = item.fanficWorkId,
+                    fanficSourceUrl = item.fanficSourceUrl,
+                    title = item.title,
+                    nativeTitle = item.nativeTitle
+                )
                 NuvioRailPosterCard(
                     title = item.title,
-                    coverUrl = libMatch?.customCoverPath ?: libMatch?.coverUrl ?: item.coverUrl,
+                    coverUrl = libMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                    fallbackCoverUrl = item.coverUrl,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: (item.mediaType.displayName + (item.releaseYear?.let { " \u00B7 $it" } ?: "")),
                     rating = libMatch?.userRating ?: libMatch?.communityScore ?: item.communityScore,
                     onClick = {
@@ -4122,13 +4131,14 @@ private fun MediaSummaryRail(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(items, key = { "${title}_${it.id}" }) { summary ->
-                val cover = remember(summary.customCoverPath, summary.coverUrl) {
+                val cover = remember(summary.customCoverPath, summary.artworkRole, summary.coverUrl) {
                     ArtworkModelResolver.preferredCover(summary)
                 }
                 val sub = remember(summary) { formatConciseProgress(summary).ifBlank { summary.mediaType.displayName } }
                 NuvioRailPosterCard(
                     title = summary.title,
                     coverUrl = cover,
+                    fallbackCoverUrl = summary.coverUrl,
                     subtitle = sub,
                     rating = summary.userRating ?: summary.communityScore,
                     onClick = { onItemClick(summary.id) },

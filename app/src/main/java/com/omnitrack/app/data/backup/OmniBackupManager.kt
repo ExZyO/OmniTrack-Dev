@@ -574,12 +574,50 @@ object OmniBackupManager {
             }
 
             var restoredArtworkCount = 0
+            val customDir = coverCache.customCoverDir
             if (options.includeCustomArtwork && customArtworks.isNotEmpty()) {
-                val customDir = coverCache.customCoverDir
                 if (!customDir.exists()) customDir.mkdirs()
                 for ((fileName, bytes) in customArtworks) {
                     File(customDir, fileName).writeBytes(bytes)
                     restoredArtworkCount++
+                }
+            }
+
+            if (options.includeLibrary && libraryDump != null) {
+                fun remapOrClearLocalArt(rawPath: String?): String? {
+                    val raw = rawPath?.trim()?.takeIf { it.isNotBlank() } ?: return rawPath
+                    if (raw == "NONE" ||
+                        raw.startsWith("http://", ignoreCase = true) ||
+                        raw.startsWith("https://", ignoreCase = true) ||
+                        raw.startsWith("content://", ignoreCase = true)
+                    ) {
+                        return rawPath
+                    }
+                    val stripped = if (raw.startsWith("file://", ignoreCase = true)) {
+                        raw.substring("file://".length)
+                    } else {
+                        raw
+                    }
+                    val existing = File(stripped)
+                    if (existing.exists() && existing.length() > 0L) return rawPath
+                    val candidate = File(customDir, existing.name)
+                    return if (candidate.exists() && candidate.length() > 0L) {
+                        candidate.absolutePath
+                    } else {
+                        null
+                    }
+                }
+                for (mediaItem in database.mediaDao().getAllMediaOnce()) {
+                    val nextCover = remapOrClearLocalArt(mediaItem.customCoverPath)
+                    val nextBanner = remapOrClearLocalArt(mediaItem.customBannerPath)
+                    if (nextCover != mediaItem.customCoverPath || nextBanner != mediaItem.customBannerPath) {
+                        database.mediaDao().updateMedia(
+                            mediaItem.copy(
+                                customCoverPath = nextCover,
+                                customBannerPath = nextBanner
+                            )
+                        )
+                    }
                 }
             }
 

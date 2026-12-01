@@ -70,6 +70,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1792,6 +1793,7 @@ fun DiscoverView(
                                         NuvioRailPosterCard(
                                             title = item.title,
                                             coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                                            fallbackCoverUrl = item.coverUrl,
                                             subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
                                             rating = item.communityScore,
                                             inLibraryBadge = inLib != null,
@@ -1855,7 +1857,8 @@ fun DiscoverView(
                                 lazyRowItemsIndexed(categorySpotlight, key = { idx, s -> "lib_spot_${idx}_${s.id}" }) { _, summary ->
                                     NuvioRailPosterCard(
                                         title = summary.title,
-                                        coverUrl = summary.customCoverPath ?: summary.coverUrl,
+                                        coverUrl = ArtworkModelResolver.preferredCover(summary),
+                                        fallbackCoverUrl = summary.coverUrl,
                                         subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
                                         rating = summary.userRating ?: summary.communityScore,
                                         isFanfic = summary.mediaType == MediaType.FANFICTION,
@@ -2012,6 +2015,18 @@ private fun DiscoverHeroSkeletonBanner() {
     )
 }
 
+private fun buildSpotlightCandidates(vararg rawUrls: String?): List<Any> = buildList {
+    for (raw in rawUrls) {
+        val model = ArtworkModelResolver.toCoilModel(raw)
+        if (model != null && !contains(model)) add(model)
+        val trimmed = raw?.trim()?.takeIf {
+            it.startsWith("http://", ignoreCase = true) ||
+                it.startsWith("https://", ignoreCase = true)
+        }
+        if (trimmed != null && !contains(trimmed)) add(trimmed)
+    }
+}
+
 @Composable
 private fun DiscoverSpotlightBanner(
     item: SearchResultItem,
@@ -2025,25 +2040,43 @@ private fun DiscoverSpotlightBanner(
 ) {
     val context = LocalContext.current
     val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
-    val coverModel = remember(libraryMatch?.customCoverPath, libraryMatch?.coverUrl, item.coverUrl) {
-        ArtworkModelResolver.toCoilModel(libraryMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl)
+    val coverCandidates = remember(
+        libraryMatch?.customCoverPath,
+        libraryMatch?.customBannerPath,
+        libraryMatch?.artworkRole,
+        libraryMatch?.coverUrl,
+        item.coverUrl
+    ) {
+        buildSpotlightCandidates(
+            libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+            libraryMatch?.coverUrl,
+            item.coverUrl
+        )
     }
-    val bannerModel = remember(
+    var coverAttempt by remember(coverCandidates) { mutableIntStateOf(0) }
+    val coverModel = coverCandidates.getOrNull(coverAttempt)
+
+    val bannerCandidates = remember(
         libraryMatch?.customBannerPath,
         libraryMatch?.bannerUrl,
         libraryMatch?.artworkRole,
+        libraryMatch?.customCoverPath,
+        libraryMatch?.coverUrl,
         item.bannerUrl,
         item.coverUrl,
         bannerDisabled
     ) {
-        if (bannerDisabled) null
-        else ArtworkModelResolver.toCoilModel(
-            libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) }
-                ?: item.bannerUrl?.takeIf {
-                    it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
-                }
+        if (bannerDisabled) emptyList()
+        else buildSpotlightCandidates(
+            libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) },
+            item.bannerUrl?.takeIf {
+                it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
+            }
         )
     }
+    var bannerAttempt by remember(bannerCandidates) { mutableIntStateOf(0) }
+    val bannerModel = bannerCandidates.getOrNull(bannerAttempt)
+
     val bannerRequest = remember(bannerModel, context) {
         bannerModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
     }
@@ -2068,6 +2101,7 @@ private fun DiscoverSpotlightBanner(
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(focalX.coerceIn(-1f, 1f), focalY.coerceIn(-1f, 1f)),
+                onError = { bannerAttempt += 1 },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -2087,6 +2121,11 @@ private fun DiscoverSpotlightBanner(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
+                onError = {
+                    if (coverAttempt + 1 < coverCandidates.size) {
+                        coverAttempt += 1
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier)
@@ -2166,6 +2205,11 @@ private fun DiscoverSpotlightBanner(
                         model = coverRequest,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (coverAttempt + 1 < coverCandidates.size) {
+                                coverAttempt += 1
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (item.mediaType == MediaType.FANFICTION) {

@@ -87,10 +87,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
+import android.widget.Toast
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -210,6 +213,7 @@ fun ArtworkPickerBottomSheet(
     var excludedSources by remember(mediaId, title) {
         mutableStateOf(initialExcludedSources.map(::canonicalArtSourceKey).filter { it.isNotBlank() }.toSet())
     }
+    val failedCandidateUrls = remember(title, mediaType) { mutableStateMapOf<String, Boolean>() }
     var showDirectUrlInput by remember { mutableStateOf(false) }
     var customUrlInput by remember { mutableStateOf("") }
 
@@ -686,6 +690,7 @@ fun ArtworkPickerBottomSheet(
                                 ) {
                                     gridItemsIndexed(displayedCovers, key = { idx, item -> "${idx}_${item.url}" }) { _, candidate ->
                                         val isCurrent = candidate.url == currentCoverUrl
+                                        val isFailed = failedCandidateUrls[candidate.url] == true
 
                                         Box(
                                             modifier = Modifier
@@ -698,16 +703,38 @@ fun ArtworkPickerBottomSheet(
                                                     shape = RoundedCornerShape(10.dp)
                                                 )
                                                 .clickable {
-                                                    onCoverSelected(candidate.url)
-                                                    onDismiss()
+                                                    if (isFailed) {
+                                                        Toast.makeText(context, "This image couldn't be loaded", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        onCoverSelected(candidate.url)
+                                                        onDismiss()
+                                                    }
                                                 }
                                         ) {
                                             AsyncImage(
                                                 model = candidate.url,
                                                 contentDescription = candidate.description,
                                                 contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
+                                                onError = { failedCandidateUrls[candidate.url] = true },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .alpha(if (isFailed) 0.35f else 1f)
                                             )
+                                            if (isFailed) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(AmoledBlack.copy(alpha = 0.55f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "Unavailable",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = TextMuted
+                                                    )
+                                                }
+                                            }
 
                                             // Compact source badge
                                             Box(
@@ -1334,6 +1361,7 @@ fun ArtworkPickerBottomSheet(
                             } else {
                                 itemsIndexed(visibleBanners, key = { idx, item -> "${idx}_${item.url}" }) { _, candidate ->
                                     val isCurrent = candidate.url == currentBannerUrl
+                                    val isFailed = failedCandidateUrls[candidate.url] == true
 
                                     Box(
                                         modifier = Modifier
@@ -1346,7 +1374,9 @@ fun ArtworkPickerBottomSheet(
                                                 shape = RoundedCornerShape(12.dp)
                                             )
                                             .clickable {
-                                                if (showFramingEditor) {
+                                                if (isFailed) {
+                                                    Toast.makeText(context, "This image couldn't be loaded", Toast.LENGTH_SHORT).show()
+                                                } else if (showFramingEditor) {
                                                     onBannerSelected(candidate.url)
                                                     draftFocalX = 0f
                                                     draftFocalY = 0f
@@ -1362,8 +1392,26 @@ fun ArtworkPickerBottomSheet(
                                             model = candidate.url,
                                             contentDescription = candidate.description,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            onError = { failedCandidateUrls[candidate.url] = true },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .alpha(if (isFailed) 0.35f else 1f)
                                         )
+                                        if (isFailed) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(AmoledBlack.copy(alpha = 0.55f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Unavailable",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = TextMuted
+                                                )
+                                            }
+                                        }
 
                                         // Compact source badge
                                         Box(

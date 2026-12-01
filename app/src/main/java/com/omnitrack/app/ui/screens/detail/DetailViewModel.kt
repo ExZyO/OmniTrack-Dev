@@ -623,9 +623,34 @@ class DetailViewModel(
                         malId = ephemeral.malId,
                         tmdbId = ephemeral.tmdbId,
                         vndbId = ephemeral.vndbId,
+                        igdbId = ephemeral.igdbId,
+                        steamAppId = ephemeral.steamAppId,
+                        openLibraryId = ephemeral.openLibraryId,
+                        hardcoverId = ephemeral.hardcoverId,
+                        isbn = ephemeral.isbn,
+                        comicVineId = ephemeral.comicVineId,
+                        metronId = ephemeral.metronId,
+                        fanficWorkId = ephemeral.fanficWorkId,
+                        fanficSourceUrl = ephemeral.fanficSourceUrl,
                         title = ephemeral.title,
                         mediaType = ephemeral.mediaType
-                    )
+                    ) ?: com.omnitrack.app.data.artwork.ArtworkModelResolver.findLibraryMatch(
+                        library = repository.getAllMediaSummaries().firstOrNull().orEmpty(),
+                        mediaType = ephemeral.mediaType,
+                        anilistId = ephemeral.anilistId,
+                        malId = ephemeral.malId,
+                        tmdbId = ephemeral.tmdbId,
+                        imdbId = ephemeral.imdbId,
+                        vndbId = ephemeral.vndbId,
+                        steamAppId = ephemeral.steamAppId,
+                        comicVineId = ephemeral.comicVineId,
+                        metronId = ephemeral.metronId,
+                        openLibraryId = ephemeral.openLibraryId,
+                        fanficWorkId = ephemeral.fanficWorkId,
+                        fanficSourceUrl = ephemeral.fanficSourceUrl,
+                        title = ephemeral.title,
+                        nativeTitle = ephemeral.nativeTitle
+                    )?.let { matched -> repository.getMediaByIdOnce(matched.id) }
                     if (existing != null && existing.id > 0L) {
                         withContext(Dispatchers.Main) {
                             EphemeralPreviewHolder.previewItem = null

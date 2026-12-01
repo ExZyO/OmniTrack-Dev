@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,7 +37,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
-import com.omnitrack.app.data.artwork.LosslessCoverMapper
+import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
@@ -61,6 +62,7 @@ fun NuvioRailPosterCard(
     cardHeight: Dp = Dp.Unspecified,
     cornerRadius: Dp = 14.dp,
     inLibraryBadge: Boolean = false,
+    fallbackCoverUrl: String? = null,
     isFanfic: Boolean = false,
     fanficAuthor: String? = null,
     fanficFandom: String? = null,
@@ -88,14 +90,33 @@ fun NuvioRailPosterCard(
                 .background(DarkSurfaceElevated)
                 .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(cornerRadius))
         ) {
-            val imageModel = remember(coverUrl, perf.downsampleGridCovers) {
-                val normalized = if (perf.downsampleGridCovers && coverUrl != null && coverUrl.startsWith("http")) {
-                    LosslessCoverMapper.toGridThumbnailUrl(coverUrl)
-                } else {
-                    coverUrl
+            val imageCandidates = remember(coverUrl, fallbackCoverUrl, perf.downsampleGridCovers) {
+                buildList {
+                    fun addCandidate(raw: String?, preferGrid: Boolean) {
+                        val model = ArtworkModelResolver.toCoilModel(raw, preferGridThumbnail = preferGrid)
+                        if (model != null && !contains(model)) add(model)
+                    }
+                    fun addRawHttp(raw: String?) {
+                        val trimmed = raw?.trim()?.takeIf {
+                            it.startsWith("http://", ignoreCase = true) ||
+                                it.startsWith("https://", ignoreCase = true)
+                        } ?: return
+                        if (!contains(trimmed)) add(trimmed)
+                    }
+                    addCandidate(coverUrl, perf.downsampleGridCovers)
+                    if (perf.downsampleGridCovers) {
+                        addCandidate(coverUrl, false)
+                    }
+                    addRawHttp(coverUrl)
+                    addCandidate(fallbackCoverUrl, perf.downsampleGridCovers)
+                    if (perf.downsampleGridCovers) {
+                        addCandidate(fallbackCoverUrl, false)
+                    }
+                    addRawHttp(fallbackCoverUrl)
                 }
-                ArtworkModelResolver.toCoilModel(normalized)
             }
+            var attemptIndex by remember(imageCandidates) { mutableIntStateOf(0) }
+            val imageModel = imageCandidates.getOrNull(attemptIndex)
             val railRequest = remember(imageModel, cardWidth, resolvedHeight, perf.downsampleGridCovers, perf.hardwareBitmaps, perf.disableCardAnimations) {
                 if (imageModel == null) null
                 else ImageRequest.Builder(context)
@@ -134,7 +155,17 @@ fun NuvioRailPosterCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (isBlurred) Modifier.blur(16.dp) else Modifier),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    onError = { err ->
+                        if (attemptIndex + 1 < imageCandidates.size) {
+                            attemptIndex += 1
+                        } else {
+                            AppLogger.w(
+                                "NuvioRailPosterCard",
+                                "Failed loading cover for '$title' after ${imageCandidates.size} attempt(s): ${err.result.throwable.message}"
+                            )
+                        }
+                    }
                 )
                 if (isBlurred) {
                     Box(

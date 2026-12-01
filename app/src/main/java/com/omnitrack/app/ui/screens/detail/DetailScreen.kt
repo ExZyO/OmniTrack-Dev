@@ -74,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -387,22 +388,24 @@ fun DetailScreen(
     var customBannerFailed by remember(customBannerUrl) { mutableStateOf(false) }
 
     // Dynamic Artwork Role Resolution (Manual user artwork selection strictly overrides templates)
-    val effectiveCover = remember(item?.customCoverPath, item?.artworkRole, item?.coverUrl, item?.bannerUrl, customCoverUrl, customCoverFailed) {
+    val effectiveCover = remember(item?.customCoverPath, item?.customBannerPath, item?.artworkRole, item?.coverUrl, item?.bannerUrl, customCoverUrl, customCoverFailed) {
         if (item == null) "" else {
-            item.customCoverPath
+            item.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
                 ?: when (item.artworkRole) {
-                    "BANNER_AS_COVER" -> item.bannerUrl ?: item.coverUrl
+                    "BANNER_AS_COVER" -> item.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
+                        ?: item.bannerUrl?.takeIf { it.isNotBlank() }
+                        ?: item.coverUrl
                     else -> if (item.coverUrl.isNotBlank()) item.coverUrl else (if (!customCoverFailed) customCoverUrl ?: "" else "")
                 }
         }
     }
-    val effectiveBanner = remember(item?.customBannerPath, item?.artworkRole, item?.coverUrl, item?.bannerUrl, customBannerUrl, customBannerFailed) {
+    val effectiveBanner = remember(item?.customBannerPath, item?.customCoverPath, item?.artworkRole, item?.coverUrl, item?.bannerUrl, customBannerUrl, customBannerFailed) {
         when {
             item == null -> null
             item.customBannerPath == "NONE" || item.artworkRole == "DISABLE_BANNER" -> null
-            !item.customBannerPath.isNullOrBlank() -> item.customBannerPath
+            ArtworkModelResolver.isUsableArtworkPath(item.customBannerPath) -> item.customBannerPath
             !customBannerFailed && customBannerUrl != null -> customBannerUrl
-            item.artworkRole == "COVER_AS_BANNER" -> item.coverUrl
+            item.artworkRole == "COVER_AS_BANNER" -> item.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: item.coverUrl
             item.artworkRole == "BANNER_AS_COVER" -> item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) }
             else -> item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) }
         }
@@ -662,8 +665,9 @@ fun DetailScreen(
     // Pre-warm adjacent siblings' blurred backdrops, dominant colors, and images before swipe starts
     listOfNotNull(uiState.previousItem, uiState.nextItem).forEach { sibling ->
         val sibBanner = if (sibling.customBannerPath == "NONE" || sibling.artworkRole == "DISABLE_BANNER") null
-        else (sibling.customBannerPath?.takeIf { it.isNotBlank() } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
-        val sibCover = sibling.customCoverPath ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
+        else (sibling.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
+        val sibCover = sibling.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
+            ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
         rememberArtworkBackdrop(imageUrl = sibBanner ?: sibCover, enabled = isCinematicBlur)
         rememberCoverDominantColor(LosslessCoverMapper.toLosslessUrl(sibCover))
         rememberCoverDominantColor(sibBanner)
@@ -674,20 +678,20 @@ fun DetailScreen(
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         listOfNotNull(uiState.previousItem, uiState.nextItem).forEach { sibling ->
             val sibBanner = if (sibling.customBannerPath == "NONE" || sibling.artworkRole == "DISABLE_BANNER") null
-            else (sibling.customBannerPath?.takeIf { it.isNotBlank() } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
-            val sibCover = sibling.customCoverPath ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
+            else (sibling.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
+            val sibCover = sibling.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
+                ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
             val sibClearart = sibling.clearartUrl?.takeIf {
                 it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
             } ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(sibling)?.takeIf {
                 !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
             }
             if (!sibBanner.isNullOrBlank()) {
-                loader.enqueue(ImageRequest.Builder(context).data(sibBanner).crossfade(false).build())
+                val bannerData = ArtworkModelResolver.toCoilModel(sibBanner) ?: sibBanner
+                loader.enqueue(ImageRequest.Builder(context).data(bannerData).crossfade(false).build())
             }
             if (sibCover.isNotBlank()) {
-                val coverData: Any = sibling.customCoverPath?.let {
-                    if (it.startsWith("http://") || it.startsWith("https://")) it else java.io.File(it)
-                } ?: LosslessCoverMapper.toLosslessUrl(sibCover)
+                val coverData = ArtworkModelResolver.toCoilModel(sibCover) ?: LosslessCoverMapper.toLosslessUrl(sibCover)
                 loader.enqueue(ImageRequest.Builder(context).data(coverData).crossfade(false).build())
             }
             if (!sibClearart.isNullOrBlank()) {
@@ -726,15 +730,11 @@ fun DetailScreen(
         if (item == null) return@LaunchedEffect
         val loader = coil3.SingletonImageLoader.get(context)
         if (!effectiveBanner.isNullOrBlank()) {
-            val bannerData: Any = if (effectiveBanner.startsWith("/") || effectiveBanner.startsWith("content:") || effectiveBanner.startsWith("file:")) {
-                if (effectiveBanner.startsWith("/")) java.io.File(effectiveBanner) else effectiveBanner
-            } else effectiveBanner
+            val bannerData = ArtworkModelResolver.toCoilModel(effectiveBanner) ?: effectiveBanner
             loader.enqueue(ImageRequest.Builder(context).data(bannerData).crossfade(false).build())
         }
         if (effectiveCover.isNotBlank()) {
-            val coverData: Any = item.customCoverPath?.let {
-                if (it.startsWith("http://") || it.startsWith("https://")) it else java.io.File(it)
-            } ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
+            val coverData = ArtworkModelResolver.toCoilModel(effectiveCover) ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
             loader.enqueue(ImageRequest.Builder(context).data(coverData).crossfade(false).build())
         }
     }
@@ -919,9 +919,9 @@ fun DetailScreen(
                 }
             } else if (item != null) {
             val coverCache = remember { (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache }
-            val coverImageModel = remember(effectiveCover, item.customCoverPath) {
-                item.customCoverPath?.let { if (it.startsWith("http://") || it.startsWith("https://")) it else java.io.File(it) }
-                    ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
+            val coverImageModel = remember(effectiveCover, item.customCoverPath, item.coverUrl) {
+                ArtworkModelResolver.toCoilModel(effectiveCover)
+                    ?: LosslessCoverMapper.toLosslessUrl(item.coverUrl)
             }
 
             val losslessCover = remember(effectiveCover) { LosslessCoverMapper.toLosslessUrl(effectiveCover) }
@@ -2790,6 +2790,9 @@ fun DetailScreen(
                     },
                     onDismiss = { showArtworkPicker = false },
                     onCoverSelected = { newUrl ->
+                        if (uiState.isPreviewMode || item.id <= 0L) {
+                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                        }
                         if (newUrl.startsWith("/") || newUrl.startsWith("file:") || newUrl.startsWith("content:")) {
                             viewModel.updateCustomCoverPath(newUrl, context)
                         } else {
@@ -2797,6 +2800,9 @@ fun DetailScreen(
                         }
                     },
                     onBannerSelected = { newBanner ->
+                        if (uiState.isPreviewMode || item.id <= 0L) {
+                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                        }
                         if (newBanner == "NONE") {
                             viewModel.toggleDisableBanner()
                         } else if (newBanner.startsWith("/") || newBanner.startsWith("file:")) {
@@ -2812,6 +2818,9 @@ fun DetailScreen(
                         viewModel.resetBanner(context)
                     },
                     onRoleSelected = { newRole ->
+                        if (uiState.isPreviewMode || item.id <= 0L) {
+                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                        }
                         viewModel.updateArtworkRole(newRole)
                     }
                 )
@@ -3373,9 +3382,9 @@ fun DetailScreen(
         }
 }
         if (showFullScreenCover && item != null) {
-            val fullScreenCoverModel = remember(effectiveCover, item.customCoverPath) {
-                item.customCoverPath?.let { if (it.startsWith("http://") || it.startsWith("https://")) it else java.io.File(it) }
-                    ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
+            val fullScreenCoverModel = remember(effectiveCover, item.customCoverPath, item.coverUrl) {
+                ArtworkModelResolver.toCoilModel(effectiveCover)
+                    ?: LosslessCoverMapper.toLosslessUrl(item.coverUrl)
             }
             FullScreenCoverViewerDialog(
                 coverModel = fullScreenCoverModel,
@@ -3535,14 +3544,16 @@ private fun SiblingDetailPreview(
         item.copy(title = resolvedTitle, nativeTitle = resolvedNative)
     }
 
-    val effectiveCover = item.customCoverPath
+    val effectiveCover = item.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
         ?: when (item.artworkRole) {
-            "BANNER_AS_COVER" -> item.bannerUrl ?: item.coverUrl
+            "BANNER_AS_COVER" -> item.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
+                ?: item.bannerUrl?.takeIf { it.isNotBlank() }
+                ?: item.coverUrl
             else -> item.coverUrl
         }
-    val coverImageModel = remember(effectiveCover, item.customCoverPath) {
-        item.customCoverPath?.let { if (it.startsWith("http://") || it.startsWith("https://")) it else java.io.File(it) }
-            ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
+    val coverImageModel = remember(effectiveCover, item.customCoverPath, item.coverUrl) {
+        ArtworkModelResolver.toCoilModel(effectiveCover)
+            ?: LosslessCoverMapper.toLosslessUrl(item.coverUrl)
     }
     val siblingCustomBannerUrl = remember(item, customPosterPattern) {
         if (customPosterPattern.isNotBlank() && "{shape}" in customPosterPattern) {
@@ -3552,9 +3563,9 @@ private fun SiblingDetailPreview(
     val isBannerExplicitlyDisabled = item.customBannerPath == "NONE" || item.artworkRole == "DISABLE_BANNER"
     val effectiveBanner = when {
         isBannerExplicitlyDisabled -> null
-        !item.customBannerPath.isNullOrBlank() -> item.customBannerPath
+        ArtworkModelResolver.isUsableArtworkPath(item.customBannerPath) -> item.customBannerPath
         siblingCustomBannerUrl != null -> siblingCustomBannerUrl
-        item.artworkRole == "COVER_AS_BANNER" -> item.coverUrl
+        item.artworkRole == "COVER_AS_BANNER" -> item.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: item.coverUrl
         item.artworkRole == "BANNER_AS_COVER" -> item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) }
         else -> item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) }
     }
@@ -4027,7 +4038,7 @@ private fun DetailHeroHeaderSection(
         val focusState = rememberBackdropFocusState(cacheKey = backdropTargetUrl, enabled = !hasManualFraming)
         val bannerRequest = remember(backdropTargetUrl, heroContext) {
             ImageRequest.Builder(heroContext)
-                .data(backdropTargetUrl)
+                .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
                 .crossfade(false)
                 .build()
         }
@@ -4412,9 +4423,24 @@ private fun DetailCenteredCoverHeroSection(
                         isBlurred = false
                     )
                 } else {
-                    val centeredCoverReq = remember(coverImageModel, context) {
+                    val coverCandidates = remember(coverImageModel, item.coverUrl) {
+                        buildList {
+                            if (coverImageModel != null && (coverImageModel !is String || coverImageModel.isNotBlank())) {
+                                add(coverImageModel)
+                            }
+                            ArtworkModelResolver.toCoilModel(item.coverUrl)?.let { m ->
+                                if (!contains(m)) add(m)
+                            }
+                            item.coverUrl.trim().takeIf { it.isNotBlank() }?.let { raw ->
+                                if (!contains(raw)) add(raw)
+                            }
+                        }
+                    }
+                    var coverAttempt by remember(coverCandidates) { mutableIntStateOf(0) }
+                    val activeCoverModel = coverCandidates.getOrNull(coverAttempt) ?: coverImageModel
+                    val centeredCoverReq = remember(activeCoverModel, context) {
                         ImageRequest.Builder(context)
-                            .data(coverImageModel)
+                            .data(activeCoverModel)
                             .crossfade(false)
                             .build()
                     }
@@ -4422,6 +4448,11 @@ private fun DetailCenteredCoverHeroSection(
                         model = centeredCoverReq,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (coverAttempt + 1 < coverCandidates.size) {
+                                coverAttempt += 1
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -4675,7 +4706,7 @@ private fun DetailClassicHeaderSection(
             val classicContext = LocalContext.current
             val bannerRequest = remember(backdropTargetUrl, classicContext) {
                 ImageRequest.Builder(classicContext)
-                    .data(backdropTargetUrl)
+                    .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
                     .crossfade(false)
                     .build()
             }
@@ -4759,14 +4790,34 @@ private fun DetailClassicHeaderSection(
                     isBlurred = false
                 )
             } else {
+                val classicCoverCandidates = remember(coverImageModel, item.coverUrl) {
+                    buildList {
+                        if (coverImageModel != null && (coverImageModel !is String || coverImageModel.isNotBlank())) {
+                            add(coverImageModel)
+                        }
+                        ArtworkModelResolver.toCoilModel(item.coverUrl)?.let { m ->
+                            if (!contains(m)) add(m)
+                        }
+                        item.coverUrl.trim().takeIf { it.isNotBlank() }?.let { raw ->
+                            if (!contains(raw)) add(raw)
+                        }
+                    }
+                }
+                var classicCoverAttempt by remember(classicCoverCandidates) { mutableIntStateOf(0) }
+                val activeClassicCover = classicCoverCandidates.getOrNull(classicCoverAttempt) ?: coverImageModel
                 AsyncImage(
-                    model = coverImageModel,
+                    model = activeClassicCover,
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (classicCoverAttempt + 1 < classicCoverCandidates.size) {
+                            classicCoverAttempt += 1
+                        }
+                    },
                     onSuccess = {
-                        if (coverImageModel is String) {
-                            onCoverLoaded(coverImageModel)
+                        if (activeClassicCover is String) {
+                            onCoverLoaded(activeClassicCover)
                         }
                     }
                 )
