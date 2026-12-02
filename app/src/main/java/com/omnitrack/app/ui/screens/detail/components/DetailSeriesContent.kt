@@ -570,19 +570,17 @@ fun LazyListScope.detailSeriesItems(
                         val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
                         Box(
                             modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AccentGold.copy(alpha = 0.18f))
-                                .border(0.8.dp, AccentGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
                                 .clickable { onJumpToVerticalEpisodeOffset(resumeEpIdx) }
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Next: E$nextEpNum",
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentGold
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
                             )
                         }
                     }

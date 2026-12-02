@@ -1019,6 +1019,9 @@ fun DetailScreen(
                     presentationSettings.autoCenterCoverWhenNoBanner && !hasAuthenticBanner -> DetailsPagePresentation.CENTERED_COVER
                     else -> presentationSettings.detailsPagePresentation
                 }
+                val verticalJumpTopClearancePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(this) + 72.dp.roundToPx()
+                }
                 LazyColumn(
                     state = lazyListState,
                     modifier = Modifier.fillMaxSize()
@@ -1551,7 +1554,10 @@ fun DetailScreen(
                                             ?.index
                                         if (headerIdx != null) {
                                             coroutineScope.launch {
-                                                lazyListState.animateScrollToItem(headerIdx + 1 + epOffset)
+                                                lazyListState.animateScrollToItem(
+                                                    index = headerIdx + 1 + epOffset,
+                                                    scrollOffset = -verticalJumpTopClearancePx
+                                                )
                                             }
                                         }
                                     }
