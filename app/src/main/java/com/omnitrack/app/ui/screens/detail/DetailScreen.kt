@@ -454,7 +454,7 @@ fun DetailScreen(
 
     LaunchedEffect(visibleSeasons, uiState.selectedSeasonNumber) {
         if (visibleSeasons.isNotEmpty() && visibleSeasons.none { it.seasonNumber == uiState.selectedSeasonNumber }) {
-            viewModel.selectSeason(visibleSeasons.first().seasonNumber)
+            viewModel.selectSeason(visibleSeasons.first().seasonNumber, isUserAction = false)
         }
     }
     val isReadingType = item?.mediaType == MediaType.MANGA || item?.mediaType == MediaType.NOVEL
@@ -1544,7 +1544,17 @@ fun DetailScreen(
                                         { showManageSeasonsSheet = true }
                                     } else null,
                                     linkedSeasonEntities = siblingSeasonEntities,
-                                    currentMediaId = item.id
+                                    currentMediaId = item.id,
+                                    onJumpToVerticalEpisodeOffset = { epOffset ->
+                                        val headerIdx = lazyListState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == "series_controls_header" }
+                                            ?.index
+                                        if (headerIdx != null) {
+                                            coroutineScope.launch {
+                                                lazyListState.animateScrollToItem(headerIdx + 1 + epOffset)
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }

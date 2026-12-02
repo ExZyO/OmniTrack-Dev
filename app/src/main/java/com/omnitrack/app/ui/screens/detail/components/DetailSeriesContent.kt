@@ -147,6 +147,48 @@ fun rememberDetailSeriesState(
     return state
 }
 
+private fun computeResumeEpisodeIndex(
+    episodes: List<MediaEpisode>,
+    watchedEpisodes: Set<Pair<Int, Int>>,
+    seasons: List<MediaSeason>,
+    episodesBySeason: Map<Int, List<MediaEpisode>>,
+    selectedSeasonNumber: Int,
+    useProgressAsWatchedTruth: Boolean,
+    currentTotalProgress: Int?,
+    isMangaMode: Boolean
+): Int {
+    if (episodes.isEmpty()) return 0
+    if (useProgressAsWatchedTruth) {
+        val ch = currentTotalProgress ?: 0
+        if (ch <= 0) return 0
+        val nextIdx = episodes.indexOfFirst { it.episodeNumber > ch }
+        if (nextIdx >= 0) return nextIdx
+        val lastIdx = episodes.indexOfLast { it.episodeNumber <= ch }
+        return if (lastIdx >= 0) lastIdx else 0
+    }
+    val lastWatchedEpNum = episodes
+        .filter { (it.seasonNumber to it.episodeNumber) in watchedEpisodes }
+        .maxOfOrNull { it.episodeNumber }
+    if (lastWatchedEpNum != null) {
+        val nextIdx = episodes.indexOfFirst { it.episodeNumber > lastWatchedEpNum }
+        if (nextIdx >= 0) return nextIdx
+        return episodes.indexOfLast { it.episodeNumber == lastWatchedEpNum }
+            .takeIf { it >= 0 } ?: episodes.lastIndex
+    }
+    val totalProg = currentTotalProgress ?: 0
+    if (!isMangaMode && watchedEpisodes.isEmpty() && totalProg > 0 && selectedSeasonNumber > 0) {
+        val priorCount = seasons
+            .filter { it.seasonNumber in 1 until selectedSeasonNumber }
+            .sumOf { s -> maxOf(s.episodeCount, episodesBySeason[s.seasonNumber]?.size ?: 0) }
+        val watchedInThisSeason = (totalProg - priorCount).coerceAtLeast(0)
+        if (watchedInThisSeason > 0) {
+            val nextIdx = episodes.indexOfFirst { it.episodeNumber > watchedInThisSeason }
+            return if (nextIdx >= 0) nextIdx else episodes.lastIndex
+        }
+    }
+    return 0
+}
+
 /**
  * 1:1 Nuvio Reference Parity: Seasons & Episode Tracking Items emitted directly into the parent
  * LazyColumn so 1,000+ chapters/volumes scroll at locked 120Hz with zero "Show More" slicing.
@@ -180,7 +222,8 @@ fun LazyListScope.detailSeriesItems(
     hiddenSeasonsCount: Int = 0,
     onOpenManageSeasons: (() -> Unit)? = null,
     linkedSeasonEntities: Map<Int, com.omnitrack.app.data.db.entity.MediaItemEntity> = emptyMap(),
-    currentMediaId: Long = -1L
+    currentMediaId: Long = -1L,
+    onJumpToVerticalEpisodeOffset: ((Int) -> Unit)? = null
 ) {
     if (seasons.isEmpty() && episodes.isEmpty() && episodesBySeason.isEmpty()) {
         return
@@ -503,6 +546,47 @@ fun LazyListScope.detailSeriesItems(
                         }
                     }
 
+                    val effectiveRenderMode = if (!isLightNovelVolumeMode && seriesState.currentLayoutMode == EpisodeLayoutMode.POSTER_GRID) {
+                        EpisodeLayoutMode.LIST
+                    } else {
+                        seriesState.currentLayoutMode
+                    }
+                    val resumeEpIdx = computeResumeEpisodeIndex(
+                        episodes = filteredSeasonEpisodes,
+                        watchedEpisodes = watchedEpisodes,
+                        seasons = seasons,
+                        episodesBySeason = episodesBySeason,
+                        selectedSeasonNumber = selectedSeasonNumber,
+                        useProgressAsWatchedTruth = useProgressAsWatchedTruth,
+                        currentTotalProgress = currentTotalProgress,
+                        isMangaMode = isMangaMode
+                    )
+                    if (!isMangaMode &&
+                        effectiveRenderMode != EpisodeLayoutMode.HORIZONTAL &&
+                        onJumpToVerticalEpisodeOffset != null &&
+                        resumeEpIdx > 0 &&
+                        resumeEpIdx < filteredSeasonEpisodes.size
+                    ) {
+                        val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AccentGold.copy(alpha = 0.18f))
+                                .border(0.8.dp, AccentGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .clickable { onJumpToVerticalEpisodeOffset(resumeEpIdx) }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Next: E$nextEpNum",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentGold
+                            )
+                        }
+                    }
+
                     val hasFillersInSeason = seasonEpisodes.any { it.isFiller }
                     if (hasFillersInSeason) {
                         Box(
@@ -676,10 +760,15 @@ fun LazyListScope.detailSeriesItems(
     } else {
         when (effectiveRenderMode) {
             EpisodeLayoutMode.HORIZONTAL -> {
-                item(key = "series_horiz_${selectedSeasonNumber}_$effectiveFilter", contentType = "series_horiz") {
+                item(key = "series_horiz_${currentMediaId}_${selectedSeasonNumber}_$effectiveFilter", contentType = "series_horiz") {
                     EpisodeHorizontalRow(
                         episodes = filteredSeasonEpisodes,
                         watchedEpisodes = watchedEpisodes,
+                        seasons = seasons,
+                        episodesBySeason = episodesBySeason,
+                        selectedSeasonNumber = selectedSeasonNumber,
+                        currentMediaId = currentMediaId,
+                        filterKey = effectiveFilter,
                         fallbackImageUrl = if (isMangaMode) fallbackCoverUrl else fallbackBackdropUrl,
                         scale = layoutScale,
                         onToggleWatched = handleEpisodeClick,
@@ -1212,6 +1301,11 @@ private fun formatSeasonLabel(seasonNumber: Int): String {
 private fun EpisodeHorizontalRow(
     episodes: List<MediaEpisode>,
     watchedEpisodes: Set<Pair<Int, Int>>,
+    seasons: List<MediaSeason>,
+    episodesBySeason: Map<Int, List<MediaEpisode>>,
+    selectedSeasonNumber: Int,
+    currentMediaId: Long,
+    filterKey: String,
     fallbackImageUrl: String?,
     scale: Float,
     onToggleWatched: (MediaEpisode) -> Unit,
@@ -1233,12 +1327,43 @@ private fun EpisodeHorizontalRow(
     } else {
         (184.dp * scale).coerceAtLeast(136.dp)
     }
-    val listState = rememberLazyListState()
-    LaunchedEffect(episodes, currentTotalProgress) {
-        val ch = currentTotalProgress ?: 0
-        if (episodes.size > 10 && ch > 0) {
-            val idx = episodes.indexOfFirst { it.episodeNumber >= ch }.takeIf { it >= 0 } ?: 0
-            listState.scrollToItem(idx)
+    val targetIdx = remember(
+        episodes,
+        watchedEpisodes,
+        seasons,
+        episodesBySeason,
+        selectedSeasonNumber,
+        useProgressAsWatchedTruth,
+        currentTotalProgress,
+        isMangaMode
+    ) {
+        computeResumeEpisodeIndex(
+            episodes = episodes,
+            watchedEpisodes = watchedEpisodes,
+            seasons = seasons,
+            episodesBySeason = episodesBySeason,
+            selectedSeasonNumber = selectedSeasonNumber,
+            useProgressAsWatchedTruth = useProgressAsWatchedTruth,
+            currentTotalProgress = currentTotalProgress,
+            isMangaMode = isMangaMode
+        )
+    }
+    val initialIdx = targetIdx.coerceIn(0, episodes.lastIndex.coerceAtLeast(0))
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIdx)
+    var userInteracted by remember(currentMediaId, selectedSeasonNumber, filterKey) { mutableStateOf(false) }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            userInteracted = true
+        }
+    }
+
+    LaunchedEffect(targetIdx, episodes.size, currentMediaId, selectedSeasonNumber, filterKey) {
+        if (!userInteracted && episodes.isNotEmpty()) {
+            val safeIdx = targetIdx.coerceIn(0, episodes.lastIndex)
+            if (listState.firstVisibleItemIndex != safeIdx) {
+                listState.scrollToItem(safeIdx)
+            }
         }
     }
 
@@ -1260,9 +1385,18 @@ private fun EpisodeHorizontalRow(
                 fallbackImageUrl = fallbackImageUrl,
                 cardWidth = cardWidth,
                 cardHeight = cardHeight,
-                onToggleWatched = { onToggleWatched(episode) },
-                onOpenDetail = { onOpenDetail(episode) },
-                onLongPress = { onLongPress(episode) },
+                onToggleWatched = {
+                    userInteracted = true
+                    onToggleWatched(episode)
+                },
+                onOpenDetail = {
+                    userInteracted = true
+                    onOpenDetail(episode)
+                },
+                onLongPress = {
+                    userInteracted = true
+                    onLongPress(episode)
+                },
                 meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                 isMangaMode = isMangaMode,
                 isLightNovelVolumeMode = isLightNovelVolumeMode
@@ -2285,10 +2419,17 @@ private fun SeasonPosterScrollRow(
 ) {
     val listState = rememberLazyListState()
 
-    LaunchedEffect(selectedSeasonNumber) {
+    var hasPositioned by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedSeasonNumber, seasons) {
         val idx = seasons.indexOfFirst { it.seasonNumber == selectedSeasonNumber }
         if (idx >= 0) {
-            listState.animateScrollToItem(idx)
+            if (!hasPositioned) {
+                listState.scrollToItem(idx)
+                hasPositioned = true
+            } else {
+                listState.animateScrollToItem(idx)
+            }
         }
     }
 
@@ -2456,10 +2597,17 @@ private fun SeasonTextChipScrollRow(
 ) {
     val listState = rememberLazyListState()
 
-    LaunchedEffect(selectedSeasonNumber) {
+    var hasPositioned by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedSeasonNumber, seasons) {
         val idx = seasons.indexOfFirst { it.seasonNumber == selectedSeasonNumber }
         if (idx >= 0) {
-            listState.animateScrollToItem(idx)
+            if (!hasPositioned) {
+                listState.scrollToItem(idx)
+                hasPositioned = true
+            } else {
+                listState.animateScrollToItem(idx)
+            }
         }
     }
 

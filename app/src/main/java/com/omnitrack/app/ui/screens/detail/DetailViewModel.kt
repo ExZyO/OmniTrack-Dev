@@ -312,6 +312,10 @@ class DetailViewModel(
     private val _realSeasons = MutableStateFlow<List<MediaSeason>>(emptyList())
     private val _realEpisodes = MutableStateFlow<List<MediaEpisode>>(emptyList())
     private val _selectedSeasonNumber = MutableStateFlow(1)
+    @Volatile
+    private var hasUserManuallySelectedSeason: Boolean = false
+    @Volatile
+    private var autoSeasonAppliedForMediaId: Long? = null
     private val _episodesBySeason = MutableStateFlow<Map<Int, List<MediaEpisode>>>(emptyMap())
     private val _collectionName = MutableStateFlow<String?>(null)
     private val _collectionItems = MutableStateFlow<List<RecommendationItem>>(emptyList())
@@ -839,6 +843,10 @@ class DetailViewModel(
         val auxKey = "${item.id}_${item.anilistId}_${item.tmdbId}_${item.title}"
         if (loadedAuxKeys.add(auxKey)) {
             val isSameLibraryItem = item.id == lastLoadedLibraryId || skipTransitionArmForId == item.id
+            if (!isSameLibraryItem) {
+                hasUserManuallySelectedSeason = false
+                autoSeasonAppliedForMediaId = null
+            }
             if (_isTransitionLoading.value && activeTransitionGen == initialPreArmGen && initialPreArmGen > 0L) {
                 initialPreArmGen = 0L
                 syncTransitionFlagsForItem(item)
@@ -1292,6 +1300,31 @@ class DetailViewModel(
                                 latestBookQuotesCache[currentItem.id] = bookQuotes
                                 latestComicIssuesCache[currentItem.id] = comicIssues
                                 latestFanficChaptersCache[currentItem.id] = fanficChapters
+                                if (!hasUserManuallySelectedSeason &&
+                                    autoSeasonAppliedForMediaId != currentItem.id &&
+                                    progressList.isNotEmpty() &&
+                                    _realSeasons.value.isNotEmpty() &&
+                                    (currentItem.mediaType == MediaType.SHOW || currentItem.mediaType == MediaType.ANIME)
+                                ) {
+                                    autoSeasonAppliedForMediaId = currentItem.id
+                                    val watchedSet = progressList.filter { it.isWatched }
+                                        .map { it.seasonNumber to it.episodeNumber }
+                                        .toSet() + _siblingSeasonWatched.value
+                                    val target = resolveResumeSeasonNumber(
+                                        seasons = _realSeasons.value,
+                                        episodesBySeason = _episodesBySeason.value,
+                                        watchedEpisodes = watchedSet,
+                                        currentProgress = currentItem.currentProgress.toInt(),
+                                        preferredLinkedSeason = currentItem.linkedSeasonNumber
+                                    )
+                                    if (target != _selectedSeasonNumber.value) {
+                                        viewModelScope.launch(Dispatchers.Main.immediate) {
+                                            if (!hasUserManuallySelectedSeason && _mediaId.value == currentItem.id) {
+                                                selectSeason(target, isUserAction = false)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             ActiveRoomSnapshot(
                                 currentId = currentItem.id,
@@ -4296,6 +4329,13 @@ class DetailViewModel(
                 }
             }
 
+            val watchedPairs = if (item.id > 0L) {
+                repository.getEpisodeProgressOnce(item.id)
+                    .filter { it.isWatched }
+                    .map { it.seasonNumber to it.episodeNumber }
+                    .toSet() + _siblingSeasonWatched.value
+            } else emptySet()
+
             if (resolvedTmdbId != null && isShowOrAnime) {
                 try {
                     val tmdbId = resolvedTmdbId
@@ -4323,18 +4363,53 @@ class DetailViewModel(
                         _realSeasons.value = validCached
                         if (!cachedGrouped.isNullOrEmpty()) {
                             _episodesBySeason.value = cachedGrouped
-                            val target = if (cachedGrouped.containsKey(_selectedSeasonNumber.value)) _selectedSeasonNumber.value
-                            else validCached.firstOrNull { it.seasonNumber > 0 }?.seasonNumber ?: validCached.first().seasonNumber
-                            _selectedSeasonNumber.value = target
-                            _realEpisodes.value = cachedGrouped[target].orEmpty()
-                            if (item.id > 0L) refreshSiblingSeasonBridge()
+                            val initialTarget = if (!hasUserManuallySelectedSeason) {
+                                resolveResumeSeasonNumber(
+                                    seasons = validCached,
+                                    episodesBySeason = cachedGrouped,
+                                    watchedEpisodes = watchedPairs,
+                                    currentProgress = item.currentProgress.toInt(),
+                                    preferredLinkedSeason = item.linkedSeasonNumber
+                                ).also {
+                                    if (item.id > 0L) autoSeasonAppliedForMediaId = item.id
+                                }
+                            } else if (cachedGrouped.containsKey(_selectedSeasonNumber.value)) {
+                                _selectedSeasonNumber.value
+                            } else {
+                                validCached.firstOrNull { it.seasonNumber > 0 }?.seasonNumber ?: validCached.first().seasonNumber
+                            }
+                            _selectedSeasonNumber.value = initialTarget
+                            _realEpisodes.value = cachedGrouped[initialTarget].orEmpty()
+                            if (item.id > 0L) {
+                                refreshSiblingSeasonBridge()
+                                if (!hasUserManuallySelectedSeason && isShowOrAnime && _realSeasons.value.isNotEmpty()) {
+                                    val combinedWatched = watchedPairs + _siblingSeasonWatched.value
+                                    val postBridgeTarget = resolveResumeSeasonNumber(
+                                        seasons = _realSeasons.value,
+                                        episodesBySeason = _episodesBySeason.value,
+                                        watchedEpisodes = combinedWatched,
+                                        currentProgress = item.currentProgress.toInt(),
+                                        preferredLinkedSeason = item.linkedSeasonNumber
+                                    )
+                                    if (postBridgeTarget != _selectedSeasonNumber.value) {
+                                        selectSeason(postBridgeTarget, isUserAction = false)
+                                    }
+                                }
+                            }
                             refreshNextAiringEpisode(item)
                             markTransitionSeriesReady(seriesGen)
                             return@launch
                         }
                     }
 
-                    val targetSeasonToPreload = if (_selectedSeasonNumber.value > 0) _selectedSeasonNumber.value else 1
+                    val targetSeasonToPreload = if (!hasUserManuallySelectedSeason) {
+                        watchedPairs.filter { it.first > 0 }.maxOfOrNull { it.first }
+                            ?: item.linkedSeasonNumber?.takeIf { it > 0 }
+                            ?: _selectedSeasonNumber.value.takeIf { it > 0 }
+                            ?: 1
+                    } else {
+                        if (_selectedSeasonNumber.value > 0) _selectedSeasonNumber.value else 1
+                    }
 
                     // Parallel Fast Path (Chimanew / EaZy Nuvio+ Architecture):
                     // Concurrently resolve seasons and prefetch target season episodes over multiplexed HTTP/2 sockets
@@ -4359,7 +4434,18 @@ class DetailViewModel(
                         _realSeasons.value = sortedSeasons
 
                         val currentSelected = _selectedSeasonNumber.value
-                        val seasonToSelect = if (sortedSeasons.any { it.seasonNumber == currentSelected }) {
+                        val seasonToSelect = if (!hasUserManuallySelectedSeason) {
+                            val autoTarget = resolveResumeSeasonNumber(
+                                seasons = sortedSeasons,
+                                episodesBySeason = _episodesBySeason.value,
+                                watchedEpisodes = watchedPairs,
+                                currentProgress = item.currentProgress.toInt(),
+                                preferredLinkedSeason = item.linkedSeasonNumber
+                            )
+                            _selectedSeasonNumber.value = autoTarget
+                            if (item.id > 0L) autoSeasonAppliedForMediaId = item.id
+                            autoTarget
+                        } else if (sortedSeasons.any { it.seasonNumber == currentSelected }) {
                             currentSelected
                         } else {
                             val defaultSeason = sortedSeasons.firstOrNull { it.seasonNumber > 0 } ?: sortedSeasons.first()
@@ -4447,8 +4533,20 @@ class DetailViewModel(
 
                             _realSeasons.value = constructedSeasons
                             _episodesBySeason.value = grouped
-                            val defaultSeason = constructedSeasons.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
-                                ?: constructedSeasons.first().seasonNumber
+                            val defaultSeason = if (!hasUserManuallySelectedSeason) {
+                                resolveResumeSeasonNumber(
+                                    seasons = constructedSeasons,
+                                    episodesBySeason = grouped,
+                                    watchedEpisodes = watchedPairs,
+                                    currentProgress = item.currentProgress.toInt(),
+                                    preferredLinkedSeason = item.linkedSeasonNumber
+                                ).also {
+                                    if (item.id > 0L) autoSeasonAppliedForMediaId = item.id
+                                }
+                            } else {
+                                constructedSeasons.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
+                                    ?: constructedSeasons.first().seasonNumber
+                            }
                             _selectedSeasonNumber.value = defaultSeason
                             _realEpisodes.value = grouped[defaultSeason].orEmpty()
                             SeriesContentMemoryCache.putSeasons(item, resolvedTmdbId, constructedSeasons, effectiveAnilistId)
@@ -4503,6 +4601,19 @@ class DetailViewModel(
             }
             if (item.id > 0L) {
                 refreshSiblingSeasonBridge()
+                if (!hasUserManuallySelectedSeason && isShowOrAnime && _realSeasons.value.isNotEmpty()) {
+                    val combinedWatched = watchedPairs + _siblingSeasonWatched.value
+                    val postBridgeTarget = resolveResumeSeasonNumber(
+                        seasons = _realSeasons.value,
+                        episodesBySeason = _episodesBySeason.value,
+                        watchedEpisodes = combinedWatched,
+                        currentProgress = item.currentProgress.toInt(),
+                        preferredLinkedSeason = item.linkedSeasonNumber
+                    )
+                    if (postBridgeTarget != _selectedSeasonNumber.value) {
+                        selectSeason(postBridgeTarget, isUserAction = false)
+                    }
+                }
             }
             } finally {
                 markTransitionSeriesReady(seriesGen)
@@ -4589,7 +4700,71 @@ class DetailViewModel(
         }
     }
 
-    fun selectSeason(seasonNumber: Int) {
+    private fun resolveResumeSeasonNumber(
+        seasons: List<MediaSeason>,
+        episodesBySeason: Map<Int, List<MediaEpisode>>,
+        watchedEpisodes: Set<Pair<Int, Int>>,
+        currentProgress: Int = 0,
+        preferredLinkedSeason: Int? = null
+    ): Int {
+        if (seasons.isEmpty()) return preferredLinkedSeason?.takeIf { it > 0 } ?: 1
+        val regularSeasons = seasons.filter { it.seasonNumber > 0 }.sortedBy { it.seasonNumber }
+        val orderedSeasons = if (regularSeasons.isNotEmpty()) regularSeasons else seasons.sortedBy { it.seasonNumber }
+
+        val watchedRegular = watchedEpisodes.filter { (s, e) -> s > 0 && e > 0 }
+        if (watchedRegular.isNotEmpty()) {
+            val lastWatched = watchedRegular.maxWithOrNull(
+                compareBy<Pair<Int, Int>>({ it.first }, { it.second })
+            )
+            if (lastWatched != null) {
+                val (lastSeason, lastEp) = lastWatched
+                val seasonObj = orderedSeasons.firstOrNull { it.seasonNumber == lastSeason }
+                val seasonEps = episodesBySeason[lastSeason].orEmpty()
+                val effectiveCount = maxOf(seasonObj?.episodeCount ?: 0, seasonEps.size)
+                val hasMoreInSameSeason = when {
+                    seasonEps.isNotEmpty() -> seasonEps.any { ep ->
+                        ep.episodeNumber > lastEp && (ep.seasonNumber to ep.episodeNumber) !in watchedEpisodes
+                    }
+                    effectiveCount > 0 -> lastEp < effectiveCount
+                    else -> true
+                }
+                if (hasMoreInSameSeason && seasonObj != null) {
+                    return lastSeason
+                }
+                val nextSeason = orderedSeasons.firstOrNull { it.seasonNumber > lastSeason }
+                if (nextSeason != null) {
+                    return nextSeason.seasonNumber
+                }
+                if (seasonObj != null) {
+                    return lastSeason
+                }
+            }
+        }
+
+        if (preferredLinkedSeason != null && preferredLinkedSeason > 0 &&
+            orderedSeasons.any { it.seasonNumber == preferredLinkedSeason }
+        ) {
+            return preferredLinkedSeason
+        }
+
+        if (currentProgress > 0 && regularSeasons.isNotEmpty()) {
+            var remaining = currentProgress
+            for (s in regularSeasons) {
+                val count = maxOf(s.episodeCount, episodesBySeason[s.seasonNumber]?.size ?: 0)
+                if (count <= 0) return s.seasonNumber
+                if (remaining < count) return s.seasonNumber
+                remaining -= count
+            }
+            return regularSeasons.last().seasonNumber
+        }
+
+        return orderedSeasons.first().seasonNumber
+    }
+
+    fun selectSeason(seasonNumber: Int, isUserAction: Boolean = true) {
+        if (isUserAction) {
+            hasUserManuallySelectedSeason = true
+        }
         _selectedSeasonNumber.value = seasonNumber
         reloadCommentsForSeason(seasonNumber)
 
@@ -5145,6 +5320,7 @@ class DetailViewModel(
     }
 
     fun toggleEpisodeWatched(episode: MediaEpisode) {
+        hasUserManuallySelectedSeason = true
         viewModelScope.launch(Dispatchers.IO) {
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0) return@launch
@@ -5183,6 +5359,7 @@ class DetailViewModel(
     }
 
     fun markPreviousEpisodesWatched(episode: MediaEpisode) {
+        hasUserManuallySelectedSeason = true
         viewModelScope.launch(Dispatchers.IO) {
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0) return@launch
@@ -5201,6 +5378,7 @@ class DetailViewModel(
     }
 
     fun toggleSeasonWatched(seasonNumber: Int) {
+        hasUserManuallySelectedSeason = true
         viewModelScope.launch(Dispatchers.IO) {
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0) return@launch
@@ -5244,6 +5422,7 @@ class DetailViewModel(
         seasonNumber: Int,
         orderedSeasonNumbers: List<Int>? = null
     ) {
+        hasUserManuallySelectedSeason = true
         viewModelScope.launch(Dispatchers.IO) {
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0) return@launch
@@ -5567,6 +5746,8 @@ class DetailViewModel(
         _isLoadingWatchProviders.value = false
         _awards.value = emptyList()
         lastWatchAwardsKey = null
+        hasUserManuallySelectedSeason = false
+        autoSeasonAppliedForMediaId = null
 
         val resolvedTmdb = targetItem?.tmdbId ?: (if (targetId > 0L) SeriesContentMemoryCache.resolvedTmdbIdCache[targetId] else null)
         val cachedSeasons = SeriesContentMemoryCache.findSeasons(targetItem, resolvedTmdb, targetId, targetItem?.anilistId)
@@ -5575,8 +5756,24 @@ class DetailViewModel(
         if (validSeasons.isNotEmpty()) {
             _realSeasons.value = validSeasons
             _episodesBySeason.value = cachedGrouped.orEmpty()
-            val defaultSeason = validSeasons.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
-                ?: validSeasons.first().seasonNumber
+            val cachedWatched = if (targetId > 0L) {
+                latestEpisodeProgressCache[targetId].orEmpty()
+                    .filter { it.isWatched }
+                    .map { it.seasonNumber to it.episodeNumber }
+                    .toSet() + _siblingSeasonWatched.value
+            } else emptySet()
+            val defaultSeason = if (targetItem == null || targetItem.mediaType == MediaType.SHOW || targetItem.mediaType == MediaType.ANIME) {
+                resolveResumeSeasonNumber(
+                    seasons = validSeasons,
+                    episodesBySeason = cachedGrouped.orEmpty(),
+                    watchedEpisodes = cachedWatched,
+                    currentProgress = targetItem?.currentProgress?.toInt() ?: 0,
+                    preferredLinkedSeason = targetItem?.linkedSeasonNumber
+                )
+            } else {
+                validSeasons.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
+                    ?: validSeasons.first().seasonNumber
+            }
             _selectedSeasonNumber.value = defaultSeason
             _realEpisodes.value = cachedGrouped?.get(defaultSeason).orEmpty()
             if (!cachedGrouped.isNullOrEmpty()) {
@@ -5645,8 +5842,27 @@ class DetailViewModel(
             if (valid.isNotEmpty()) {
                 _realSeasons.value = valid
                 _episodesBySeason.value = cachedGrouped.orEmpty()
-                val defaultSeason = valid.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
-                    ?: valid.first().seasonNumber
+                val cachedWatched = if (targetId > 0L) {
+                    latestEpisodeProgressCache[targetId].orEmpty()
+                        .filter { it.isWatched }
+                        .map { it.seasonNumber to it.episodeNumber }
+                        .toSet() + _siblingSeasonWatched.value
+                } else emptySet()
+                val defaultSeason = if (!hasUserManuallySelectedSeason &&
+                    (targetItem == null || targetItem.mediaType == MediaType.SHOW || targetItem.mediaType == MediaType.ANIME)
+                ) {
+                    resolveResumeSeasonNumber(
+                        seasons = valid,
+                        episodesBySeason = cachedGrouped.orEmpty(),
+                        watchedEpisodes = cachedWatched,
+                        currentProgress = targetItem?.currentProgress?.toInt() ?: 0,
+                        preferredLinkedSeason = targetItem?.linkedSeasonNumber
+                    )
+                } else if (hasUserManuallySelectedSeason && valid.any { it.seasonNumber == _selectedSeasonNumber.value }) {
+                    _selectedSeasonNumber.value
+                } else {
+                    valid.firstOrNull { it.seasonNumber > 0 }?.seasonNumber ?: valid.first().seasonNumber
+                }
                 _selectedSeasonNumber.value = defaultSeason
                 _realEpisodes.value = cachedGrouped?.get(defaultSeason).orEmpty()
                 if (!cachedGrouped.isNullOrEmpty()) {

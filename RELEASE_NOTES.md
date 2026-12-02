@@ -1,4 +1,8 @@
 ### What's New (User-Friendly)
+- **Smart Season Selection & Episode Resume Positioning:**
+  - Opening a TV show or anime now automatically selects the season containing the next unwatched episode after your progress (and advances to the next season automatically once a season is completed).
+  - The **Episodes** carousel now opens directly positioned at the episode right after the last one you watched across all season lengths and multi-season shows, and vertical episode layouts include a quick **Next** jump pill right in the Episodes header.
+  - Hardened SIMKL login and token refresh so secret-less accounts work cleanly without sending an empty secret.
 - **Universal Automatic Cover Repair (Library + Discover, Hero Banners & Previews):**
   - Automatic broken-cover repair now works on **non-library titles too** — including the **Discover Hero Banner**, Discover Hero Carousel, Top 10 Today, Streaming Services, Curated Lists, Taste-Matched picks, Daily Critics' Pick, Search Results, Home Trending Hero slides, and Preview pages before adding to your Library.
   - Replaced covers always follow your **Artwork Priority** order for that media category, verify that the image link actually delivers a real image (filtering out broken or blank responses), respect any sources you've disabled or excluded on a title, and carry the working cover with you automatically if you add the title to your Library.
@@ -53,6 +57,11 @@
   - Fixed the Library search keyboard re-opening when returning from an entry, preserved your active tab and position in **Library Settings** when visiting Manage Categories, eliminated the brief Home flash before first-run Onboarding, and ensured full backup/restore coverage for multi-group memberships and group settings.
 
 ### Technical Details
+- **Smart Resume Season Selection & Episode Carousel Positioning (`DetailViewModel.kt`, `DetailSeriesContent.kt`, `DetailScreen.kt`):**
+  - Added `resolveResumeSeasonNumber` + `hasUserManuallySelectedSeason` / `autoSeasonAppliedForMediaId` tracking in `DetailViewModel` across `replaceAuxStateForTarget`, `restoreSeriesFromMemoryCache`, `activeRoomDataFlow`, `launchSeriesContentFetch`, `onLibraryItemReady`, `selectSeason`, and watched-mutation handlers so the season containing the next unwatched episode is selected automatically without overriding manual season switches.
+  - Added `computeResumeEpisodeIndex` in `DetailSeriesContent` (removing the old `episodes.size > 10` gate and cumulative-progress mismatch) to initialize and sync `EpisodeHorizontalRow`'s `LazyRow` to the episode immediately following the last watched entry, improved initial scroll positioning in `SeasonPosterScrollRow` and `SeasonTextChipScrollRow`, and added a `"Next: E..."` jump chip for vertical episode layouts wired via `onJumpToVerticalEpisodeOffset` in `DetailScreen`.
+- **Secret-Less SIMKL OAuth Hardening (`TrackerAccountVerifier.kt`, `MainActivity.kt`):**
+  - Omitted `client_secret` from SIMKL authorization code exchange and refresh-token requests whenever `SIMKL_CLIENT_SECRET` is blank.
 - **Universal External Cover Auto-Repair & Per-Title Exclusions (`CoverAutoHealManager.kt`, `DiscoverView.kt`, `DiscoverEnhancements.kt`, `NuvioRailPosterCard.kt`, `MediaCard.kt`, `HomeDashboardView.kt`, `DetailScreen.kt`, `DetailViewModel.kt`, `SearchResultItem.kt`):**
   - Extended `CoverAutoHealManager` with `ExternalCoverHealRequest`, canonical `itemKey` helpers, an in-memory reactive `StateFlow<Map<String, String>>` (`healedUrls` + scoped `rememberHealedCoverUrl` / `lookupHealedUrl`), and `requestHealExternalCover` so non-library Discover/Hero/Preview items self-heal in `ArtworkWaterfallRepository` priority order without database writes until added.
   - Tightened `CoverAutoHealManager.isImageUrlReachable` to validate `image/*` `Content-Type` / byte length on `HEAD` and inspect image magic bytes (`JPEG`/`PNG`/`GIF`/`BMP`/`WebP`/`AVIF`/`HEIF`/`SVG`) while rejecting HTML/JSON error bodies on ranged `GET`.
