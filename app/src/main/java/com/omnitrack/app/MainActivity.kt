@@ -298,15 +298,16 @@ class MainActivity : ComponentActivity() {
                 when (service) {
                     "simkl" -> {
                         try {
-                            val payload = """
-                                {
-                                    "code": "$code",
-                                    "client_id": "${TrackerAccountVerifier.SIMKL_CLIENT_ID}",
-                                    "client_secret": "${TrackerAccountVerifier.SIMKL_CLIENT_SECRET}",
-                                    "redirect_uri": "$effectiveRedirectUri",
-                                    "grant_type": "authorization_code"
+                            val simklSecret = TrackerAccountVerifier.SIMKL_CLIENT_SECRET
+                            val payload = buildJsonObject {
+                                put("code", code)
+                                put("client_id", TrackerAccountVerifier.SIMKL_CLIENT_ID)
+                                if (simklSecret.isNotBlank()) {
+                                    put("client_secret", simklSecret)
                                 }
-                            """.trimIndent()
+                                put("redirect_uri", effectiveRedirectUri)
+                                put("grant_type", "authorization_code")
+                            }.toString()
                             val req = Request.Builder()
                                 .url("https://api.simkl.com/oauth/token")
                                 .post(payload.toRequestBody("application/json".toMediaType()))

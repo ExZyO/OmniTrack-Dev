@@ -883,7 +883,12 @@ object TrackerAccountVerifier {
                             "https://api.simkl.com/oauth/token"
                         )
                         for (url in endpoints) {
-                            val payload = """{"grant_type":"refresh_token","client_id":"$SIMKL_CLIENT_ID","client_secret":"$SIMKL_CLIENT_SECRET","refresh_token":"$rt"}"""
+                            val simklSecret = SIMKL_CLIENT_SECRET
+                            val payload = if (simklSecret.isNotBlank()) {
+                                """{"grant_type":"refresh_token","client_id":"$SIMKL_CLIENT_ID","client_secret":"$simklSecret","refresh_token":"$rt"}"""
+                            } else {
+                                """{"grant_type":"refresh_token","client_id":"$SIMKL_CLIENT_ID","refresh_token":"$rt"}"""
+                            }
                             val req = Request.Builder()
                                 .url(url)
                                 .header("Content-Type", "application/json")
