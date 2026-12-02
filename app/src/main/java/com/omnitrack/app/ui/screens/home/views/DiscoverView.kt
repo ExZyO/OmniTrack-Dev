@@ -101,6 +101,8 @@ import coil3.request.crossfade
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.ai.AiQueryEngine
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.artwork.CoverAutoHealManager
+import com.omnitrack.app.data.artwork.toExternalCoverHealRequest
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
@@ -1215,9 +1217,18 @@ fun DiscoverView(
                                     customCoverPath = null,
                                     customBannerPath = null,
                                     artworkRole = "DEFAULT",
+                                    imdbId = item.imdbId,
+                                    tmdbId = item.tmdbId,
+                                    anilistId = item.anilistId,
+                                    malId = item.malId,
                                     originCountry = item.originCountry,
                                     platform = item.platform,
                                     runtimeMinutes = item.runtimeMinutes,
+                                    steamAppId = item.steamAppId,
+                                    vndbId = item.vndbId,
+                                    hardcoverId = item.hardcoverId,
+                                    bangumiId = item.bangumiId,
+                                    igdbId = item.igdbId,
                                     openLibraryId = item.openLibraryId,
                                     bookAuthor = item.bookAuthor,
                                     bookFormat = item.bookFormat,
@@ -1795,6 +1806,9 @@ fun DiscoverView(
                                             coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                                             fallbackCoverUrl = item.coverUrl,
                                             healMediaId = inLib?.id,
+                                            externalHealRequest = if (inLib == null && item.mediaType != MediaType.FANFICTION) {
+                                                item.toExternalCoverHealRequest(item.coverUrl)
+                                            } else null,
                                             subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
                                             rating = item.communityScore,
                                             inLibraryBadge = inLib != null,
@@ -2042,7 +2056,16 @@ private fun DiscoverSpotlightBanner(
 ) {
     val context = LocalContext.current
     val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
+    val itemKey = remember(item) { CoverAutoHealManager.itemKeyForSearchItem(item) }
+    val preferredLibCover = libraryMatch?.let { ArtworkModelResolver.preferredCover(it) }
+    val healedCover = CoverAutoHealManager.rememberHealedCoverUrl(
+        url1 = preferredLibCover,
+        url2 = libraryMatch?.coverUrl,
+        url3 = item.coverUrl,
+        itemKey = itemKey
+    )
     val coverCandidates = remember(
+        healedCover,
         libraryMatch?.customCoverPath,
         libraryMatch?.customBannerPath,
         libraryMatch?.artworkRole,
@@ -2050,13 +2073,28 @@ private fun DiscoverSpotlightBanner(
         item.coverUrl
     ) {
         buildSpotlightCandidates(
-            libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+            healedCover,
+            preferredLibCover,
             libraryMatch?.coverUrl,
             item.coverUrl
         )
     }
     var coverAttempt by remember(coverCandidates) { mutableIntStateOf(0) }
     val coverModel = coverCandidates.getOrNull(coverAttempt)
+    val triggerCoverHeal: (String?) -> Unit = { failedUrl ->
+        if (libraryMatch != null && libraryMatch.id > 0L) {
+            CoverAutoHealManager.requestHealLibraryCover(
+                context = context,
+                mediaId = libraryMatch.id,
+                failedUrl = failedUrl ?: preferredLibCover ?: libraryMatch.coverUrl
+            )
+        } else if (item.mediaType != MediaType.FANFICTION) {
+            CoverAutoHealManager.requestHealExternalCover(
+                context = context,
+                request = item.toExternalCoverHealRequest(failedUrl ?: item.coverUrl)
+            )
+        }
+    }
 
     val bannerCandidates = remember(
         libraryMatch?.customBannerPath,
@@ -2085,6 +2123,11 @@ private fun DiscoverSpotlightBanner(
     val coverRequest = remember(coverModel, context) {
         coverModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
     }
+    LaunchedEffect(itemKey, libraryMatch?.id, coverRequest, healedCover) {
+        if (coverRequest == null && healedCover == null && item.mediaType != MediaType.FANFICTION) {
+            triggerCoverHeal(null)
+        }
+    }
     val focalX = libraryMatch?.bannerFocalX ?: 0f
     val focalY = libraryMatch?.bannerFocalY ?: 0f
     val zoom = (libraryMatch?.bannerZoom ?: 1f).coerceIn(1f, 2.5f)
@@ -2103,7 +2146,12 @@ private fun DiscoverSpotlightBanner(
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(focalX.coerceIn(-1f, 1f), focalY.coerceIn(-1f, 1f)),
-                onError = { bannerAttempt += 1 },
+                onError = {
+                    (bannerModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                        (context.applicationContext as? OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                    }
+                    bannerAttempt += 1
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -2124,8 +2172,13 @@ private fun DiscoverSpotlightBanner(
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
                 onError = {
+                    (coverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                        (context.applicationContext as? OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                    }
                     if (coverAttempt + 1 < coverCandidates.size) {
                         coverAttempt += 1
+                    } else {
+                        triggerCoverHeal(coverModel as? String)
                     }
                 },
                 modifier = Modifier
@@ -2213,12 +2266,8 @@ private fun DiscoverSpotlightBanner(
                             }
                             if (coverAttempt + 1 < coverCandidates.size) {
                                 coverAttempt += 1
-                            } else if (libraryMatch != null && libraryMatch.id > 0L) {
-                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
-                                    context = context,
-                                    mediaId = libraryMatch.id,
-                                    failedUrl = (coverModel as? String) ?: libraryMatch.customCoverPath ?: libraryMatch.coverUrl
-                                )
+                            } else {
+                                triggerCoverHeal(coverModel as? String)
                             }
                         },
                         modifier = Modifier.fillMaxSize()

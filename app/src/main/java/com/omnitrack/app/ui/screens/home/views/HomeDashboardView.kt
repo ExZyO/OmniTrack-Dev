@@ -115,7 +115,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.omnitrack.app.R
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.artwork.CoverAutoHealManager
+import com.omnitrack.app.data.artwork.ExternalCoverHealRequest
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
+import com.omnitrack.app.data.artwork.toExternalCoverHealRequest
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.CategoryEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -2194,7 +2197,10 @@ private data class ResolvedHomeHeroSlide(
     val hasSteam: Boolean = false,
     val progressLabel: String = "",
     val remainingCount: Int = 0,
-    val ratingKey: String = ""
+    val ratingKey: String = "",
+    val localMediaId: Long? = null,
+    val rawCoverUrl: String? = null,
+    val externalHealRequest: ExternalCoverHealRequest? = null
 )
 
 @Composable
@@ -2231,8 +2237,15 @@ private fun rememberResolvedHomeHeroSlide(
         }
     }
     return if (localItem != null) {
-        val coverModel: Any? = remember(localItem.customCoverPath, localItem.customBannerPath, localItem.artworkRole, localItem.coverUrl, localItem.bannerUrl) {
-            ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(localItem))
+        val preferredCoverUrl = ArtworkModelResolver.preferredCover(localItem)
+        val healedCover = CoverAutoHealManager.rememberHealedCoverUrl(
+            url1 = preferredCoverUrl,
+            url2 = localItem.coverUrl,
+            itemKey = CoverAutoHealManager.itemKeyForSummary(localItem)
+        )
+        val coverModel: Any? = remember(healedCover, localItem.customCoverPath, localItem.customBannerPath, localItem.artworkRole, localItem.coverUrl, localItem.bannerUrl) {
+            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it) ?: it }
+                ?: ArtworkModelResolver.toCoilModel(preferredCoverUrl)
         }
         val authenticBannerModel = remember(localItem.customBannerPath, localItem.bannerUrl, localItem.artworkRole, localItem.customCoverPath, localItem.coverUrl) {
             ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(localItem))
@@ -2301,11 +2314,20 @@ private fun rememberResolvedHomeHeroSlide(
             hasSteam = localItem.steamAppId != null,
             progressLabel = progressLabel,
             remainingCount = remainingCount,
-            ratingKey = PreferenceManager.ratingVisibilityKey(localItem)
+            ratingKey = PreferenceManager.ratingVisibilityKey(localItem),
+            localMediaId = localItem.id,
+            rawCoverUrl = localItem.customCoverPath ?: localItem.coverUrl
         )
     } else {
         val item = (slide as HomeHeroSlide.TrendingSlide).item
-        val coverModel: Any? = remember(item.coverUrl) { ArtworkModelResolver.toCoilModel(item.coverUrl) }
+        val healedCover = CoverAutoHealManager.rememberHealedCoverUrl(
+            url1 = item.coverUrl,
+            itemKey = CoverAutoHealManager.itemKeyForSearchItem(item)
+        )
+        val coverModel: Any? = remember(healedCover, item.coverUrl) {
+            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it) ?: it }
+                ?: ArtworkModelResolver.toCoilModel(item.coverUrl)
+        }
         val authenticBannerModel = remember(item.bannerUrl, item.coverUrl) {
             item.bannerUrl?.takeIf {
                 it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
@@ -2359,7 +2381,11 @@ private fun rememberResolvedHomeHeroSlide(
             hasSteam = item.steamAppId != null,
             progressLabel = progressHint,
             remainingCount = 0,
-            ratingKey = PreferenceManager.ratingVisibilityKeyForSearch(item)
+            ratingKey = PreferenceManager.ratingVisibilityKeyForSearch(item),
+            rawCoverUrl = item.coverUrl,
+            externalHealRequest = if (item.mediaType != MediaType.FANFICTION) {
+                item.toExternalCoverHealRequest(item.coverUrl)
+            } else null
         )
     }
 }
@@ -2433,6 +2459,25 @@ private fun ChimanewHeroBackdropLayer(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
+            onError = {
+                (data.posterModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                    (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                }
+                if (data.localMediaId != null && data.localMediaId > 0L) {
+                    CoverAutoHealManager.requestHealLibraryCover(
+                        context = context,
+                        mediaId = data.localMediaId,
+                        failedUrl = (data.posterModel as? String) ?: data.rawCoverUrl
+                    )
+                } else if (data.externalHealRequest != null) {
+                    CoverAutoHealManager.requestHealExternalCover(
+                        context = context,
+                        request = data.externalHealRequest.copy(
+                            failedUrl = (data.posterModel as? String) ?: data.rawCoverUrl ?: data.externalHealRequest.failedUrl
+                        )
+                    )
+                }
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -2530,6 +2575,22 @@ private fun ChimanewHeroForegroundRow(
                     .background(DarkSurfaceCard)
                     .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
             ) {
+                LaunchedEffect(posterModel, data.localMediaId, data.externalHealRequest, mediaType) {
+                    if (posterModel == null && mediaType != MediaType.FANFICTION) {
+                        if (data.localMediaId != null && data.localMediaId > 0L) {
+                            CoverAutoHealManager.requestHealLibraryCover(
+                                context = context,
+                                mediaId = data.localMediaId,
+                                failedUrl = data.rawCoverUrl
+                            )
+                        } else if (data.externalHealRequest != null) {
+                            CoverAutoHealManager.requestHealExternalCover(
+                                context = context,
+                                request = data.externalHealRequest
+                            )
+                        }
+                    }
+                }
                 if (posterModel != null) {
                     val posterRequest = remember(posterModel, context) {
                         ImageRequest.Builder(context)
@@ -2542,6 +2603,25 @@ private fun ChimanewHeroForegroundRow(
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        onError = {
+                            (posterModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                            }
+                            if (data.localMediaId != null && data.localMediaId > 0L) {
+                                CoverAutoHealManager.requestHealLibraryCover(
+                                    context = context,
+                                    mediaId = data.localMediaId,
+                                    failedUrl = (posterModel as? String) ?: data.rawCoverUrl
+                                )
+                            } else if (data.externalHealRequest != null) {
+                                CoverAutoHealManager.requestHealExternalCover(
+                                    context = context,
+                                    request = data.externalHealRequest.copy(
+                                        failedUrl = (posterModel as? String) ?: data.rawCoverUrl ?: data.externalHealRequest.failedUrl
+                                    )
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (posterFallback != null) {
@@ -4091,6 +4171,9 @@ private fun HomeDiscoverSearchShelf(
                     coverUrl = libMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                     fallbackCoverUrl = item.coverUrl,
                     healMediaId = libMatch?.id,
+                    externalHealRequest = if (libMatch == null && item.mediaType != MediaType.FANFICTION) {
+                        item.toExternalCoverHealRequest(item.coverUrl)
+                    } else null,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: (item.mediaType.displayName + (item.releaseYear?.let { " \u00B7 $it" } ?: "")),
                     rating = libMatch?.userRating ?: libMatch?.communityScore ?: item.communityScore,
                     onClick = {

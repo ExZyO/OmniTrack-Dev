@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.artwork.CoverAutoHealManager
+import com.omnitrack.app.data.artwork.toExternalCoverHealRequest
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.enrichment.WatchProvidersAndAwardsClient
 import com.omnitrack.app.data.preferences.PreferenceManager
@@ -151,9 +153,18 @@ fun DailyCriticsPickCard(
             .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
             .clickable { onOpenDetails() }
     ) {
-        val coverCandidates = remember(libraryMatch?.customCoverPath, libraryMatch?.artworkRole, libraryMatch?.coverUrl, item.coverUrl) {
+        val itemKey = remember(item) { CoverAutoHealManager.itemKeyForSearchItem(item) }
+        val preferredLibCover = libraryMatch?.let { ArtworkModelResolver.preferredCover(it) }
+        val healedCover = CoverAutoHealManager.rememberHealedCoverUrl(
+            url1 = preferredLibCover,
+            url2 = libraryMatch?.coverUrl,
+            url3 = item.coverUrl,
+            itemKey = itemKey
+        )
+        val coverCandidates = remember(healedCover, libraryMatch?.customCoverPath, libraryMatch?.artworkRole, libraryMatch?.coverUrl, item.coverUrl) {
             buildArtworkCandidates(
-                libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+                healedCover,
+                preferredLibCover,
                 libraryMatch?.coverUrl,
                 item.coverUrl
             )
@@ -162,6 +173,7 @@ fun DailyCriticsPickCard(
         val coverModel = coverCandidates.getOrNull(coverAttempt)
         val bannerDisabled = libraryMatch != null && ArtworkModelResolver.isBannerDisabled(libraryMatch)
         val backdropCandidates = remember(
+            healedCover,
             libraryMatch?.customBannerPath,
             libraryMatch?.bannerUrl,
             libraryMatch?.artworkRole,
@@ -174,7 +186,8 @@ fun DailyCriticsPickCard(
             else buildArtworkCandidates(
                 libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) },
                 item.bannerUrl?.takeIf { it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it) },
-                libraryMatch?.let { ArtworkModelResolver.preferredCover(it) },
+                healedCover,
+                preferredLibCover,
                 item.coverUrl
             )
         }
@@ -220,10 +233,17 @@ fun DailyCriticsPickCard(
                     if (coverAttempt + 1 < coverCandidates.size) {
                         coverAttempt += 1
                     } else if (libraryMatch != null && libraryMatch.id > 0L) {
-                        com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                        CoverAutoHealManager.requestHealLibraryCover(
                             context = context,
                             mediaId = libraryMatch.id,
                             failedUrl = (coverModel as? String) ?: libraryMatch.customCoverPath ?: libraryMatch.coverUrl
+                        )
+                    } else if (item.mediaType != com.omnitrack.app.data.model.MediaType.FANFICTION) {
+                        CoverAutoHealManager.requestHealExternalCover(
+                            context = context,
+                            request = item.toExternalCoverHealRequest(
+                                failedUrl = (coverModel as? String) ?: item.coverUrl
+                            )
                         )
                     }
                 },
@@ -586,6 +606,9 @@ fun StreamingServiceDiscoverSection(
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                         fallbackCoverUrl = item.coverUrl,
                         healMediaId = inLib?.id,
+                        externalHealRequest = if (inLib == null && item.mediaType != com.omnitrack.app.data.model.MediaType.FANFICTION) {
+                            item.toExternalCoverHealRequest(item.coverUrl)
+                        } else null,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,
@@ -645,6 +668,9 @@ fun Top10TodayDiscoverSection(
                             coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                             fallbackCoverUrl = item.coverUrl,
                             healMediaId = inLib?.id,
+                            externalHealRequest = if (inLib == null && item.mediaType != com.omnitrack.app.data.model.MediaType.FANFICTION) {
+                                item.toExternalCoverHealRequest(item.coverUrl)
+                            } else null,
                             subtitle = item.releaseYear ?: item.mediaType.displayName,
                             rating = item.communityScore,
                             inLibraryBadge = inLib != null,
@@ -707,6 +733,9 @@ fun TasteMatchedDiscoverSection(
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                     fallbackCoverUrl = item.coverUrl,
                     healMediaId = inLib?.id,
+                    externalHealRequest = if (inLib == null && item.mediaType != com.omnitrack.app.data.model.MediaType.FANFICTION) {
+                        item.toExternalCoverHealRequest(item.coverUrl)
+                    } else null,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
                     rating = item.communityScore,
                     inLibraryBadge = inLib != null,
@@ -817,6 +846,9 @@ fun CuratedFilterDiscoverSection(
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                         fallbackCoverUrl = item.coverUrl,
                         healMediaId = inLib?.id,
+                        externalHealRequest = if (inLib == null && item.mediaType != com.omnitrack.app.data.model.MediaType.FANFICTION) {
+                            item.toExternalCoverHealRequest(item.coverUrl)
+                        } else null,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
                         rating = item.communityScore,
                         inLibraryBadge = inLib != null,

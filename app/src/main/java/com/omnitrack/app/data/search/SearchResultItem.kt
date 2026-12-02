@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.search
 
+import com.omnitrack.app.data.artwork.CoverAutoHealManager
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
@@ -52,11 +53,15 @@ data class SearchResultItem(
     val fanficMetaJson: String? = null
 ) {
     fun toMediaItemEntity(status: TrackingStatus = TrackingStatus.PLAN_TO_TRACK): MediaItemEntity {
+        val effectiveCover = CoverAutoHealManager.lookupHealedUrl(
+            url1 = coverUrl,
+            itemKey = CoverAutoHealManager.itemKeyForSearchItem(this)
+        ) ?: coverUrl
         return MediaItemEntity(
             title = title,
             nativeTitle = nativeTitle,
             synopsis = synopsis,
-            coverUrl = LosslessCoverMapper.toLosslessUrl(coverUrl),
+            coverUrl = LosslessCoverMapper.toLosslessUrl(effectiveCover),
             bannerUrl = bannerUrl?.let { LosslessCoverMapper.toLosslessUrl(it) },
             mediaType = mediaType,
             status = status,

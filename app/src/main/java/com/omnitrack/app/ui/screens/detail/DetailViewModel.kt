@@ -2437,16 +2437,30 @@ class DetailViewModel(
 
     fun addToLibrary(item: MediaItemEntity, onAdded: (Long) -> Unit = {}) {
         viewModelScope.launch {
-            val isWebFic = item.mediaType == MediaType.FANFICTION || !item.fanficSourceUrl.isNullOrBlank()
+            val healedCover = com.omnitrack.app.data.artwork.CoverAutoHealManager.lookupHealedUrl(
+                url1 = item.customCoverPath,
+                url2 = item.coverUrl,
+                itemKey = com.omnitrack.app.data.artwork.CoverAutoHealManager.itemKeyForEntity(item)
+            )
+            val resolvedItem = if (!healedCover.isNullOrBlank()) {
+                val updateCustom = !item.customCoverPath.isNullOrBlank() &&
+                    (item.customCoverPath == item.coverUrl ||
+                        com.omnitrack.app.data.artwork.CoverAutoHealManager.lookupHealedUrl(url1 = item.customCoverPath) == healedCover)
+                item.copy(
+                    coverUrl = healedCover,
+                    customCoverPath = if (updateCustom) healedCover else item.customCoverPath
+                )
+            } else item
+            val isWebFic = resolvedItem.mediaType == MediaType.FANFICTION || !resolvedItem.fanficSourceUrl.isNullOrBlank()
             val existing = if (isWebFic) {
                 repository.findExistingMedia(
-                    fanficWorkId = item.fanficWorkId,
-                    fanficSourceUrl = item.fanficSourceUrl,
-                    title = item.title,
-                    mediaType = item.mediaType
+                    fanficWorkId = resolvedItem.fanficWorkId,
+                    fanficSourceUrl = resolvedItem.fanficSourceUrl,
+                    title = resolvedItem.title,
+                    mediaType = resolvedItem.mediaType
                 )
             } else null
-            val newId = existing?.id?.takeIf { it > 0L } ?: repository.insertMedia(item.copy(id = 0L))
+            val newId = existing?.id?.takeIf { it > 0L } ?: repository.insertMedia(resolvedItem.copy(id = 0L))
             if (isWebFic && newId > 0L) {
                 val previewChaps = _fanficAuxState.value.previewChapters
                 if (previewChaps.isNotEmpty()) {
@@ -2462,7 +2476,7 @@ class DetailViewModel(
                         prefs.setMediaCategories(newId, setOf(defCat))
                     }
                 }
-                val savedItem = (existing ?: item).copy(id = newId)
+                val savedItem = (existing ?: resolvedItem).copy(id = newId)
                 latestRoomItemCache[newId] = savedItem
                 val prevKey = DetailAuxMemoryCache.getCacheKey(item)
                 val tmdbKey = item.tmdbId?.let {

@@ -189,8 +189,16 @@ fun MediaCard(
     // In landscape mode, prioritize bannerUrl (16:9 backdrop) over portrait cover
     // CONTRACT: Manual customBannerPath / customCoverPath strictly takes top priority
     val downsampleCovers = perf.downsampleGridCovers
+    val healedCover = if (!isLandscape) {
+        com.omnitrack.app.data.artwork.CoverAutoHealManager.rememberHealedCoverUrl(
+            url1 = item.customCoverPath,
+            url2 = item.coverUrl,
+            itemKey = com.omnitrack.app.data.artwork.CoverAutoHealManager.itemKeyForSummary(item)
+        )
+    } else null
     val primaryModel = remember(
         isLandscape,
+        healedCover,
         item.customBannerPath,
         item.bannerUrl,
         item.artworkRole,
@@ -210,10 +218,17 @@ fun MediaCard(
                     if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(it) else LosslessCoverMapper.toLosslessUrl(it)
                 }
         } else {
-            com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
-                item.customCoverPath?.takeIf { it.isNotBlank() },
-                preferGridThumbnail = downsampleCovers
-            )
+            val healedModel = healedCover?.takeIf { it.isNotBlank() }?.let { healed ->
+                com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                    healed,
+                    preferGridThumbnail = downsampleCovers
+                ) ?: healed
+            }
+            healedModel
+                ?: com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                    item.customCoverPath?.takeIf { it.isNotBlank() },
+                    preferGridThumbnail = downsampleCovers
+                )
                 ?: if (!customPosterFailed && customPosterUrl != null) customPosterUrl
                 else {
                     if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(item.coverUrl)
@@ -345,12 +360,35 @@ fun MediaCard(
                             useRawFallback = true
                         } else {
                             fanficArtFailed = true
-                            if (!isLandscape && item.id > 0L) {
-                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
-                                    context = context,
-                                    mediaId = item.id,
-                                    failedUrl = (activeModel as? String) ?: item.customCoverPath ?: item.coverUrl
-                                )
+                            if (!isLandscape) {
+                                if (item.id > 0L) {
+                                    com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                        context = context,
+                                        mediaId = item.id,
+                                        failedUrl = (activeModel as? String) ?: item.customCoverPath ?: item.coverUrl
+                                    )
+                                } else if (item.mediaType != MediaType.FANFICTION) {
+                                    com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealExternalCover(
+                                        context = context,
+                                        request = with(com.omnitrack.app.data.artwork.CoverAutoHealManager) {
+                                            com.omnitrack.app.data.artwork.ExternalCoverHealRequest(
+                                                title = item.title,
+                                                mediaType = item.mediaType,
+                                                nativeTitle = item.nativeTitle,
+                                                originCountry = item.originCountry,
+                                                anilistId = item.anilistId,
+                                                malId = item.malId,
+                                                tmdbId = item.tmdbId,
+                                                vndbId = item.vndbId,
+                                                steamAppId = item.steamAppId,
+                                                openLibraryId = item.openLibraryId,
+                                                bookAuthor = item.bookAuthor,
+                                                comicVineId = item.comicVineId,
+                                                failedUrl = (activeModel as? String) ?: item.coverUrl
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     },

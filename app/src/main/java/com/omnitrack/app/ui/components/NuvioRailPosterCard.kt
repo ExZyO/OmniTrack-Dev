@@ -39,6 +39,7 @@ import coil3.size.Precision
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.artwork.CoverAutoHealManager
+import com.omnitrack.app.data.artwork.ExternalCoverHealRequest
 import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -66,6 +67,7 @@ fun NuvioRailPosterCard(
     inLibraryBadge: Boolean = false,
     fallbackCoverUrl: String? = null,
     healMediaId: Long? = null,
+    externalHealRequest: ExternalCoverHealRequest? = null,
     isFanfic: Boolean = false,
     fanficAuthor: String? = null,
     fanficFandom: String? = null,
@@ -93,7 +95,12 @@ fun NuvioRailPosterCard(
                 .background(DarkSurfaceElevated)
                 .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(cornerRadius))
         ) {
-            val imageCandidates = remember(coverUrl, fallbackCoverUrl, perf.downsampleGridCovers) {
+            val healedCover = CoverAutoHealManager.rememberHealedCoverUrl(
+                url1 = coverUrl,
+                url2 = fallbackCoverUrl,
+                itemKey = externalHealRequest?.let { CoverAutoHealManager.itemKey(it) }
+            )
+            val imageCandidates = remember(healedCover, coverUrl, fallbackCoverUrl, perf.downsampleGridCovers) {
                 buildList {
                     fun addCandidate(raw: String?, preferGrid: Boolean) {
                         val model = ArtworkModelResolver.toCoilModel(raw, preferGridThumbnail = preferGrid)
@@ -106,6 +113,11 @@ fun NuvioRailPosterCard(
                         } ?: return
                         if (!contains(trimmed)) add(trimmed)
                     }
+                    addCandidate(healedCover, perf.downsampleGridCovers)
+                    if (perf.downsampleGridCovers) {
+                        addCandidate(healedCover, false)
+                    }
+                    addRawHttp(healedCover)
                     addCandidate(coverUrl, perf.downsampleGridCovers)
                     if (perf.downsampleGridCovers) {
                         addCandidate(coverUrl, false)
@@ -120,6 +132,22 @@ fun NuvioRailPosterCard(
             }
             var attemptIndex by remember(imageCandidates) { mutableIntStateOf(0) }
             val imageModel = imageCandidates.getOrNull(attemptIndex)
+            androidx.compose.runtime.LaunchedEffect(imageModel, healedCover, healMediaId, externalHealRequest, isFanfic) {
+                if (!isFanfic && imageModel == null && healedCover == null) {
+                    if (healMediaId != null && healMediaId > 0L) {
+                        CoverAutoHealManager.requestHealLibraryCover(
+                            context = context,
+                            mediaId = healMediaId,
+                            failedUrl = coverUrl
+                        )
+                    } else if (externalHealRequest != null) {
+                        CoverAutoHealManager.requestHealExternalCover(
+                            context = context,
+                            request = externalHealRequest
+                        )
+                    }
+                }
+            }
             val railRequest = remember(imageModel, cardWidth, resolvedHeight, perf.downsampleGridCovers, perf.hardwareBitmaps, perf.disableCardAnimations) {
                 if (imageModel == null) null
                 else ImageRequest.Builder(context)
@@ -171,6 +199,13 @@ fun NuvioRailPosterCard(
                                     context = context,
                                     mediaId = healMediaId,
                                     failedUrl = (imageModel as? String) ?: coverUrl
+                                )
+                            } else if (externalHealRequest != null && !isFanfic) {
+                                CoverAutoHealManager.requestHealExternalCover(
+                                    context = context,
+                                    request = externalHealRequest.copy(
+                                        failedUrl = (imageModel as? String) ?: coverUrl
+                                    )
                                 )
                             }
                             AppLogger.w(
