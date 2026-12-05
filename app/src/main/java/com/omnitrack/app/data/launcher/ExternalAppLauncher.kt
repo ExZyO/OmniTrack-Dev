@@ -1,0 +1,230 @@
+package com.omnitrack.app.data.launcher
+
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.model.MediaType
+
+object ExternalAppLauncher {
+
+    enum class LaunchKind {
+        NUVIO,
+        CHIMANEW,
+        MOON_READER,
+        EPUB_CHOOSER
+    }
+
+    data class LaunchAction(
+        val label: String,
+        val kind: LaunchKind
+    )
+
+    private val NUVIO_PACKAGES = listOf("com.nuvio.app", "com.nuviodebug.com")
+    private val CHIMANEW_PACKAGES = listOf(
+        "app.chimanew",
+        "app.chimanew.dev",
+        "app.chimanew.beta",
+        "app.chimanew.foss",
+        "app.chimanew.rt"
+    )
+    private val MOON_READER_PACKAGES = listOf(
+        "com.flyersoft.moonreaderp",
+        "com.flyersoft.moonreader"
+    )
+
+    @Volatile
+    private var pendingNuvioMediaId: Long = -1L
+
+    @Volatile
+    private var pendingNuvioLaunchMs: Long = 0L
+
+    fun isPackageInstalled(context: Context, packageName: String): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(packageName, 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun findInstalledNuvioPackage(context: Context): String? =
+        NUVIO_PACKAGES.firstOrNull { isPackageInstalled(context, it) }
+
+    fun findInstalledChimanewPackage(context: Context): String? =
+        CHIMANEW_PACKAGES.firstOrNull { isPackageInstalled(context, it) }
+
+    fun findInstalledMoonReaderPackage(context: Context): String? =
+        MOON_READER_PACKAGES.firstOrNull { isPackageInstalled(context, it) }
+
+    fun primaryLaunchAction(context: Context, item: MediaItemEntity): LaunchAction? {
+        return when (item.mediaType) {
+            MediaType.MOVIE, MediaType.SHOW, MediaType.ANIME -> {
+                if (findInstalledNuvioPackage(context) != null) {
+                    LaunchAction("Watch in Nuvio", LaunchKind.NUVIO)
+                } else null
+            }
+            MediaType.MANGA -> {
+                if (findInstalledChimanewPackage(context) != null) {
+                    LaunchAction("Read in Chimanew", LaunchKind.CHIMANEW)
+                } else null
+            }
+            MediaType.NOVEL, MediaType.BOOK -> {
+                when {
+                    findInstalledMoonReaderPackage(context) != null ->
+                        LaunchAction("Read in Moon+ Reader", LaunchKind.MOON_READER)
+                    !item.localEpubUri.isNullOrBlank() ->
+                        LaunchAction("Open EPUB", LaunchKind.EPUB_CHOOSER)
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }
+
+    fun launch(context: Context, item: MediaItemEntity, kind: LaunchKind): Boolean {
+        return when (kind) {
+            LaunchKind.NUVIO -> launchInNuvio(context, item)
+            LaunchKind.CHIMANEW -> launchInChimanew(context, item)
+            LaunchKind.MOON_READER -> launchInMoonReader(context, item, preferMoonReader = true)
+            LaunchKind.EPUB_CHOOSER -> launchInMoonReader(context, item, preferMoonReader = false)
+        }
+    }
+
+    fun launchInNuvio(context: Context, item: MediaItemEntity): Boolean {
+        val pkg = findInstalledNuvioPackage(context)
+        // CRITICAL: Nuvio expects "movie" or "series" — never pass "anime".
+        val nuvioType = when (item.mediaType) {
+            MediaType.MOVIE -> "movie"
+            MediaType.ANIME -> if ((item.totalProgress ?: 0.0) == 1.0) "movie" else "series"
+            else -> "series"
+        }
+        val cleanImdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt") }
+        val metaId = cleanImdb ?: item.tmdbId?.let { "tmdb:$it" }
+
+        val launched = if (metaId != null) {
+            val uri = Uri.parse("nuvio://meta?type=$nuvioType&id=${Uri.encode(metaId)}")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (pkg != null) setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrElse {
+                // Retry without explicit package in case of alternate flavor
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+        } else if (pkg != null) {
+            runCatching {
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: return false
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+
+        if (launched && item.id > 0L) {
+            pendingNuvioMediaId = item.id
+            pendingNuvioLaunchMs = System.currentTimeMillis()
+        }
+        return launched
+    }
+
+    fun launchInChimanew(context: Context, item: MediaItemEntity): Boolean {
+        val pkg = findInstalledChimanewPackage(context) ?: return false
+        val mangaId = item.chimanewMangaId
+        if (mangaId != null && mangaId > 0L) {
+            val directIntent = Intent("app.chimanew.SHORTCUT_MANGA").apply {
+                setPackage(pkg)
+                putExtra("manga_id", mangaId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+            setPackage(pkg)
+            putExtra(SearchManager.QUERY, item.title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(searchIntent); true }.getOrDefault(false)) {
+            return true
+        }
+        return runCatching {
+            val fallback = context.packageManager.getLaunchIntentForPackage(pkg)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ?: return false
+            context.startActivity(fallback)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchInMoonReader(
+        context: Context,
+        item: MediaItemEntity,
+        preferMoonReader: Boolean = true
+    ): Boolean {
+        val moonPkg = if (preferMoonReader) findInstalledMoonReaderPackage(context) else null
+        val epubUriStr = item.localEpubUri?.trim()?.takeIf { it.isNotBlank() }
+        if (epubUriStr != null) {
+            val uri = Uri.parse(epubUriStr)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/epub+zip")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (moonPkg != null) setPackage(moonPkg)
+            }
+            if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
+                return true
+            }
+            // Fallback to generic EPUB chooser if targeted package failed
+            val chooserIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/epub+zip")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(chooserIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        if (moonPkg != null) {
+            return runCatching {
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(moonPkg)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: return false
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    /**
+     * Returns true once if the user recently launched Nuvio for [mediaId] and returned to OmniTrack
+     * after at least 2 seconds (and within 4 hours).
+     */
+    fun consumePendingNuvioReturn(mediaId: Long): Boolean {
+        if (mediaId <= 0L || pendingNuvioMediaId != mediaId) return false
+        val elapsedMs = System.currentTimeMillis() - pendingNuvioLaunchMs
+        if (elapsedMs < 2_000L) return false
+        pendingNuvioMediaId = -1L
+        pendingNuvioLaunchMs = 0L
+        return elapsedMs <= 4L * 60L * 60L * 1000L
+    }
+}

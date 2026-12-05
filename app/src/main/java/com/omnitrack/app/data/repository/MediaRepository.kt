@@ -237,6 +237,9 @@ class MediaRepository(
     fun observeSeasonMeta(mediaId: Long): Flow<List<SeasonMetaEntity>> =
         (seasonMetaDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
 
+    suspend fun getSeasonMetaOnce(mediaId: Long): List<SeasonMetaEntity> =
+        seasonMetaDao?.getForMediaOnce(mediaId).orEmpty()
+
     suspend fun upsertSeasonMeta(mediaId: Long, seasonNumber: Int, rating: Float?, note: String?) {
         if (seasonMetaDao == null || mediaId <= 0L) return
         val normalizedNote = note?.trim()?.takeIf { it.isNotBlank() }

@@ -191,6 +191,13 @@ import com.omnitrack.app.ui.screens.detail.components.SeasonEpisodesSection
 import com.omnitrack.app.ui.screens.detail.components.ScoreRatingSheet
 import com.omnitrack.app.ui.screens.detail.components.statusColor
 import android.widget.Toast
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.omnitrack.app.data.launcher.ExternalAppLauncher
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -372,6 +379,21 @@ fun DetailScreen(
     }
 
     val item = uiState.item
+    val detailLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(detailLifecycleOwner, item?.id) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val activeId = item?.id ?: -1L
+                if (activeId > 0L && ExternalAppLauncher.consumePendingNuvioReturn(activeId)) {
+                    viewModel.syncReturnFromExternalPlayer { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        detailLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { detailLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(item?.id, item?.tmdbId, item?.imdbId, item?.title, watchRegionPref) {
         item?.let { viewModel.loadWatchProvidersAndAwards(it, watchRegionPref) }
     }
@@ -1261,6 +1283,55 @@ fun DetailScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                         } else {
                             Spacer(modifier = Modifier.height(if (hasBackdrop) (-12).dp else 8.dp))
+                        }
+
+                        // Contextual External Quick-Launch (Watch in Nuvio / Read in Chimanew / Read in Moon+ Reader)
+                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri) {
+                            ExternalAppLauncher.primaryLaunchAction(context, item)
+                        }
+                        if (launchAction != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .padding(bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .clickable {
+                                            val ok = ExternalAppLauncher.launch(context, item, launchAction.kind)
+                                            if (!ok) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Could not open ${launchAction.label}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when (launchAction.kind) {
+                                            ExternalAppLauncher.LaunchKind.NUVIO -> Icons.Default.PlayArrow
+                                            else -> Icons.Default.AutoStories
+                                        },
+                                        contentDescription = null,
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = launchAction.label,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
 
                         // 2. Overview (Seamless Synopsis with bidirectional overflow-aware toggle)

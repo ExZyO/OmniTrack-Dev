@@ -6608,6 +6608,42 @@ class DetailViewModel(
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0L) return@launch
             repository.upsertSeasonMeta(mediaId, seasonNumber, rating, note)
+            val current = repository.getMediaByIdOnce(mediaId) ?: uiState.value.item ?: return@launch
+
+            // Propagate rating & note to linked sibling anime/show season entry (if merged) and auto-push its trackers
+            val rootId = rootSeasonGroupId(current)
+            val sibling = _siblingSeasonEntities.value[seasonNumber]
+                ?: repository.findLinkedChildren(rootId).firstOrNull { it.linkedSeasonNumber == seasonNumber }
+            if (sibling != null && sibling.id > 0L) {
+                val liveSibling = repository.getMediaByIdOnce(sibling.id) ?: sibling
+                val normalizedNote = note?.trim()?.takeIf { it.isNotBlank() }
+                val updatedSibling = liveSibling.copy(
+                    userRating = rating,
+                    personalNotes = normalizedNote ?: liveSibling.personalNotes,
+                    lastUpdated = System.currentTimeMillis()
+                )
+                repository.updateMedia(updatedSibling)
+                latestRoomItemCache[updatedSibling.id] = updatedSibling
+                scheduleDebouncedAutoPush(updatedSibling)
+            }
+
+            // Push per-season rating directly to Trakt for TV shows / anime
+            if (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME) {
+                trackerSyncEngine?.pushSeasonRatingToTrakt(current, seasonNumber, rating)
+            }
+        }
+    }
+
+    fun syncReturnFromExternalPlayer(onSynced: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
+            val live = repository.getMediaByIdOnce(current.id) ?: current
+            val msg = trackerSyncEngine?.syncSingleItemFromNuvioReturn(live)
+            if (!msg.isNullOrBlank()) {
+                withContext(Dispatchers.Main) {
+                    onSynced(msg)
+                }
+            }
         }
     }
 

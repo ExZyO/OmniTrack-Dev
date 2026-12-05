@@ -6,6 +6,30 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <!-- Nuvio Streaming App -->
+        <package android:name="com.nuvio.app" />
+        <package android:name="com.nuviodebug.com" />
+        <!-- Chimanew Manga Reader -->
+        <package android:name="app.chimanew" />
+        <package android:name="app.chimanew.dev" />
+        <package android:name="app.chimanew.beta" />
+        <package android:name="app.chimanew.foss" />
+        <package android:name="app.chimanew.rt" />
+        <!-- Moon+ Reader Pro & Free -->
+        <package android:name="com.flyersoft.moonreaderp" />
+        <package android:name="com.flyersoft.moonreader" />
+        <!-- Generic EPUB readers & Nuvio deep-link scheme -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/epub+zip" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="nuvio" />
+        </intent>
+    </queries>
+
     <application
         android:name=".OmniTrackApplication"
         android:allowBackup="true"
