@@ -1158,6 +1158,15 @@ fun HomeDashboardView(
                                                 inFlightHeroLogoKeys = inFlightHeroLogoKeys,
                                                 resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
                                             )
+                                            if (layer.itemIndex == 0) {
+                                                val snapBanner = (resolved.authenticBannerModel ?: resolved.posterModel)?.toString()
+                                                val snapLogo = resolved.heroClearLogoUrl
+                                                LaunchedEffect(snapBanner, snapLogo) {
+                                                    if (!snapBanner.isNullOrBlank()) {
+                                                        heroPrefManager?.saveLastHeroSnapshot(snapBanner, snapLogo)
+                                                    }
+                                                }
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1222,12 +1231,39 @@ fun HomeDashboardView(
                     } else if (!isInitialLoading) {
                         EmptyHomeHeroCard(onDiscoverClick = onNavigateToDiscover)
                     } else {
+                        val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(heroHeightDp)
                                 .background(AmoledBlack)
-                        )
+                        ) {
+                            if (cachedBanner.isNotBlank()) {
+                                val snapModel = remember(cachedBanner) {
+                                    ArtworkModelResolver.toCoilModel(cachedBanner) ?: cachedBanner
+                                }
+                                AsyncImage(
+                                    model = ImageRequest.Builder(heroContext)
+                                        .data(snapModel)
+                                        .crossfade(false)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to Color.Black.copy(alpha = 0.25f),
+                                                0.55f to Color.Black.copy(alpha = 0.45f),
+                                                1.0f to AmoledBlack
+                                            )
+                                        )
+                                )
+                            }
+                        }
                     }
                 }
             } else {

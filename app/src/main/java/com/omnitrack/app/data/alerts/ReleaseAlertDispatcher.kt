@@ -23,8 +23,11 @@ object ReleaseAlertDispatcher {
         if (releases.isEmpty()) return@withContext 0
         var sentCount = 0
         for (rel in releases) {
-            val timeStr = SimpleDateFormat("MMM d • h:mm a", Locale.US)
-                .format(Date(rel.airingAtEpochSec * 1000L))
+            val timeStr = if (rel.isDateOnly) {
+                SimpleDateFormat("MMM d", Locale.US).format(Date(rel.airingAtEpochSec * 1000L))
+            } else {
+                SimpleDateFormat("MMM d • h:mm a", Locale.US).format(Date(rel.airingAtEpochSec * 1000L))
+            }
             val unitLabel = when {
                 !rel.chapterLabel.isNullOrBlank() -> rel.chapterLabel
                 rel.episodeNumber != null && rel.seasonNumber != null -> "S${rel.seasonNumber} · Ep ${rel.episodeNumber}"
@@ -46,7 +49,7 @@ object ReleaseAlertDispatcher {
                     append("<b>New Release Drop</b>\n")
                     append("<b>${escapeHtml(rel.title)}</b>\n")
                     append("${escapeHtml(unitLabel)} · ${escapeHtml(rel.mediaType.displayName)}\n")
-                    append("Time: $timeStr")
+                    append("Drops $timeStr")
                 }
                 sendTelegramMessage(settings.telegramBotToken, settings.telegramChatId, msg).isSuccess
             } else false

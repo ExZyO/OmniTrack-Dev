@@ -248,6 +248,10 @@ data class DiscoverCustomizationSettings(
         HeroBannerBlurLevel.resolveBlurDp(mediaType, universalBannerBlur, categoryBannerBlurOverrides)
 }
 
+val DEFAULT_ALERT_MEDIA_TYPES = setOf(
+    "ANIME", "SHOW", "MANGA", "NOVEL", "MOVIE", "COMIC", "BOOK", "GAME", "VISUAL_NOVEL"
+)
+
 data class ReleaseAlertSettings(
     val enabled: Boolean = false,
     val discordWebhookUrl: String = "",
@@ -255,7 +259,8 @@ data class ReleaseAlertSettings(
     val telegramChatId: String = "",
     val currentlyTrackingOnly: Boolean = true,
     val includeArtwork: Boolean = true,
-    val notifiedKeys: Set<String> = emptySet()
+    val notifiedKeys: Set<String> = emptySet(),
+    val enabledMediaTypes: Set<String> = DEFAULT_ALERT_MEDIA_TYPES
 )
 
 enum class DetailsPagePresentation(val displayName: String, val description: String) {
@@ -829,6 +834,9 @@ class PreferenceManager(private val context: Context) {
         val ALERT_TRACKING_ONLY = booleanPreferencesKey("release_alert_tracking_only")
         val ALERT_INCLUDE_ART = booleanPreferencesKey("release_alert_include_art")
         val ALERT_NOTIFIED_KEYS = stringSetPreferencesKey("release_alert_notified_keys")
+        val ALERT_ENABLED_MEDIA_TYPES = stringSetPreferencesKey("release_alert_enabled_media_types")
+        val LAST_HERO_BANNER_URL = stringPreferencesKey("last_hero_banner_url")
+        val LAST_HERO_LOGO_URL = stringPreferencesKey("last_hero_logo_url")
 
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
@@ -2924,7 +2932,8 @@ class PreferenceManager(private val context: Context) {
                 telegramChatId = prefs[PreferencesKeys.ALERT_TELEGRAM_CHAT_ID].orEmpty(),
                 currentlyTrackingOnly = prefs[PreferencesKeys.ALERT_TRACKING_ONLY] ?: true,
                 includeArtwork = prefs[PreferencesKeys.ALERT_INCLUDE_ART] ?: true,
-                notifiedKeys = prefs[PreferencesKeys.ALERT_NOTIFIED_KEYS] ?: emptySet()
+                notifiedKeys = prefs[PreferencesKeys.ALERT_NOTIFIED_KEYS] ?: emptySet(),
+                enabledMediaTypes = prefs[PreferencesKeys.ALERT_ENABLED_MEDIA_TYPES] ?: DEFAULT_ALERT_MEDIA_TYPES
             )
         }
         .distinctUntilChanged()
@@ -2935,7 +2944,8 @@ class PreferenceManager(private val context: Context) {
         telegramBotToken: String? = null,
         telegramChatId: String? = null,
         currentlyTrackingOnly: Boolean? = null,
-        includeArtwork: Boolean? = null
+        includeArtwork: Boolean? = null,
+        enabledMediaTypes: Set<String>? = null
     ) {
         context.dataStore.edit { prefs ->
             enabled?.let { prefs[PreferencesKeys.ALERT_ENABLED] = it }
@@ -2944,7 +2954,31 @@ class PreferenceManager(private val context: Context) {
             telegramChatId?.let { prefs[PreferencesKeys.ALERT_TELEGRAM_CHAT_ID] = it.trim() }
             currentlyTrackingOnly?.let { prefs[PreferencesKeys.ALERT_TRACKING_ONLY] = it }
             includeArtwork?.let { prefs[PreferencesKeys.ALERT_INCLUDE_ART] = it }
+            enabledMediaTypes?.let { prefs[PreferencesKeys.ALERT_ENABLED_MEDIA_TYPES] = it }
         }
+    }
+
+    suspend fun saveLastHeroSnapshot(bannerUrl: String?, logoUrl: String?) {
+        val cleanBanner = bannerUrl?.trim().orEmpty()
+        val cleanLogo = logoUrl?.trim().orEmpty()
+        if (cleanBanner == cachedLastHeroBannerUrl && cleanLogo == cachedLastHeroLogoUrl) return
+        if (cleanBanner.isNotBlank()) cachedLastHeroBannerUrl = cleanBanner
+        if (cleanLogo.isNotBlank()) cachedLastHeroLogoUrl = cleanLogo
+        context.dataStore.edit { prefs ->
+            if (cleanBanner.isNotBlank()) prefs[PreferencesKeys.LAST_HERO_BANNER_URL] = cleanBanner
+            if (cleanLogo.isNotBlank()) prefs[PreferencesKeys.LAST_HERO_LOGO_URL] = cleanLogo
+        }
+    }
+
+    suspend fun loadLastHeroSnapshot(): Pair<String, String> {
+        val prefs = context.dataStore.data
+            .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+            .firstOrNull()
+        val banner = prefs?.get(PreferencesKeys.LAST_HERO_BANNER_URL).orEmpty()
+        val logo = prefs?.get(PreferencesKeys.LAST_HERO_LOGO_URL).orEmpty()
+        if (banner.isNotBlank()) cachedLastHeroBannerUrl = banner
+        if (logo.isNotBlank()) cachedLastHeroLogoUrl = logo
+        return banner to logo
     }
 
     suspend fun recordNotifiedReleaseKeys(newKeys: Set<String>) {
@@ -2963,6 +2997,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedHomeHeroSettings: HomeHeroSettings = HomeHeroSettings()
+
+        @Volatile
+        var cachedLastHeroBannerUrl: String = ""
+
+        @Volatile
+        var cachedLastHeroLogoUrl: String = ""
 
         @Volatile
         var cachedHomeRows: List<HomeRowItem> = HomeLayoutDefaults.defaultRows

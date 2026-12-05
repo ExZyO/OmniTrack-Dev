@@ -2171,11 +2171,79 @@ fun DetailScreen(
                     else ((lazyListState.firstVisibleItemScrollOffset - 40f) / 160f).coerceIn(0f, 1f)
                 }
             }
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color(0xFF0D0D0D).copy(alpha = headerAlpha * 0.95f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clipToBounds()
+                        .graphicsLayer { alpha = headerAlpha }
+                ) {
+                    when (presentationSettings.fallbackBackgroundStyle) {
+                        FallbackBackgroundStyle.SOLID_BLACK -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(AmoledBlack)
+                            )
+                        }
+                        FallbackBackgroundStyle.CINEMATIC_BLUR -> {
+                            if (backdropBitmap != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = backdropBitmap,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alignment = Alignment.TopCenter,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to Color.Black.copy(alpha = 0.44f),
+                                                0.78f to Color.Black.copy(alpha = 0.34f),
+                                                1.0f to Color.Transparent
+                                            )
+                                        )
+                                )
+                            } else {
+                                val topTint = androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.28f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to topTint.copy(alpha = 0.96f),
+                                                0.82f to topTint.copy(alpha = 0.86f),
+                                                1.0f to Color.Transparent
+                                            )
+                                        )
+                                )
+                            }
+                        }
+                        FallbackBackgroundStyle.DOMINANT_COLOR -> {
+                            val topTint = androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.30f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to topTint.copy(alpha = 0.96f),
+                                            0.82f to topTint.copy(alpha = 0.86f),
+                                            1.0f to Color.Transparent
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2216,7 +2284,7 @@ fun DetailScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .padding(horizontal = 8.dp)
                         .graphicsLayer {
                             alpha = headerAlpha
@@ -2242,8 +2310,8 @@ fun DetailScreen(
                             model = headerLogoRequest,
                             contentDescription = item?.title.orEmpty(),
                             modifier = Modifier
-                                .height(32.dp)
-                                .widthIn(max = 200.dp),
+                                .height(40.dp)
+                                .widthIn(max = 236.dp),
                             contentScale = ContentScale.Fit,
                             onError = { headerClearartFailed = true }
                         )
@@ -2307,6 +2375,7 @@ fun DetailScreen(
                 } else {
                     Spacer(modifier = Modifier.size(44.dp))
                 }
+            }
             }
             }
 

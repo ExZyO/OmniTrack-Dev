@@ -190,6 +190,8 @@ fun HistoryView(
         }
         val matching = activeHistoryMedia.filter { item ->
             (q.isEmpty() || item.title.contains(q, ignoreCase = true) ||
+                item.nativeTitle?.contains(q, ignoreCase = true) == true ||
+                item.searchAliases?.contains(q, ignoreCase = true) == true ||
                 item.bookAuthor?.contains(q, ignoreCase = true) == true ||
                 item.comicPublisher?.contains(q, ignoreCase = true) == true) &&
                 (selectedType == MediaType.ALL || item.mediaType == selectedType) &&

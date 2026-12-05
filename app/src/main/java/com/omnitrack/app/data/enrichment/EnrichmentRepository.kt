@@ -543,19 +543,44 @@ class EnrichmentRepository(
 
                     val logos = root["logos"]?.jsonArray
                     val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                    fun pickBestTmdbLogo(candidates: List<kotlinx.serialization.json.JsonElement>): kotlinx.serialization.json.JsonElement? {
+                        return candidates
+                            .mapNotNull { el ->
+                                val obj = el.jsonObject
+                                val path = obj["file_path"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()
+                                if (path.isNullOrBlank()) return@mapNotNull null
+                                el to obj
+                            }
+                            .sortedWith(
+                                compareByDescending<Pair<kotlinx.serialization.json.JsonElement, JsonObject>> { (_, o) ->
+                                    val p = o["file_path"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    if (!p.endsWith(".svg", ignoreCase = true)) 1 else 0
+                                }.thenByDescending { (_, o) ->
+                                    o["vote_count"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                                }.thenByDescending { (_, o) ->
+                                    o["vote_average"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: 0f
+                                }.thenByDescending { (_, o) ->
+                                    o["width"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                                }
+                            )
+                            .firstOrNull()?.first
+                    }
                     val bestLogo = if (logos != null) {
+                        val jaLogos = logos.filter { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "ja" }
+                        val enLogos = logos.filter { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "en" }
+                        val neutralLogos = logos.filter { it.jsonObject["iso_639_1"] == null || it.jsonObject["iso_639_1"] is JsonNull }
                         when (pref) {
                             com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> {
-                                logos.firstOrNull { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "ja" }
-                                    ?: logos.firstOrNull { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "en" }
-                                    ?: logos.firstOrNull { it.jsonObject["iso_639_1"] == null || it.jsonObject["iso_639_1"] is JsonNull }
-                                    ?: logos.firstOrNull()
+                                pickBestTmdbLogo(jaLogos)
+                                    ?: pickBestTmdbLogo(enLogos)
+                                    ?: pickBestTmdbLogo(neutralLogos)
+                                    ?: pickBestTmdbLogo(logos)
                             }
                             else -> {
-                                logos.firstOrNull { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "en" }
-                                    ?: logos.firstOrNull { it.jsonObject["iso_639_1"] == null || it.jsonObject["iso_639_1"] is JsonNull }
-                                    ?: logos.firstOrNull { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "ja" }
-                                    ?: logos.firstOrNull()
+                                pickBestTmdbLogo(enLogos)
+                                    ?: pickBestTmdbLogo(neutralLogos)
+                                    ?: pickBestTmdbLogo(jaLogos)
+                                    ?: pickBestTmdbLogo(logos)
                             }
                         }
                     } else null

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.alerts.ReleaseAlertDispatcher
+import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.ReleaseAlertSettings
 import com.omnitrack.app.ui.theme.AccentGold
@@ -71,6 +72,7 @@ fun ReleaseAlertsSheet(
     var discordUrl by remember(saved.discordWebhookUrl) { mutableStateOf(saved.discordWebhookUrl) }
     var telegramToken by remember(saved.telegramBotToken) { mutableStateOf(saved.telegramBotToken) }
     var telegramChatId by remember(saved.telegramChatId) { mutableStateOf(saved.telegramChatId) }
+    var enabledMediaTypes by remember(saved.enabledMediaTypes) { mutableStateOf(saved.enabledMediaTypes) }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -144,6 +146,62 @@ fun ReleaseAlertsSheet(
                         checkedTrackColor = AccentGold
                     )
                 )
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+            Text(
+                text = "NOTIFY ME FOR",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
+            )
+
+            val alertCategories = remember {
+                listOf(
+                    MediaType.ANIME.name to "Anime",
+                    MediaType.SHOW.name to "TV Shows",
+                    MediaType.MOVIE.name to "Movies",
+                    MediaType.MANGA.name to "Manga",
+                    MediaType.NOVEL.name to "Light Novel Volumes",
+                    MediaType.COMIC.name to "Comics",
+                    MediaType.BOOK.name to "Books",
+                    MediaType.GAME.name to "Games",
+                    MediaType.VISUAL_NOVEL.name to "Visual Novels"
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                alertCategories.forEachIndexed { idx, (typeKey, label) ->
+                    val checked = typeKey in enabledMediaTypes
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = label,
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = { on ->
+                                enabledMediaTypes = if (on) enabledMediaTypes + typeKey else enabledMediaTypes - typeKey
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AmoledBlack,
+                                checkedTrackColor = AccentGold
+                            )
+                        )
+                    }
+                    if (idx < alertCategories.lastIndex) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                    }
+                }
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
@@ -265,7 +323,8 @@ fun ReleaseAlertsSheet(
                                 enabled = enabled,
                                 discordWebhookUrl = discordUrl.trim(),
                                 telegramBotToken = telegramToken.trim(),
-                                telegramChatId = telegramChatId.trim()
+                                telegramChatId = telegramChatId.trim(),
+                                enabledMediaTypes = enabledMediaTypes
                             )
                             onDismiss()
                         }

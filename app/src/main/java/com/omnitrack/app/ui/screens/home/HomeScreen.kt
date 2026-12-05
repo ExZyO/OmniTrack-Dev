@@ -161,7 +161,6 @@ import com.omnitrack.app.ui.screens.home.views.HistoryView
 import com.omnitrack.app.ui.screens.home.views.HomeCustomizerSheet
 import com.omnitrack.app.ui.screens.home.views.HomeDashboardView
 import com.omnitrack.app.ui.screens.home.views.LibraryCategorySubFilters
-import com.omnitrack.app.ui.screens.home.views.ReleaseCalendarSheet
 import com.omnitrack.app.ui.screens.home.views.SettingsView
 import com.omnitrack.app.ui.screens.home.views.formatConciseProgress
 import com.omnitrack.app.ui.theme.AccentGold
@@ -204,6 +203,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onItemClick: (Long) -> Unit,
     onOpenGroupDetail: (Long) -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
     onNavigateToArtworkPriority: () -> Unit = {},
     onNavigateToVisualPresentation: () -> Unit = {},
     onNavigateToDetailsPageLayout: () -> Unit = {},
@@ -274,7 +274,6 @@ fun HomeScreen(
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showHomeCustomizerSheet by remember { mutableStateOf(false) }
     var showDiscoverCustomizerSheet by remember { mutableStateOf(false) }
-    var showReleaseCalendarSheet by remember { mutableStateOf(false) }
     var showActivityHeatmapSheet by remember { mutableStateOf(false) }
     var showLibraryFilterSheet by rememberSaveable { mutableStateOf(false) }
     var librarySheetActiveTab by rememberSaveable { mutableIntStateOf(0) }
@@ -607,10 +606,7 @@ fun HomeScreen(
                         visibleFilterTabs = visibleFilterTabs,
                         fanficNsfwMode = fanficNsfwMode,
                         onItemClick = onItemClick,
-                        onOpenCalendar = {
-                            viewModel.loadReleaseCalendar()
-                            showReleaseCalendarSheet = true
-                        },
+                        onOpenCalendar = onOpenCalendar,
                         onOpenCustomizer = { showHomeCustomizerSheet = true },
                         onOpenHeatmap = { showActivityHeatmapSheet = true },
                         onOpenSearch = {
@@ -1855,65 +1851,6 @@ fun HomeScreen(
             DiscoverCustomizerSheet(
                 preferenceManager = prefManager,
                 onDismiss = { showDiscoverCustomizerSheet = false }
-            )
-        }
-
-        if (showReleaseCalendarSheet) {
-            ReleaseCalendarSheet(
-                releases = calendarReleases,
-                isLoading = isLoadingCalendar,
-                onRefresh = { viewModel.loadReleaseCalendar(force = true) },
-                onLoadMonthWindow = { viewModel.loadReleaseCalendar(force = false, daysAhead = 35) },
-                onOpenLocalMedia = { localId ->
-                    showReleaseCalendarSheet = false
-                    onItemClick(localId)
-                },
-                onPreviewRelease = { rel ->
-                    showReleaseCalendarSheet = false
-                    EphemeralPreviewHolder.previewItem = com.omnitrack.app.data.search.SearchResultItem(
-                        title = rel.title,
-                        coverUrl = rel.coverUrl,
-                        mediaType = rel.mediaType,
-                        sourceProvider = calendarSourceLabel(rel.mediaType),
-                        anilistId = rel.anilistId,
-                        malId = rel.malId,
-                        tmdbId = rel.tmdbId,
-                        imdbId = rel.imdbId,
-                        vndbId = rel.vndbId,
-                        steamAppId = rel.steamAppId,
-                        igdbId = rel.igdbId,
-                        hardcoverId = rel.hardcoverId,
-                        mangadexId = rel.mangadexId,
-                        metronId = rel.metronId,
-                        comicPublisher = if (rel.mediaType == MediaType.COMIC) rel.formatLabel else null
-                    ).toMediaItemEntity()
-                    onItemClick(-1L)
-                },
-                onAddRelease = { rel ->
-                    val draft = com.omnitrack.app.data.search.SearchResultItem(
-                        title = rel.title,
-                        coverUrl = rel.coverUrl,
-                        mediaType = rel.mediaType,
-                        sourceProvider = calendarSourceLabel(rel.mediaType),
-                        anilistId = rel.anilistId,
-                        malId = rel.malId,
-                        tmdbId = rel.tmdbId,
-                        imdbId = rel.imdbId,
-                        vndbId = rel.vndbId,
-                        steamAppId = rel.steamAppId,
-                        igdbId = rel.igdbId,
-                        hardcoverId = rel.hardcoverId,
-                        mangadexId = rel.mangadexId,
-                        metronId = rel.metronId,
-                        comicPublisher = if (rel.mediaType == MediaType.COMIC) rel.formatLabel else null
-                    )
-                    viewModel.addMediaFromSearch(draft) { newId ->
-                        if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                            pendingOrganizeAdded = newId to draft.title
-                        }
-                    }
-                },
-                onDismiss = { showReleaseCalendarSheet = false }
             )
         }
 

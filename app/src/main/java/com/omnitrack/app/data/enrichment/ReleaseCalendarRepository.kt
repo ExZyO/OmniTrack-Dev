@@ -67,7 +67,8 @@ data class CalendarReleaseItem(
     val fallbackCoverUrl: String? = null,
     val titleEnglish: String? = null,
     val titleRomaji: String? = null,
-    val titleNative: String? = null
+    val titleNative: String? = null,
+    val isVerifiedRelease: Boolean = true
 ) {
     fun localizedTitle(preferred: PreferredTitleLanguage): String {
         val resolved = when (preferred) {
@@ -568,7 +569,8 @@ class ReleaseCalendarRepository(
                             airingAtEpochSec = releaseDay.atTime(10, 0).atZone(zone).toEpochSecond(),
                             imdbId = imdb,
                             isDateOnly = true,
-                            formatLabel = (o["releaseInfo"] as? JsonPrimitive)?.contentOrNull ?: "Featured"
+                            formatLabel = (o["releaseInfo"] as? JsonPrimitive)?.contentOrNull ?: "Featured",
+                            isVerifiedRelease = false
                         )
                     }
                 }
@@ -738,7 +740,8 @@ class ReleaseCalendarRepository(
                             formatLabel = "Ongoing Novel",
                             titleEnglish = eng,
                             titleRomaji = rom,
-                            titleNative = nat
+                            titleNative = nat,
+                            isVerifiedRelease = false
                         )
                     }
                 }
@@ -785,7 +788,8 @@ class ReleaseCalendarRepository(
                                 episodeNumber = null,
                                 airingAtEpochSec = day.atTime(8, 0).atZone(zone).toEpochSecond(),
                                 isDateOnly = true,
-                                formatLabel = "Monthly Book Release"
+                                formatLabel = "Monthly Book Release",
+                                isVerifiedRelease = false
                             )
                         }
                 }
@@ -843,7 +847,8 @@ class ReleaseCalendarRepository(
                                     airingAtEpochSec = day.atTime(10, 0).atZone(zone).toEpochSecond(),
                                     steamAppId = appId,
                                     isDateOnly = true,
-                                    formatLabel = if (futureOffset) "Steam Coming Soon" else "Steam New Release"
+                                    formatLabel = if (futureOffset) "Steam Coming Soon" else "Steam New Release",
+                                    isVerifiedRelease = false
                                 )
                             )
                         }
@@ -1019,5 +1024,62 @@ class ReleaseCalendarRepository(
             cachedTrendingAtMs = System.currentTimeMillis()
         }
         items
+    }
+
+    /**
+     * Fetches real, dated Light Novel volume releases from RanobeDB for active (non-Dropped / non-On-Hold)
+     * library novels within [today - 1 day .. today + daysAhead].
+     */
+    suspend fun fetchLibraryNovelVolumeReleases(
+        library: List<com.omnitrack.app.data.model.MediaItemEntity>,
+        daysAhead: Int = 30
+    ): List<CalendarReleaseItem> = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val minDate = today.minusDays(1)
+        val maxDate = today.plusDays(daysAhead.coerceAtLeast(1).toLong())
+        val activeNovels = library
+            .filter {
+                it.mediaType == MediaType.NOVEL &&
+                    it.status != com.omnitrack.app.data.model.TrackingStatus.DROPPED &&
+                    it.status != com.omnitrack.app.data.model.TrackingStatus.ON_HOLD
+            }
+            .sortedByDescending { it.lastUpdated }
+            .take(15)
+        if (activeNovels.isEmpty()) return@withContext emptyList()
+
+        val enrichment = EnrichmentRepository(client)
+        val out = mutableListOf<CalendarReleaseItem>()
+        for (lib in activeNovels) {
+            val details = runCatching {
+                enrichment.fetchRanobeDbSeriesDetails(lib.title, lib.nativeTitle)
+            }.getOrNull() ?: continue
+            for (vol in details.volumes) {
+                val rawDate = vol.releaseDate?.trim()?.take(10) ?: continue
+                val relDate = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: continue
+                if (relDate.isBefore(minDate) || relDate.isAfter(maxDate)) continue
+                val volNum = vol.number.takeIf { it > 0 }
+                val volLabel = if (volNum != null) "Volume $volNum" else vol.title.ifBlank { "New Volume" }
+                out.add(
+                    CalendarReleaseItem(
+                        id = "ranobedb_${details.seriesId}_vol_${vol.bookId ?: volNum ?: rawDate}",
+                        title = lib.title,
+                        coverUrl = vol.coverUrl?.takeIf { it.isNotBlank() } ?: lib.coverUrl,
+                        mediaType = MediaType.NOVEL,
+                        episodeNumber = volNum,
+                        chapterLabel = volLabel,
+                        airingAtEpochSec = relDate.atTime(9, 0).atZone(zone).toEpochSecond(),
+                        anilistId = lib.anilistId ?: details.anilistId,
+                        malId = lib.malId ?: details.malId,
+                        isDateOnly = true,
+                        formatLabel = "Light Novel",
+                        localMediaId = lib.id,
+                        titleNative = lib.nativeTitle ?: details.nativeTitle,
+                        isVerifiedRelease = true
+                    )
+                )
+            }
+        }
+        out.distinctBy { "${it.localMediaId}_${it.chapterLabel ?: it.episodeNumber}_${it.airingAtEpochSec}" }
     }
 }

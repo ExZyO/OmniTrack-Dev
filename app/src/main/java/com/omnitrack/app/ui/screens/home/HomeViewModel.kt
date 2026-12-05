@@ -370,10 +370,16 @@ class HomeViewModel(
         viewModelScope.launch {
             _isLoadingCalendar.value = true
             try {
-                val fetched = releaseCalendarRepository.fetchWeeklyAiringSchedule(
+                val baseFetched = releaseCalendarRepository.fetchWeeklyAiringSchedule(
                     force = force || needsLocalizedBackfill,
                     daysAhead = daysAhead
                 )
+                val libraryItems = runCatching { repository.getAllMedia().first() }.getOrDefault(emptyList())
+                val novelVolumes = runCatching {
+                    releaseCalendarRepository.fetchLibraryNovelVolumeReleases(libraryItems, daysAhead = daysAhead)
+                }.getOrDefault(emptyList())
+                val fetched = (baseFetched + novelVolumes)
+                    .distinctBy { "${it.id}_${it.airingAtEpochSec}" }
                 _rawCalendarReleases.value = fetched
                 loadedCalendarWindowDays = maxOf(loadedCalendarWindowDays, daysAhead)
                 releaseCalendarRepository.saveCachedScheduleToDisk(

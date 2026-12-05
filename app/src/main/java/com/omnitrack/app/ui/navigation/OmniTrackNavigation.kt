@@ -34,6 +34,7 @@ import com.omnitrack.app.ui.screens.home.HomeScreen
 import com.omnitrack.app.ui.screens.home.HomeViewModel
 import com.omnitrack.app.ui.screens.home.LibraryGroupDetailScreen
 import com.omnitrack.app.ui.screens.home.views.DiscoverView
+import com.omnitrack.app.ui.screens.home.views.ReleaseCalendarScreen
 import com.omnitrack.app.ui.screens.onboarding.OnboardingScreen
 import com.omnitrack.app.ui.screens.settings.AboutLicensesScreen
 import com.omnitrack.app.ui.screens.settings.ArtworkPriorityScreen
@@ -48,6 +49,7 @@ object Routes {
     const val HOME = "home"
     const val DETAIL = "detail/{mediaId}"
     const val GROUP_DETAIL = "group_detail/{groupId}"
+    const val CALENDAR = "calendar"
     const val DISCOVER_SEARCH = "discover_search?query={query}"
     const val ARTWORK_PRIORITY = "settings/artwork_priority"
     const val VISUAL_PRESENTATION = "settings/visual_presentation"
@@ -116,6 +118,9 @@ fun OmniTrackNavigation(
                 },
                 onOpenGroupDetail = { groupId ->
                     navigateDebounced(Routes.groupDetail(groupId))
+                },
+                onOpenCalendar = {
+                    navigateDebounced(Routes.CALENDAR)
                 },
                 onNavigateToArtworkPriority = {
                     navigateDebounced(Routes.ARTWORK_PRIORITY)
@@ -232,6 +237,124 @@ fun OmniTrackNavigation(
                 },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)
+                }
+            )
+        }
+
+        composable(
+            route = Routes.CALENDAR,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            val context = LocalContext.current
+            val coverCache = remember { (context.applicationContext as OmniTrackApplication).coverCache }
+            val diskCache = remember { coil3.SingletonImageLoader.get(context).diskCache }
+            val calendarHomeViewModel: HomeViewModel = viewModel(
+                factory = HomeViewModel.factory(repository, coverCache, diskCache)
+            )
+            val uiState by calendarHomeViewModel.uiState.collectAsState()
+            val releases by calendarHomeViewModel.calendarReleases.collectAsState()
+            val isLoading by calendarHomeViewModel.isLoadingCalendar.collectAsState()
+            val excludedIds = remember(uiState.allMediaSummaries) {
+                uiState.allMediaSummaries
+                    .filter {
+                        it.status == com.omnitrack.app.data.model.TrackingStatus.DROPPED ||
+                            it.status == com.omnitrack.app.data.model.TrackingStatus.ON_HOLD
+                    }
+                    .map { it.id }
+                    .toSet()
+            }
+
+            LaunchedEffect(Unit) {
+                calendarHomeViewModel.loadReleaseCalendar()
+            }
+
+            ReleaseCalendarScreen(
+                releases = releases,
+                excludedLibraryIds = excludedIds,
+                isLoading = isLoading,
+                onBack = { navController.popBackStack() },
+                onRefresh = { calendarHomeViewModel.loadReleaseCalendar(force = true) },
+                onLoadMonthWindow = { calendarHomeViewModel.loadReleaseCalendar(force = false, daysAhead = 35) },
+                onOpenLocalMedia = { localId ->
+                    navigateDebounced(Routes.detail(localId))
+                },
+                onPreviewRelease = { rel ->
+                    com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
+                        com.omnitrack.app.data.search.SearchResultItem(
+                            title = rel.title,
+                            coverUrl = rel.coverUrl,
+                            mediaType = rel.mediaType,
+                            sourceProvider = when (rel.mediaType) {
+                                com.omnitrack.app.data.model.MediaType.COMIC -> "Metron"
+                                com.omnitrack.app.data.model.MediaType.SHOW -> "TVMaze"
+                                com.omnitrack.app.data.model.MediaType.MOVIE -> "TMDb"
+                                com.omnitrack.app.data.model.MediaType.MANGA -> "MangaDex"
+                                com.omnitrack.app.data.model.MediaType.NOVEL -> "AniList"
+                                com.omnitrack.app.data.model.MediaType.BOOK -> "Goodreads"
+                                com.omnitrack.app.data.model.MediaType.GAME -> "Steam"
+                                com.omnitrack.app.data.model.MediaType.VISUAL_NOVEL -> "VNDB"
+                                com.omnitrack.app.data.model.MediaType.FANFICTION -> "AO3"
+                                else -> "AniList"
+                            },
+                            anilistId = rel.anilistId,
+                            malId = rel.malId,
+                            tmdbId = rel.tmdbId,
+                            imdbId = rel.imdbId,
+                            vndbId = rel.vndbId,
+                            steamAppId = rel.steamAppId,
+                            igdbId = rel.igdbId,
+                            hardcoverId = rel.hardcoverId,
+                            mangadexId = rel.mangadexId,
+                            metronId = rel.metronId,
+                            comicPublisher = if (rel.mediaType == com.omnitrack.app.data.model.MediaType.COMIC) rel.formatLabel else null
+                        ).toMediaItemEntity()
+                    navigateDebounced(Routes.detail(-1L))
+                },
+                onAddRelease = { rel ->
+                    val draft = com.omnitrack.app.data.search.SearchResultItem(
+                        title = rel.title,
+                        coverUrl = rel.coverUrl,
+                        mediaType = rel.mediaType,
+                        sourceProvider = when (rel.mediaType) {
+                            com.omnitrack.app.data.model.MediaType.COMIC -> "Metron"
+                            com.omnitrack.app.data.model.MediaType.SHOW -> "TVMaze"
+                            com.omnitrack.app.data.model.MediaType.MOVIE -> "TMDb"
+                            com.omnitrack.app.data.model.MediaType.MANGA -> "MangaDex"
+                            com.omnitrack.app.data.model.MediaType.NOVEL -> "AniList"
+                            com.omnitrack.app.data.model.MediaType.BOOK -> "Goodreads"
+                            com.omnitrack.app.data.model.MediaType.GAME -> "Steam"
+                            com.omnitrack.app.data.model.MediaType.VISUAL_NOVEL -> "VNDB"
+                            com.omnitrack.app.data.model.MediaType.FANFICTION -> "AO3"
+                            else -> "AniList"
+                        },
+                        anilistId = rel.anilistId,
+                        malId = rel.malId,
+                        tmdbId = rel.tmdbId,
+                        imdbId = rel.imdbId,
+                        vndbId = rel.vndbId,
+                        steamAppId = rel.steamAppId,
+                        igdbId = rel.igdbId,
+                        hardcoverId = rel.hardcoverId,
+                        mangadexId = rel.mangadexId,
+                        metronId = rel.metronId,
+                        comicPublisher = if (rel.mediaType == com.omnitrack.app.data.model.MediaType.COMIC) rel.formatLabel else null
+                    )
+                    calendarHomeViewModel.addMediaFromSearch(draft)
                 }
             )
         }
