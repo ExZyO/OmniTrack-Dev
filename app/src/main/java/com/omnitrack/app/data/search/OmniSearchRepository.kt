@@ -57,6 +57,7 @@ class OmniSearchRepository(
         private val providerSearchCache = java.util.concurrent.ConcurrentHashMap<String, List<SearchResultItem>>()
         private val discoverShelfCache = java.util.concurrent.ConcurrentHashMap<String, List<SearchResultItem>>()
         private val wikidataAliasCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<String, String>>>()
+        private val mangaUpdatesAliasCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         private val streamingProvidersCache = java.util.concurrent.ConcurrentHashMap<String, List<StreamingProviderChip>>()
         private val cachedCriticsPickByKey = java.util.concurrent.ConcurrentHashMap<String, SearchResultItem>()
 
@@ -165,7 +166,9 @@ class OmniSearchRepository(
                     synopsis = existing.synopsis ?: item.synopsis,
                     totalProgress = existing.totalProgress ?: item.totalProgress,
                     releaseYear = existing.releaseYear ?: item.releaseYear,
-                    communityScore = existing.communityScore ?: item.communityScore
+                    communityScore = existing.communityScore ?: item.communityScore,
+                    searchAliases = mergeSearchAliases(existing.searchAliases, item.searchAliases, existing.nativeTitle, item.nativeTitle),
+                    mangaUpdatesId = existing.mangaUpdatesId ?: item.mangaUpdatesId
                 )
             }
         }
@@ -212,6 +215,7 @@ class OmniSearchRepository(
                     deferreds.add(launchProvider { searchGoodreads(trimmed, MediaType.NOVEL) })
                     deferreds.add(launchProvider { searchKitsuNovels(trimmed) })
                     deferreds.add(launchProvider { searchMangaUpdatesNovels(trimmed) })
+                    deferreds.add(launchProvider { searchMangaUpdatesManga(trimmed) })
                     deferreds.add(launchProvider { searchOpenLibraryNovels(trimmed) })
                     deferreds.add(launchProvider { searchShowsAndMovies(trimmed, tmdbApiKey) })
                     deferreds.add(launchProvider { searchIgdbGames(trimmed) })
@@ -237,7 +241,8 @@ class OmniSearchRepository(
                     deferreds.add(launchProvider { searchJikanMangaMirror(trimmed) })
                     deferreds.add(launchProvider { searchKitsuManga(trimmed) })
                     deferreds.add(launchProvider { searchMangaDex(trimmed) })
-                    deferreds.add(launchProvider { searchBangumi(trimmed, type = 1, defaultType = MediaType.MANGA) })
+                    deferreds.add(launchProvider { searchMangaUpdatesManga(trimmed) })
+                    deferreds.add(launchProvider { searchBangumiWithAliases(trimmed, type = 1, defaultType = MediaType.MANGA) })
                 }
                 MediaType.NOVEL -> {
                     // Dual-Engine Novel Discovery:
@@ -343,6 +348,7 @@ class OmniSearchRepository(
                                     id
                                     idMal
                                     title { romaji english native }
+                                    synonyms
                                     coverImage { extraLarge large }
                                     bannerImage
                                     description(asHtml: false)
@@ -399,6 +405,10 @@ class OmniSearchRepository(
                             val eng = titleObj?.get("english").cleanString()
                             val rom = titleObj?.get("romaji").cleanString()
                             val nat = titleObj?.get("native").cleanString()
+                            val synonymsList = obj["synonyms"]?.jsonArray
+                                ?.mapNotNull { it.cleanString() }
+                                .orEmpty()
+                            val aliases = mergeSearchAliases(eng, rom, nat, *synonymsList.toTypedArray())
                             val title = when (pref) {
                                 com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> eng ?: rom ?: nat
                                 com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rom ?: eng ?: nat
@@ -451,7 +461,8 @@ class OmniSearchRepository(
                                 malId = malId,
                                 totalProgress = totalProgress,
                                 originCountry = originCountry,
-                                platform = novelPlatform
+                                platform = novelPlatform,
+                                searchAliases = aliases
                             )
                         }
                         if (parsed.isNotEmpty()) {
@@ -493,7 +504,14 @@ class OmniSearchRepository(
                         ?: return@mapNotNull null
 
                     val altTitles = attrs["altTitles"]?.jsonArray
+                    val allAltTitleStrings = buildList {
+                        titleMap?.values?.forEach { it.cleanString()?.let(::add) }
+                        altTitles?.forEach { entry ->
+                            entry.jsonObject.values.forEach { it.cleanString()?.let(::add) }
+                        }
+                    }
                     val nativeTitle = altTitles?.firstNotNullOfOrNull { it.jsonObject.values.firstNotNullOfOrNull { v -> v.cleanString() } }
+                    val mdAliases = mergeSearchAliases(*allAltTitleStrings.toTypedArray())
 
                     val synopsis = cleanSynopsis(attrs["description"]?.jsonObject?.get("en").cleanString())
                     val year = attrs["year"].cleanString()
@@ -534,7 +552,8 @@ class OmniSearchRepository(
                         malId = malId,
                         mangadexId = mangaId,
                         originCountry = originCountry,
-                        totalProgress = lastChapter
+                        totalProgress = lastChapter,
+                        searchAliases = mdAliases
                     )
                 }
             }
@@ -748,7 +767,8 @@ class OmniSearchRepository(
                         releaseYear = year,
                         communityScore = score,
                         sourceProvider = "Bangumi",
-                        bangumiId = id
+                        bangumiId = id,
+                        searchAliases = mergeSearchAliases(nameOrig, nameCn)
                     )
                 }
             }
@@ -1573,12 +1593,22 @@ class OmniSearchRepository(
         val staticAlias = novelAliasMap[query.trim().lowercase()]
         if (staticAlias != null && !staticAlias.equals(query, ignoreCase = true)) {
             deferreds.add(async { searchBangumi(staticAlias, type, defaultType) })
-        } else if (defaultType == MediaType.NOVEL && query.any { it in 'A'..'Z' || it in 'a'..'z' }) {
-            val wdAliases = resolveWikidataAliases(query)
-            wdAliases.take(2).forEach { (nativeTitle, _) ->
-                if (!nativeTitle.equals(query, ignoreCase = true)) {
-                    deferreds.add(async { searchBangumi(nativeTitle, type, defaultType) })
-                }
+        } else if ((defaultType == MediaType.NOVEL || defaultType == MediaType.MANGA) &&
+            query.any { it in 'A'..'Z' || it in 'a'..'z' }
+        ) {
+            val wdDef = async { resolveWikidataAliases(query).map { it.first } }
+            val muDef = async { resolveMangaUpdatesNativeAliases(query) }
+            val aliasQueries = (muDef.await() + wdDef.await())
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.equals(query, ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+                .take(3)
+            aliasQueries.forEach { nativeTitle ->
+                deferreds.add(async {
+                    searchBangumi(nativeTitle, type, defaultType).map { hit ->
+                        hit.copy(searchAliases = mergeSearchAliases(hit.searchAliases, query, nativeTitle))
+                    }
+                })
             }
         }
         deferreds.awaitAll().flatten().map { item ->
@@ -1752,7 +1782,16 @@ class OmniSearchRepository(
         }
     }
 
-    private suspend fun searchMangaUpdatesNovels(query: String): List<SearchResultItem> = NetworkPacer.withGeneralPacing {
+    private suspend fun searchMangaUpdatesNovels(query: String): List<SearchResultItem> =
+        searchMangaUpdates(query, novelsOnly = true)
+
+    private suspend fun searchMangaUpdatesManga(query: String): List<SearchResultItem> =
+        searchMangaUpdates(query, novelsOnly = false)
+
+    private suspend fun searchMangaUpdates(
+        query: String,
+        novelsOnly: Boolean
+    ): List<SearchResultItem> = NetworkPacer.withGeneralPacing {
         try {
             val payload = buildJsonObject {
                 put("search", query)
@@ -1768,9 +1807,13 @@ class OmniSearchRepository(
                 val body = response.body?.string() ?: return@withGeneralPacing emptyList()
                 val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@withGeneralPacing emptyList()
                 results.mapNotNull { node ->
-                    val rec = node.jsonObject["record"]?.jsonObject ?: return@mapNotNull null
+                    val nodeObj = node.jsonObject
+                    val hitTitle = nodeObj["hit_title"].cleanString()
+                    val rec = nodeObj["record"]?.jsonObject ?: return@mapNotNull null
                     val recType = rec["type"].cleanString() ?: return@mapNotNull null
-                    if (!recType.equals("Novel", ignoreCase = true)) return@mapNotNull null
+                    val isNovel = recType.equals("Novel", ignoreCase = true)
+                    if (novelsOnly && !isNovel) return@mapNotNull null
+                    if (!novelsOnly && isNovel) return@mapNotNull null
                     val rawTitle = rec["title"].cleanString() ?: return@mapNotNull null
                     val cleanMuTitle = rawTitle.replace(Regex("""\s*\(Novel\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
                     val coverUrl = rec["image"]?.jsonObject?.get("url")?.jsonObject?.get("original").cleanString()
@@ -1779,15 +1822,27 @@ class OmniSearchRepository(
                     val rating = rec["bayesian_rating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.takeIf { it > 0f }
                     val year = rec["year"].cleanString()
                     val desc = cleanSynopsis(rec["description"].cleanString())
+                    val seriesId = rec["series_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val origin = when (recType.lowercase()) {
+                        "manhwa" -> "KR"
+                        "manhua" -> "CN"
+                        "manga", "doujinshi" -> "JP"
+                        else -> null
+                    }
+                    val aliases = mergeSearchAliases(cleanMuTitle, hitTitle, query.takeIf { !hitTitle.isNullOrBlank() })
                     SearchResultItem(
                         title = cleanMuTitle,
+                        nativeTitle = hitTitle?.takeIf { !it.equals(cleanMuTitle, ignoreCase = true) },
                         synopsis = desc,
                         coverUrl = LosslessCoverMapper.toLosslessUrl(coverUrl),
-                        mediaType = MediaType.NOVEL,
+                        mediaType = if (novelsOnly) MediaType.NOVEL else MediaType.MANGA,
                         releaseYear = year,
                         communityScore = rating,
-                        platform = "WEB_NOVEL",
-                        sourceProvider = "MangaUpdates"
+                        originCountry = origin,
+                        platform = if (novelsOnly) "WEB_NOVEL" else null,
+                        sourceProvider = "MangaUpdates",
+                        searchAliases = aliases,
+                        mangaUpdatesId = seriesId
                     )
                 }
             }
@@ -1795,6 +1850,59 @@ class OmniSearchRepository(
             if (e is CancellationException) throw e
             emptyList()
         }
+    }
+
+    private suspend fun resolveMangaUpdatesNativeAliases(query: String): List<String> = withContext(Dispatchers.IO) {
+        val key = query.trim().lowercase()
+        mangaUpdatesAliasCache[key]?.let { return@withContext it }
+        val cjkRegex = Regex("[\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]")
+        val found = mutableListOf<String>()
+        try {
+            val payload = buildJsonObject {
+                put("search", query)
+                put("perpage", 3)
+            }
+            val searchReq = Request.Builder()
+                .url("https://api.mangaupdates.com/v1/series/search")
+                .header("User-Agent", "OmniTrack/1.0")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val seriesIds = NetworkPacer.withGeneralPacing {
+                client.newCall(searchReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withGeneralPacing emptyList()
+                    val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
+                        .jsonObject["results"]?.jsonArray ?: return@withGeneralPacing emptyList()
+                    arr.take(2).mapNotNull { el ->
+                        el.jsonObject["record"]?.jsonObject?.get("series_id")?.jsonPrimitive?.contentOrNull
+                    }
+                }
+            }
+            for (sid in seriesIds) {
+                val detailReq = Request.Builder()
+                    .url("https://api.mangaupdates.com/v1/series/$sid")
+                    .header("User-Agent", "OmniTrack/1.0")
+                    .get()
+                    .build()
+                NetworkPacer.withGeneralPacing {
+                    client.newCall(detailReq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withGeneralPacing
+                        val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                        val assoc = obj["associated"]?.jsonArray.orEmpty()
+                        for (entry in assoc) {
+                            val t = entry.jsonObject["title"].cleanString() ?: continue
+                            if (cjkRegex.containsMatchIn(t)) {
+                                found.add(t)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        val distinct = found.distinct().take(3)
+        mangaUpdatesAliasCache[key] = distinct
+        distinct
     }
 
     private suspend fun searchSyosetu(query: String): List<SearchResultItem> = NetworkPacer.withGeneralPacing {

@@ -260,6 +260,7 @@ fun LibraryGroupDetailScreen(
             if (q.isNotBlank()) {
                 val matched = item.title.contains(q, ignoreCase = true) ||
                     item.nativeTitle?.contains(q, ignoreCase = true) == true ||
+                    item.searchAliases?.contains(q, ignoreCase = true) == true ||
                     item.bookAuthor?.contains(q, ignoreCase = true) == true ||
                     item.studioOrNetwork?.contains(q, ignoreCase = true) == true ||
                     item.comicPublisher?.contains(q, ignoreCase = true) == true ||
@@ -1596,7 +1597,12 @@ private fun AddEntriesToGroupSheet(
         val q = search.trim().lowercase()
         allLibrary
             .filter { it.id !in alreadyInGroupIds }
-            .filter { q.isBlank() || it.title.lowercase().contains(q) }
+            .filter {
+                q.isBlank() ||
+                    it.title.lowercase().contains(q) ||
+                    it.nativeTitle?.lowercase()?.contains(q) == true ||
+                    it.searchAliases?.lowercase()?.contains(q) == true
+            }
             .sortedByDescending { it.lastUpdated }
     }
 

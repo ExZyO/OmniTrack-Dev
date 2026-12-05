@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MediaDao {
 
-    @Query("SELECT id, title, nativeTitle, coverUrl, bannerUrl, clearartUrl, mediaType, status, currentProgress, totalProgress, userRating, lastUpdated, customCoverPath, customBannerPath, artworkRole, communityScore, imdbId, tmdbId, anilistId, malId, originCountry, platform, runtimeMinutes, playtimeHours, platforms, steamAppId, gameCompletionTier, openLibraryId, bookAuthor, bookFormat, bookTrackingMode, bookAudioMinutes, bookTotalAudioMinutes, comicVineId, metronId, comicPublisher, comicFormat, comicTrackingMode, fanficSourceSite, fanficSourceUrl, fanficWorkId, fanficPrimaryFandom, fanficWordCount, fanficRating, fanficWorkStatus, fanficIsCrossover, fanficTagsSearch, isCustomEntry, bannerFocalX, bannerFocalY, bannerZoom, imdbScore, rtScore, metacriticScore, traktScore, audienceScore, traktId, simklId, vndbId, hardcoverId, bangumiId, comickId, studioOrNetwork, isFavorite, igdbId, linkedParentMediaId, linkedSeasonNumber FROM media_items ORDER BY lastUpdated DESC")
+    @Query("SELECT id, title, nativeTitle, coverUrl, bannerUrl, clearartUrl, mediaType, status, currentProgress, totalProgress, userRating, lastUpdated, customCoverPath, customBannerPath, artworkRole, communityScore, imdbId, tmdbId, anilistId, malId, originCountry, platform, runtimeMinutes, playtimeHours, platforms, steamAppId, gameCompletionTier, openLibraryId, bookAuthor, bookFormat, bookTrackingMode, bookAudioMinutes, bookTotalAudioMinutes, comicVineId, metronId, comicPublisher, comicFormat, comicTrackingMode, fanficSourceSite, fanficSourceUrl, fanficWorkId, fanficPrimaryFandom, fanficWordCount, fanficRating, fanficWorkStatus, fanficIsCrossover, fanficTagsSearch, isCustomEntry, bannerFocalX, bannerFocalY, bannerZoom, imdbScore, rtScore, metacriticScore, traktScore, audienceScore, traktId, simklId, vndbId, hardcoverId, bangumiId, comickId, studioOrNetwork, isFavorite, igdbId, linkedParentMediaId, linkedSeasonNumber, searchAliases FROM media_items ORDER BY lastUpdated DESC")
     fun getAllMediaSummaries(): Flow<List<MediaCardSummary>>
 
     @Query("SELECT * FROM media_items ORDER BY lastUpdated DESC")
@@ -36,7 +36,7 @@ interface MediaDao {
     @Query("SELECT * FROM media_items WHERE (:type = 'ALL' OR mediaType = :type) AND (:status = 'ALL' OR status = :status) ORDER BY lastUpdated DESC")
     fun getFilteredMedia(type: MediaType, status: TrackingStatus): Flow<List<MediaItemEntity>>
 
-    @Query("SELECT * FROM media_items WHERE title LIKE '%' || :query || '%' OR nativeTitle LIKE '%' || :query || '%'")
+    @Query("SELECT * FROM media_items WHERE title LIKE '%' || :query || '%' OR nativeTitle LIKE '%' || :query || '%' OR searchAliases LIKE '%' || :query || '%'")
     fun searchMedia(query: String): Flow<List<MediaItemEntity>>
 
     @Query("SELECT * FROM media_items WHERE anilistId = :anilistId LIMIT 1")

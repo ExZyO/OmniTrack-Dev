@@ -161,29 +161,35 @@ private fun computeResumeEpisodeIndex(
     if (useProgressAsWatchedTruth) {
         val ch = currentTotalProgress ?: 0
         if (ch <= 0) return 0
-        val nextIdx = episodes.indexOfFirst { it.episodeNumber > ch }
+        val nextIdx = episodes.indexOfFirst { !it.isExtra && it.episodeNumber > ch }
         if (nextIdx >= 0) return nextIdx
-        val lastIdx = episodes.indexOfLast { it.episodeNumber <= ch }
+        val lastIdx = episodes.indexOfLast { !it.isExtra && it.episodeNumber <= ch }
         return if (lastIdx >= 0) lastIdx else 0
     }
     val lastWatchedEpNum = episodes
-        .filter { (it.seasonNumber to it.episodeNumber) in watchedEpisodes }
+        .filter { !it.isExtra && (it.seasonNumber to it.episodeNumber) in watchedEpisodes }
         .maxOfOrNull { it.episodeNumber }
     if (lastWatchedEpNum != null) {
-        val nextIdx = episodes.indexOfFirst { it.episodeNumber > lastWatchedEpNum }
+        val nextIdx = episodes.indexOfFirst { !it.isExtra && it.episodeNumber > lastWatchedEpNum }
         if (nextIdx >= 0) return nextIdx
-        return episodes.indexOfLast { it.episodeNumber == lastWatchedEpNum }
-            .takeIf { it >= 0 } ?: episodes.lastIndex
+        return episodes.indexOfLast { !it.isExtra && it.episodeNumber == lastWatchedEpNum }
+            .takeIf { it >= 0 } ?: episodes.indexOfLast { !it.isExtra }.coerceAtLeast(0)
     }
     val totalProg = currentTotalProgress ?: 0
+    if (isMangaMode && totalProg > 0) {
+        val nextIdx = episodes.indexOfFirst { !it.isExtra && it.episodeNumber > totalProg }
+        if (nextIdx >= 0) return nextIdx
+        val lastIdx = episodes.indexOfLast { !it.isExtra && it.episodeNumber <= totalProg }
+        if (lastIdx >= 0) return lastIdx
+    }
     if (!isMangaMode && watchedEpisodes.isEmpty() && totalProg > 0 && selectedSeasonNumber > 0) {
         val priorCount = seasons
             .filter { it.seasonNumber in 1 until selectedSeasonNumber }
-            .sumOf { s -> maxOf(s.episodeCount, episodesBySeason[s.seasonNumber]?.size ?: 0) }
+            .sumOf { s -> maxOf(s.episodeCount, episodesBySeason[s.seasonNumber]?.count { !it.isExtra } ?: 0) }
         val watchedInThisSeason = (totalProg - priorCount).coerceAtLeast(0)
         if (watchedInThisSeason > 0) {
-            val nextIdx = episodes.indexOfFirst { it.episodeNumber > watchedInThisSeason }
-            return if (nextIdx >= 0) nextIdx else episodes.lastIndex
+            val nextIdx = episodes.indexOfFirst { !it.isExtra && it.episodeNumber > watchedInThisSeason }
+            return if (nextIdx >= 0) nextIdx else episodes.indexOfLast { !it.isExtra }.coerceAtLeast(0)
         }
     }
     return 0
@@ -241,6 +247,9 @@ fun LazyListScope.detailSeriesItems(
             (watchedEpisodes.isEmpty() && (currentTotalProgress ?: 0) > 0)
         )
     fun isEpWatched(ep: MediaEpisode): Boolean {
+        if (ep.isExtra) {
+            return (ep.seasonNumber to ep.episodeNumber) in watchedEpisodes
+        }
         return if (useProgressAsWatchedTruth) {
             ep.episodeNumber <= (currentTotalProgress ?: 0)
         } else {
@@ -561,11 +570,11 @@ fun LazyListScope.detailSeriesItems(
                         currentTotalProgress = currentTotalProgress,
                         isMangaMode = isMangaMode
                     )
-                    if (!isMangaMode &&
-                        effectiveRenderMode != EpisodeLayoutMode.HORIZONTAL &&
+                    if (effectiveRenderMode != EpisodeLayoutMode.HORIZONTAL &&
                         onJumpToVerticalEpisodeOffset != null &&
                         resumeEpIdx > 0 &&
-                        resumeEpIdx < filteredSeasonEpisodes.size
+                        resumeEpIdx < filteredSeasonEpisodes.size &&
+                        !filteredSeasonEpisodes[resumeEpIdx].isExtra
                     ) {
                         val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
                         Box(
@@ -577,7 +586,7 @@ fun LazyListScope.detailSeriesItems(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Next: E$nextEpNum",
+                                text = if (isMangaMode) "Next: Ch $nextEpNum" else "Next: E$nextEpNum",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
@@ -913,6 +922,9 @@ fun DetailSeriesDialogs(
             (watchedEpisodes.isEmpty() && (currentTotalProgress ?: 0) > 0)
         )
     fun isEpWatched(ep: MediaEpisode): Boolean {
+        if (ep.isExtra) {
+            return (ep.seasonNumber to ep.episodeNumber) in watchedEpisodes
+        }
         return if (useProgressAsWatchedTruth) {
             ep.episodeNumber <= (currentTotalProgress ?: 0)
         } else {
@@ -1372,7 +1384,9 @@ private fun EpisodeHorizontalRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         itemsIndexed(episodes, key = { idx, it -> "${it.seasonNumber}_${it.episodeNumber}_${it.id}_$idx" }) { _, episode ->
-            val isWatched = if (useProgressAsWatchedTruth) {
+            val isWatched = if (episode.isExtra) {
+                (episode.seasonNumber to episode.episodeNumber) in watchedEpisodes
+            } else if (useProgressAsWatchedTruth) {
                 episode.episodeNumber <= (currentTotalProgress ?: 0)
             } else {
                 (episode.seasonNumber to episode.episodeNumber) in watchedEpisodes
@@ -1635,6 +1649,7 @@ private fun EpisodeThumbnailLayer(
             contentAlignment = Alignment.Center
         ) {
             val badgeTxt = when {
+                episode.isExtra -> episode.displayNumber ?: "Extra"
                 isLightNovelVolumeMode -> extractVolumeBadgeLabel(episode.title, episode.episodeNumber)
                 isMangaMode -> "Ch.${episode.episodeNumber}"
                 else -> formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
@@ -1769,8 +1784,9 @@ private fun EpisodeHorizontalCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val formattedDate = remember(episode.airDate) { formatEpisodeAirDate(episode.airDate) }
-            val epBadge = remember(episode.seasonNumber, episode.episodeNumber) {
-                formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
+            val epBadge = remember(episode.seasonNumber, episode.episodeNumber, episode.isExtra, episode.displayNumber) {
+                if (episode.isExtra) episode.displayNumber ?: "Extra"
+                else formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
             }
             if ((!isMangaMode && !isLightNovelVolumeMode && epBadge.isNotBlank()) || !formattedDate.isNullOrBlank()) {
                 Row(
@@ -1886,6 +1902,7 @@ private fun EpisodeTextOnlyChecklistRow(
     isLightNovelVolumeMode: Boolean = false
 ) {
     val numberPrefix = when {
+        episode.isExtra -> episode.displayNumber ?: "Extra"
         isLightNovelVolumeMode -> "Vol. ${episode.episodeNumber}"
         isMangaMode -> "Ch. ${episode.episodeNumber}"
         episode.seasonNumber > 0 -> "S${episode.seasonNumber} E${episode.episodeNumber}"
@@ -2039,8 +2056,9 @@ private fun EpisodeListCardItem(
                 )
 
                 // 1:1 Nuvio Episode Code Badge ("S1 E1") pinned at Top Start
-                val epBadge = remember(episode.seasonNumber, episode.episodeNumber) {
-                    formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
+                val epBadge = remember(episode.seasonNumber, episode.episodeNumber, episode.isExtra, episode.displayNumber) {
+                    if (episode.isExtra) episode.displayNumber ?: "Extra"
+                    else formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
                 }
                 if (!isMangaMode && !isLightNovelVolumeMode && epBadge.isNotBlank()) {
                     EpisodeCodeBadge(
@@ -2309,8 +2327,9 @@ private fun EpisodeVerticalCardItem(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             val formattedDate = remember(episode.airDate) { formatEpisodeAirDate(episode.airDate) }
-            val epBadge = remember(episode.seasonNumber, episode.episodeNumber) {
-                formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
+            val epBadge = remember(episode.seasonNumber, episode.episodeNumber, episode.isExtra, episode.displayNumber) {
+                if (episode.isExtra) episode.displayNumber ?: "Extra"
+                else formatEpisodeBadge(episode.seasonNumber, episode.episodeNumber)
             }
             if ((!isMangaMode && !isLightNovelVolumeMode && epBadge.isNotBlank()) || !formattedDate.isNullOrBlank()) {
                 Row(
@@ -2442,7 +2461,7 @@ private fun SeasonPosterScrollRow(
             val seasonEps = episodesBySeason[season.seasonNumber] ?: episodes.filter { it.seasonNumber == season.seasonNumber }
             val watchedCount = if (seasonEps.isNotEmpty()) {
                 if (useProgressAsWatchedTruth) {
-                    seasonEps.count { it.episodeNumber <= (currentTotalProgress ?: 0) }
+                    seasonEps.count { !it.isExtra && it.episodeNumber <= (currentTotalProgress ?: 0) }
                 } else {
                     seasonEps.count { (it.seasonNumber to it.episodeNumber) in watchedEpisodes }
                 }
@@ -2620,7 +2639,7 @@ private fun SeasonTextChipScrollRow(
             val seasonEps = episodesBySeason[season.seasonNumber] ?: episodes.filter { it.seasonNumber == season.seasonNumber }
             val watchedCount = if (seasonEps.isNotEmpty()) {
                 if (useProgressAsWatchedTruth) {
-                    seasonEps.count { it.episodeNumber <= (currentTotalProgress ?: 0) }
+                    seasonEps.count { !it.isExtra && it.episodeNumber <= (currentTotalProgress ?: 0) }
                 } else {
                     seasonEps.count { (it.seasonNumber to it.episodeNumber) in watchedEpisodes }
                 }

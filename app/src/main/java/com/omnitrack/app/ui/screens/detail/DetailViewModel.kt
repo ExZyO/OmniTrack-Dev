@@ -2695,6 +2695,23 @@ class DetailViewModel(
 
             fun persistAuxCache() {
                 if (!isStillCurrentItem()) return
+                val aliasCandidate = com.omnitrack.app.data.search.mergeSearchAliases(
+                    item.searchAliases,
+                    item.title,
+                    item.nativeTitle,
+                    _englishTitle.value,
+                    _romajiTitle.value,
+                    *_synonyms.value.toTypedArray()
+                )
+                if (item.id > 0L && !aliasCandidate.isNullOrBlank() && aliasCandidate != item.searchAliases) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val latest = repository.getMediaByIdOnce(item.id) ?: return@launch
+                        val merged = com.omnitrack.app.data.search.mergeSearchAliases(latest.searchAliases, aliasCandidate)
+                        if (merged != latest.searchAliases) {
+                            repository.updateMedia(latest.copy(searchAliases = merged))
+                        }
+                    }
+                }
                 val aux = CachedDetailAux(
                     recommendations = _recommendations.value,
                     reviews = _reviews.value,
@@ -4711,7 +4728,10 @@ class DetailViewModel(
         val regularSeasons = seasons.filter { it.seasonNumber > 0 }.sortedBy { it.seasonNumber }
         val orderedSeasons = if (regularSeasons.isNotEmpty()) regularSeasons else seasons.sortedBy { it.seasonNumber }
 
-        val watchedRegular = watchedEpisodes.filter { (s, e) -> s > 0 && e > 0 }
+        val watchedRegular = watchedEpisodes.filter { (s, e) ->
+            s > 0 && e > 0 && e < 100_000 &&
+                episodesBySeason[s]?.firstOrNull { it.episodeNumber == e }?.isExtra != true
+        }
         if (watchedRegular.isNotEmpty()) {
             val lastWatched = watchedRegular.maxWithOrNull(
                 compareBy<Pair<Int, Int>>({ it.first }, { it.second })
@@ -4719,7 +4739,7 @@ class DetailViewModel(
             if (lastWatched != null) {
                 val (lastSeason, lastEp) = lastWatched
                 val seasonObj = orderedSeasons.firstOrNull { it.seasonNumber == lastSeason }
-                val seasonEps = episodesBySeason[lastSeason].orEmpty()
+                val seasonEps = episodesBySeason[lastSeason].orEmpty().filter { !it.isExtra }
                 val effectiveCount = maxOf(seasonObj?.episodeCount ?: 0, seasonEps.size)
                 val hasMoreInSameSeason = when {
                     seasonEps.isNotEmpty() -> seasonEps.any { ep ->
@@ -4748,9 +4768,24 @@ class DetailViewModel(
         }
 
         if (currentProgress > 0 && regularSeasons.isNotEmpty()) {
+            val usesCumulativeNumbering = regularSeasons.any { s ->
+                s.seasonNumber > 1 &&
+                    episodesBySeason[s.seasonNumber]?.firstOrNull { !it.isExtra }?.episodeNumber?.let { it > 1 } == true
+            }
+            if (usesCumulativeNumbering) {
+                val nextVol = regularSeasons.firstOrNull { s ->
+                    episodesBySeason[s.seasonNumber]?.any { !it.isExtra && it.episodeNumber > currentProgress } == true
+                }
+                if (nextVol != null) return nextVol.seasonNumber
+                val containingVol = regularSeasons.lastOrNull { s ->
+                    episodesBySeason[s.seasonNumber]?.any { !it.isExtra && it.episodeNumber <= currentProgress } == true
+                }
+                if (containingVol != null) return containingVol.seasonNumber
+            }
             var remaining = currentProgress
             for (s in regularSeasons) {
-                val count = maxOf(s.episodeCount, episodesBySeason[s.seasonNumber]?.size ?: 0)
+                val regularCount = episodesBySeason[s.seasonNumber]?.count { !it.isExtra } ?: 0
+                val count = maxOf(s.episodeCount, regularCount)
                 if (count <= 0) return s.seasonNumber
                 if (remaining < count) return s.seasonNumber
                 remaining -= count
@@ -5029,7 +5064,7 @@ class DetailViewModel(
         val sortedSeasons = _realSeasons.value.filter { it.seasonNumber > 0 }.sortedBy { it.seasonNumber }
         for (s in sortedSeasons) {
             if (s.seasonNumber < targetSeason) {
-                val eps = _episodesBySeason.value[s.seasonNumber]
+                val eps = _episodesBySeason.value[s.seasonNumber]?.filter { !it.isExtra }
                 if (!eps.isNullOrEmpty()) {
                     val toAdd = if (skipFillers) eps.filter { !it.isFiller } else eps
                     pairs.addAll(toAdd.map { s.seasonNumber to it.episodeNumber })
@@ -5038,7 +5073,7 @@ class DetailViewModel(
                     pairs.addAll((1..count).map { s.seasonNumber to it })
                 }
             } else if (s.seasonNumber == targetSeason) {
-                val eps = _episodesBySeason.value[s.seasonNumber] ?: _realEpisodes.value
+                val eps = (_episodesBySeason.value[s.seasonNumber] ?: _realEpisodes.value).filter { !it.isExtra }
                 var filtered = eps.filter { it.seasonNumber == targetSeason && it.episodeNumber <= targetEpisode }
                 if (skipFillers) {
                     filtered = filtered.filter { !it.isFiller || it.episodeNumber == targetEpisode }
@@ -5325,6 +5360,14 @@ class DetailViewModel(
             val mediaId = ensureLibraryMediaId()
             if (mediaId <= 0) return@launch
             val item = repository.getMediaByIdOnce(mediaId) ?: return@launch
+            if (episode.isExtra) {
+                val currentProgress = repository.getEpisodeProgressOnce(mediaId)
+                val isCurrentlyWatched = currentProgress.any {
+                    it.isWatched && it.seasonNumber == episode.seasonNumber && it.episodeNumber == episode.episodeNumber
+                }
+                repository.setEpisodeWatched(mediaId, episode.seasonNumber, episode.episodeNumber, !isCurrentlyWatched)
+                return@launch
+            }
             val totalEps = _episodesBySeason.value.values.sumOf { it.size }.coerceAtLeast(_realEpisodes.value.size)
             val isLargeReadingEntry = (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.MANGA) && totalEps > 200
             if (isLargeReadingEntry) {
@@ -5343,13 +5386,14 @@ class DetailViewModel(
                 val targetProgress = calculateCumulativeProgress(episode.seasonNumber, episode.episodeNumber)
                 applyEpisodePairsAcrossSiblings(mediaId, item, pairs, watched = true, fallbackTargetProgress = targetProgress)
             } else {
-                val seasonEps = _episodesBySeason.value[episode.seasonNumber]
-                    ?: _realEpisodes.value.filter { it.seasonNumber == episode.seasonNumber }
+                val seasonEps = (_episodesBySeason.value[episode.seasonNumber]
+                    ?: _realEpisodes.value.filter { it.seasonNumber == episode.seasonNumber })
+                    .filter { !it.isExtra }
                 val epsToUnmark = seasonEps.filter { it.episodeNumber >= episode.episodeNumber }
                 val pairs = if (epsToUnmark.isNotEmpty()) {
                     epsToUnmark.map { it.seasonNumber to it.episodeNumber }
                 } else {
-                    effectiveWatched.filter { it.first == episode.seasonNumber && it.second >= episode.episodeNumber }.toList()
+                    effectiveWatched.filter { it.first == episode.seasonNumber && it.second >= episode.episodeNumber && it.second < 100_000 }.toList()
                         .ifEmpty { listOf(episode.seasonNumber to episode.episodeNumber) }
                 }
                 val targetProgress = calculateCumulativeProgress(episode.seasonNumber, episode.episodeNumber - 1).coerceAtLeast(0.0)
@@ -5359,6 +5403,10 @@ class DetailViewModel(
     }
 
     fun markPreviousEpisodesWatched(episode: MediaEpisode) {
+        if (episode.isExtra) {
+            toggleEpisodeWatched(episode)
+            return
+        }
         hasUserManuallySelectedSeason = true
         viewModelScope.launch(Dispatchers.IO) {
             val mediaId = ensureLibraryMediaId()
@@ -5384,8 +5432,9 @@ class DetailViewModel(
             if (mediaId <= 0) return@launch
             val item = repository.getMediaByIdOnce(mediaId) ?: return@launch
             val seasonObj = _realSeasons.value.firstOrNull { it.seasonNumber == seasonNumber }
-            val seasonEps = _episodesBySeason.value[seasonNumber]
-                ?: _realEpisodes.value.filter { it.seasonNumber == seasonNumber }
+            val seasonEps = (_episodesBySeason.value[seasonNumber]
+                ?: _realEpisodes.value.filter { it.seasonNumber == seasonNumber })
+                .filter { !it.isExtra }
             val totalEps = _episodesBySeason.value.values.sumOf { it.size }.coerceAtLeast(_realEpisodes.value.size)
             val isLargeReadingEntry = (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.MANGA) && totalEps > 200
             if (isLargeReadingEntry) {
@@ -5442,7 +5491,7 @@ class DetailViewModel(
             val isLargeReadingEntry = (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.MANGA) && totalEps > 200
             if (isLargeReadingEntry) {
                 val maxPrevCh = earlierSeasons.maxOfOrNull { s ->
-                    _episodesBySeason.value[s.seasonNumber]?.maxOfOrNull { it.episodeNumber } ?: 0
+                    _episodesBySeason.value[s.seasonNumber]?.filter { !it.isExtra }?.maxOfOrNull { it.episodeNumber } ?: 0
                 } ?: 0
                 if (maxPrevCh > 0) applyReadingProgressTarget(mediaId, item, maxPrevCh)
                 return@launch

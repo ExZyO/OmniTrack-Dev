@@ -2770,6 +2770,7 @@ private fun computeLibraryTabItems(
         if (searchQuery.isNotBlank()) {
             val matched = item.title.contains(searchQuery, ignoreCase = true) ||
                 item.nativeTitle?.contains(searchQuery, ignoreCase = true) == true ||
+                item.searchAliases?.contains(searchQuery, ignoreCase = true) == true ||
                 item.bookAuthor?.contains(searchQuery, ignoreCase = true) == true ||
                 item.studioOrNetwork?.contains(searchQuery, ignoreCase = true) == true ||
                 item.comicPublisher?.contains(searchQuery, ignoreCase = true) == true ||

@@ -21,10 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -36,9 +39,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,24 +52,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.DiscoverCustomizationSettings
 import com.omnitrack.app.data.preferences.DiscoverLayoutStyle
 import com.omnitrack.app.data.preferences.DiscoverShelfCatalog
+import com.omnitrack.app.data.preferences.DiscoverShelfDef
 import com.omnitrack.app.data.preferences.HeroBannerBlurLevel
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.DiscoverLayoutWireframe
 import com.omnitrack.app.ui.components.VisualOptionTile
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * Full "Disable Anything in Discovery" + Layout A/B/C customizer sheet.
@@ -84,6 +96,39 @@ fun DiscoverCustomizerSheet(
     )
     val fanfictionEnabled by preferenceManager.fanfictionEnabled.collectAsState(initial = true)
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedShelfCategory by remember { mutableStateOf(MediaType.ALL) }
+    val hapticFeedback = LocalHapticFeedback.current
+    val shelfListState = rememberLazyListState()
+    val orderedCategoryShelves = remember { mutableStateListOf<DiscoverShelfDef>() }
+    var isDraggingShelf by remember { mutableStateOf(false) }
+
+    val baseShelvesForCategory = remember(selectedShelfCategory, settings.shelfOrders) {
+        val raw = DiscoverShelfCatalog.shelvesForCategory(selectedShelfCategory)
+        val savedOrder = settings.shelfOrders[selectedShelfCategory.name].orEmpty()
+        if (savedOrder.isEmpty()) raw
+        else {
+            val rank = savedOrder.withIndex().associate { (i, id) -> id to i }
+            raw.withIndex()
+                .sortedWith(compareBy<IndexedValue<DiscoverShelfDef>> { rank[it.value.id] ?: Int.MAX_VALUE }.thenBy { it.index })
+                .map { it.value }
+        }
+    }
+
+    LaunchedEffect(selectedShelfCategory, baseShelvesForCategory) {
+        if (!isDraggingShelf) {
+            orderedCategoryShelves.clear()
+            orderedCategoryShelves.addAll(baseShelvesForCategory)
+        }
+    }
+
+    val shelfReorderState = rememberReorderableLazyListState(shelfListState) { from, to ->
+        val fromIdx = orderedCategoryShelves.indexOfFirst { "shf_${it.id}" == from.key }
+        val toIdx = orderedCategoryShelves.indexOfFirst { "shf_${it.id}" == to.key }
+        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+            orderedCategoryShelves.apply { add(toIdx, removeAt(fromIdx)) }
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     val allCategories = remember(fanfictionEnabled) {
         buildList {
@@ -206,6 +251,199 @@ fun DiscoverCustomizerSheet(
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
+            if (selectedTab == 2) {
+                val shelfCategories = remember(allCategories) {
+                    allCategories.filter { DiscoverShelfCatalog.shelvesForCategory(it).isNotEmpty() }
+                }
+                val anyEnabled = orderedCategoryShelves.any { it.id !in settings.disabledShelves }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        shelfCategories.forEach { cat ->
+                            val isSelected = selectedShelfCategory == cat
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) AccentGold.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isSelected) AccentGold.copy(alpha = 0.55f) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedShelfCategory = cat }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (cat == MediaType.ALL) "All" else cat.displayName,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) AccentGold else TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DRAG \u2261 TO REORDER \u00B7 TOGGLE SWITCH",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextSecondary,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (anyEnabled) "Turn All Off" else "Turn All On",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AccentGold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    scope.launch {
+                                        preferenceManager.setDiscoverVerticalShelvesEnabled(selectedShelfCategory, !anyEnabled)
+                                    }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    LazyColumn(
+                        state = shelfListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(
+                            items = orderedCategoryShelves,
+                            key = { _, def -> "shf_${def.id}" }
+                        ) { index, def ->
+                            val enabled = def.id !in settings.disabledShelves
+                            ReorderableItem(shelfReorderState, key = "shf_${def.id}") { isBeingDragged ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .zIndex(if (isBeingDragged) 10f else 1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isBeingDragged) DarkSurfaceElevated else Color.Transparent)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isBeingDragged) AccentGold.copy(alpha = 0.65f) else Color.Transparent,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            scope.launch {
+                                                preferenceManager.setDiscoverShelfEnabled(def.id, !enabled)
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (enabled) AccentGold.copy(alpha = 0.16f)
+                                                else Color.White.copy(alpha = 0.05f)
+                                            )
+                                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (enabled) "#${index + 1}" else "OFF",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (enabled) AccentGold else TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(10.dp))
+
+                                    Text(
+                                        text = def.title,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (enabled) TextPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+
+                                    Switch(
+                                        checked = enabled,
+                                        onCheckedChange = { next ->
+                                            scope.launch {
+                                                preferenceManager.setDiscoverShelfEnabled(def.id, next)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = OnAccentColor,
+                                            checkedTrackColor = AccentGold,
+                                            uncheckedThumbColor = TextSecondary,
+                                            uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
+                                        )
+                                    )
+
+                                    Spacer(modifier = Modifier.width(4.dp))
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .draggableHandle(
+                                                onDragStarted = {
+                                                    isDraggingShelf = true
+                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragStopped = {
+                                                    isDraggingShelf = false
+                                                    val finalIds = orderedCategoryShelves.map { it.id }
+                                                    scope.launch {
+                                                        preferenceManager.setDiscoverShelfOrder(selectedShelfCategory, finalIds)
+                                                    }
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DragHandle,
+                                            contentDescription = "Drag to reorder",
+                                            tint = if (isBeingDragged) AccentGold else TextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+                        }
+                    }
+                }
+            } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -492,70 +730,9 @@ fun DiscoverCustomizerSheet(
                         }
                     }
 
-                    else -> {
-                        item(key = "disc_shelf_intro") {
-                            Text(
-                                text = "Toggle individual Discover rails on or off. Disabled shelves won't load in the background.",
-                                fontSize = 12.sp,
-                                color = TextSecondary
-                            )
-                        }
-                        allCategories.forEach { cat ->
-                            val catShelves = DiscoverShelfCatalog.shelvesForCategory(cat)
-                            if (catShelves.isNotEmpty()) {
-                                val anyEnabled = catShelves.any { it.id !in settings.disabledShelves }
-                                item(key = "shelf_grp_${cat.name}") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp, bottom = 2.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (cat == MediaType.ALL) "ALL OVERVIEW" else cat.displayName.uppercase(),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AccentGold,
-                                            letterSpacing = 0.9.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Text(
-                                            text = if (anyEnabled) "Turn All Off" else "Turn All On",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = TextSecondary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    scope.launch {
-                                                        preferenceManager.setDiscoverVerticalShelvesEnabled(cat, !anyEnabled)
-                                                    }
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                items(catShelves, key = { "shf_${it.id}" }) { def ->
-                                    val enabled = def.id !in settings.disabledShelves
-                                    DiscoverSwitchRow(
-                                        title = def.title,
-                                        subtitle = null,
-                                        checked = enabled,
-                                        onCheckedChange = { next ->
-                                            scope.launch { preferenceManager.setDiscoverShelfEnabled(def.id, next) }
-                                        }
-                                    )
-                                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
-                                }
-                            }
-                        }
-                    }
+                    else -> Unit
                 }
+            }
             }
         }
     }

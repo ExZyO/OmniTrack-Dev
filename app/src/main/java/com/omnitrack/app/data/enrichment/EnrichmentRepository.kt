@@ -3608,11 +3608,14 @@ class EnrichmentRepository(
                 val body = resp.body?.string() ?: return@withContext emptyMap()
                 val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
                 val map = mutableMapOf<Int, Pair<Int?, String>>()
+                val extraTitleRegex = Regex("""(?i)\b(extras?|omake|bonus|afterword|side\s*story|interlude|special|echoes)\b""")
                 for (node in data) {
                     val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
                     val chNum = attrs["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: continue
+                    if (chNum <= 0) continue
                     val volNum = attrs["volumeNumber"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val cTitle = attrs["canonicalTitle"].cleanString() ?: continue
+                    if (extraTitleRegex.containsMatchIn(cTitle)) continue
                     map[chNum] = volNum to cTitle
                 }
                 map
@@ -3652,7 +3655,10 @@ class EnrichmentRepository(
 
             val volumeCovers = mutableMapOf<Int, String>()
             data class RawFeedChap(val volNum: Int?, val chNum: Int, val title: String?, val date: String?, val pages: Int?)
+            data class RawExtraChap(val volNum: Int, val rawCh: Double, val label: String, val title: String, val date: String?, val pages: Int?)
             val feedChaps = mutableMapOf<Int, RawFeedChap>()
+            val volumeExtras = mutableMapOf<Int, MutableList<RawExtraChap>>()
+            val extraTitleRegex = Regex("""(?i)\b(extras?|omake|bonus|afterword|side\s*story|interlude|special|echoes)\b""")
 
             if (resolvedMdId != null) {
                 coroutineScope {
@@ -3697,13 +3703,39 @@ class EnrichmentRepository(
                                     val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
                                     for (node in data) {
                                         val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
-                                        val chNum = attrs["chapter"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
-                                            ?: continue
-                                        if (chNum <= 0) continue
+                                        val rawChStr = attrs["chapter"]?.jsonPrimitive?.contentOrNull?.trim()
+                                        val rawChDouble = rawChStr?.toDoubleOrNull()
                                         val volNum = attrs["volume"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
                                         val cTitle = attrs["title"].cleanString()
                                         val date = attrs["publishAt"].cleanString()?.take(10)
                                         val pages = attrs["pages"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                                        val isFractional = rawChDouble != null && rawChDouble != kotlin.math.floor(rawChDouble)
+                                        val isExtraTitle = !cTitle.isNullOrBlank() && extraTitleRegex.containsMatchIn(cTitle)
+                                        if (rawChDouble == null || rawChDouble <= 0.0 || isFractional || isExtraTitle) {
+                                            if (volNum != null && volNum > 0) {
+                                                val extras = volumeExtras.getOrPut(volNum) { mutableListOf() }
+                                                val labelStr = rawChStr?.takeIf { it.isNotBlank() } ?: "Extra"
+                                                val titleStr = cTitle?.takeIf { it.isNotBlank() } ?: "Volume $volNum Extra"
+                                                val alreadyPresent = extras.any {
+                                                    it.label.equals(labelStr, ignoreCase = true) &&
+                                                        it.title.equals(titleStr, ignoreCase = true)
+                                                }
+                                                if (!alreadyPresent) {
+                                                    extras.add(
+                                                        RawExtraChap(
+                                                            volNum = volNum,
+                                                            rawCh = rawChDouble ?: Double.MAX_VALUE,
+                                                            label = labelStr,
+                                                            title = titleStr,
+                                                            date = date,
+                                                            pages = pages
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            continue
+                                        }
+                                        val chNum = rawChDouble.toInt()
                                         val existing = feedChaps[chNum]
                                         if (existing == null || (existing.title.isNullOrBlank() && !cTitle.isNullOrBlank())) {
                                             feedChaps[chNum] = RawFeedChap(volNum ?: existing?.volNum, chNum, cTitle ?: existing?.title, date ?: existing?.date, pages ?: existing?.pages)
@@ -3808,10 +3840,34 @@ class EnrichmentRepository(
                             )
                         )
                     }
-                    // Sync accurate chapter counts & drop empty tail volumes if any
+                    // Append any volume extras/omakes cleanly at the END of each volume
+                    for (vol in 1..totalVolCount) {
+                        val extras = volumeExtras[vol]?.sortedBy { it.rawCh }.orEmpty()
+                        if (extras.isEmpty()) continue
+                        val vCover = volumeCovers[vol]
+                        val targetList = epMap.getOrPut(vol) { mutableListOf() }
+                        extras.forEachIndexed { extraIdx, extra ->
+                            val synthNum = 100_000 + vol * 100 + extraIdx + 1
+                            targetList.add(
+                                com.omnitrack.app.data.model.MediaEpisode(
+                                    id = -synthNum.toLong(),
+                                    episodeNumber = synthNum,
+                                    seasonNumber = vol,
+                                    title = extra.title,
+                                    overview = extra.pages?.let { "$it pages" },
+                                    stillUrl = vCover,
+                                    airDate = extra.date,
+                                    runtimeMinutes = null,
+                                    isExtra = true,
+                                    displayNumber = if (extra.rawCh > 0.0 && extra.rawCh < Double.MAX_VALUE) "Ch. ${extra.label}" else "Extra"
+                                )
+                            )
+                        }
+                    }
+                    // Sync accurate regular chapter counts & drop empty tail volumes if any
                     for (idx in seasonsList.indices) {
                         val s = seasonsList[idx]
-                        val cnt = epMap[s.seasonNumber]?.size ?: 0
+                        val cnt = epMap[s.seasonNumber]?.count { !it.isExtra } ?: 0
                         seasonsList[idx] = s.copy(episodeCount = cnt)
                     }
                     seasonsList.removeAll { (epMap[it.seasonNumber]?.isEmpty()) == true }

@@ -50,7 +50,9 @@ data class SearchResultItem(
     val fanficWorkStatus: String? = null,
     val fanficIsCrossover: Boolean = false,
     val fanficTagsSearch: String? = null,
-    val fanficMetaJson: String? = null
+    val fanficMetaJson: String? = null,
+    val searchAliases: String? = null,
+    val mangaUpdatesId: String? = null
 ) {
     fun toMediaItemEntity(status: TrackingStatus = TrackingStatus.PLAN_TO_TRACK): MediaItemEntity {
         val effectiveCover = CoverAutoHealManager.lookupHealedUrl(
@@ -100,7 +102,26 @@ data class SearchResultItem(
             fanficWorkStatus = fanficWorkStatus,
             fanficIsCrossover = fanficIsCrossover,
             fanficTagsSearch = fanficTagsSearch,
-            fanficMetaJson = fanficMetaJson
+            fanficMetaJson = fanficMetaJson,
+            searchAliases = searchAliases,
+            mangaUpdatesId = mangaUpdatesId
         )
     }
+}
+
+fun mergeSearchAliases(vararg raw: String?): String? {
+    val seen = LinkedHashSet<String>()
+    val result = ArrayList<String>()
+    for (entry in raw) {
+        if (entry.isNullOrBlank()) continue
+        for (part in entry.split('|')) {
+            val cleaned = part.trim()
+            if (cleaned.length < 2) continue
+            val key = cleaned.lowercase()
+            if (seen.add(key)) {
+                result.add(cleaned)
+            }
+        }
+    }
+    return result.takeIf { it.isNotEmpty() }?.joinToString(" | ")
 }

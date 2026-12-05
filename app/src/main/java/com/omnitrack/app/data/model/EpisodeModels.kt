@@ -23,7 +23,9 @@ data class MediaEpisode(
     val isWatched: Boolean = false,
     val isFiller: Boolean = false,
     val isRecap: Boolean = false,
-    val ranobeBookId: Long? = null
+    val ranobeBookId: Long? = null,
+    val isExtra: Boolean = false,
+    val displayNumber: String? = null
 )
 
 data class NextAiringEpisode(

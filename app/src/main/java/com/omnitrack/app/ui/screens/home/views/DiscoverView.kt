@@ -1347,10 +1347,11 @@ fun DiscoverView(
                 selectedFilter,
                 discoverSettings.disabledCategories,
                 discoverSettings.disabledShelves,
+                discoverSettings.shelfOrders,
                 selectedMangaSubFilter,
                 selectedNovelSubFilter
             ) {
-                DiscoverShelfCatalog.shelvesForCategory(selectedFilter).filter { def ->
+                val filtered = DiscoverShelfCatalog.shelvesForCategory(selectedFilter).filter { def ->
                     if (def.id in discoverSettings.disabledShelves) return@filter false
                     if (selectedFilter == MediaType.ALL) {
                         val mappedCat = when (def.id) {
@@ -1383,6 +1384,15 @@ fun DiscoverView(
                         }
                     }
                     true
+                }
+                val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
+                if (savedOrder.isEmpty()) {
+                    filtered
+                } else {
+                    val orderIndex = savedOrder.withIndex().associate { (idx, id) -> id to idx }
+                    filtered.withIndex()
+                        .sortedWith(compareBy<IndexedValue<DiscoverShelfDef>> { orderIndex[it.value.id] ?: Int.MAX_VALUE }.thenBy { it.index })
+                        .map { it.value }
                 }
             }
 

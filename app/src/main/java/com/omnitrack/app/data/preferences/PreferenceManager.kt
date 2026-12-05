@@ -240,6 +240,7 @@ data class DiscoverCustomizationSettings(
     val showSwipeQueueButton: Boolean = true,
     val disabledCategories: Set<String> = emptySet(),
     val disabledShelves: Set<String> = emptySet(),
+    val shelfOrders: Map<String, List<String>> = emptyMap(),
     val universalBannerBlur: HeroBannerBlurLevel = HeroBannerBlurLevel.OFF,
     val categoryBannerBlurOverrides: Map<String, HeroBannerBlurLevel> = emptyMap()
 ) {
@@ -748,6 +749,7 @@ class PreferenceManager(private val context: Context) {
         val DISCOVER_SHOW_SWIPE_QUEUE = booleanPreferencesKey("discover_show_swipe_queue")
         val DISCOVER_DISABLED_CATEGORIES = stringSetPreferencesKey("discover_disabled_categories")
         val DISCOVER_DISABLED_SHELVES = stringSetPreferencesKey("discover_disabled_shelves")
+        val DISCOVER_SHELF_ORDERS_JSON = stringPreferencesKey("discover_shelf_orders_json")
         val HOME_ROW_ORDER = stringPreferencesKey("home_row_order")
         val HOME_HERO_SOURCE = stringPreferencesKey("home_hero_source")
         val HOME_HERO_SOURCES = stringSetPreferencesKey("home_hero_sources")
@@ -990,6 +992,13 @@ class PreferenceManager(private val context: Context) {
                 showSwipeQueueButton = prefs[PreferencesKeys.DISCOVER_SHOW_SWIPE_QUEUE] ?: true,
                 disabledCategories = prefs[PreferencesKeys.DISCOVER_DISABLED_CATEGORIES] ?: emptySet(),
                 disabledShelves = prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] ?: emptySet(),
+                shelfOrders = prefs[PreferencesKeys.DISCOVER_SHELF_ORDERS_JSON]
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { raw ->
+                        runCatching {
+                            kotlinx.serialization.json.Json.decodeFromString<Map<String, List<String>>>(raw)
+                        }.getOrDefault(emptyMap())
+                    } ?: emptyMap(),
                 universalBannerBlur = HeroBannerBlurLevel.fromName(prefs[PreferencesKeys.UNIVERSAL_HERO_BANNER_BLUR]),
                 categoryBannerBlurOverrides = HeroBannerBlurLevel.parseOverrides(prefs[PreferencesKeys.CATEGORY_HERO_BANNER_BLUR_OVERRIDES])
             )
@@ -1079,6 +1088,21 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    suspend fun setDiscoverShelfOrder(category: MediaType, orderedIds: List<String>) {
+        context.dataStore.edit { prefs ->
+            val currentMap = prefs[PreferencesKeys.DISCOVER_SHELF_ORDERS_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching {
+                        kotlinx.serialization.json.Json.decodeFromString<Map<String, List<String>>>(raw)
+                    }.getOrDefault(emptyMap())
+                }?.toMutableMap() ?: mutableMapOf()
+            currentMap[category.name] = orderedIds.distinct()
+            prefs[PreferencesKeys.DISCOVER_SHELF_ORDERS_JSON] =
+                kotlinx.serialization.json.Json.encodeToString(currentMap)
+        }
+    }
+
     suspend fun resetDiscoverDefaults() {
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.DISCOVER_LAYOUT_STYLE] = DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT.name
@@ -1097,6 +1121,7 @@ class PreferenceManager(private val context: Context) {
             prefs[PreferencesKeys.DISCOVER_SHOW_SWIPE_QUEUE] = true
             prefs[PreferencesKeys.DISCOVER_DISABLED_CATEGORIES] = emptySet()
             prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] = emptySet()
+            prefs.remove(PreferencesKeys.DISCOVER_SHELF_ORDERS_JSON)
         }
     }
 

@@ -139,5 +139,11 @@ data class MediaItemEntity(
     val linkedParentMediaId: Long? = null,
     val linkedSeasonNumber: Int? = null,
     val crossMediumGroupId: String? = null,
+    val searchAliases: String? = null,
+    val mangaUpdatesId: String? = null,
+    val kitsuId: Long? = null,
+    val chimanewMangaId: Long? = null,
+    val localEpubUri: String? = null,
+    val localEpubFolderId: String? = null,
     val lastUpdated: Long = System.currentTimeMillis()
 )

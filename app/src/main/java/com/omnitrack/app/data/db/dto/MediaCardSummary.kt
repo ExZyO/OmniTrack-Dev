@@ -76,5 +76,6 @@ data class MediaCardSummary(
     val isFavorite: Boolean = false,
     val igdbId: Long? = null,
     val linkedParentMediaId: Long? = null,
-    val linkedSeasonNumber: Int? = null
+    val linkedSeasonNumber: Int? = null,
+    val searchAliases: String? = null
 )
