@@ -1286,19 +1286,30 @@ fun DetailScreen(
                         }
 
                         // Contextual External Quick-Launch (Watch in Nuvio / Read in Chimanew / Read in Moon+ Reader)
-                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri) {
-                            ExternalAppLauncher.primaryLaunchAction(context, item)
+                        val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
+                        val externalLaunchButtonWidth by prefManager.externalLaunchButtonWidth.collectAsState(
+                            initial = com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth.CENTERED
+                        )
+                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton) {
+                            if (showExternalLaunchButton) ExternalAppLauncher.primaryLaunchAction(context, item) else null
                         }
                         if (launchAction != null) {
+                            val isFullWidth = externalLaunchButtonWidth == com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth.FULL_WIDTH
+                            val rowArrangement = when (externalLaunchButtonWidth) {
+                                com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth.LEFT -> Arrangement.Start
+                                else -> Arrangement.Center
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp)
                                     .padding(bottom = 12.dp),
+                                horizontalArrangement = rowArrangement,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
                                     modifier = Modifier
+                                        .then(if (isFullWidth) Modifier.fillMaxWidth() else Modifier)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .clickable {
@@ -1313,7 +1324,7 @@ fun DetailScreen(
                                         }
                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                                 ) {
                                     Icon(
                                         imageVector = when (launchAction.kind) {

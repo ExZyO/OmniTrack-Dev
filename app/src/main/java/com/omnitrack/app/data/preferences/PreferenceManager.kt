@@ -278,6 +278,17 @@ enum class DetailsPagePresentation(val displayName: String, val description: Str
     }
 }
 
+enum class ExternalLaunchButtonWidth(val displayName: String) {
+    LEFT("Left"),
+    CENTERED("Centered"),
+    FULL_WIDTH("Full Width");
+
+    companion object {
+        fun fromName(name: String?): ExternalLaunchButtonWidth =
+            entries.firstOrNull { it.name == name } ?: CENTERED
+    }
+}
+
 enum class BannerSizing(val displayName: String, val description: String) {
     CINEMA_SHOWCASE("Cinema Showcase Card", "Widescreen 16:9 + Ambient Aura"),
     FULL_BLEED("Full-Bleed Hero", "Edge-to-edge tall showcase")
@@ -736,6 +747,8 @@ class PreferenceManager(private val context: Context) {
         val DETAILS_PAGE_SECTION_ORDER = stringPreferencesKey("details_page_section_order")
         val DETAILS_PAGE_SECTION_ORDER_BY_MEDIA = stringPreferencesKey("details_page_section_order_by_media")
         val EDITIONS_SWITCHER_STYLE = stringPreferencesKey("editions_switcher_style")
+        val SHOW_EXTERNAL_LAUNCH_BUTTON = booleanPreferencesKey("show_external_launch_button")
+        val EXTERNAL_LAUNCH_BUTTON_WIDTH = stringPreferencesKey("external_launch_button_width")
         val CUSTOM_EDITION_LABELS_JSON = stringPreferencesKey("custom_edition_labels_json")
         val CUSTOM_SERIES_SEASON_CONFIGS_JSON = stringPreferencesKey("custom_series_season_configs_json")
         val DISCOVER_LAYOUT_STYLE = stringPreferencesKey("discover_layout_style")
@@ -1824,6 +1837,28 @@ class PreferenceManager(private val context: Context) {
     suspend fun setEditionsSwitcherStyle(style: EditionsSwitcherStyle) {
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.EDITIONS_SWITCHER_STYLE] = style.name
+        }
+    }
+
+    val showExternalLaunchButton: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.SHOW_EXTERNAL_LAUNCH_BUTTON] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setShowExternalLaunchButton(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.SHOW_EXTERNAL_LAUNCH_BUTTON] = enabled
+        }
+    }
+
+    val externalLaunchButtonWidth: Flow<ExternalLaunchButtonWidth> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> ExternalLaunchButtonWidth.fromName(prefs[PreferencesKeys.EXTERNAL_LAUNCH_BUTTON_WIDTH]) }
+        .distinctUntilChanged()
+
+    suspend fun setExternalLaunchButtonWidth(width: ExternalLaunchButtonWidth) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.EXTERNAL_LAUNCH_BUTTON_WIDTH] = width.name
         }
     }
 

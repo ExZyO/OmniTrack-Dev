@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +72,7 @@ import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.DetailSectionItem
 import com.omnitrack.app.data.preferences.DetailsPageLayoutDefaults
 import com.omnitrack.app.data.preferences.EditionsSwitcherStyle
+import com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth
 import com.omnitrack.app.data.preferences.MediaCategoryPrefs
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.EditionsStyleWireframe
@@ -103,6 +106,8 @@ fun DetailsPageLayoutScreen(
     val mediaCategoryPrefsState by prefManager.mediaCategoryPrefs.collectAsState(initial = null)
     val sectionOrdersByMediaState by prefManager.detailsPageSectionOrdersByMedia.collectAsState(initial = null)
     val editionsSwitcherStyleState by prefManager.editionsSwitcherStyle.collectAsState(initial = null)
+    val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
+    val externalLaunchButtonWidth by prefManager.externalLaunchButtonWidth.collectAsState(initial = ExternalLaunchButtonWidth.CENTERED)
 
     if (mediaCategoryPrefsState == null || sectionOrdersByMediaState == null || editionsSwitcherStyleState == null) {
         Box(
@@ -226,6 +231,84 @@ fun DetailsPageLayoutScreen(
                         }
                     ) {
                         EditionsStyleWireframe(style = style)
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Quick-Launch App Button",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Switch(
+                    checked = showExternalLaunchButton,
+                    onCheckedChange = { enabled ->
+                        coroutineScope.launch { prefManager.setShowExternalLaunchButton(enabled) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+
+            if (showExternalLaunchButton) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Button Width",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ExternalLaunchButtonWidth.entries.forEach { widthOpt ->
+                            val selected = externalLaunchButtonWidth == widthOpt
+                            Column(
+                                modifier = Modifier
+                                    .width(IntrinsicSize.Max)
+                                    .clickable {
+                                        coroutineScope.launch { prefManager.setExternalLaunchButtonWidth(widthOpt) }
+                                    }
+                                    .padding(top = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = widthOpt.displayName,
+                                    color = if (selected) TextPrimary else TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(if (selected) AccentGold else Color.Transparent)
+                                )
+                            }
+                        }
                     }
                 }
             }
