@@ -90,7 +90,7 @@ object MdblistLoopbackOAuth {
                             val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                             sock.getOutputStream().write(notFound.toByteArray(Charsets.UTF_8))
                             sock.getOutputStream().flush()
-                            continue
+                            return@use
                         }
 
                         handled = true
