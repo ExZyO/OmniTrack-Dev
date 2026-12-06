@@ -2420,9 +2420,9 @@ class DetailViewModel(
             val mdbEnabled = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
                 com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank()
             if (mdbEnabled) {
-                val mdbRes = engine.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, rating)
-                if (mdbRes.success) succeeded.add("MDBList")
-                else failed.add("MDBList: ${mdbRes.message}")
+                val mdbOk = engine.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, rating)
+                if (mdbOk) succeeded.add("MDBList")
+                else failed.add("MDBList: could not sync episode rating")
             }
             val msg = when {
                 succeeded.isNotEmpty() -> "Synced episode rating to ${succeeded.joinToString(" · ")}"

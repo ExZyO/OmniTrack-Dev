@@ -386,9 +386,9 @@ fun DetailScreen(
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
     )
-    val localEpubByVolumeNumber = remember(uiState.localEpubs) {
+    val localEpubByVolumeNumber = remember(localEpubFiles) {
         buildMap<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> {
-            uiState.localEpubs.forEachIndexed { idx, epub ->
+            localEpubFiles.forEachIndexed { idx, epub ->
                 val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
                 putIfAbsent(volNum, epub)
             }

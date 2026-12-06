@@ -1008,10 +1008,9 @@ class TrackerSyncEngine(
                 }
                 var code = executePost(token)
                 if ((code == 401 || code == 403) && !tokens.traktRefreshToken.isNullOrBlank()) {
-                    val refreshed = TrackerAccountVerifier.refreshTraktToken(tokens.traktRefreshToken)
-                    if (refreshed != null && refreshed.accessToken.isNotBlank()) {
-                        tokenManager.saveTraktTokens(refreshed.accessToken, refreshed.refreshToken ?: tokens.traktRefreshToken)
-                        token = refreshed.accessToken
+                    val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+                    if (!refreshed.isNullOrBlank()) {
+                        token = refreshed
                         code = executePost(token)
                     }
                 }
