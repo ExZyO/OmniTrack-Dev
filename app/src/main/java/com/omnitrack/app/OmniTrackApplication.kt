@@ -41,7 +41,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
     }
 
     val database by lazy { OmniTrackDatabase.getDatabase(this) }
-    val repository by lazy { MediaRepository(database.mediaDao(), database.categoryDao(), database.syncQueueDao(), database.episodeProgressDao(), database.vnRouteDao(), database.gameEntryDao(), database.bookEntryDao(), database.bookQuoteDao(), database.comicIssueDao(), database.fanficChapterDao(), database.seasonMetaDao(), database.libraryGroupDao()) }
+    val repository by lazy { MediaRepository(database.mediaDao(), database.categoryDao(), database.syncQueueDao(), database.episodeProgressDao(), database.vnRouteDao(), database.gameEntryDao(), database.bookEntryDao(), database.bookQuoteDao(), database.comicIssueDao(), database.fanficChapterDao(), database.seasonMetaDao(), database.libraryGroupDao(), database.localEpubDao()) }
     val coverCache by lazy { CoverCache(this) }
     val preferenceManager by lazy { PreferenceManager(this) }
     val omniSearchRepository by lazy { OmniSearchRepository() }

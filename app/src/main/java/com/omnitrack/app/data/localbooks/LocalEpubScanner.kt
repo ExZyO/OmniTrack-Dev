@@ -1,0 +1,515 @@
+package com.omnitrack.app.data.localbooks
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
+import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.data.preferences.LocalBooksSettings
+import com.omnitrack.app.data.preferences.LocalEpubFolderConfig
+import com.omnitrack.app.data.repository.MediaRepository
+import com.omnitrack.app.data.search.OmniSearchRepository
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class EpubScanResult(
+    val totalEpubs: Int,
+    val newlyParsed: Int,
+    val linkedEntries: Int,
+    val createdEntries: Int,
+    val detectedMoonFolderUri: String? = null
+)
+
+object LocalEpubScanner {
+
+    private data class DiscoveredDoc(
+        val documentId: String,
+        val uri: Uri,
+        val displayName: String,
+        val lastModifiedMs: Long,
+        val sizeBytes: Long
+    )
+
+    private data class ParsedEpubMeta(
+        val displayTitle: String,
+        val seriesTitle: String,
+        val author: String?,
+        val volumeNumber: Int?,
+        val synopsis: String?,
+        val coverPath: String?
+    )
+
+    suspend fun scanFolder(
+        context: Context,
+        folder: LocalEpubFolderConfig,
+        settings: LocalBooksSettings,
+        repository: MediaRepository,
+        onProgress: (String) -> Unit = {}
+    ): EpubScanResult = withContext(Dispatchers.IO) {
+        val treeUri = Uri.parse(folder.treeUri)
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext EpubScanResult(0, 0, 0, 0)
+
+        onProgress("Listing EPUBs in ${folder.displayName}...")
+        val discovered = mutableListOf<DiscoveredDoc>()
+        var detectedMoonUri: String? = null
+        val queue = ArrayDeque<String>()
+        queue.add(rootDocId)
+
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
+
+        while (queue.isNotEmpty()) {
+            val dirId = queue.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
+            runCatching {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    while (cursor.moveToNext()) {
+                        val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                        val mod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                        val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                        if (isDir) {
+                            if (name.equals(".Moon+", ignoreCase = true) || name.equals(".Moon", ignoreCase = true)) {
+                                if (detectedMoonUri == null) {
+                                    detectedMoonUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
+                                }
+                                continue
+                            }
+                            if (name.startsWith(".")) continue
+                            queue.add(docId)
+                        } else if (name.endsWith(".epub", ignoreCase = true) || mime == "application/epub+zip") {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            discovered.add(DiscoveredDoc(docId, docUri, name, mod, size))
+                        }
+                    }
+                }
+            }
+        }
+
+        val existingRows = repository.getLocalEpubsForFolderOnce(folder.id).associateBy { it.uri }
+        val discoveredUris = discovered.map { it.uri.toString() }.toSet()
+        val staleUris = existingRows.keys.filter { it !in discoveredUris }
+        if (staleUris.isNotEmpty()) {
+            repository.deleteLocalEpubsByUris(staleUris)
+        }
+
+        var newlyParsed = 0
+        val scannedEntities = mutableListOf<LocalEpubFileEntity>()
+        val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
+
+        discovered.forEachIndexed { idx, doc ->
+            val uriStr = doc.uri.toString()
+            val cached = existingRows[uriStr]
+            val coverStillExists = cached?.coverPath?.let { File(it).exists() } ?: false
+            if (cached != null &&
+                cached.lastModifiedMs == doc.lastModifiedMs &&
+                cached.fileSizeBytes == doc.sizeBytes &&
+                (cached.coverPath == null || coverStillExists)
+            ) {
+                scannedEntities.add(cached)
+            } else {
+                if (idx % 10 == 0 || newlyParsed == 0) {
+                    onProgress("Reading EPUB ${idx + 1} / ${discovered.size}...")
+                }
+                val parsed = parseEpubFromUri(context, doc.uri, doc.displayName, coverDir)
+                newlyParsed++
+                scannedEntities.add(
+                    LocalEpubFileEntity(
+                        uri = uriStr,
+                        folderId = folder.id,
+                        mediaId = cached?.mediaId,
+                        fileName = doc.displayName,
+                        displayTitle = parsed.displayTitle,
+                        seriesTitle = parsed.seriesTitle,
+                        author = parsed.author,
+                        volumeNumber = parsed.volumeNumber,
+                        coverPath = parsed.coverPath,
+                        lastModifiedMs = doc.lastModifiedMs,
+                        fileSizeBytes = doc.sizeBytes,
+                        moonProgressPercent = cached?.moonProgressPercent,
+                        moonChapterIndex = cached?.moonChapterIndex,
+                        moonLastReadMs = cached?.moonLastReadMs
+                    )
+                )
+            }
+        }
+
+        // Group either by seriesTitle (Combined Series) or per-file (Separate Books)
+        val groups: Map<String, List<LocalEpubFileEntity>> = if (folder.combineSeries) {
+            scannedEntities
+                .sortedWith(compareBy<LocalEpubFileEntity> { it.volumeNumber ?: Int.MAX_VALUE }.thenBy { it.displayTitle.lowercase() })
+                .groupBy { normalizeMatchKey(it.seriesTitle).ifBlank { it.uri } }
+        } else {
+            scannedEntities.associate { it.uri to listOf(it) }
+        }
+
+        val allLibrary = repository.getAllMediaOnce().toMutableList()
+        val searchRepo = if (settings.autoLinkOnlineMetadata) OmniSearchRepository() else null
+        var linkedCount = 0
+        var createdCount = 0
+        val finalEntities = mutableListOf<LocalEpubFileEntity>()
+
+        for ((_, groupFiles) in groups) {
+            val primaryFile = groupFiles.first()
+            val isMultiVol = folder.combineSeries && (groupFiles.size > 1 || groupFiles.any { it.volumeNumber != null })
+            val entryTitle = if (folder.combineSeries) primaryFile.seriesTitle else primaryFile.displayTitle
+            val targetMediaType = if (isMultiVol) MediaType.NOVEL else MediaType.BOOK
+            val normalizedGroupKey = normalizeMatchKey(entryTitle)
+
+            // 1. Try matching by previously assigned mediaId (if still in Library)
+            val prevMediaId = groupFiles.firstNotNullOfOrNull { it.mediaId }
+            var matchedItem = prevMediaId?.let { id -> allLibrary.firstOrNull { it.id == id } }
+
+            // 2. Otherwise match against existing Library Novel/Book by title / nativeTitle / searchAliases
+            if (matchedItem == null && normalizedGroupKey.isNotBlank()) {
+                matchedItem = allLibrary.firstOrNull { lib ->
+                    (lib.mediaType == MediaType.NOVEL || lib.mediaType == MediaType.BOOK) && (
+                        normalizeMatchKey(lib.title) == normalizedGroupKey ||
+                            (!lib.nativeTitle.isNullOrBlank() && normalizeMatchKey(lib.nativeTitle) == normalizedGroupKey) ||
+                            (!lib.searchAliases.isNullOrBlank() && lib.searchAliases.split("|").any {
+                                normalizeMatchKey(it) == normalizedGroupKey
+                            })
+                        )
+                }
+            }
+
+            val bestOpenFile = groupFiles.firstOrNull { (it.moonProgressPercent ?: 0f) in 1f..94.9f }
+                ?: groupFiles.firstOrNull { (it.moonProgressPercent ?: 0f) < 95f }
+                ?: primaryFile
+            val coverPath = groupFiles.firstNotNullOfOrNull { it.coverPath }
+
+            val resolvedMediaId: Long = if (matchedItem != null) {
+                linkedCount++
+                val updated = matchedItem.copy(
+                    localEpubUri = bestOpenFile.uri,
+                    localEpubFolderId = folder.id,
+                    coverUrl = matchedItem.coverUrl.ifBlank { coverPath.orEmpty() },
+                    bookAuthor = matchedItem.bookAuthor?.takeIf { it.isNotBlank() } ?: primaryFile.author,
+                    totalProgress = matchedItem.totalProgress?.takeIf { it > 0.0 }
+                        ?: if (isMultiVol) groupFiles.size.toDouble() else matchedItem.totalProgress
+                )
+                if (updated != matchedItem) {
+                    repository.updateMedia(updated)
+                    val idx = allLibrary.indexOfFirst { it.id == updated.id }
+                    if (idx >= 0) allLibrary[idx] = updated
+                }
+                matchedItem.id
+            } else {
+                var draft = MediaItemEntity(
+                    title = entryTitle,
+                    coverUrl = coverPath.orEmpty(),
+                    mediaType = targetMediaType,
+                    status = TrackingStatus.PLAN_TO_TRACK,
+                    totalProgress = if (isMultiVol) groupFiles.size.toDouble() else null,
+                    bookAuthor = primaryFile.author,
+                    platform = "Local EPUB",
+                    localEpubUri = bestOpenFile.uri,
+                    localEpubFolderId = folder.id
+                )
+
+                // Optional Auto-Link Online Metadata (OFF by default)
+                if (searchRepo != null && entryTitle.length >= 2) {
+                    runCatching {
+                        val results = searchRepo.search(entryTitle, targetMediaType)
+                        val best = results.firstOrNull {
+                            normalizeMatchKey(it.title) == normalizedGroupKey ||
+                                normalizeMatchKey(it.title).contains(normalizedGroupKey) ||
+                                normalizedGroupKey.contains(normalizeMatchKey(it.title))
+                        }
+                        if (best != null) {
+                            draft = draft.copy(
+                                title = best.title.ifBlank { draft.title },
+                                nativeTitle = best.nativeTitle ?: draft.nativeTitle,
+                                synopsis = best.synopsis ?: draft.synopsis,
+                                coverUrl = draft.coverUrl.ifBlank { best.coverUrl },
+                                bannerUrl = best.bannerUrl ?: draft.bannerUrl,
+                                releaseYear = best.releaseYear ?: draft.releaseYear,
+                                communityScore = best.communityScore ?: draft.communityScore,
+                                anilistId = best.anilistId ?: draft.anilistId,
+                                malId = best.malId ?: draft.malId,
+                                hardcoverId = best.hardcoverId ?: draft.hardcoverId,
+                                openLibraryId = best.openLibraryId ?: draft.openLibraryId,
+                                searchAliases = best.searchAliases ?: draft.searchAliases
+                            )
+                        }
+                    }
+                }
+
+                val newId = repository.insertMedia(draft)
+                createdCount++
+                allLibrary.add(draft.copy(id = newId))
+                newId
+            }
+
+            groupFiles.forEach { f ->
+                finalEntities.add(f.copy(mediaId = resolvedMediaId))
+            }
+        }
+
+        repository.upsertLocalEpubs(finalEntities)
+        EpubScanResult(
+            totalEpubs = finalEntities.size,
+            newlyParsed = newlyParsed,
+            linkedEntries = linkedCount,
+            createdEntries = createdCount,
+            detectedMoonFolderUri = detectedMoonUri
+        )
+    }
+
+    private fun parseEpubFromUri(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        coverDir: File
+    ): ParsedEpubMeta {
+        val fallback = parseFilenameHeuristics(fileName)
+        var opfTitle: String? = null
+        var opfAuthor: String? = null
+        var opfSynopsis: String? = null
+        var opfSeries: String? = null
+        var opfSeriesIndex: Int? = null
+        var coverPath: String? = null
+
+        runCatching {
+            // Pass 1: find OPF path from container.xml and read OPF XML
+            var opfPath: String? = null
+            var opfXml: String? = null
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw.buffered()).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name.equals("META-INF/container.xml", ignoreCase = true)) {
+                            val containerXml = readZipEntryText(zis, maxBytes = 64 * 1024)
+                            opfPath = Regex("""full-path\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                                .find(containerXml)?.groupValues?.getOrNull(1)
+                        } else if (name.endsWith(".opf", ignoreCase = true) && (opfPath == null || name.equals(opfPath, ignoreCase = true))) {
+                            opfPath = name
+                            opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
+                            break
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+
+            if (opfXml == null && opfPath != null) {
+                context.contentResolver.openInputStream(uri)?.use { raw ->
+                    ZipInputStream(raw.buffered()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (entry.name.equals(opfPath, ignoreCase = true)) {
+                                opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
+                                break
+                            }
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+            }
+
+            val xml = opfXml
+            var coverHref: String? = null
+            if (!xml.isNullOrBlank()) {
+                opfTitle = extractXmlTag(xml, "dc:title")
+                opfAuthor = extractXmlTag(xml, "dc:creator")
+                opfSynopsis = extractXmlTag(xml, "dc:description")
+                opfSeries = Regex("""name\s*=\s*["']calibre:series["'][^>]*content\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(xml)?.groupValues?.getOrNull(1)
+                    ?: Regex("""property\s*=\s*["']belongs-to-collection["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE)
+                        .find(xml)?.groupValues?.getOrNull(1)?.trim()
+                opfSeriesIndex = Regex("""name\s*=\s*["']calibre:series_index["'][^>]*content\s*=\s*["'](\d+)""", RegexOption.IGNORE_CASE)
+                    .find(xml)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""property\s*=\s*["']group-position["'][^>]*>\s*(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(xml)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+                // Locate cover image href from OPF manifest
+                val coverMetaId = Regex("""name\s*=\s*["']cover["'][^>]*content\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(xml)?.groupValues?.getOrNull(1)
+                    ?: Regex("""content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["']cover["']""", RegexOption.IGNORE_CASE)
+                        .find(xml)?.groupValues?.getOrNull(1)
+
+                val itemTagRegex = Regex("""<item\b[^>]*>""", RegexOption.IGNORE_CASE)
+                val items = itemTagRegex.findAll(xml).map { it.value }.toList()
+                val coverItemTag = items.firstOrNull { tag ->
+                    tag.contains("cover-image", ignoreCase = true) ||
+                        (coverMetaId != null && Regex("""id\s*=\s*["']${Regex.escape(coverMetaId)}["']""", RegexOption.IGNORE_CASE).containsMatchIn(tag))
+                } ?: items.firstOrNull { tag ->
+                    tag.contains("image/", ignoreCase = true) && tag.contains("cover", ignoreCase = true)
+                }
+                coverHref = coverItemTag?.let { tag ->
+                    Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.getOrNull(1)
+                }
+            }
+
+            // Pass 2: extract cover image bytes and save scaled JPEG to covers/epub/
+            val opfDir = opfPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+            val resolvedCoverEntry = coverHref?.let { href ->
+                val clean = Uri.decode(href).removePrefix("./")
+                if (opfDir != null && !clean.startsWith(opfDir)) "$opfDir/$clean" else clean
+            }
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw.buffered()).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val n = entry.name
+                        val isMatch = when {
+                            resolvedCoverEntry != null -> n.equals(resolvedCoverEntry, ignoreCase = true) ||
+                                n.endsWith("/" + resolvedCoverEntry.substringAfterLast('/'), ignoreCase = true)
+                            else -> (n.contains("cover", ignoreCase = true) &&
+                                (n.endsWith(".jpg", true) || n.endsWith(".jpeg", true) || n.endsWith(".png", true) || n.endsWith(".webp", true)))
+                        }
+                        if (isMatch && !entry.isDirectory) {
+                            val bytes = readZipEntryBytes(zis, maxBytes = 6 * 1024 * 1024)
+                            if (bytes.isNotEmpty()) {
+                                coverPath = saveScaledCover(bytes, uri.toString(), coverDir)
+                            }
+                            break
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        }
+
+        val rawTitle = opfTitle?.takeIf { it.isNotBlank() } ?: fallback.displayTitle
+        val inferredVol = opfSeriesIndex ?: extractVolumeNumber(rawTitle) ?: fallback.volumeNumber
+        val inferredSeries = opfSeries?.takeIf { it.isNotBlank() }
+            ?: stripVolumeSuffix(rawTitle).ifBlank { fallback.seriesTitle }
+
+        return ParsedEpubMeta(
+            displayTitle = rawTitle,
+            seriesTitle = inferredSeries,
+            author = opfAuthor?.takeIf { it.isNotBlank() } ?: fallback.author,
+            volumeNumber = inferredVol,
+            synopsis = opfSynopsis?.takeIf { it.isNotBlank() },
+            coverPath = coverPath
+        )
+    }
+
+    private fun parseFilenameHeuristics(fileName: String): ParsedEpubMeta {
+        val stem = fileName.substringBeforeLast('.').trim()
+        // Handle "Title -- Author -- Year -- Publisher" format (e.g. Anna's Archive / Calibre exports)
+        val parts = stem.split("--").map { it.trim() }.filter { it.isNotEmpty() }
+        val cleanTitle = (parts.firstOrNull() ?: stem).replace('_', ' ').trim()
+        val author = parts.getOrNull(1)?.takeIf { !it.all { ch -> ch.isDigit() } }
+        val vol = extractVolumeNumber(cleanTitle)
+        val series = stripVolumeSuffix(cleanTitle).ifBlank { cleanTitle }
+        return ParsedEpubMeta(
+            displayTitle = cleanTitle,
+            seriesTitle = series,
+            author = author,
+            volumeNumber = vol,
+            synopsis = null,
+            coverPath = null
+        )
+    }
+
+    fun extractVolumeNumber(text: String): Int? {
+        val patterns = listOf(
+            Regex("""(?i)\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*(\d{1,3})\b"""),
+            Regex("""(?i)\bv0*(\d{1,3})\b"""),
+            Regex("""#0*(\d{1,3})\b"""),
+            Regex("""\[0*(\d{1,3})\]""")
+        )
+        for (p in patterns) {
+            val m = p.find(text)
+            if (m != null) {
+                return m.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+            }
+        }
+        return null
+    }
+
+    fun stripVolumeSuffix(text: String): String {
+        var cleaned = text
+        val patterns = listOf(
+            Regex("""(?i)\s*[-:–—,]?\s*\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*\d{1,3}\b.*$"""),
+            Regex("""(?i)\s*[-:–—,]?\s*\bv0*\d{1,3}\b.*$"""),
+            Regex("""\s*[-:–—,]?\s*#0*\d{1,3}\b.*$"""),
+            Regex("""\s*\[0*\d{1,3}\]\s*$""")
+        )
+        for (p in patterns) {
+            cleaned = p.replace(cleaned, "").trim()
+        }
+        return cleaned.trimEnd('-', ':', '–', '—', ',', ' ')
+    }
+
+    fun normalizeMatchKey(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+            .trim()
+
+    private fun extractXmlTag(xml: String, tagName: String): String? {
+        val regex = Regex("""<$tagName\b[^>]*>(.*?)</$tagName>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val raw = regex.find(xml)?.groupValues?.getOrNull(1) ?: return null
+        return raw.replace(Regex("""<[^>]+>"""), " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }
+
+    private fun readZipEntryText(zis: ZipInputStream, maxBytes: Int): String =
+        readZipEntryBytes(zis, maxBytes).toString(Charsets.UTF_8)
+
+    private fun readZipEntryBytes(zis: ZipInputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val r = zis.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (r <= 0) break
+            out.write(buf, 0, r)
+            total += r
+        }
+        return out.toByteArray()
+    }
+
+    private fun saveScaledCover(bytes: ByteArray, key: String, coverDir: File): String? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > 640) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+                .take(12).joinToString("") { "%02x".format(it) }
+            val outFile = File(coverDir, "$digest.jpg")
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+            }
+            bmp.recycle()
+            outFile.absolutePath
+        }.getOrNull()
+    }
+}

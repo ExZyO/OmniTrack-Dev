@@ -143,6 +143,7 @@ fun ChimanewLibrarySheet(
     onToggleOverlay: (String, Boolean) -> Unit,
     onSelectGroupMode: (LibraryGroupMode) -> Unit,
     onToggleGroupsOnly: (Boolean) -> Unit = {},
+    onToggleLocalEpubsOnly: (Boolean) -> Unit = {},
     onSelectGroupCardStyle: (com.omnitrack.app.data.preferences.LibraryGroupCardStyle) -> Unit = {},
     onToggleShowGroupMediumLabels: (Boolean) -> Unit = {},
     promptCategoriesOnAdd: Boolean = true,
@@ -296,6 +297,13 @@ fun ChimanewLibrarySheet(
                             subtitle = "Show only your Library groups and hide loose entries",
                             checked = settings.filterGroupsOnly,
                             onCheckedChange = onToggleGroupsOnly
+                        )
+
+                        LibSwitchRow(
+                            title = "Local EPUBs Only",
+                            subtitle = "Show only entries linked to local EPUB files",
+                            checked = settings.filterLocalEpubsOnly,
+                            onCheckedChange = onToggleLocalEpubsOnly
                         )
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)

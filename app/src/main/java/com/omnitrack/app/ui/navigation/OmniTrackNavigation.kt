@@ -39,6 +39,7 @@ import com.omnitrack.app.ui.screens.onboarding.OnboardingScreen
 import com.omnitrack.app.ui.screens.settings.AboutLicensesScreen
 import com.omnitrack.app.ui.screens.settings.ArtworkPriorityScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
+import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ManageCategoriesScreen
 import com.omnitrack.app.ui.screens.settings.VisualPresentationScreen
 import kotlinx.coroutines.flow.first
@@ -55,6 +56,7 @@ object Routes {
     const val VISUAL_PRESENTATION = "settings/visual_presentation"
     const val DETAILS_PAGE_LAYOUT = "settings/details_page_layout"
     const val MANAGE_CATEGORIES = "settings/manage_categories"
+    const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
     const val ONBOARDING = "onboarding"
     const val ABOUT_LICENSES = "about_licenses"
 
@@ -133,6 +135,9 @@ fun OmniTrackNavigation(
                 },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)
+                },
+                onNavigateToLocalBooks = {
+                    navigateDebounced(Routes.LOCAL_BOOKS_SETTINGS)
                 },
                 onOpenOnboarding = {
                     navigateDebounced(Routes.ONBOARDING)
@@ -407,6 +412,30 @@ fun OmniTrackNavigation(
                 },
                 modifier = Modifier.statusBarsPadding(),
                 homeViewModel = null
+            )
+        }
+
+        composable(
+            route = Routes.LOCAL_BOOKS_SETTINGS,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            LocalBooksSettingsScreen(
+                onBack = { navController.popBackStack() }
             )
         }
 

@@ -8,6 +8,7 @@ import com.omnitrack.app.data.db.dao.EpisodeProgressDao
 import com.omnitrack.app.data.db.dao.FanficChapterDao
 import com.omnitrack.app.data.db.dao.GameEntryDao
 import com.omnitrack.app.data.db.dao.LibraryGroupDao
+import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
@@ -22,6 +23,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -44,8 +46,36 @@ class MediaRepository(
     private val comicIssueDao: ComicIssueDao? = null,
     private val fanficChapterDao: FanficChapterDao? = null,
     private val seasonMetaDao: SeasonMetaDao? = null,
-    private val libraryGroupDao: LibraryGroupDao? = null
+    private val libraryGroupDao: LibraryGroupDao? = null,
+    private val localEpubDao: LocalEpubDao? = null
 ) {
+    fun observeLocalEpubsForMedia(mediaId: Long): Flow<List<LocalEpubFileEntity>> =
+        (localEpubDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getLocalEpubsForMediaOnce(mediaId: Long): List<LocalEpubFileEntity> =
+        localEpubDao?.getForMediaOnce(mediaId).orEmpty()
+
+    suspend fun getLocalEpubsForFolderOnce(folderId: String): List<LocalEpubFileEntity> =
+        localEpubDao?.getForFolderOnce(folderId).orEmpty()
+
+    suspend fun getAllLocalEpubsOnce(): List<LocalEpubFileEntity> =
+        localEpubDao?.getAllOnce().orEmpty()
+
+    suspend fun upsertLocalEpubs(items: List<LocalEpubFileEntity>) {
+        if (items.isNotEmpty()) localEpubDao?.upsertAll(items)
+    }
+
+    suspend fun deleteLocalEpubsForFolder(folderId: String) {
+        localEpubDao?.deleteByFolder(folderId)
+    }
+
+    suspend fun deleteLocalEpubsByUris(uris: List<String>) {
+        if (uris.isNotEmpty()) localEpubDao?.deleteByUris(uris)
+    }
+
+    suspend fun reassignLocalEpubsMediaId(oldMediaId: Long, newMediaId: Long) {
+        localEpubDao?.reassignMediaId(oldMediaId, newMediaId)
+    }
     fun getFanficChapters(mediaId: Long): Flow<List<FanficChapterEntity>> =
         (fanficChapterDao?.getChaptersForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
 
@@ -367,6 +397,8 @@ class MediaRepository(
     fun getMediaById(id: Long): Flow<MediaItemEntity?> = mediaDao.getMediaById(id).distinctUntilChanged()
 
     suspend fun getMediaByIdOnce(id: Long): MediaItemEntity? = mediaDao.getMediaByIdOnce(id)
+
+    suspend fun getAllMediaOnce(): List<MediaItemEntity> = mediaDao.getAllMediaOnce()
 
     suspend fun deleteMediaById(id: Long) = mediaDao.deleteMediaById(id)
 

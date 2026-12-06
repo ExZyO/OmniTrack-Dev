@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 
@@ -40,6 +41,12 @@ object ExternalAppLauncher {
 
     @Volatile
     private var pendingNuvioLaunchMs: Long = 0L
+
+    @Volatile
+    private var pendingReaderMediaId: Long = -1L
+
+    @Volatile
+    private var pendingReaderLaunchMs: Long = 0L
 
     fun isPackageInstalled(context: Context, packageName: String): Boolean {
         return runCatching {
@@ -182,37 +189,96 @@ object ExternalAppLauncher {
         item: MediaItemEntity,
         preferMoonReader: Boolean = true
     ): Boolean {
-        val moonPkg = if (preferMoonReader) findInstalledMoonReaderPackage(context) else null
         val epubUriStr = item.localEpubUri?.trim()?.takeIf { it.isNotBlank() }
         if (epubUriStr != null) {
-            val uri = Uri.parse(epubUriStr)
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/epub+zip")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (moonPkg != null) setPackage(moonPkg)
-            }
-            if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
-                return true
-            }
-            // Fallback to generic EPUB chooser if targeted package failed
-            val chooserIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/epub+zip")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (runCatching { context.startActivity(chooserIntent); true }.getOrDefault(false)) {
-                return true
-            }
+            return launchEpubUri(
+                context = context,
+                uriString = epubUriStr,
+                preferMoonReader = preferMoonReader,
+                mediaId = item.id
+            )
         }
+        val moonPkg = if (preferMoonReader) findInstalledMoonReaderPackage(context) else null
         if (moonPkg != null) {
-            return runCatching {
+            val launched = runCatching {
                 val launchIntent = context.packageManager.getLaunchIntentForPackage(moonPkg)
                     ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     ?: return false
                 context.startActivity(launchIntent)
                 true
             }.getOrDefault(false)
+            if (launched && item.id > 0L) {
+                pendingReaderMediaId = item.id
+                pendingReaderLaunchMs = System.currentTimeMillis()
+            }
+            return launched
         }
         return false
+    }
+
+    fun launchEpubUri(
+        context: Context,
+        uriString: String,
+        preferMoonReader: Boolean = true,
+        mediaId: Long = -1L
+    ): Boolean {
+        val moonPkg = if (preferMoonReader) findInstalledMoonReaderPackage(context) else null
+        val uri = Uri.parse(uriString)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/epub+zip")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (moonPkg != null) setPackage(moonPkg)
+        }
+        val launched = runCatching {
+            context.startActivity(viewIntent)
+            true
+        }.getOrElse {
+            val chooserIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/epub+zip")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(chooserIntent)
+                true
+            }.getOrDefault(false)
+        }
+        if (launched && mediaId > 0L) {
+            pendingReaderMediaId = mediaId
+            pendingReaderLaunchMs = System.currentTimeMillis()
+        }
+        return launched
+    }
+
+    /**
+     * Picks the smartest volume to open when the user taps the top Read button:
+     * 1) Currently in progress in Moon+ Reader (1%..94.9%), preferring most recently read
+     * 2) First unread volume (not >=95% and not marked read in OmniTrack)
+     * 3) First linked local EPUB
+     */
+    fun selectBestLocalEpub(
+        epubs: List<LocalEpubFileEntity>,
+        watchedVolumeNumbers: Set<Int> = emptySet()
+    ): LocalEpubFileEntity? {
+        if (epubs.isEmpty()) return null
+        val inProgress = epubs
+            .filter { (it.moonProgressPercent ?: 0f) in 1f..94.9f }
+            .maxByOrNull { it.moonLastReadMs ?: 0L }
+        if (inProgress != null) return inProgress
+        val nextUnread = epubs.firstOrNull { epub ->
+            val pct = epub.moonProgressPercent ?: 0f
+            val volWatched = epub.volumeNumber != null && epub.volumeNumber in watchedVolumeNumbers
+            pct < 95f && !volWatched
+        }
+        return nextUnread ?: epubs.first()
+    }
+
+    fun consumePendingReaderReturn(mediaId: Long): Boolean {
+        if (mediaId <= 0L || pendingReaderMediaId != mediaId) return false
+        val elapsedMs = System.currentTimeMillis() - pendingReaderLaunchMs
+        if (elapsedMs < 2_000L) return false
+        pendingReaderMediaId = -1L
+        pendingReaderLaunchMs = 0L
+        return elapsedMs <= 4L * 60L * 60L * 1000L
     }
 
     /**

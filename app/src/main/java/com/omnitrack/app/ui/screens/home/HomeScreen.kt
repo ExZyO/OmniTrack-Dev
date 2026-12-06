@@ -208,6 +208,7 @@ fun HomeScreen(
     onNavigateToVisualPresentation: () -> Unit = {},
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
+    onNavigateToLocalBooks: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenAboutLicenses: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -916,7 +917,8 @@ fun HomeScreen(
                             libSettings.filterTrackers.isNotEmpty() ||
                             libSettings.filterIncludeCategoryIds.isNotEmpty() ||
                             libSettings.filterExcludeCategoryIds.isNotEmpty() ||
-                            libSettings.filterGroupsOnly
+                            libSettings.filterGroupsOnly ||
+                            libSettings.filterLocalEpubsOnly
                     }
                     val scrollerSortMode = remember(libSettings.sortOption) {
                         when (libSettings.sortOption) {
@@ -1714,6 +1716,7 @@ fun HomeScreen(
                         onNavigateToVisualPresentation = onNavigateToVisualPresentation,
                         onNavigateToDetailsPageLayout = onNavigateToDetailsPageLayout,
                         onNavigateToManageCategories = onNavigateToManageCategories,
+                        onNavigateToLocalBooks = onNavigateToLocalBooks,
                         onOpenHomeCustomizer = { showHomeCustomizerSheet = true },
                         onOpenDiscoverCustomizer = { showDiscoverCustomizerSheet = true },
                         onOpenFanficSites = {
@@ -1957,6 +1960,9 @@ fun HomeScreen(
                 },
                 onToggleGroupsOnly = { enabled ->
                     coroutineScope.launch { prefManager.setFilterGroupsOnly(enabled) }
+                },
+                onToggleLocalEpubsOnly = { enabled ->
+                    coroutineScope.launch { prefManager.setFilterLocalEpubsOnly(enabled) }
                 },
                 onSelectGroupCardStyle = { style ->
                     coroutineScope.launch { prefManager.setLibraryGroupCardStyle(style) }
@@ -2583,6 +2589,9 @@ private fun computeLibraryTabItems(
 
     // Phase A: Scope, media subtype, tracker & category filters (evaluated BEFORE status so multi-season statuses merge!)
     val baseScopeMatches = allSummaries.filter { item ->
+        if (libSettings.filterLocalEpubsOnly && item.localEpubUri.isNullOrBlank()) {
+            return@filter false
+        }
         if (item.mediaType == MediaType.FANFICTION && com.omnitrack.app.ui.components.shouldHideFanficItem(item.fanficRating, fanficNsfwMode)) {
             return@filter false
         }

@@ -1702,6 +1702,18 @@ class DetailViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val localEpubFiles: StateFlow<List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>> =
+        combine(_mediaId, _previewItem) { id, prev ->
+            prev?.id?.takeIf { it > 0L } ?: id
+        }.distinctUntilChanged().flatMapLatest { activeId ->
+            if (activeId > 0L) {
+                repository.observeLocalEpubsForMedia(activeId)
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val crossMediumEditions: StateFlow<List<MediaItemEntity>> = uiState
         .map { it.item?.crossMediumGroupId }
         .distinctUntilChanged()
@@ -6643,6 +6655,74 @@ class DetailViewModel(
                 withContext(Dispatchers.Main) {
                     onSynced(msg)
                 }
+            }
+        }
+    }
+
+    fun syncReturnFromExternalReader(context: android.content.Context, onSynced: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                ?: return@launch
+            val localSettings = prefs.localBooksSettings.first()
+            val moonUri = localSettings.moonSyncFolderUri?.takeIf { it.isNotBlank() } ?: return@launch
+            if (!localSettings.autoSyncOnReturn) return@launch
+            val res = runCatching {
+                com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
+                    context = context,
+                    folderUriString = moonUri,
+                    repository = repository
+                )
+            }.getOrNull() ?: return@launch
+            if (res.matchedBooks > 0) {
+                prefs.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                withContext(Dispatchers.Main) {
+                    onSynced("Synced reading progress from Moon+ Reader Pro")
+                }
+            }
+        }
+    }
+
+    suspend fun searchOnlineMetadataForLocalEpub(
+        query: String,
+        mediaType: MediaType
+    ): List<com.omnitrack.app.data.search.SearchResultItem> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+        val searchType = if (mediaType == MediaType.BOOK) MediaType.BOOK else MediaType.NOVEL
+        runCatching {
+            com.omnitrack.app.data.search.OmniSearchRepository().search(trimmed, searchType)
+        }.getOrDefault(emptyList())
+    }
+
+    fun applyOnlineMetadataToLocalEntry(
+        result: com.omnitrack.app.data.search.SearchResultItem,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
+            val live = repository.getMediaByIdOnce(current.id) ?: current
+            val updated = live.copy(
+                title = result.title.ifBlank { live.title },
+                nativeTitle = result.nativeTitle ?: live.nativeTitle,
+                synopsis = result.synopsis?.takeIf { it.isNotBlank() } ?: live.synopsis,
+                coverUrl = result.coverUrl.ifBlank { live.coverUrl },
+                bannerUrl = result.bannerUrl ?: live.bannerUrl,
+                releaseYear = result.releaseYear ?: live.releaseYear,
+                communityScore = result.communityScore ?: live.communityScore,
+                anilistId = result.anilistId ?: live.anilistId,
+                malId = result.malId ?: live.malId,
+                hardcoverId = result.hardcoverId ?: live.hardcoverId,
+                openLibraryId = result.openLibraryId ?: live.openLibraryId,
+                searchAliases = result.searchAliases ?: live.searchAliases,
+                lastUpdated = System.currentTimeMillis()
+            )
+            repository.updateMedia(updated)
+            latestRoomItemCache[updated.id] = updated
+            activeSeriesFetchKey = null
+            maybeEnrich(updated, force = true)
+            withContext(Dispatchers.Main) {
+                onDone()
             }
         }
     }

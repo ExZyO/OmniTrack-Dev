@@ -379,6 +379,11 @@ fun DetailScreen(
     }
 
     val item = uiState.item
+    val localEpubFiles by viewModel.localEpubFiles.collectAsState()
+    val localBooksSettings by prefManager.localBooksSettings.collectAsState(
+        initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
+    )
+    var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
     val detailLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(detailLifecycleOwner, item?.id) {
         val observer = LifecycleEventObserver { _, event ->
@@ -386,6 +391,11 @@ fun DetailScreen(
                 val activeId = item?.id ?: -1L
                 if (activeId > 0L && ExternalAppLauncher.consumePendingNuvioReturn(activeId)) {
                     viewModel.syncReturnFromExternalPlayer { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                if (activeId > 0L && ExternalAppLauncher.consumePendingReaderReturn(activeId)) {
+                    viewModel.syncReturnFromExternalReader(context) { msg ->
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -1290,8 +1300,24 @@ fun DetailScreen(
                         val externalLaunchButtonWidth by prefManager.externalLaunchButtonWidth.collectAsState(
                             initial = com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth.CENTERED
                         )
-                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton) {
-                            if (showExternalLaunchButton) ExternalAppLauncher.primaryLaunchAction(context, item) else null
+                        val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes) {
+                            val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
+                            ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols)
+                        }
+                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton, bestLocalEpub) {
+                            if (!showExternalLaunchButton) null
+                            else {
+                                val base = ExternalAppLauncher.primaryLaunchAction(context, item)
+                                if (base != null &&
+                                    (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
+                                    localEpubFiles.size > 1 &&
+                                    bestLocalEpub?.volumeNumber != null
+                                ) {
+                                    val volLabel = "Vol. ${bestLocalEpub.volumeNumber}"
+                                    val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
+                                    base.copy(label = "Read $volLabel $suffix".trim())
+                                } else base
+                            }
                         }
                         if (launchAction != null) {
                             val isFullWidth = externalLaunchButtonWidth == com.omnitrack.app.data.preferences.ExternalLaunchButtonWidth.FULL_WIDTH
@@ -1313,7 +1339,19 @@ fun DetailScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .clickable {
-                                            val ok = ExternalAppLauncher.launch(context, item, launchAction.kind)
+                                            val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
+                                                    launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
+                                                bestLocalEpub != null
+                                            ) {
+                                                ExternalAppLauncher.launchEpubUri(
+                                                    context = context,
+                                                    uriString = bestLocalEpub.uri,
+                                                    preferMoonReader = localBooksSettings.preferMoonReader,
+                                                    mediaId = item.id
+                                                )
+                                            } else {
+                                                ExternalAppLauncher.launch(context, item, launchAction.kind)
+                                            }
                                             if (!ok) {
                                                 Toast.makeText(
                                                     context,
@@ -1354,6 +1392,31 @@ fun DetailScreen(
                                 vnSpoilerLevel = vnSpoilerLevel
                             )
                             Spacer(modifier = Modifier.height(14.dp))
+                        }
+
+                        // Local EPUB Volumes (synced with Moon+ Reader Pro) + Manual Online Metadata Linking
+                        if (localEpubFiles.isNotEmpty()) {
+                            val hasOnlineMeta = item.anilistId != null ||
+                                item.malId != null ||
+                                !item.hardcoverId.isNullOrBlank() ||
+                                !item.openLibraryId.isNullOrBlank()
+                            com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection(
+                                epubs = localEpubFiles,
+                                hasOnlineMetadata = hasOnlineMeta,
+                                onOpenEpub = { epub ->
+                                    val ok = ExternalAppLauncher.launchEpubUri(
+                                        context = context,
+                                        uriString = epub.uri,
+                                        preferMoonReader = localBooksSettings.preferMoonReader,
+                                        mediaId = item.id
+                                    )
+                                    if (!ok) {
+                                        Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onLinkOnlineMetadata = { showLinkOnlineMetadataSheet = true },
+                                modifier = Modifier.padding(bottom = 16.dp)
+                            )
                         }
 
                         // Collapsible IGDB Storyline (for Games)
@@ -3126,6 +3189,20 @@ fun DetailScreen(
             }
 
             // Chimanew-Style Multi-Tracker Sheet
+            if (showLinkOnlineMetadataSheet) {
+                com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
+                    initialQuery = item.title,
+                    onSearch = { q -> viewModel.searchOnlineMetadataForLocalEpub(q, item.mediaType) },
+                    onSelect = { selected ->
+                        showLinkOnlineMetadataSheet = false
+                        viewModel.applyOnlineMetadataToLocalEntry(selected) {
+                            Toast.makeText(context, "Linked metadata: ${selected.title}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { showLinkOnlineMetadataSheet = false }
+                )
+            }
+
             if (showMultiTrackerSheet) {
                 MultiTrackerSheet(
                     item = item,

@@ -289,6 +289,27 @@ enum class ExternalLaunchButtonWidth(val displayName: String) {
     }
 }
 
+@Serializable
+data class LocalEpubFolderConfig(
+    val id: String,
+    val treeUri: String,
+    val displayName: String,
+    val combineSeries: Boolean = true,
+    val lastScannedMs: Long = 0L,
+    val epubCount: Int = 0
+)
+
+@Serializable
+data class LocalBooksSettings(
+    val folders: List<LocalEpubFolderConfig> = emptyList(),
+    val moonSyncFolderUri: String? = null,
+    val moonSyncFolderName: String? = null,
+    val moonLastSyncedMs: Long = 0L,
+    val autoSyncOnReturn: Boolean = true,
+    val autoLinkOnlineMetadata: Boolean = false,
+    val preferMoonReader: Boolean = true
+)
+
 enum class BannerSizing(val displayName: String, val description: String) {
     CINEMA_SHOWCASE("Cinema Showcase Card", "Widescreen 16:9 + Ambient Aura"),
     FULL_BLEED("Full-Bleed Hero", "Edge-to-edge tall showcase")
@@ -643,6 +664,7 @@ data class ChimanewLibrarySettings(
     val groupAnimeSeasonsInLibrary: Boolean = false,
     val defaultCategoryId: Long? = null,
     val filterGroupsOnly: Boolean = false,
+    val filterLocalEpubsOnly: Boolean = false,
     val groupCardStyle: LibraryGroupCardStyle = LibraryGroupCardStyle.STACK_PEEK,
     val showGroupMediumLabels: Boolean = false,
     val openedGroupGridView: Boolean = false
@@ -826,6 +848,8 @@ class PreferenceManager(private val context: Context) {
         val CHIMANEW_LIB_DEFAULT_CATEGORY_ID = longPreferencesKey("chimanew_lib_default_category_id")
         val CHIMANEW_CATEGORY_ASSIGNMENTS = stringPreferencesKey("chimanew_category_assignments")
         val LIB_FILTER_GROUPS_ONLY = booleanPreferencesKey("lib_filter_groups_only")
+        val LIB_FILTER_LOCAL_EPUBS_ONLY = booleanPreferencesKey("lib_filter_local_epubs_only")
+        val LOCAL_BOOKS_SETTINGS_JSON = stringPreferencesKey("local_books_settings_json")
         val LIB_GROUP_CARD_STYLE = stringPreferencesKey("lib_group_card_style")
         val LIB_SHOW_GROUP_MEDIUM_LABELS = booleanPreferencesKey("lib_show_group_medium_labels")
         val LIB_OPENED_GROUP_GRID_VIEW = booleanPreferencesKey("lib_opened_group_grid_view")
@@ -2294,6 +2318,7 @@ class PreferenceManager(private val context: Context) {
                 groupAnimeSeasonsInLibrary = prefs[PreferencesKeys.CHIMANEW_LIB_GROUP_ANIME_SEASONS] ?: false,
                 defaultCategoryId = rawDefCat?.takeIf { it > 0L },
                 filterGroupsOnly = prefs[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] ?: false,
+                filterLocalEpubsOnly = prefs[PreferencesKeys.LIB_FILTER_LOCAL_EPUBS_ONLY] ?: false,
                 groupCardStyle = LibraryGroupCardStyle.fromName(prefs[PreferencesKeys.LIB_GROUP_CARD_STYLE]),
                 showGroupMediumLabels = prefs[PreferencesKeys.LIB_SHOW_GROUP_MEDIUM_LABELS] ?: false,
                 openedGroupGridView = prefs[PreferencesKeys.LIB_OPENED_GROUP_GRID_VIEW] ?: false
@@ -2402,11 +2427,39 @@ class PreferenceManager(private val context: Context) {
             it[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_INC] = emptySet()
             it[PreferencesKeys.CHIMANEW_LIB_FILTER_CAT_EXC] = emptySet()
             it[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] = false
+            it[PreferencesKeys.LIB_FILTER_LOCAL_EPUBS_ONLY] = false
         }
     }
 
     suspend fun setFilterGroupsOnly(enabled: Boolean) {
         context.dataStore.edit { it[PreferencesKeys.LIB_FILTER_GROUPS_ONLY] = enabled }
+    }
+
+    suspend fun setFilterLocalEpubsOnly(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.LIB_FILTER_LOCAL_EPUBS_ONLY] = enabled }
+    }
+
+    val localBooksSettings: Flow<LocalBooksSettings> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON].orEmpty()
+            if (raw.isBlank()) LocalBooksSettings()
+            else runCatching {
+                kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+                    .decodeFromString<LocalBooksSettings>(raw)
+            }.getOrDefault(LocalBooksSettings())
+        }
+        .distinctUntilChanged()
+
+    suspend fun updateLocalBooksSettings(transform: (LocalBooksSettings) -> LocalBooksSettings) {
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+        context.dataStore.edit { prefs ->
+            val raw = prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON].orEmpty()
+            val current = if (raw.isBlank()) LocalBooksSettings()
+            else runCatching { codec.decodeFromString<LocalBooksSettings>(raw) }.getOrDefault(LocalBooksSettings())
+            val next = transform(current)
+            prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON] = codec.encodeToString(LocalBooksSettings.serializer(), next)
+        }
     }
 
     suspend fun setLibraryGroupCardStyle(style: LibraryGroupCardStyle) {

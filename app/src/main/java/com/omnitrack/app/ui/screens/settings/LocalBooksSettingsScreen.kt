@@ -1,0 +1,661 @@
+package com.omnitrack.app.ui.screens.settings
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.localbooks.LocalEpubScanner
+import com.omnitrack.app.data.localbooks.MoonReaderSyncParser
+import com.omnitrack.app.data.preferences.LocalBooksSettings
+import com.omnitrack.app.data.preferences.LocalEpubFolderConfig
+import com.omnitrack.app.ui.theme.AccentGold
+import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.TextMuted
+import com.omnitrack.app.ui.theme.TextPrimary
+import com.omnitrack.app.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.launch
+
+@Composable
+fun LocalBooksSettingsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as OmniTrackApplication }
+    val prefManager = app.preferenceManager
+    val repository = app.repository
+    val scope = rememberCoroutineScope()
+
+    val settings by prefManager.localBooksSettings.collectAsState(initial = LocalBooksSettings())
+    var isScanning by remember { mutableStateOf(false) }
+    var isSyncingMoon by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    fun extractFolderLabel(uri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+        val afterColon = docId.substringAfter(':', docId)
+        return afterColon.ifBlank { uri.lastPathSegment ?: "EPUB Folder" }
+    }
+
+    fun scanSingleFolder(folder: LocalEpubFolderConfig, currentSettings: LocalBooksSettings) {
+        if (isScanning) return
+        isScanning = true
+        statusText = "Scanning ${folder.displayName}..."
+        scope.launch {
+            val result = runCatching {
+                LocalEpubScanner.scanFolder(
+                    context = context,
+                    folder = folder,
+                    settings = currentSettings,
+                    repository = repository,
+                    onProgress = { statusText = it }
+                )
+            }.getOrNull()
+            if (result != null) {
+                prefManager.updateLocalBooksSettings { cur ->
+                    cur.copy(
+                        folders = cur.folders.map { f ->
+                            if (f.id == folder.id) f.copy(
+                                lastScannedMs = System.currentTimeMillis(),
+                                epubCount = result.totalEpubs
+                            ) else f
+                        },
+                        moonSyncFolderUri = cur.moonSyncFolderUri ?: result.detectedMoonFolderUri,
+                        moonSyncFolderName = cur.moonSyncFolderName
+                            ?: result.detectedMoonFolderUri?.let { "${folder.displayName} / .Moon+" }
+                    )
+                }
+                statusText = "Found ${result.totalEpubs} EPUBs (${result.createdEntries} added, ${result.linkedEntries} linked)"
+            } else {
+                statusText = "Could not read folder"
+            }
+            isScanning = false
+        }
+    }
+
+    val addFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+        }
+        val newFolder = LocalEpubFolderConfig(
+            id = UUID.randomUUID().toString(),
+            treeUri = uri.toString(),
+            displayName = extractFolderLabel(uri),
+            combineSeries = true
+        )
+        scope.launch {
+            var updatedSettings = settings
+            prefManager.updateLocalBooksSettings { cur ->
+                val withoutDup = cur.folders.filterNot { it.treeUri == newFolder.treeUri }
+                updatedSettings = cur.copy(folders = withoutDup + newFolder)
+                updatedSettings
+            }
+            scanSingleFolder(newFolder, updatedSettings)
+        }
+    }
+
+    val pickMoonFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val label = extractFolderLabel(uri)
+        scope.launch {
+            prefManager.updateLocalBooksSettings { cur ->
+                cur.copy(moonSyncFolderUri = uri.toString(), moonSyncFolderName = label)
+            }
+            isSyncingMoon = true
+            statusText = "Syncing Moon+ Reader Pro progress..."
+            val res = runCatching {
+                MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository)
+            }.getOrNull()
+            if (res != null) {
+                prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                statusText = "Synced ${res.matchedBooks} books (${res.updatedEntries} updated)"
+            }
+            isSyncingMoon = false
+        }
+    }
+
+    val importMrproLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isSyncingMoon = true
+            statusText = "Reading .mrpro backup..."
+            val res = runCatching {
+                MoonReaderSyncParser.syncFromMrproFile(context, uri, repository)
+            }.getOrNull()
+            if (res != null) {
+                prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                statusText = "Imported backup: ${res.matchedBooks} matched, ${res.updatedEntries} updated"
+                Toast.makeText(context, statusText, Toast.LENGTH_SHORT).show()
+            } else {
+                statusText = "Could not read .mrpro backup"
+            }
+            isSyncingMoon = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AmoledBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text(
+                text = "Local Books & Readers",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (settings.folders.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(enabled = !isScanning) {
+                            scope.launch {
+                                isScanning = true
+                                for (f in settings.folders) {
+                                    statusText = "Scanning ${f.displayName}..."
+                                    val res = runCatching {
+                                        LocalEpubScanner.scanFolder(context, f, settings, repository) { statusText = it }
+                                    }.getOrNull()
+                                    if (res != null) {
+                                        prefManager.updateLocalBooksSettings { cur ->
+                                            cur.copy(
+                                                folders = cur.folders.map { item ->
+                                                    if (item.id == f.id) item.copy(
+                                                        lastScannedMs = System.currentTimeMillis(),
+                                                        epubCount = res.totalEpubs
+                                                    ) else item
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                statusText = "All folders rescanned"
+                                isScanning = false
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    if (isScanning) {
+                        CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                    } else {
+                        Text("Rescan", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 32.dp)
+        ) {
+            statusText?.let { msg ->
+                Text(
+                    text = msg,
+                    color = AccentGold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            // Section 1: EPUB Library Folders
+            Text(
+                text = "EPUB LIBRARY FOLDERS",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)
+            )
+
+            settings.folders.forEach { folder ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = folder.displayName,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${folder.epubCount} EPUBs")
+                                    if (folder.lastScannedMs > 0L) {
+                                        val fmt = SimpleDateFormat("MMM d, h:mm a", Locale.US)
+                                        append(" \u00B7 ${fmt.format(Date(folder.lastScannedMs))}")
+                                    }
+                                },
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable(enabled = !isScanning) { scanSingleFolder(folder, settings) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Sync", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    repository.deleteLocalEpubsForFolder(folder.id)
+                                    prefManager.updateLocalBooksSettings { cur ->
+                                        cur.copy(folders = cur.folders.filterNot { it.id == folder.id })
+                                    }
+                                    statusText = "Removed ${folder.displayName}"
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Remove folder",
+                                tint = TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Per-folder borderless underline toggle: Combined Series / Separate Books
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        InlineUnderlineChoice(
+                            label = "Combined Series",
+                            selected = folder.combineSeries,
+                            onClick = {
+                                if (!folder.combineSeries) {
+                                    scope.launch {
+                                        var next = settings
+                                        prefManager.updateLocalBooksSettings { cur ->
+                                            next = cur.copy(
+                                                folders = cur.folders.map {
+                                                    if (it.id == folder.id) it.copy(combineSeries = true) else it
+                                                }
+                                            )
+                                            next
+                                        }
+                                        scanSingleFolder(folder.copy(combineSeries = true), next)
+                                    }
+                                }
+                            }
+                        )
+                        InlineUnderlineChoice(
+                            label = "Separate Books",
+                            selected = !folder.combineSeries,
+                            onClick = {
+                                if (folder.combineSeries) {
+                                    scope.launch {
+                                        var next = settings
+                                        prefManager.updateLocalBooksSettings { cur ->
+                                            next = cur.copy(
+                                                folders = cur.folders.map {
+                                                    if (it.id == folder.id) it.copy(combineSeries = false) else it
+                                                }
+                                            )
+                                            next
+                                        }
+                                        scanSingleFolder(folder.copy(combineSeries = false), next)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.08f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            // Add Folder row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { addFolderLauncher.launch(null) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Add EPUB Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Files appear in your normal Library", color = TextMuted, fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text("+ Add", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+            // Online Metadata Auto-Link toggle (default OFF)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Auto-Link Online Metadata",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Switch(
+                    checked = settings.autoLinkOnlineMetadata,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(autoLinkOnlineMetadata = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+            // Section 2: External Reader Progress Sync
+            Text(
+                text = "EXTERNAL READER PROGRESS SYNC",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp)
+            )
+
+            // Moon+ Reader Pro (.Moon+) folder row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Moon+ Reader Pro (.Moon+)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = settings.moonSyncFolderName ?: "Not linked yet",
+                        color = if (settings.moonSyncFolderUri != null) TextSecondary else TextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (settings.moonSyncFolderUri != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(enabled = !isSyncingMoon) {
+                                scope.launch {
+                                    isSyncingMoon = true
+                                    statusText = "Syncing Moon+ Reader Pro..."
+                                    val res = runCatching {
+                                        MoonReaderSyncParser.syncFromMoonFolder(
+                                            context,
+                                            settings.moonSyncFolderUri!!,
+                                            repository
+                                        )
+                                    }.getOrNull()
+                                    if (res != null) {
+                                        prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                                        statusText = "Synced ${res.matchedBooks} books (${res.updatedEntries} updated)"
+                                    }
+                                    isSyncingMoon = false
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        if (isSyncingMoon) {
+                            CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        } else {
+                            Text("Sync Now", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { pickMoonFolderLauncher.launch(null) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (settings.moonSyncFolderUri != null) "Change" else "Link",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            // Direct .mrpro Backup Import (works straight from Google Drive via OpenDocument!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isSyncingMoon) {
+                        importMrproLauncher.launch(arrayOf("*/*"))
+                    }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import .mrpro Backup File", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Pick from device or Google Drive", color = TextMuted, fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text("Import", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            // Auto-Sync on App Return
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Auto-Sync on App Return",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Switch(
+                    checked = settings.autoSyncOnReturn,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(autoSyncOnReturn = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            // Default EPUB Reader
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text("Default EPUB Reader", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    InlineUnderlineChoice(
+                        label = "Moon+ Reader Pro",
+                        selected = settings.preferMoonReader,
+                        onClick = {
+                            scope.launch { prefManager.updateLocalBooksSettings { it.copy(preferMoonReader = true) } }
+                        }
+                    )
+                    InlineUnderlineChoice(
+                        label = "System Chooser",
+                        selected = !settings.preferMoonReader,
+                        onClick = {
+                            scope.launch { prefManager.updateLocalBooksSettings { it.copy(preferMoonReader = false) } }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineUnderlineChoice(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(IntrinsicSize.Max)
+            .clickable(onClick = onClick)
+            .padding(top = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            color = if (selected) TextPrimary else TextMuted,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
+        Spacer(modifier = Modifier.height(5.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(if (selected) AccentGold else Color.Transparent)
+        )
+    }
+}

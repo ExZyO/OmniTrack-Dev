@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
@@ -92,6 +93,7 @@ fun SettingsView(
     onNavigateToVisualPresentation: () -> Unit = {},
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
+    onNavigateToLocalBooks: () -> Unit = {},
     onOpenHomeCustomizer: () -> Unit = {},
     onOpenDiscoverCustomizer: () -> Unit = {},
     onOpenFanficSites: () -> Unit = {},
@@ -164,6 +166,12 @@ fun SettingsView(
             title = "Backup, Restore & Repair",
             keywords = "backup restore export import json csv xml artwork repair health check",
             onClick = { showBackupRestoreSheet = true }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.AutoStories,
+            title = "Local Books & External Readers",
+            keywords = "local epub books novels folders moon reader pro sync mrpro offline",
+            onClick = onNavigateToLocalBooks
         ),
         SettingRowEntry(
             icon = Icons.Default.NotificationsActive,

@@ -77,5 +77,6 @@ data class MediaCardSummary(
     val igdbId: Long? = null,
     val linkedParentMediaId: Long? = null,
     val linkedSeasonNumber: Int? = null,
-    val searchAliases: String? = null
+    val searchAliases: String? = null,
+    val localEpubUri: String? = null
 )
