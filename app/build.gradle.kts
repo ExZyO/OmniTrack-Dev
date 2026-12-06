@@ -32,7 +32,7 @@ android {
     }
 
     val buildVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 1
-    val buildVersionName = project.findProperty("versionName")?.toString() ?: "1.0.0"
+    val buildVersionName = project.findProperty("versionName")?.toString() ?: "1.0.2"
 
     defaultConfig {
         applicationId = "com.omnitrack.plus"
