@@ -81,7 +81,16 @@ object ChimanewBridgeManager {
         val highestChapterRead: Double,
         val totalChapters: Int,
         val categories: List<String>,
-        val trackerIds: Map<Long, String> // syncId -> remoteId string
+        val trackerIds: Map<Long, String>, // syncId -> remoteId string
+        val trackerTitles: List<String> = emptyList()
+    )
+
+    private data class DecodedBackupTracking(
+        val syncId: Long,
+        val mediaId: String,
+        val lastRead: Double,
+        val trackingUrl: String,
+        val trackerTitle: String
     )
 
     fun getDuplicateCopiesForMedia(context: Context, mediaId: Long): List<ChimanewSourceCopy> {
@@ -332,13 +341,16 @@ object ChimanewBridgeManager {
                 nextProgress > 0.0 && live.status == TrackingStatus.PLAN_TO_TRACK -> TrackingStatus.IN_PROGRESS
                 else -> live.status
             }
-            val singleChimanewId = if (copies.size == 1) copies.first().chimanewMangaId.takeIf { it > 0L } else null
+            val defaultChimanewId = copies
+                .sortedByDescending { it.highestChapterRead }
+                .firstOrNull { it.chimanewMangaId > 0L }
+                ?.chimanewMangaId
 
             // Never overwrite OmniTrack personalNotes, userRating, or custom artwork!
             val updated = live.copy(
                 currentProgress = nextProgress,
                 status = nextStatus,
-                chimanewMangaId = live.chimanewMangaId ?: singleChimanewId,
+                chimanewMangaId = live.chimanewMangaId ?: defaultChimanewId,
                 startedAtMs = live.startedAtMs ?: if (nextProgress > 0.0) System.currentTimeMillis() else null,
                 lastUpdated = if (nextProgress > live.currentProgress) System.currentTimeMillis() else live.lastUpdated
             )
@@ -391,7 +403,11 @@ object ChimanewBridgeManager {
                 lib.chimanewMangaId?.takeIf { it > 0L }?.let { byChimanewId.putIfAbsent(it, lib) }
                 lib.malId?.let { byMalId.putIfAbsent(it, lib) }
                 lib.anilistId?.let { byAnilistId.putIfAbsent(it, lib) }
-                lib.mangaUpdatesId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { byMuId.putIfAbsent(it, lib) }
+                lib.mangaUpdatesId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { muRaw ->
+                    byMuId.putIfAbsent(muRaw, lib)
+                    muRaw.toLongOrNull(10)?.toString(36)?.lowercase()?.let { byMuId.putIfAbsent(it, lib) }
+                    muRaw.toLongOrNull(36)?.toString(10)?.let { byMuId.putIfAbsent(it, lib) }
+                }
                 lib.bangumiId?.let { byBgmId.putIfAbsent(it, lib) }
                 lib.simklId?.let { bySimklId.putIfAbsent(it, lib) }
                 lib.kitsuId?.let { byKitsuId.putIfAbsent(it, lib) }
@@ -408,13 +424,22 @@ object ChimanewBridgeManager {
             if (entry.chimanewMangaId > 0L) byChimanewId[entry.chimanewMangaId]?.let { return it }
             entry.trackerIds[TRACKER_MAL]?.toLongOrNull()?.let { byMalId[it] }?.let { return it }
             entry.trackerIds[TRACKER_ANILIST]?.toLongOrNull()?.let { byAnilistId[it] }?.let { return it }
-            entry.trackerIds[TRACKER_MANGAUPDATES]?.trim()?.lowercase()?.let { byMuId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_MANGAUPDATES]?.trim()?.lowercase()?.let { muRaw ->
+                byMuId[muRaw]
+                    ?: muRaw.toLongOrNull(10)?.toString(36)?.lowercase()?.let { byMuId[it] }
+                    ?: muRaw.toLongOrNull(36)?.toString(10)?.let { byMuId[it] }
+            }?.let { return it }
             entry.trackerIds[TRACKER_BANGUMI]?.toLongOrNull()?.let { byBgmId[it] }?.let { return it }
             entry.trackerIds[TRACKER_SIMKL]?.toLongOrNull()?.let { bySimklId[it] }?.let { return it }
             entry.trackerIds[TRACKER_KITSU]?.toLongOrNull()?.let { byKitsuId[it] }?.let { return it }
             entry.trackerIds[TRACKER_COMICK]?.trim()?.lowercase()?.let { byComickId[it] }?.let { return it }
             val normTitle = LocalEpubScanner.normalizeMatchKey(entry.title)
-            return if (normTitle.isNotBlank()) byNormTitle[normTitle] else null
+            if (normTitle.isNotBlank()) byNormTitle[normTitle]?.let { return it }
+            for (tTitle in entry.trackerTitles) {
+                val normTrackerTitle = LocalEpubScanner.normalizeMatchKey(tTitle)
+                if (normTrackerTitle.isNotBlank()) byNormTitle[normTrackerTitle]?.let { return it }
+            }
+            return null
         }
     }
 
@@ -431,7 +456,7 @@ object ChimanewBridgeManager {
         libraryManga: List<MediaItemEntity>
     ): MediaItemEntity? = MangaLookupIndex(libraryManga).match(entry)
 
-    private suspend fun syncMangaCategories(
+    suspend fun syncMangaCategories(
         mediaId: Long,
         categoryNames: List<String>,
         repository: MediaRepository,
@@ -617,6 +642,7 @@ object ChimanewBridgeManager {
         var totalChapters = 0
         val catOrders = mutableListOf<Long>()
         val trackers = HashMap<Long, String>()
+        val trackerTitles = mutableListOf<String>()
 
         while (r.hasMore()) {
             val tag = r.readVarint().toInt()
@@ -625,7 +651,7 @@ object ChimanewBridgeManager {
             when {
                 f == 1 && w == 0 -> sourceId = r.readVarint()
                 f == 3 && w == 2 -> title = r.readString()
-                f == 13 && w == 2 -> coverUrl = r.readString().takeIf { it.isNotBlank() }
+                f == 9 && w == 2 -> coverUrl = r.readString().takeIf { it.isNotBlank() }
                 f == 16 && w == 2 -> {
                     totalChapters++
                     val (isRead, chNum) = decodeBackupChapter(r.readBytes())
@@ -637,11 +663,14 @@ object ChimanewBridgeManager {
                     while (packed.hasMore()) catOrders.add(packed.readVarint())
                 }
                 f == 18 && w == 2 -> {
-                    val (syncId, remoteId, lastCh) = decodeBackupTracking(r.readBytes())
-                    if (syncId > 0L && remoteId.isNotBlank() && remoteId != "0") {
-                        trackers[syncId] = remoteId
+                    val tr = decodeBackupTracking(r.readBytes())
+                    if (tr.syncId > 0L && tr.mediaId.isNotBlank() && tr.mediaId != "0") {
+                        trackers[tr.syncId] = tr.mediaId
                     }
-                    if (lastCh > highestRead) highestRead = lastCh
+                    if (tr.trackerTitle.isNotBlank()) {
+                        trackerTitles.add(tr.trackerTitle)
+                    }
+                    if (tr.lastRead > highestRead) highestRead = tr.lastRead
                 }
                 f == 100 && w == 0 -> favorite = r.readVarint() != 0L
                 else -> r.skipField(w)
@@ -660,7 +689,8 @@ object ChimanewBridgeManager {
             highestChapterRead = highestRead,
             totalChapters = totalChapters,
             categories = cats,
-            trackerIds = trackers
+            trackerIds = trackers,
+            trackerTitles = trackerTitles.distinct()
         )
     }
 
@@ -673,7 +703,7 @@ object ChimanewBridgeManager {
             val f = tag ushr 3
             val w = tag and 0x7
             when {
-                f == 5 && w == 0 -> read = r.readVarint() != 0L
+                f == 4 && w == 0 -> read = r.readVarint() != 0L
                 f == 9 && w == 5 -> num = Float.fromBits(r.readFixed32()).toDouble()
                 else -> r.skipField(w)
             }
@@ -681,10 +711,13 @@ object ChimanewBridgeManager {
         return read to num
     }
 
-    private fun decodeBackupTracking(bytes: ByteArray): Triple<Long, String, Double> {
+    private fun decodeBackupTracking(bytes: ByteArray): DecodedBackupTracking {
         val r = ProtoReader(bytes)
         var syncId = 0L
-        var mediaId = ""
+        var legacyMediaId = 0L
+        var modernMediaId = 0L
+        var trackingUrl = ""
+        var trackerTitle = ""
         var lastRead = 0.0
         while (r.hasMore()) {
             val tag = r.readVarint().toInt()
@@ -692,11 +725,29 @@ object ChimanewBridgeManager {
             val w = tag and 0x7
             when {
                 f == 1 && w == 0 -> syncId = r.readVarint()
-                f == 3 && w == 0 -> mediaId = r.readVarint().toString()
-                f == 7 && w == 5 -> lastRead = Float.fromBits(r.readFixed32()).toDouble()
+                f == 3 && w == 0 -> legacyMediaId = r.readVarint()
+                f == 4 && w == 2 -> trackingUrl = r.readString()
+                f == 5 && w == 2 -> trackerTitle = r.readString()
+                f == 6 && w == 5 -> lastRead = Float.fromBits(r.readFixed32()).toDouble()
+                f == 100 && w == 0 -> modernMediaId = r.readVarint()
                 else -> r.skipField(w)
             }
         }
-        return Triple(syncId, mediaId, lastRead)
+        val numericId = modernMediaId.takeIf { it > 0L } ?: legacyMediaId.takeIf { it > 0L }
+        val urlDerivedId = if (numericId == null && trackingUrl.isNotBlank()) {
+            when (syncId) {
+                TRACKER_MANGAUPDATES -> Regex("""/series/([a-zA-Z0-9]+)""").find(trackingUrl)?.groupValues?.getOrNull(1)
+                TRACKER_COMICK -> Regex("""/comic/([^/?#]+)""").find(trackingUrl)?.groupValues?.getOrNull(1)
+                else -> Regex("""/(\d+)(?:/|$)""").find(trackingUrl)?.groupValues?.getOrNull(1)
+            }
+        } else null
+        val effectiveId = numericId?.toString() ?: urlDerivedId.orEmpty()
+        return DecodedBackupTracking(
+            syncId = syncId,
+            mediaId = effectiveId,
+            lastRead = lastRead,
+            trackingUrl = trackingUrl,
+            trackerTitle = trackerTitle.trim()
+        )
     }
 }

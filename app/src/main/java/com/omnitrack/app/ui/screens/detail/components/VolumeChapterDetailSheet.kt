@@ -128,11 +128,16 @@ fun VolumeChapterDetailSheet(
         userRating: Float?,
         userNote: String?,
         isBookmarked: Boolean,
-        customLabel: String?
+        customLabel: String?,
+        isNoteSpoiler: Boolean
     ) -> Unit,
     onDismiss: () -> Unit,
     connectedEpisodeRatingTrackers: List<String> = emptyList(),
     onSyncEpisodeRatingNow: ((seasonNumber: Int, episodeNumber: Int, rating: Float?, onResult: (String) -> Unit) -> Unit)? = null,
+    onShareCommentToTrakt: ((seasonNumber: Int, episodeNumber: Int, comment: String, spoiler: Boolean, onResult: (String) -> Unit) -> Unit)? = null,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null,
+    onLinkLocalEpubToVolume: ((Int) -> Unit)? = null,
     presentationSettings: PresentationSettings? = null,
     backdropBitmap: ImageBitmap? = null,
     backdropTargetUrl: String? = null
@@ -171,6 +176,9 @@ fun VolumeChapterDetailSheet(
     var isBookmarkedState by remember(ep.seasonNumber, ep.episodeNumber) {
         mutableStateOf(currentMeta?.isBookmarked ?: false)
     }
+    var isNoteSpoilerState by remember(ep.seasonNumber, ep.episodeNumber) {
+        mutableStateOf(currentMeta?.isNoteSpoiler ?: false)
+    }
     var noteSavedFeedback by remember(ep.seasonNumber, ep.episodeNumber) { mutableStateOf(false) }
 
     // Sync if external DB update arrives when user hasn't typed
@@ -182,6 +190,7 @@ fun VolumeChapterDetailSheet(
             if (noteDraft.isEmpty() && !currentMeta.userNote.isNullOrEmpty()) noteDraft = currentMeta.userNote
             if (customLabelDraft.isEmpty() && !currentMeta.customLabel.isNullOrEmpty()) customLabelDraft = currentMeta.customLabel
             isBookmarkedState = currentMeta.isBookmarked
+            isNoteSpoilerState = currentMeta.isNoteSpoiler
         }
     }
 
@@ -192,6 +201,7 @@ fun VolumeChapterDetailSheet(
         val origLabel = currentMeta?.customLabel?.trim()?.takeIf { it.isNotBlank() }
         val changed = personalRating != currentMeta?.userRating ||
             isBookmarkedState != (currentMeta?.isBookmarked ?: false) ||
+            isNoteSpoilerState != (currentMeta?.isNoteSpoiler ?: false) ||
             trimmedNote != origNote ||
             trimmedLabel != origLabel
         if (changed) {
@@ -201,7 +211,8 @@ fun VolumeChapterDetailSheet(
                 personalRating,
                 trimmedNote,
                 isBookmarkedState,
-                trimmedLabel
+                trimmedLabel,
+                isNoteSpoilerState
             )
         }
     }
@@ -592,7 +603,8 @@ fun VolumeChapterDetailSheet(
                                 personalRating,
                                 noteDraft.trim().takeIf { it.isNotBlank() },
                                 isBookmarkedState,
-                                customLabelDraft.trim().takeIf { it.isNotBlank() }
+                                customLabelDraft.trim().takeIf { it.isNotBlank() },
+                                isNoteSpoilerState
                             )
                         }
                     )
@@ -728,6 +740,62 @@ fun VolumeChapterDetailSheet(
                     }
                 }
 
+                if (isLightNovelVolumeMode && onLinkLocalEpubToVolume != null) {
+                    val matchedVolEpub = localEpubByVolumeNumber[ep.episodeNumber]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Local EPUB",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentGold
+                            )
+                            Text(
+                                text = matchedVolEpub?.fileName ?: "No EPUB linked to Vol. ${ep.episodeNumber}",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (matchedVolEpub != null && onOpenLocalEpub != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(AccentGold)
+                                        .clickable { onOpenLocalEpub(matchedVolEpub) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text("Open", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AmoledBlack)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable { onLinkLocalEpubToVolume(ep.episodeNumber) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (matchedVolEpub != null) "Change" else "Link EPUB",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
                 HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                 // 4. Exact Matching Clean Organic Rating Control (Unrated, 1.0 – 10.0 in 0.1 steps)
@@ -747,54 +815,66 @@ fun VolumeChapterDetailSheet(
                             committed,
                             noteDraft.trim().takeIf { it.isNotBlank() },
                             isBookmarkedState,
-                            customLabelDraft.trim().takeIf { it.isNotBlank() }
+                            customLabelDraft.trim().takeIf { it.isNotBlank() },
+                            isNoteSpoilerState
                         )
                     }
                 )
 
                 if (!isMangaMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (connectedEpisodeRatingTrackers.isNotEmpty()) {
-                                "Auto-syncs to ${connectedEpisodeRatingTrackers.joinToString(" · ")}"
-                            } else {
-                                "Connect Trakt or MDBList in Tracker Accounts to sync episode ratings"
-                            },
-                            fontSize = 11.5.sp,
-                            color = Color.White.copy(alpha = 0.62f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (connectedEpisodeRatingTrackers.isNotEmpty() && onSyncEpisodeRatingNow != null && personalRating != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSyncEpisodeRatingNow(
-                                            ep.seasonNumber,
-                                            ep.episodeNumber,
-                                            personalRating
-                                        ) { msg ->
-                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    val hasNonHalfDecimal = personalRating != null &&
+                        kotlin.math.abs((personalRating!! * 2f) - kotlin.math.round(personalRating!! * 2f)) > 0.01f
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (connectedEpisodeRatingTrackers.isNotEmpty()) {
+                                    "Auto-syncs to ${connectedEpisodeRatingTrackers.joinToString(" · ")}"
+                                } else {
+                                    "Connect Trakt or MDBList in Tracker Accounts to sync episode ratings"
+                                },
+                                fontSize = 11.5.sp,
+                                color = Color.White.copy(alpha = 0.62f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (connectedEpisodeRatingTrackers.isNotEmpty() && onSyncEpisodeRatingNow != null && personalRating != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSyncEpisodeRatingNow(
+                                                ep.seasonNumber,
+                                                ep.episodeNumber,
+                                                personalRating
+                                            ) { msg ->
+                                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = "Sync Now",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AccentGold
-                                )
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Sync Now",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AccentGold
+                                    )
+                                }
                             }
+                        }
+                        if (hasNonHalfDecimal && connectedEpisodeRatingTrackers.isNotEmpty()) {
+                            Text(
+                                text = "MDBList syncs in 0.5 steps; Trakt rounds to whole numbers.",
+                                fontSize = 10.5.sp,
+                                color = Color.White.copy(alpha = 0.48f)
+                            )
                         }
                     }
                 }
@@ -844,31 +924,55 @@ fun VolumeChapterDetailSheet(
                                 color = Color.White
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (noteSavedFeedback) AccentJade.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.30f))
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    persistCurrentEdits()
-                                    onSaveMetadata(
-                                        ep.seasonNumber,
-                                        ep.episodeNumber,
-                                        personalRating,
-                                        noteDraft.trim().takeIf { it.isNotBlank() },
-                                        isBookmarkedState,
-                                        customLabelDraft.trim().takeIf { it.isNotBlank() }
-                                    )
-                                    noteSavedFeedback = true
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (noteSavedFeedback) "Saved ✓" else "Save",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (noteSavedFeedback) AccentJade else Color.White
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isNoteSpoilerState) Color(0xFFEF4444).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        isNoteSpoilerState = !isNoteSpoilerState
+                                        noteSavedFeedback = false
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (isNoteSpoilerState) "Spoiler ✓" else "Spoiler",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isNoteSpoilerState) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.72f)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (noteSavedFeedback) AccentJade.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.30f))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        persistCurrentEdits()
+                                        onSaveMetadata(
+                                            ep.seasonNumber,
+                                            ep.episodeNumber,
+                                            personalRating,
+                                            noteDraft.trim().takeIf { it.isNotBlank() },
+                                            isBookmarkedState,
+                                            customLabelDraft.trim().takeIf { it.isNotBlank() },
+                                            isNoteSpoilerState
+                                        )
+                                        noteSavedFeedback = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (noteSavedFeedback) "Saved ✓" else "Save",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (noteSavedFeedback) AccentJade else Color.White
+                                )
+                            }
                         }
                     }
 
@@ -896,6 +1000,38 @@ fun VolumeChapterDetailSheet(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (!isMangaMode && onShareCommentToTrakt != null && "Trakt" in connectedEpisodeRatingTrackers) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable(enabled = noteDraft.trim().length >= 5) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onShareCommentToTrakt(
+                                            ep.seasonNumber,
+                                            ep.episodeNumber,
+                                            noteDraft.trim(),
+                                            isNoteSpoilerState
+                                        ) { msg ->
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isNoteSpoilerState) "Share to Trakt (Spoiler)" else "Share to Trakt",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (noteDraft.trim().length >= 5) AccentGold else Color.White.copy(alpha = 0.40f)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))

@@ -129,13 +129,22 @@ object MoonReaderSyncParser {
 
         val queue = ArrayDeque<String>()
         queue.add(rootDocId)
+        val skippedDirNames = setOf(
+            "android", ".thumbnails", "dcim", "pictures", "movies",
+            "music", "podcasts", "alarms", "notifications", "ringtones", ".trash", ".git"
+        )
         var depth = 0
-        while (queue.isNotEmpty() && depth < 4) {
+        var visitedDirs = 0
+        var queryErrors = 0
+        var lastError: String? = null
+        while (queue.isNotEmpty() && depth < 5 && visitedDirs < 80) {
             val levelCount = queue.size
             repeat(levelCount) {
+                if (visitedDirs >= 80) return@repeat
                 val dirId = queue.removeFirst()
+                visitedDirs++
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
-                runCatching {
+                val queryOutcome = runCatching {
                     context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                         val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                         val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -146,14 +155,12 @@ object MoonReaderSyncParser {
                             val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
                             val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                             val mod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
-                            val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                            val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                                mime.contains("folder", ignoreCase = true)
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                             when {
                                 isDir -> {
-                                    if (name.equals("Backup", ignoreCase = true) ||
-                                        name.equals(".Moon+", ignoreCase = true) ||
-                                        name.equals("Cache", ignoreCase = true)
-                                    ) {
+                                    if (name.lowercase() !in skippedDirNames && queue.size + visitedDirs < 80) {
                                         queue.add(docId)
                                     }
                                 }
@@ -165,10 +172,41 @@ object MoonReaderSyncParser {
                                         sourcesUsed.add("books.sync")
                                     }
                                 }
+                                name.equals("positions10.xml", ignoreCase = true) -> {
+                                    val xml = runCatching {
+                                        context.contentResolver.openInputStream(docUri)?.bufferedReader()?.use { it.readText() }
+                                    }.getOrNull().orEmpty()
+                                    val (xmlRecs, xmlShelf) = parsePositionsXml(xml, mod)
+                                    if (xmlRecs.isNotEmpty() || xmlShelf.isNotEmpty()) {
+                                        records.addAll(xmlRecs)
+                                        allShelfKeys.addAll(xmlShelf)
+                                        sourcesUsed.add("positions10.xml")
+                                    }
+                                }
+                                name.equals("mrbooks.db", ignoreCase = true) -> {
+                                    val tmpDb = File(context.cacheDir, "omnitrack_moon_loose_${System.currentTimeMillis()}.db")
+                                    try {
+                                        context.contentResolver.openInputStream(docUri)?.use { input ->
+                                            tmpDb.outputStream().use { out -> input.copyTo(out) }
+                                        }
+                                        if (tmpDb.exists() && tmpDb.length() > 0L) {
+                                            val (dbRecs, dbShelf) = readMoonSqliteReadOnly(tmpDb, mod)
+                                            if (dbRecs.isNotEmpty() || dbShelf.isNotEmpty()) {
+                                                records.addAll(dbRecs)
+                                                allShelfKeys.addAll(dbShelf)
+                                                sourcesUsed.add("mrbooks.db")
+                                            }
+                                        }
+                                    } catch (_: Exception) {
+                                    } finally {
+                                        runCatching { tmpDb.delete() }
+                                    }
+                                }
                                 name.endsWith(".po", ignoreCase = true) -> {
                                     parsePoFile(context, docUri, name, mod)?.let { rec ->
                                         records.add(rec)
                                         normalizeMoonBookKey(rec.fileName).takeIf { it.isNotBlank() }?.let { allShelfKeys.add(it) }
+                                        sourcesUsed.add(".po")
                                     }
                                 }
                                 name.endsWith(".mrpro", ignoreCase = true) || name.endsWith(".backup", ignoreCase = true) -> {
@@ -179,6 +217,10 @@ object MoonReaderSyncParser {
                             }
                         }
                     }
+                }
+                queryOutcome.onFailure { err ->
+                    queryErrors++
+                    lastError = err.message ?: err.javaClass.simpleName
                 }
             }
             depth++
@@ -191,6 +233,15 @@ object MoonReaderSyncParser {
                 allShelfKeys.addAll(backupShelf)
                 sourcesUsed.add("backup (.mrpro)")
             }
+        }
+
+        if (records.isEmpty() && allShelfKeys.isEmpty() && queryErrors > 0) {
+            return@withContext MoonSyncResult(
+                matchedBooks = 0,
+                updatedEntries = 0,
+                summary = "Could not read folder (${lastError ?: "cloud/permission error"}). Try re-linking or importing your .mrpro / cloud.backup file directly.",
+                shelfBooksFound = 0
+            )
         }
 
         if (allShelfKeys.isNotEmpty()) {

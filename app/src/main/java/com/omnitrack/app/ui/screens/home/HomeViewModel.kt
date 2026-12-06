@@ -676,12 +676,17 @@ class HomeViewModel(
                 _heroClearLogos.update { missingFromMem + it }
             }
         }
+        val pref = PreferenceManager.cachedPreferredTitleLanguage
         val missing = entries.filter { (key, entity) ->
+            val currentUrl = _heroClearLogos.value[key]
+            val isUpgradableTmdb = (entity.mediaType == MediaType.MOVIE || entity.mediaType == MediaType.SHOW) &&
+                pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
+                currentUrl?.contains("image.tmdb.org", ignoreCase = true) == true
             key.isNotBlank() &&
-                !_heroClearLogos.value.containsKey(key) &&
+                (!_heroClearLogos.value.containsKey(key) || isUpgradableTmdb) &&
                 key !in _resolvedEmptyHeroLogoKeys.value &&
                 (entity.mediaType == MediaType.MOVIE || entity.mediaType == MediaType.SHOW || entity.mediaType == MediaType.ANIME) &&
-                ((entity.tmdbId ?: 0L) > 0L || (entity.anilistId ?: 0L) > 0L) &&
+                ((entity.tmdbId ?: 0L) > 0L || (entity.anilistId ?: 0L) > 0L || !entity.imdbId.isNullOrBlank()) &&
                 inFlightHeroLogos.add(key)
         }
         if (missing.isEmpty()) return
@@ -701,6 +706,15 @@ class HomeViewModel(
                             _heroClearLogos.update { it + (key to url) }
                             runCatching {
                                 com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.putHeroClearLogo(key, url)
+                            }
+                            if (entity.id > 0L && url != entity.clearartUrl) {
+                                runCatching {
+                                    repository.getMediaByIdOnce(entity.id)?.let { live ->
+                                        if (live.clearartUrl != url) {
+                                            repository.updateMedia(live.copy(clearartUrl = url))
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             _resolvedEmptyHeroLogoKeys.update { it + key }

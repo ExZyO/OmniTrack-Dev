@@ -195,13 +195,19 @@ private fun HomeHeroSlide.slideKey(): String = when (this) {
 
 private fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = when (this) {
     is HomeHeroSlide.LocalSlide -> {
-        if (!item.clearartUrl.isNullOrBlank()) null
+        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val isUpgradableTmdbLogo = (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE) &&
+            pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
+            item.clearartUrl?.contains("image.tmdb.org", ignoreCase = true) == true
+        if (!item.clearartUrl.isNullOrBlank() && !isUpgradableTmdbLogo) null
         else slideKey() to MediaItemEntity(
             id = item.id,
             title = item.title,
             mediaType = item.mediaType,
             coverUrl = item.coverUrl,
             bannerUrl = item.bannerUrl,
+            clearartUrl = item.clearartUrl,
+            imdbId = item.imdbId,
             tmdbId = item.tmdbId,
             anilistId = item.anilistId,
             malId = item.malId
@@ -228,6 +234,7 @@ fun HomeDashboardView(
     onMarkCompleted: (MediaCardSummary) -> Unit,
     onSetStatus: (MediaCardSummary, TrackingStatus) -> Unit,
     onAddSearchItem: (SearchResultItem) -> Unit,
+    onAddFromQueue: ((SearchResultItem) -> Unit)? = null,
     onRequestDiscoverShelf: (HomeRowKey) -> Unit,
     onLoadMoreDiscoverShelf: (HomeRowKey) -> Unit = {},
     onOpenCalendar: () -> Unit,
@@ -2132,7 +2139,7 @@ fun HomeDashboardView(
             SwipeDiscoveryQueueSheet(
                 queueItems = homeQueue,
                 onAddPlanToWatch = { picked ->
-                    onAddSearchItem(picked)
+                    (onAddFromQueue ?: onAddSearchItem)(picked)
                     homeViewModel.skipSwipeQueueItem(picked)
                 },
                 onSkip = { skipped ->

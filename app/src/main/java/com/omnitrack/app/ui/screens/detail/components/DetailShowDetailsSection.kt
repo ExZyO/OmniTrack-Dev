@@ -227,12 +227,17 @@ fun DetailGeneralInfoSection(
             } catch (_: Exception) {}
         }
 
-        // 7. Total Episodes / Chapters
+        // 7. Total Episodes / Chapters / Pages
         if (item.totalProgress != null && item.totalProgress > 0) {
-            if (isSeries) {
-                add("Total Episodes" to "${item.totalProgress.toInt()} Episodes")
-            } else if (item.mediaType == MediaType.MANGA) {
-                add("Total Chapters" to "${item.totalProgress.toInt()} Chapters")
+            when {
+                isSeries -> add("Total Episodes" to "${item.totalProgress.toInt()} Episodes")
+                item.mediaType == MediaType.MANGA -> add("Total Chapters" to "${item.totalProgress.toInt()} Chapters")
+                item.mediaType == MediaType.NOVEL -> {
+                    val isLn = item.platform.equals("LIGHT_NOVEL", ignoreCase = true)
+                    val unit = if (isLn) "Volumes" else "Chapters"
+                    add("Total $unit" to "${item.totalProgress.toInt()} $unit")
+                }
+                item.mediaType == MediaType.BOOK -> add("Total Pages" to "${item.totalProgress.toInt()} Pages")
             }
         }
 

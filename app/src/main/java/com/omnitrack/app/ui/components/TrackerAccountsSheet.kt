@@ -1305,16 +1305,6 @@ private fun TrackerAccountDetailView(
                     TrackerServiceId.HARDCOVER -> "https://hardcover.app/account/api"
                     else -> ""
                 }
-                if (service == TrackerServiceId.MDBLIST && mdblistApiKey.isNotBlank()) {
-                    Button(
-                        onClick = { onSaveManualToken(mdblistApiKey) },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
-                    ) {
-                        Text("Enable MDBList Tracker (Use Saved Key)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
                 DetailTextInputRow(
                     label = if (service == TrackerServiceId.MDBLIST) "MDBList API Key" else "${service.title} Personal Token",
                     value = manualTokenInput,
@@ -1323,6 +1313,13 @@ private fun TrackerAccountDetailView(
                     isMasked = !showTokenText,
                     onToggleMask = { showTokenText = !showTokenText }
                 )
+                if (service == TrackerServiceId.MDBLIST) {
+                    Text(
+                        text = "One MDBList API key powers both Critic Ratings and full Watch/Rating Sync.",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1334,7 +1331,11 @@ private fun TrackerAccountDetailView(
                             border = BorderStroke(1.dp, GlassBorder),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Create Token", color = TextPrimary, fontSize = 12.sp)
+                            Text(
+                                text = if (service == TrackerServiceId.MDBLIST) "Get API Key" else "Create Token",
+                                color = TextPrimary,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                     Button(

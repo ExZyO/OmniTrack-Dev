@@ -256,6 +256,8 @@ fun HomeScreen(
     val allLibraryGroupMemberships by viewModel.allLibraryGroupMemberships.collectAsState()
     val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = PreferenceManager.cachedPromptCategoriesOnAdd)
     val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = PreferenceManager.cachedPromptGroupOnAdd)
+    val promptCategoriesInQueue by prefManager.promptCategoriesInQueue.collectAsState(initial = PreferenceManager.cachedPromptCategoriesInQueue)
+    val promptGroupInQueue by prefManager.promptGroupInQueue.collectAsState(initial = PreferenceManager.cachedPromptGroupInQueue)
     val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
     val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
@@ -288,7 +290,7 @@ fun HomeScreen(
     var librarySheetActiveTab by rememberSaveable { mutableIntStateOf(0) }
     var showMultiSelectCategoriesSheet by remember { mutableStateOf(false) }
     var showBatchGroupSheet by remember { mutableStateOf(false) }
-    var pendingOrganizeAdded by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingOrganizeAdded by remember { mutableStateOf<Triple<Long, String, Boolean>?>(null) }
     var showCustomEntrySheet by remember { mutableStateOf(false) }
     var customEntryInitTitle by remember { mutableStateOf("") }
     var customEntryInitType by remember { mutableStateOf(MediaType.NOVEL) }
@@ -648,7 +650,16 @@ fun HomeScreen(
                         onAddSearchResult = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
                                 if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                    pendingOrganizeAdded = newId to searchItem.title
+                                    pendingOrganizeAdded = Triple(newId, searchItem.title, false)
+                                }
+                            }
+                        },
+                        onAddFromQueue = { searchItem ->
+                            viewModel.addMediaFromSearch(searchItem) { newId ->
+                                val askCat = promptCategoriesOnAdd && promptCategoriesInQueue
+                                val askGrp = promptGroupOnAdd && promptGroupInQueue
+                                if (askCat || askGrp) {
+                                    pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
                             }
                         }
@@ -1644,7 +1655,16 @@ fun HomeScreen(
                         onAddMedia = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
                                 if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                    pendingOrganizeAdded = newId to searchItem.title
+                                    pendingOrganizeAdded = Triple(newId, searchItem.title, false)
+                                }
+                            }
+                        },
+                        onAddFromQueue = { searchItem ->
+                            viewModel.addMediaFromSearch(searchItem) { newId ->
+                                val askCat = promptCategoriesOnAdd && promptCategoriesInQueue
+                                val askGrp = promptGroupOnAdd && promptGroupInQueue
+                                if (askCat || askGrp) {
+                                    pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
                             }
                         },
@@ -1987,6 +2007,14 @@ fun HomeScreen(
                 promptGroupOnAdd = promptGroupOnAdd,
                 onTogglePromptGroupOnAdd = { enabled ->
                     coroutineScope.launch { prefManager.setPromptGroupOnAdd(enabled) }
+                },
+                promptCategoriesInQueue = promptCategoriesInQueue,
+                onTogglePromptCategoriesInQueue = { enabled ->
+                    coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
+                },
+                promptGroupInQueue = promptGroupInQueue,
+                onTogglePromptGroupInQueue = { enabled ->
+                    coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) }
                 },
                 onOpenManageCategories = {
                     onNavigateToManageCategories()
@@ -2331,25 +2359,36 @@ fun HomeScreen(
             )
         }
 
-        pendingOrganizeAdded?.let { (addedMediaId, addedTitle) ->
+        pendingOrganizeAdded?.let { (addedMediaId, addedTitle, isFromQueue) ->
+            val showCats = if (isFromQueue) (promptCategoriesOnAdd && promptCategoriesInQueue) else promptCategoriesOnAdd
+            val showGrps = if (isFromQueue) (promptGroupOnAdd && promptGroupInQueue) else promptGroupOnAdd
             AddToLibraryOrganizeSheet(
                 entryTitle = addedTitle,
-                showCategoriesSection = promptCategoriesOnAdd,
-                showGroupSection = promptGroupOnAdd,
+                showCategoriesSection = showCats,
+                showGroupSection = showGrps,
                 categories = allCategories,
                 initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
                 groups = allLibraryGroups,
                 initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
                 dismissLabel = "Skip",
+                isFromDiscoveryQueue = isFromQueue,
+                promptCategoriesInQueue = promptCategoriesInQueue,
+                promptGroupInQueue = promptGroupInQueue,
+                onTogglePromptCategoriesInQueue = if (isFromQueue) { enabled ->
+                    coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
+                } else null,
+                onTogglePromptGroupInQueue = if (isFromQueue) { enabled ->
+                    coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) }
+                } else null,
                 onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
                 onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
                 onConfirm = { chosenCats, chosenGroupIds ->
-                    if (promptCategoriesOnAdd) {
+                    if (showCats) {
                         coroutineScope.launch {
                             prefManager.setMediaCategories(addedMediaId, chosenCats)
                         }
                     }
-                    if (promptGroupOnAdd) {
+                    if (showGrps) {
                         viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
                     }
                     pendingOrganizeAdded = null
@@ -2498,7 +2537,8 @@ private fun HomeTabContent(
     onNavigateToCustomCategory: (Long) -> Unit,
     onNavigateToDiscover: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    onAddSearchResult: (SearchResultItem) -> Unit = { viewModel.addMediaFromSearch(it) }
+    onAddSearchResult: (SearchResultItem) -> Unit = { viewModel.addMediaFromSearch(it) },
+    onAddFromQueue: ((SearchResultItem) -> Unit)? = null
 ) {
     HomeDashboardView(
         allMedia = allMedia,
@@ -2519,6 +2559,7 @@ private fun HomeTabContent(
         onMarkCompleted = { viewModel.markCompleted(it) },
         onSetStatus = { summary, status -> viewModel.setMediaStatus(summary, status) },
         onAddSearchItem = { onAddSearchResult(it) },
+        onAddFromQueue = onAddFromQueue,
         onRequestDiscoverShelf = { rowKey ->
             viewModel.loadHomeDiscoverShelf(rowKey, tmdbKey)
         },

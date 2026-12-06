@@ -149,6 +149,7 @@ fun DiscoverView(
     allMedia: List<MediaCardSummary>,
     onItemClick: (Long) -> Unit,
     onAddMedia: (SearchResultItem) -> Unit,
+    onAddFromQueue: ((SearchResultItem) -> Unit)? = null,
     onCreateCustomEntry: (String, MediaType) -> Unit = { _, _ -> },
     onOpenCustomizer: () -> Unit = {},
     onOpenFanficImport: (initialUrl: String, initialTab: Int) -> Unit = { _, _ -> },
@@ -2066,7 +2067,7 @@ fun DiscoverView(
             SwipeDiscoveryQueueSheet(
                 queueItems = queue,
                 onAddPlanToWatch = { picked ->
-                    onAddMedia(picked)
+                    (onAddFromQueue ?: onAddMedia)(picked)
                     homeViewModel.skipSwipeQueueItem(picked)
                 },
                 onSkip = { skipped ->

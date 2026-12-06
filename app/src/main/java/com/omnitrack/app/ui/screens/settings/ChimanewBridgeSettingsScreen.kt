@@ -289,13 +289,13 @@ fun ChimanewBridgeSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Untracked Chimanew Manga",
+                            text = "Unlinked in OmniTrack (${untrackedEntries.size})",
                             color = TextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "${untrackedEntries.size} waiting to link or track offline",
+                            text = "Titles in Chimanew not yet matched to an entry in your OmniTrack library",
                             color = AccentGold,
                             fontSize = 12.sp
                         )
@@ -362,13 +362,64 @@ fun ChimanewBridgeSettingsScreen(
             entries = untrackedEntries,
             onLinkMatch = { entry, match ->
                 scope.launch(Dispatchers.IO) {
-                    val entity = match.toMediaItemEntity().copy(
-                        currentProgress = entry.highestChapterRead,
-                        status = if (entry.highestChapterRead > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
-                        chimanewMangaId = entry.chimanewMangaId.takeIf { it > 0L },
-                        lastUpdated = System.currentTimeMillis()
-                    )
-                    repository.insertMedia(entity)
+                    val allManga = repository.getAllMediaOnce().filter { it.mediaType == MediaType.MANGA }
+                    val normMatchTitle = com.omnitrack.app.data.localbooks.LocalEpubScanner.normalizeMatchKey(match.title)
+                    val existing = allManga.firstOrNull { lib ->
+                        (match.anilistId != null && lib.anilistId == match.anilistId) ||
+                            (match.malId != null && lib.malId == match.malId) ||
+                            (!match.mangaUpdatesId.isNullOrBlank() && lib.mangaUpdatesId.equals(match.mangaUpdatesId, ignoreCase = true)) ||
+                            (normMatchTitle.isNotBlank() && com.omnitrack.app.data.localbooks.LocalEpubScanner.normalizeMatchKey(lib.title) == normMatchTitle)
+                    }
+                    val targetId: Long
+                    if (existing != null) {
+                        val mergedAliases = listOfNotNull(
+                            existing.searchAliases,
+                            entry.title.takeIf { !it.equals(existing.title, ignoreCase = true) }
+                        ).flatMap { it.split("|") }
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString("|")
+                            .ifBlank { null }
+                        val nextProg = maxOf(existing.currentProgress, entry.highestChapterRead)
+                        val updated = existing.copy(
+                            currentProgress = nextProg,
+                            totalProgress = existing.totalProgress
+                                ?: match.totalProgress
+                                ?: entry.totalChapters.takeIf { it > 0 }?.toDouble(),
+                            status = if (nextProg > 0.0 && existing.status == TrackingStatus.PLAN_TO_TRACK) TrackingStatus.IN_PROGRESS else existing.status,
+                            chimanewMangaId = existing.chimanewMangaId ?: entry.chimanewMangaId.takeIf { it > 0L },
+                            searchAliases = mergedAliases,
+                            startedAtMs = existing.startedAtMs ?: if (nextProg > 0.0) System.currentTimeMillis() else null,
+                            lastUpdated = System.currentTimeMillis()
+                        )
+                        repository.updateMedia(updated)
+                        targetId = existing.id
+                    } else {
+                        val aliases = listOfNotNull(
+                            match.nativeTitle,
+                            match.searchAliases,
+                            entry.title.takeIf { !it.equals(match.title, ignoreCase = true) }
+                        ).flatMap { it.split("|") }
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString("|")
+                            .ifBlank { null }
+                        val entity = match.toMediaItemEntity().copy(
+                            currentProgress = entry.highestChapterRead,
+                            totalProgress = match.totalProgress ?: entry.totalChapters.takeIf { it > 0 }?.toDouble(),
+                            status = if (entry.highestChapterRead > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                            chimanewMangaId = entry.chimanewMangaId.takeIf { it > 0L },
+                            searchAliases = aliases,
+                            startedAtMs = if (entry.highestChapterRead > 0.0) System.currentTimeMillis() else null,
+                            lastUpdated = System.currentTimeMillis()
+                        )
+                        targetId = repository.insertMedia(entity)
+                    }
+                    if (targetId > 0L && entry.categories.isNotEmpty()) {
+                        ChimanewBridgeManager.syncMangaCategories(targetId, entry.categories, repository, prefManager)
+                    }
                     ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
                     val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
                     withContext(Dispatchers.Main) {

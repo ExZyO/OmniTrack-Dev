@@ -16,6 +16,7 @@ data class EpisodeProgressEntity(
     val watchedAtMs: Long? = null,
     val userRating: Float? = null,
     val userNote: String? = null,
+    val isNoteSpoiler: Boolean = false,
     val isBookmarked: Boolean = false,
     val customLabel: String? = null
 )

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -388,13 +390,36 @@ fun DetailScreen(
     )
     val localEpubByVolumeNumber = remember(localEpubFiles) {
         buildMap<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> {
+            // Pass 1: explicit volume numbers take priority
+            localEpubFiles.forEach { epub ->
+                val explicitVol = epub.volumeNumber?.takeIf { it in 1..999 }
+                if (explicitVol != null) putIfAbsent(explicitVol, epub)
+            }
+            // Pass 2: positional fallback for unnumbered EPUBs
             localEpubFiles.forEachIndexed { idx, epub ->
-                val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
-                putIfAbsent(volNum, epub)
+                if (epub.volumeNumber == null || epub.volumeNumber !in 1..999) {
+                    putIfAbsent(idx + 1, epub)
+                }
             }
         }
     }
     var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
+    var linkEpubTargetVolume by remember { mutableStateOf<Int?>(null) }
+    val volumeEpubPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val targetVol = linkEpubTargetVolume
+        if (uri != null && targetVol != null) {
+            linkEpubTargetVolume = null
+            viewModel.manuallyLinkSingleEpubToVolume(context, uri, targetVol) { ok ->
+                Toast.makeText(
+                    context,
+                    if (ok) "Linked EPUB to Volume $targetVol" else "Could not link EPUB",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
     var chimanewDuplicateCopies by remember {
         mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
     }
@@ -1779,7 +1804,10 @@ fun DetailScreen(
                                             preferMoonReader = localBooksSettings.preferMoonReader,
                                             mediaId = item.id
                                         )
-                                    }
+                                    },
+                                    onLinkLocalEpubToVolume = if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK) {
+                                        { volNum -> linkEpubTargetVolume = volNum }
+                                    } else null
                                 )
                             }
                         }
@@ -2368,7 +2396,7 @@ fun DetailScreen(
                 }
             }
 
-            // Top Status Bar Gradient Scrim (so white back arrow never vanishes on bright banners)
+            // Subtle top status bar gradient scrim (so white back arrow stays legible on bright banners)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2376,7 +2404,7 @@ fun DetailScreen(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.50f), Color.Transparent)
+                            listOf(Color.Black.copy(alpha = 0.30f), Color.Transparent)
                         )
                     )
             )
@@ -2431,9 +2459,7 @@ fun DetailScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = Color.White,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .shadow(elevation = 8.dp, shape = CircleShape)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     if (item != null) {
@@ -2458,9 +2484,7 @@ fun DetailScreen(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Toggle Watched Status",
                                     tint = if (isCompleted) AccentJade else Color.White,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .shadow(elevation = 8.dp, shape = CircleShape)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             if (showTopBarOptions) {
@@ -2472,9 +2496,7 @@ fun DetailScreen(
                                         imageVector = Icons.Default.MoreVert,
                                         contentDescription = "Options",
                                         tint = Color.White,
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .shadow(elevation = 8.dp, shape = CircleShape)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
@@ -2484,8 +2506,12 @@ fun DetailScreen(
             }
 
             if (headerProgress > 0.01f) {
+                val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+                val useCinematicHeaderBackdrop =
+                    presentationSettings.fallbackBackgroundStyle == FallbackBackgroundStyle.CINEMATIC_BLUR &&
+                        backdropBitmap != null
                 val scrolledBarBg = when (presentationSettings.fallbackBackgroundStyle) {
-                    FallbackBackgroundStyle.DOMINANT_COLOR -> androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.22f)
+                    FallbackBackgroundStyle.DOMINANT_COLOR -> androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.42f)
                     else -> AmoledBlack
                 }
                 BoxWithConstraints(
@@ -2504,14 +2530,25 @@ fun DetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clipToBounds()
-                            .background(scrolledBarBg)
+                            .then(if (!useCinematicHeaderBackdrop) Modifier.background(scrolledBarBg) else Modifier)
                     ) {
+                        if (useCinematicHeaderBackdrop) {
+                            Box(modifier = Modifier.matchParentSize()) {
+                                ArtworkBackdrop(
+                                    image = backdropBitmap,
+                                    modifier = Modifier
+                                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                                        .height(screenHeightDp)
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
                                 .padding(horizontal = 16.dp)
-                                .height(56.dp),
+                                .height(56.dp)
+                                .graphicsLayer { alpha = headerProgress },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2622,6 +2659,13 @@ fun DetailScreen(
                                 Spacer(modifier = Modifier.size(40.dp))
                             }
                         }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(Color.White.copy(alpha = 0.08f))
+                        )
                     }
                 }
             }
@@ -3314,6 +3358,117 @@ fun DetailScreen(
                 )
             }
 
+            linkEpubTargetVolume?.let { targetVol ->
+                val currentlyLinked = localEpubByVolumeNumber[targetVol]
+                ModalBottomSheet(
+                    onDismissRequest = { linkEpubTargetVolume = null },
+                    containerColor = AmoledBlack
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Link EPUB to Volume $targetVol",
+                            color = TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (localEpubFiles.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 280.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                localEpubFiles.forEach { epub ->
+                                    val isAssignedHere = currentlyLinked?.uri == epub.uri
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isAssignedHere) AccentGold.copy(alpha = 0.16f) else DarkSurfaceElevated)
+                                            .border(
+                                                width = if (isAssignedHere) 1.dp else 0.5.dp,
+                                                color = if (isAssignedHere) AccentGold else GlassBorder,
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                viewModel.assignLocalEpubToVolume(epub.uri, targetVol)
+                                                linkEpubTargetVolume = null
+                                                Toast.makeText(context, "Linked to Volume $targetVol", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = epub.volumeLabel?.takeIf { it.isNotBlank() } ?: epub.displayTitle,
+                                                color = if (isAssignedHere) AccentGold else TextPrimary,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = epub.fileName,
+                                                color = TextMuted,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isAssignedHere) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Linked",
+                                                tint = AccentGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "No local EPUB files attached to this entry yet.",
+                                color = TextMuted,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        if (currentlyLinked != null && currentlyLinked.volumeNumber == targetVol) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.assignLocalEpubToVolume(currentlyLinked.uri, null)
+                                    linkEpubTargetVolume = null
+                                    Toast.makeText(context, "Unlinked EPUB from Volume $targetVol", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, GlassBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Unlink from Volume $targetVol", color = TextPrimary, fontSize = 13.sp)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                volumeEpubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Text("+ Pick EPUB File from Device", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+
             if (showLinkOnlineMetadataSheet) {
                 val hasOnlineMeta = item.anilistId != null ||
                     item.malId != null ||
@@ -3697,14 +3852,29 @@ fun DetailScreen(
                         onToggleWatched = { ep -> viewModel.toggleEpisodeWatched(ep) },
                         onMarkPreviousWatched = { ep -> viewModel.markPreviousEpisodesWatched(ep) },
                         onToggleSeasonWatched = { seasonNum -> viewModel.toggleSeasonWatched(seasonNum) },
-                        onSaveMetadata = { sNum, eNum, rating, note, bookmarked, label ->
-                            viewModel.updateEpisodeMetadata(sNum, eNum, rating, note, bookmarked, label)
+                        onSaveMetadata = { sNum, eNum, rating, note, bookmarked, label, isSpoiler ->
+                            viewModel.updateEpisodeMetadata(sNum, eNum, rating, note, bookmarked, label, isSpoiler)
                         },
                         onDismiss = { stepBackOneLevel() },
                         connectedEpisodeRatingTrackers = connectedEpTrackers,
                         onSyncEpisodeRatingNow = { sNum, eNum, rating, cb ->
                             viewModel.syncSingleEpisodeRatingNow(sNum, eNum, rating, cb)
                         },
+                        onShareCommentToTrakt = { sNum, eNum, comment, spoiler, cb ->
+                            viewModel.shareEpisodeCommentToTrakt(sNum, eNum, comment, spoiler, cb)
+                        },
+                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        onOpenLocalEpub = { epub ->
+                            com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
+                                context = context,
+                                uriString = epub.uri,
+                                preferMoonReader = localBooksSettings.preferMoonReader,
+                                mediaId = item.id
+                            )
+                        },
+                        onLinkLocalEpubToVolume = if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK) {
+                            { volNum -> linkEpubTargetVolume = volNum }
+                        } else null,
                         presentationSettings = presentationSettings,
                         backdropBitmap = backdropBitmap,
                         backdropTargetUrl = effectiveBanner
@@ -5097,7 +5267,10 @@ private fun DetailCenteredCoverHeroSection(
                     MediaType.NOVEL -> listOfNotNull(
                         centeredTypeBadge,
                         item.originCountry?.uppercase(),
-                        item.releaseYear?.takeIf { it.isNotBlank() }
+                        item.releaseYear?.takeIf { it.isNotBlank() },
+                        item.totalProgress?.toInt()?.takeIf { it > 0 }?.let {
+                            if (centeredTypeBadge == "LIGHT NOVEL") "$it VOL" else "$it CH"
+                        }
                     )
                     else -> listOfNotNull(
                         centeredTypeBadge,

@@ -80,6 +80,11 @@ fun AddToLibraryOrganizeSheet(
     groups: List<LibraryGroupEntity>,
     initialGroupIds: Set<Long> = emptySet(),
     dismissLabel: String = "Skip",
+    isFromDiscoveryQueue: Boolean = false,
+    promptCategoriesInQueue: Boolean = true,
+    promptGroupInQueue: Boolean = true,
+    onTogglePromptCategoriesInQueue: ((Boolean) -> Unit)? = null,
+    onTogglePromptGroupInQueue: ((Boolean) -> Unit)? = null,
     onCreateCategory: (String, (Long) -> Unit) -> Unit,
     onCreateGroup: (String, (Long) -> Unit) -> Unit,
     onConfirm: (selectedCategoryIds: Set<Long>, selectedGroupIds: Set<Long>) -> Unit,
@@ -347,6 +352,66 @@ fun AddToLibraryOrganizeSheet(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (isFromDiscoveryQueue && (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(0.6.dp, GlassBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "DISCOVERY QUEUE PROMPTS",
+                        color = TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    if (onTogglePromptCategoriesInQueue != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePromptCategoriesInQueue(!promptCategoriesInQueue) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Ask for Categories in Queue",
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            androidx.compose.material3.Switch(
+                                checked = promptCategoriesInQueue,
+                                onCheckedChange = onTogglePromptCategoriesInQueue
+                            )
+                        }
+                    }
+                    if (onTogglePromptGroupInQueue != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePromptGroupInQueue(!promptGroupInQueue) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Ask for Groups in Queue",
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            androidx.compose.material3.Switch(
+                                checked = promptGroupInQueue,
+                                onCheckedChange = onTogglePromptGroupInQueue
+                            )
                         }
                     }
                 }

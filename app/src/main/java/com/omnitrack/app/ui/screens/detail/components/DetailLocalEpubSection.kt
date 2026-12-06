@@ -95,7 +95,7 @@ fun DetailLocalEpubSection(
     var editingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var movingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var moveTargets by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
-    var isExpanded by remember(epubs.firstOrNull()?.mediaId) { mutableStateOf(epubs.size <= 4) }
+    var isExpanded by remember(epubs.firstOrNull()?.mediaId) { mutableStateOf(false) }
     var isReorderMode by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -212,52 +212,22 @@ fun DetailLocalEpubSection(
             }
         }
 
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-
-        if (!isExpanded) {
-            val nextEpub = epubs.firstOrNull { ep ->
-                val v = ep.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (epubs.indexOf(ep) + 1)
-                v !in watchedVolumes && (ep.moonProgressPercent ?: 0f) < 95f
-            } ?: epubs.first()
-            val nextLabel = nextEpub.volumeLabel?.takeIf { it.isNotBlank() }
-                ?: nextEpub.volumeNumber?.let { "Vol. $it" }
-                ?: nextEpub.displayTitle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { isExpanded = true }
-                    .padding(vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (epubs.size > 1) "Next: $nextLabel" else nextLabel,
-                        color = TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (epubs.size > 1) "Tap to view all ${epubs.size} volumes" else "Tap to expand local EPUB options",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onOpenEpub(nextEpub) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("Open", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-        } else {
-        epubs.forEachIndexed { idx, epub ->
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isExpanded,
+            enter = androidx.compose.animation.expandVertically(
+                animationSpec = androidx.compose.animation.core.tween(260)
+            ) + androidx.compose.animation.fadeIn(
+                animationSpec = androidx.compose.animation.core.tween(200)
+            ),
+            exit = androidx.compose.animation.shrinkVertically(
+                animationSpec = androidx.compose.animation.core.tween(220)
+            ) + androidx.compose.animation.fadeOut(
+                animationSpec = androidx.compose.animation.core.tween(160)
+            )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                epubs.forEachIndexed { idx, epub ->
             val pct = epub.moonProgressPercent
             val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
             val isCompleted = (pct != null && pct >= 95f) || volNum in watchedVolumes
@@ -402,6 +372,8 @@ fun DetailLocalEpubSection(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
         }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
         }
     }
 

@@ -841,7 +841,7 @@ class DetailViewModel(
     private fun onLibraryItemReady(item: MediaItemEntity) {
         if (item.id <= 0L || _previewItem.value != null || _mediaId.value != item.id) return
         latestRoomItemCache[item.id] = item
-        val auxKey = "${item.id}_${item.anilistId}_${item.malId}_${item.tmdbId}_${item.title}"
+        val auxKey = "${item.id}_${item.mediaType}_${item.anilistId}_${item.malId}_${item.tmdbId}_${item.hardcoverId}_${item.openLibraryId}_${item.totalProgress}_${item.title}"
         if (loadedAuxKeys.add(auxKey)) {
             val isSameLibraryItem = item.id == lastLoadedLibraryId || skipTransitionArmForId == item.id
             if (!isSameLibraryItem) {
@@ -869,7 +869,12 @@ class DetailViewModel(
         enrichedKeys.add(cacheKey)
 
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
+        val hasUpgradeableTmdbLogo = isShowOrMovie &&
+            pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
+            item.clearartUrl?.contains("image.tmdb.org", ignoreCase = true) == true
         val itemHasAllowedClearart = !item.clearartUrl.isNullOrBlank() &&
+            !hasUpgradeableTmdbLogo &&
             (!item.clearartUrl.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
         if (itemHasAllowedClearart && item.clearartUrl != null) {
             EnrichmentRepository.putCachedClearart(item, item.clearartUrl)
@@ -881,7 +886,7 @@ class DetailViewModel(
             item.clearartUrl?.contains("thetvdb.com") == true &&
             pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
         val needsEnrichment = force || (
-            (isVideoMedia && (item.clearartUrl.isNullOrBlank() || hasStaleTvdbLogo)) ||
+            (isVideoMedia && (item.clearartUrl.isNullOrBlank() || hasStaleTvdbLogo || hasUpgradeableTmdbLogo)) ||
             item.releaseYear == null ||
             item.contentRating == null ||
             (isVideoMedia && item.runtimeMinutes == null) ||
@@ -904,32 +909,33 @@ class DetailViewModel(
 
         enrichmentFetchJob?.cancel()
         enrichmentFetchJob = viewModelScope.launch(Dispatchers.IO) {
+            var workingItem = item
             // Fast background ID bridge for addon-origin items missing AniList/MAL/TMDB IDs (0ms tap navigation!)
-            val needsIdBridge = (item.mediaType == MediaType.ANIME && item.anilistId == null && item.malId == null) ||
-                ((item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW) && item.tmdbId == null && !item.imdbId.isNullOrBlank())
+            val needsIdBridge = (workingItem.mediaType == MediaType.ANIME && workingItem.anilistId == null && workingItem.malId == null) ||
+                ((workingItem.mediaType == MediaType.MOVIE || workingItem.mediaType == MediaType.SHOW) && workingItem.tmdbId == null && !workingItem.imdbId.isNullOrBlank())
             if (needsIdBridge) {
                 runCatching {
                     val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository.enrichAddonItemForLibraryOrPreview(
                         com.omnitrack.app.data.search.SearchResultItem(
-                            title = item.title,
-                            nativeTitle = item.nativeTitle,
-                            synopsis = item.synopsis,
-                            coverUrl = item.coverUrl,
-                            bannerUrl = item.bannerUrl,
-                            mediaType = item.mediaType,
-                            releaseYear = item.releaseYear,
-                            communityScore = item.communityScore,
+                            title = workingItem.title,
+                            nativeTitle = workingItem.nativeTitle,
+                            synopsis = workingItem.synopsis,
+                            coverUrl = workingItem.coverUrl,
+                            bannerUrl = workingItem.bannerUrl,
+                            mediaType = workingItem.mediaType,
+                            releaseYear = workingItem.releaseYear,
+                            communityScore = workingItem.communityScore,
                             sourceProvider = "Addon",
-                            anilistId = item.anilistId,
-                            malId = item.malId,
-                            bangumiId = item.bangumiId,
-                            tmdbId = item.tmdbId,
-                            imdbId = item.imdbId,
-                            totalProgress = item.totalProgress,
-                            searchAliases = item.searchAliases
+                            anilistId = workingItem.anilistId,
+                            malId = workingItem.malId,
+                            bangumiId = workingItem.bangumiId,
+                            tmdbId = workingItem.tmdbId,
+                            imdbId = workingItem.imdbId,
+                            totalProgress = workingItem.totalProgress,
+                            searchAliases = workingItem.searchAliases
                         )
                     )
-                    val live = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
+                    val live = if (workingItem.id > 0L) repository.getMediaByIdOnce(workingItem.id) ?: workingItem else workingItem
                     val patched = live.copy(
                         nativeTitle = live.nativeTitle ?: bridged.nativeTitle,
                         synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: bridged.synopsis,
@@ -941,6 +947,7 @@ class DetailViewModel(
                         searchAliases = live.searchAliases ?: bridged.searchAliases
                     )
                     if (patched != live) {
+                        workingItem = patched
                         if (patched.id > 0L) {
                             repository.updateMedia(patched)
                             latestRoomItemCache[patched.id] = patched
@@ -957,9 +964,9 @@ class DetailViewModel(
                     ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
                 val addonSettings = prefs?.catalogAddonsSettings?.first()
                 if (addonSettings != null && addonSettings.useAddonsForDetailsMeta && addonSettings.addons.any { it.enabled && it.supportsMeta }) {
-                    val addonMeta = com.omnitrack.app.data.addons.CatalogAddonRepository.fetchMetaDetails(addonSettings, item)
+                    val addonMeta = com.omnitrack.app.data.addons.CatalogAddonRepository.fetchMetaDetails(addonSettings, workingItem)
                     if (addonMeta != null) {
-                        val live = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
+                        val live = if (workingItem.id > 0L) repository.getMediaByIdOnce(workingItem.id) ?: workingItem else workingItem
                         val patched = live.copy(
                             synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: addonMeta.synopsis,
                             bannerUrl = live.bannerUrl?.takeIf { it.isNotBlank() } ?: addonMeta.bannerUrl,
@@ -969,6 +976,7 @@ class DetailViewModel(
                             communityScore = live.communityScore ?: addonMeta.communityScore
                         )
                         if (patched != live) {
+                            workingItem = patched
                             if (patched.id > 0L) {
                                 repository.updateMedia(patched)
                                 latestRoomItemCache[patched.id] = patched
@@ -998,7 +1006,7 @@ class DetailViewModel(
                 ?: PreferenceManager.cachedOmdbApiKey.trim().ifBlank { null }
 
             val enrichment = enrichmentRepository.enrich(
-                item = item,
+                item = workingItem,
                 fanartApiKey = fanartKey,
                 tmdbApiKey = tmdbKey,
                 mdblistApiKey = mdbKey,
@@ -2146,10 +2154,15 @@ class DetailViewModel(
         val isVideoMedia = entity.mediaType == MediaType.SHOW || entity.mediaType == MediaType.MOVIE || entity.mediaType == MediaType.ANIME
         if (!isVideoMedia) return false
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+        val isShowOrMovieNonNative = (entity.mediaType == MediaType.SHOW || entity.mediaType == MediaType.MOVIE) &&
+            pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
         val existingLogo = entity.clearartUrl?.takeIf {
-            it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+            it.isNotBlank() &&
+                (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) &&
+                (!isShowOrMovieNonNative || !it.contains("image.tmdb.org", ignoreCase = true))
         } ?: EnrichmentRepository.getCachedClearart(entity)?.takeIf {
-            !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+            (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) &&
+                (!isShowOrMovieNonNative || !it.contains("image.tmdb.org", ignoreCase = true))
         }
         return existingLogo.isNullOrBlank()
     }
@@ -2344,7 +2357,8 @@ class DetailViewModel(
         userRating: Float?,
         userNote: String?,
         isBookmarked: Boolean,
-        customLabel: String?
+        customLabel: String?,
+        isNoteSpoiler: Boolean? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val activePreview = _previewItem.value
@@ -2361,7 +2375,8 @@ class DetailViewModel(
                     userRating = userRating,
                     userNote = userNote,
                     isBookmarked = isBookmarked,
-                    customLabel = customLabel
+                    customLabel = customLabel,
+                    isNoteSpoiler = isNoteSpoiler
                 )
                 val current = repository.getMediaByIdOnce(targetMediaId)
                 if (current != null && (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)) {
@@ -2380,12 +2395,33 @@ class DetailViewModel(
                     watchedAtMs = prev?.watchedAtMs,
                     userRating = userRating,
                     userNote = userNote?.trim()?.takeIf { it.isNotBlank() },
+                    isNoteSpoiler = isNoteSpoiler ?: prev?.isNoteSpoiler ?: false,
                     isBookmarked = isBookmarked,
                     customLabel = customLabel?.trim()?.takeIf { it.isNotBlank() }
                 )
                 previewMetaCache[key] = existing
                 _previewEpisodeMeta.value = existing
             }
+        }
+    }
+
+    fun shareEpisodeCommentToTrakt(
+        seasonNumber: Int,
+        episodeNumber: Int,
+        comment: String,
+        spoiler: Boolean,
+        onResult: (String) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetId = _mediaId.value
+            val current = if (targetId > 0L) repository.getMediaByIdOnce(targetId) else _previewItem.value
+            if (current == null) {
+                withContext(Dispatchers.Main) { onResult("Could not load entry") }
+                return@launch
+            }
+            val outcome = trackerSyncEngine?.pushEpisodeCommentToTrakt(current, seasonNumber, episodeNumber, comment, spoiler)
+            val msg = outcome?.message ?: "Trakt sync unavailable"
+            withContext(Dispatchers.Main) { onResult(msg) }
         }
     }
 
@@ -2684,6 +2720,13 @@ class DetailViewModel(
 
     private fun loadRecommendationsAndReviews(item: MediaItemEntity, force: Boolean = false) {
         if (item.isCustomEntry && !force) {
+            if ((item.totalProgress ?: 0.0) > 0.0) {
+                when (item.mediaType) {
+                    MediaType.NOVEL -> launchNovelSeriesFetch(item)
+                    MediaType.MANGA -> launchMangaSeriesFetch(item)
+                    else -> Unit
+                }
+            }
             val gen = activeTransitionGen
             markTransitionAuxReady(gen)
             markTransitionSeriesReady(gen)
@@ -2819,7 +2862,9 @@ class DetailViewModel(
                 if (it.endDate != null) _endDate.value = it.endDate
                 if (it.externalLinks.isNotEmpty()) _externalLinks.value = it.externalLinks
                 if (it.seasonMalIds.isNotEmpty()) _seasonMalIds.value = it.seasonMalIds
-                if (it.heroClearLogoUrl != null) _heroClearLogoUrl.value = it.heroClearLogoUrl
+                if (it.heroClearLogoUrl != null && !(_heroClearLogoUrl.value?.contains("images.metahub.space", ignoreCase = true) == true && it.heroClearLogoUrl.contains("image.tmdb.org", ignoreCase = true))) {
+                    _heroClearLogoUrl.value = it.heroClearLogoUrl
+                }
                 _isMangaSeasonGrouped.value = it.isMangaSeasonGrouped
                 _novelDetailMeta.value = it.novelDetailMeta
                 _vnDetailMeta.value = it.vnDetailMeta
@@ -6804,14 +6849,31 @@ class DetailViewModel(
 
     fun updateCustomEntryDetails(updated: MediaItemEntity) {
         viewModelScope.launch {
+            val prev = if (updated.id > 0L) repository.getMediaByIdOnce(updated.id) else _previewItem.value
             val withTs = updated.copy(lastUpdated = System.currentTimeMillis())
             if (withTs.id > 0L) {
                 repository.updateMedia(withTs)
                 latestRoomItemCache[withTs.id] = withTs
             }
             updatePreviewEntity { withTs }
+            val progressOrTitleChanged = prev == null ||
+                prev.totalProgress != withTs.totalProgress ||
+                prev.currentProgress != withTs.currentProgress ||
+                prev.title != withTs.title ||
+                prev.platform != withTs.platform
             withContext(Dispatchers.IO) {
                 refreshSiblingSeasonBridge()
+                if (progressOrTitleChanged) {
+                    SeriesContentMemoryCache.clearEpisodeCaches()
+                    enrichmentRepository.clearNovelSeriesCacheFor(withTs)
+                    activeSeriesFetchKey = null
+                    loadedAuxKeys.removeAll { it.startsWith("${withTs.id}_") }
+                    when (withTs.mediaType) {
+                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs)
+                        MediaType.MANGA -> launchMangaSeriesFetch(withTs)
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -6931,30 +6993,159 @@ class DetailViewModel(
             } else {
                 live.coverUrl.ifBlank { result.coverUrl }
             }
+            val nextMediaType = if (result.mediaType == MediaType.BOOK || result.mediaType == MediaType.NOVEL) {
+                result.mediaType
+            } else {
+                live.mediaType
+            }
             val updated = live.copy(
                 title = result.title.ifBlank { live.title },
-                nativeTitle = result.nativeTitle ?: live.nativeTitle,
-                synopsis = result.synopsis?.takeIf { it.isNotBlank() } ?: live.synopsis,
+                nativeTitle = result.nativeTitle,
+                mediaType = nextMediaType,
+                synopsis = result.synopsis?.takeIf { it.isNotBlank() },
                 coverUrl = resolvedCover,
-                bannerUrl = result.bannerUrl ?: live.bannerUrl,
-                releaseYear = result.releaseYear ?: live.releaseYear,
-                communityScore = result.communityScore ?: live.communityScore,
-                anilistId = result.anilistId ?: live.anilistId,
-                malId = result.malId ?: live.malId,
-                hardcoverId = result.hardcoverId ?: live.hardcoverId,
-                openLibraryId = result.openLibraryId ?: live.openLibraryId,
-                searchAliases = result.searchAliases ?: live.searchAliases,
+                bannerUrl = result.bannerUrl,
+                customCoverPath = null,
+                customBannerPath = null,
+                clearartUrl = null,
+                releaseYear = result.releaseYear,
+                communityScore = result.communityScore,
+                totalProgress = result.totalProgress,
+                bookAuthor = result.bookAuthor,
+                isbn = result.isbn,
+                platform = result.platform,
+                originCountry = result.originCountry,
+                anilistId = result.anilistId,
+                malId = result.malId,
+                bangumiId = result.bangumiId,
+                hardcoverId = result.hardcoverId,
+                openLibraryId = result.openLibraryId,
+                mangaUpdatesId = result.mangaUpdatesId,
+                tmdbId = result.tmdbId,
+                imdbId = result.imdbId,
+                searchAliases = result.searchAliases,
+                isCustomEntry = false,
                 lastUpdated = System.currentTimeMillis()
             )
+            // Evict all stale caches & reset aux flows so the Details page refreshes cleanly
+            DetailAuxMemoryCache.cache.remove("id_${updated.id}")
+            DetailAuxMemoryCache.getCacheKey(live)?.let { DetailAuxMemoryCache.cache.remove(it) }
+            live.anilistId?.let { DetailAuxMemoryCache.cache.remove("anilist_${live.mediaType}_$it") }
+            live.malId?.let { DetailAuxMemoryCache.cache.remove("mal_${live.mediaType}_$it") }
+            SeriesContentMemoryCache.clearEpisodeCaches()
+            enrichmentRepository.clearNovelSeriesCacheFor(live)
+            enrichmentRepository.clearNovelSeriesCacheFor(updated)
+            loadedAuxKeys.removeAll { it.startsWith("${updated.id}_") }
+            enrichedKeys.remove("id_${updated.id}")
+            activeSeriesFetchKey = null
+
+            _englishTitle.value = null
+            _romajiTitle.value = null
+            _bookDetailMeta.value = com.omnitrack.app.ui.screens.detail.BookDetailMeta()
+            _novelDetailMeta.value = com.omnitrack.app.ui.screens.detail.NovelDetailMeta()
+            _tags.value = emptyList()
+            _companies.value = emptyList()
+            _reviews.value = emptyList()
+            _recommendations.value = emptyList()
+            _animeCharacters.value = emptyList()
+            _animeStaff.value = emptyList()
+            _animeRelations.value = emptyList()
+            _externalLinks.value = emptyList()
+            _heroClearLogoUrl.value = null
+            _realSeasons.value = emptyList()
+            _episodesBySeason.value = emptyMap()
+            _realEpisodes.value = emptyList()
+            _discussionComments.value = emptyList()
+            _activeDiscussionAniListId.value = null
+
             repository.updateMedia(updated)
             latestRoomItemCache[updated.id] = updated
-            activeSeriesFetchKey = null
+            updatePreviewEntity { updated }
+            loadRecommendationsAndReviews(updated, force = true)
             if (useArtPriority) {
                 maybeEnrich(updated, force = true)
             }
             withContext(Dispatchers.Main) {
                 onDone()
             }
+        }
+    }
+
+    fun assignLocalEpubToVolume(epubUri: String, volumeNumber: Int?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            val all = repository.getLocalEpubsForMediaOnce(mediaId)
+            val target = all.firstOrNull { it.uri == epubUri } ?: return@launch
+            val toUpsert = mutableListOf<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
+            if (volumeNumber != null && volumeNumber > 0) {
+                all.filter { it.uri != epubUri && it.volumeNumber == volumeNumber }.forEach { other ->
+                    toUpsert.add(other.copy(volumeNumber = null))
+                }
+                toUpsert.add(
+                    target.copy(
+                        volumeNumber = volumeNumber,
+                        volumeLabel = target.volumeLabel?.takeIf { it.isNotBlank() } ?: "Vol. $volumeNumber",
+                        volumeSortKey = volumeNumber.toDouble()
+                    )
+                )
+            } else {
+                toUpsert.add(target.copy(volumeNumber = null))
+            }
+            repository.upsertLocalEpubs(toUpsert)
+        }
+    }
+
+    fun manuallyLinkSingleEpubToVolume(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        volumeNumber: Int,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaId = ensureLibraryMediaId()
+            if (mediaId <= 0L) {
+                withContext(Dispatchers.Main) { onDone(false) }
+                return@launch
+            }
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val parsed = com.omnitrack.app.data.localbooks.LocalEpubScanner.parseManualEpubForMedia(
+                context = context,
+                uri = uri,
+                mediaId = mediaId
+            )
+            if (parsed == null) {
+                withContext(Dispatchers.Main) { onDone(false) }
+                return@launch
+            }
+            val existing = repository.getLocalEpubsForMediaOnce(mediaId)
+            val toUpsert = mutableListOf<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
+            existing.filter { it.uri != parsed.uri && it.volumeNumber == volumeNumber }.forEach { other ->
+                toUpsert.add(other.copy(volumeNumber = null))
+            }
+            toUpsert.add(
+                parsed.copy(
+                    volumeNumber = volumeNumber,
+                    volumeLabel = "Vol. $volumeNumber",
+                    volumeSortKey = volumeNumber.toDouble()
+                )
+            )
+            repository.upsertLocalEpubs(toUpsert)
+            val live = repository.getMediaByIdOnce(mediaId)
+            if (live != null && live.localEpubUri.isNullOrBlank()) {
+                val updated = live.copy(
+                    localEpubUri = parsed.uri,
+                    coverUrl = live.coverUrl.ifBlank { parsed.coverPath.orEmpty() },
+                    lastUpdated = System.currentTimeMillis()
+                )
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+            }
+            withContext(Dispatchers.Main) { onDone(true) }
         }
     }
 
@@ -8170,6 +8361,8 @@ class DetailViewModel(
                 }
             }
             repository.updateMedia(updated)
+            latestRoomItemCache[updated.id] = updated
+            updatePreviewEntity { updated }
             trackerSyncEngine?.enqueueProgressUpdate(updated, updated.currentProgress)
         }
     }
@@ -8224,6 +8417,8 @@ class DetailViewModel(
                 }
             }
             repository.updateMedia(updated)
+            latestRoomItemCache[updated.id] = updated
+            updatePreviewEntity { updated }
             trackerSyncEngine?.enqueueProgressUpdate(updated, updated.currentProgress)
         }
     }

@@ -391,7 +391,8 @@ class MediaRepository(
         userRating: Float?,
         userNote: String?,
         isBookmarked: Boolean,
-        customLabel: String?
+        customLabel: String?,
+        isNoteSpoiler: Boolean? = null
     ) {
         if (episodeProgressDao == null || mediaId <= 0L) return
         val existing = episodeProgressDao.getEpisodeProgressOnce(mediaId, seasonNumber, episodeNumber)
@@ -403,6 +404,7 @@ class MediaRepository(
             watchedAtMs = existing?.watchedAtMs,
             userRating = userRating,
             userNote = userNote?.trim()?.takeIf { it.isNotBlank() },
+            isNoteSpoiler = isNoteSpoiler ?: existing?.isNoteSpoiler ?: false,
             isBookmarked = isBookmarked,
             customLabel = customLabel?.trim()?.takeIf { it.isNotBlank() }
         )

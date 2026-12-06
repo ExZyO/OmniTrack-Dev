@@ -194,11 +194,10 @@ class EnrichmentRepository(
     ): String? = withContext(Dispatchers.IO) {
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
-        val hasImdb = !item.imdbId.isNullOrBlank() && item.imdbId.startsWith("tt", ignoreCase = true)
-        val shouldPreferMetahub = isShowOrMovie && hasImdb && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+        val initialImdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val shouldPreferMetahub = isShowOrMovie && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
         val existingClearart = item.clearartUrl?.takeIf { it.isNotBlank() }
         val isUpgradableTmdbLogo = shouldPreferMetahub &&
-            item.artworkRole == "DEFAULT" &&
             existingClearart?.contains("image.tmdb.org", ignoreCase = true) == true
         val isStaleTvdbLogo = existingClearart?.contains("thetvdb.com") == true && !existingClearart.contains("tmdb.org")
         if (!existingClearart.isNullOrBlank() && !isUpgradableTmdbLogo && (!isStaleTvdbLogo || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
@@ -207,7 +206,6 @@ class EnrichmentRepository(
         }
         val cached = getCachedClearart(item)
         val isUpgradableCachedTmdb = shouldPreferMetahub &&
-            item.artworkRole == "DEFAULT" &&
             cached?.contains("image.tmdb.org", ignoreCase = true) == true
         if (!cached.isNullOrBlank() && !isUpgradableCachedTmdb && (!cached.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
             return@withContext cached
@@ -238,9 +236,13 @@ class EnrichmentRepository(
             if (azMap != null && azMap.isMovie) isMovie = true
         }
 
+        val effectiveImdb = initialImdb ?: if (shouldPreferMetahub && effectiveTmdbId != null && !effectiveTmdbKey.isNullOrBlank()) {
+            fetchTmdbImdbId(effectiveTmdbId, isMovie, effectiveTmdbKey)?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        } else null
+
         var clearart: String? = null
-        if (shouldPreferMetahub) {
-            clearart = fetchMetahubClearart(item.imdbId!!)
+        if (shouldPreferMetahub && effectiveImdb != null) {
+            clearart = fetchMetahubClearart(effectiveImdb)
             if (clearart.isNullOrBlank() && isUpgradableTmdbLogo) {
                 clearart = existingClearart
             }
@@ -253,8 +255,8 @@ class EnrichmentRepository(
                 clearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
             }
         }
-        if (clearart.isNullOrBlank() && !shouldPreferMetahub && hasImdb) {
-            clearart = fetchMetahubClearart(item.imdbId!!)
+        if (clearart.isNullOrBlank() && !shouldPreferMetahub && effectiveImdb != null) {
+            clearart = fetchMetahubClearart(effectiveImdb)
         }
         if (clearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0) {
             clearart = fetchAniZipClearlogo(item.anilistId, effectiveTmdbKey)
@@ -346,13 +348,17 @@ class EnrichmentRepository(
         if (tmdbImages?.second != null) {
             tmdbBackdropUrl = tmdbImages.second
         }
+        var resolvedImdbId: String? = null
+        if (effectiveTmdbId != null) {
+            resolvedImdbId = fetchTmdbImdbId(effectiveTmdbId, isMovie, effectiveTmdbKey)
+        }
         val imdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            ?: resolvedImdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
         val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
         val isUpgradeableTmdbLogo = isShowOrMovie &&
             pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
             imdb != null &&
-            clearart?.contains("image.tmdb.org") == true &&
-            item.artworkRole == "DEFAULT"
+            clearart?.contains("image.tmdb.org", ignoreCase = true) == true
         if (clearart.isNullOrBlank() || force || isUpgradeableTmdbLogo) {
             var newClearart: String? = null
             // 1:1 Nuvio Mobile / Cinemeta priority: Metahub first for IMDb-backed Shows & Movies
@@ -387,11 +393,6 @@ class EnrichmentRepository(
                     onClearartResolved?.invoke(clearart, effectiveTmdbId)
                 }
             }
-        }
-
-        var resolvedImdbId: String? = null
-        if (effectiveTmdbId != null) {
-            resolvedImdbId = fetchTmdbImdbId(effectiveTmdbId, isMovie, effectiveTmdbKey)
         }
 
         // 2. Resolve Multi-Score Aggregation (IMDb, Rotten Tomatoes, Metacritic, Trakt, Audience)
@@ -4854,13 +4855,20 @@ class EnrichmentRepository(
         }
     }
 
+    fun clearNovelSeriesCacheFor(item: MediaItemEntity) {
+        val cleanTitle = stripNovelEditionSuffix(item.title).lowercase()
+        val prefix = "novel:${item.anilistId ?: item.malId ?: item.bangumiId ?: "${item.platform ?: "AUTO"}:$cleanTitle"}"
+        novelSeriesContentCache.keys.removeAll { it.startsWith(prefix) || (cleanTitle.isNotBlank() && it.contains(cleanTitle)) }
+    }
+
     suspend fun fetchNovelVolumesAndChapters(
         item: MediaItemEntity,
         knownTotalChapters: Int? = null,
         knownTotalVolumes: Int? = null
     ): NovelSeriesContent = withContext(Dispatchers.IO) {
         val cleanTitle = stripNovelEditionSuffix(item.title)
-        val cacheKey = "novel:${item.anilistId ?: item.malId ?: item.bangumiId ?: "${item.platform ?: "AUTO"}:${cleanTitle.lowercase()}"}"
+        val totalTag = knownTotalChapters ?: item.totalProgress?.toInt() ?: 0
+        val cacheKey = "novel:${item.anilistId ?: item.malId ?: item.bangumiId ?: "${item.platform ?: "AUTO"}:${cleanTitle.lowercase()}"}:t$totalTag:c${if (item.isCustomEntry) 1 else 0}"
         novelSeriesContentCache[cacheKey]?.let { return@withContext it }
 
         NetworkPacer.coalesce("novel_series_$cacheKey") {
@@ -4985,15 +4993,20 @@ class EnrichmentRepository(
                 }
             } else {
                 // WEB NOVEL: Genuine Books/Parts if present, else 1 continuous All Chapters stream (never 100-ch slices)
-                val totalCh = maxOf(
-                    knownTotalChapters ?: 0,
-                    kitsu?.chapterCount ?: 0,
-                    mu?.totalStatusChapters ?: 0,
-                    mu?.latestChapter ?: 0,
-                    bgm?.chapters ?: 0,
-                    syosetuCh ?: 0,
-                    item.totalProgress?.toInt() ?: 0
-                ).coerceIn(0, 5000)
+                val manualTotal = item.totalProgress?.toInt()?.takeIf { it > 0 }
+                val totalCh = if (item.isCustomEntry && manualTotal != null) {
+                    manualTotal.coerceIn(0, 5000)
+                } else {
+                    maxOf(
+                        knownTotalChapters ?: 0,
+                        kitsu?.chapterCount ?: 0,
+                        mu?.totalStatusChapters ?: 0,
+                        mu?.latestChapter ?: 0,
+                        bgm?.chapters ?: 0,
+                        syosetuCh ?: 0,
+                        manualTotal ?: 0
+                    ).coerceIn(0, 5000)
+                }
                 totalCount = totalCh.takeIf { it > 0 }
 
                 if (totalCh > 0) {

@@ -238,10 +238,19 @@ object ExternalAppLauncher {
     fun launchChimanewMangaId(context: Context, mangaId: Long, fallbackTitle: String = ""): Boolean {
         val pkg = findInstalledChimanewPackage(context) ?: return false
         if (mangaId > 0L) {
+            val launchComponent = context.packageManager.getLaunchIntentForPackage(pkg)?.component
             val directIntent = Intent("eu.kanade.tachiyomi.SHOW_MANGA").apply {
-                setPackage(pkg)
+                if (launchComponent != null) {
+                    component = launchComponent
+                } else {
+                    setClassName(pkg, "eu.kanade.tachiyomi.ui.main.MainActivity")
+                }
                 putExtra("manga", mangaId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
             }
             if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
                 return true

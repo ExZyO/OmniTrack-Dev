@@ -901,6 +901,8 @@ class PreferenceManager(private val context: Context) {
         val PER_GROUP_VIEW_SETTINGS = stringPreferencesKey("per_group_view_settings")
         val PROMPT_CATEGORIES_ON_ADD = booleanPreferencesKey("prompt_categories_on_add")
         val PROMPT_GROUP_ON_ADD = booleanPreferencesKey("prompt_group_on_add")
+        val PROMPT_CATEGORIES_IN_QUEUE = booleanPreferencesKey("prompt_categories_in_queue")
+        val PROMPT_GROUP_IN_QUEUE = booleanPreferencesKey("prompt_group_in_queue")
         val SHOW_HERO_TITLE_LOGOS = booleanPreferencesKey("show_hero_title_logos")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val HAS_ACCEPTED_DANTOTSU_RULES = booleanPreferencesKey("has_accepted_dantotsu_rules")
@@ -2677,6 +2679,26 @@ class PreferenceManager(private val context: Context) {
         context.dataStore.edit { it[PreferencesKeys.PROMPT_GROUP_ON_ADD] = enabled }
     }
 
+    val promptCategoriesInQueue: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.PROMPT_CATEGORIES_IN_QUEUE] ?: true).also { v -> cachedPromptCategoriesInQueue = v } }
+        .distinctUntilChanged()
+
+    suspend fun setPromptCategoriesInQueue(enabled: Boolean) {
+        cachedPromptCategoriesInQueue = enabled
+        context.dataStore.edit { it[PreferencesKeys.PROMPT_CATEGORIES_IN_QUEUE] = enabled }
+    }
+
+    val promptGroupInQueue: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { (it[PreferencesKeys.PROMPT_GROUP_IN_QUEUE] ?: true).also { v -> cachedPromptGroupInQueue = v } }
+        .distinctUntilChanged()
+
+    suspend fun setPromptGroupInQueue(enabled: Boolean) {
+        cachedPromptGroupInQueue = enabled
+        context.dataStore.edit { it[PreferencesKeys.PROMPT_GROUP_IN_QUEUE] = enabled }
+    }
+
     val showHeroTitleLogos: Flow<Boolean> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { (it[PreferencesKeys.SHOW_HERO_TITLE_LOGOS] ?: true).also { v -> cachedShowHeroTitleLogos = v } }
@@ -3269,6 +3291,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedPromptGroupOnAdd: Boolean = true
+
+        @Volatile
+        var cachedPromptCategoriesInQueue: Boolean = true
+
+        @Volatile
+        var cachedPromptGroupInQueue: Boolean = true
 
         @Volatile
         var cachedShowHeroTitleLogos: Boolean = true

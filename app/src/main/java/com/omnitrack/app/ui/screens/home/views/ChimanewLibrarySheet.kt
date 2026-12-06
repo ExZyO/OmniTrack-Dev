@@ -150,6 +150,10 @@ fun ChimanewLibrarySheet(
     onTogglePromptCategoriesOnAdd: (Boolean) -> Unit = {},
     promptGroupOnAdd: Boolean = true,
     onTogglePromptGroupOnAdd: (Boolean) -> Unit = {},
+    promptCategoriesInQueue: Boolean = true,
+    onTogglePromptCategoriesInQueue: (Boolean) -> Unit = {},
+    promptGroupInQueue: Boolean = true,
+    onTogglePromptGroupInQueue: (Boolean) -> Unit = {},
     onOpenManageCategories: () -> Unit,
     onResetFilters: () -> Unit,
     activeTab: Int = 0,
@@ -892,6 +896,18 @@ fun ChimanewLibrarySheet(
                             subtitle = "Prompt to place newly added entries into a group",
                             checked = promptGroupOnAdd,
                             onCheckedChange = onTogglePromptGroupOnAdd
+                        )
+                        LibSwitchRow(
+                            title = "Ask for Categories in Queue",
+                            subtitle = "Prompt for categories when swiping Plan to Watch in Discovery Queue",
+                            checked = promptCategoriesInQueue,
+                            onCheckedChange = onTogglePromptCategoriesInQueue
+                        )
+                        LibSwitchRow(
+                            title = "Ask for Group in Queue",
+                            subtitle = "Prompt for groups when swiping Plan to Watch in Discovery Queue",
+                            checked = promptGroupInQueue,
+                            onCheckedChange = onTogglePromptGroupInQueue
                         )
 
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
