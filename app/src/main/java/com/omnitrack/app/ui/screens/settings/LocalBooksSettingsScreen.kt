@@ -600,6 +600,54 @@ fun LocalBooksSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
+            val filterByMoonShelf by prefManager.localEpubFilterByMoonShelf.collectAsState(initial = false)
+            val moonShelfCount = remember(settings.moonLastSyncedMs) {
+                MoonReaderSyncParser.loadMoonShelfBooks(context).size
+            }
+
+            // Only Include Books in Moon+ Reader Shelf
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Only include books in Moon+ Reader",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (moonShelfCount > 0) {
+                            "$moonShelfCount books detected from your latest backup"
+                        } else {
+                            "Import a .mrpro backup first to filter your Books folder"
+                        },
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = filterByMoonShelf,
+                    enabled = moonShelfCount > 0 || filterByMoonShelf,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.setLocalEpubFilterByMoonShelf(on) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
             // Auto-Sync on App Return
             Row(
                 modifier = Modifier

@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             var computedStart = Routes.HOME
-            withTimeoutOrNull(450L) {
+            withTimeoutOrNull(550L) {
                 coroutineScope {
                     launch { runCatching { app.preferenceManager.themeSettings.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.homeHeroSettings.firstOrNull() } }
@@ -132,11 +132,16 @@ class MainActivity : ComponentActivity() {
                         runCatching {
                             val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()
                             val loader = coil3.SingletonImageLoader.get(applicationContext)
+                            val dm = resources.displayMetrics
+                            val targetW = dm.widthPixels.coerceAtLeast(720)
+                            val targetH = (404f * dm.density).toInt().coerceAtLeast(600)
                             if (heroBanner.isNotBlank()) {
                                 val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(heroBanner) ?: heroBanner
                                 loader.execute(
                                     coil3.request.ImageRequest.Builder(applicationContext)
                                         .data(model)
+                                        .size(targetW, targetH)
+                                        .memoryCacheKey("hero_slide_0:$heroBanner")
                                         .build()
                                 )
                             }
@@ -153,6 +158,9 @@ class MainActivity : ComponentActivity() {
                         runCatching {
                             val completed = app.preferenceManager.hasCompletedOnboarding.firstOrNull() ?: false
                             val summaries = app.repository.getAllMediaSummaries().firstOrNull().orEmpty()
+                            if (summaries.isNotEmpty()) {
+                                PreferenceManager.cachedStartupSummaries = summaries
+                            }
                             computedStart = if (!completed && summaries.isEmpty()) {
                                 Routes.ONBOARDING
                             } else {
@@ -178,7 +186,7 @@ class MainActivity : ComponentActivity() {
                 startDestinationState.value = Routes.HOME
             }
             markStartupReady()
-        }, 450L)
+        }, 550L)
         contentView?.viewTreeObserver?.addOnPreDrawListener(
             object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {

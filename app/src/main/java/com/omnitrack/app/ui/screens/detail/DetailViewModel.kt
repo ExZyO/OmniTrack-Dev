@@ -841,7 +841,7 @@ class DetailViewModel(
     private fun onLibraryItemReady(item: MediaItemEntity) {
         if (item.id <= 0L || _previewItem.value != null || _mediaId.value != item.id) return
         latestRoomItemCache[item.id] = item
-        val auxKey = "${item.id}_${item.anilistId}_${item.tmdbId}_${item.title}"
+        val auxKey = "${item.id}_${item.anilistId}_${item.malId}_${item.tmdbId}_${item.title}"
         if (loadedAuxKeys.add(auxKey)) {
             val isSameLibraryItem = item.id == lastLoadedLibraryId || skipTransitionArmForId == item.id
             if (!isSameLibraryItem) {
@@ -2363,6 +2363,10 @@ class DetailViewModel(
                     isBookmarked = isBookmarked,
                     customLabel = customLabel
                 )
+                val current = repository.getMediaByIdOnce(targetMediaId)
+                if (current != null && (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)) {
+                    trackerSyncEngine?.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, userRating)
+                }
             } else if (activePreview != null) {
                 val key = previewMetaKey(activePreview)
                 val existing = previewMetaCache[key].orEmpty().toMutableMap()
@@ -4103,7 +4107,11 @@ class DetailViewModel(
                     malId = item.malId,
                     mangadexId = item.mangadexId,
                     knownTotalChapters = item.totalProgress?.toInt(),
-                    fallbackCoverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
+                    fallbackCoverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl,
+                    englishTitle = _englishTitle.value,
+                    romajiTitle = _romajiTitle.value,
+                    nativeTitle = item.nativeTitle,
+                    currentProgressFloor = item.currentProgress.toInt()
                 )
                 val isStillCurrent = if (item.id > 0) _mediaId.value == item.id else (_previewItem.value?.id == item.id || _previewItem.value?.title == item.title)
                 if (!isStillCurrent) return@launch
@@ -4142,8 +4150,10 @@ class DetailViewModel(
                     val latest = repository.getMediaById(item.id).firstOrNull()
                     if (latest != null) {
                         val nextMdId = latest.mangadexId ?: content.resolvedMangaDexId
-                        val nextTotal = if (latest.totalProgress == null || latest.totalProgress == 0.0) {
-                            content.totalChapters?.toDouble() ?: latest.totalProgress
+                        val currentTotalInt = latest.totalProgress?.toInt() ?: 0
+                        val resolvedTotal = content.totalChapters
+                        val nextTotal = if (resolvedTotal != null && (currentTotalInt <= 0 || resolvedTotal > currentTotalInt)) {
+                            resolvedTotal.toDouble()
                         } else latest.totalProgress
                         val updated = latest.copy(mangadexId = nextMdId, totalProgress = nextTotal)
                         if (updated != latest) {
@@ -6726,7 +6736,13 @@ class DetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
             val live = repository.getMediaByIdOnce(current.id) ?: current
-            val msg = trackerSyncEngine?.syncSingleItemFromNuvioReturn(live)
+            var msg = trackerSyncEngine?.syncSingleItemFromNuvioReturn(live)
+            if (msg.isNullOrBlank()) {
+                // Retry once after a short delay in case Nuvio's scrobble request was still in flight.
+                kotlinx.coroutines.delay(3_500L)
+                val retryLive = repository.getMediaByIdOnce(current.id) ?: live
+                msg = trackerSyncEngine?.syncSingleItemFromNuvioReturn(retryLive)
+            }
             if (!msg.isNullOrBlank()) {
                 withContext(Dispatchers.Main) {
                     onSynced(msg)
@@ -6871,6 +6887,119 @@ class DetailViewModel(
             val clean = newLabel?.trim()?.takeIf { it.isNotBlank() }
             val token = clean?.let { com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(it) }
             repository.updateLocalEpubVolumeLabel(uri, clean, token?.sortKey)
+        }
+    }
+
+    fun reorderLocalEpubs(orderedUris: List<String>) {
+        if (orderedUris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateLocalEpubSortOrders(orderedUris)
+        }
+    }
+
+    suspend fun getLocalEpubMoveTargets(): List<Pair<Long, String>> = withContext(Dispatchers.IO) {
+        val currentId = uiState.value.item?.id ?: -1L
+        repository.getAllMediaOnce()
+            .filter { it.id != currentId && (it.mediaType == MediaType.NOVEL || it.mediaType == MediaType.BOOK) }
+            .sortedBy { it.title.lowercase() }
+            .map { it.id to it.title }
+    }
+
+    fun moveLocalEpubToMedia(uri: String, targetMediaId: Long, onDone: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            repository.reassignSingleLocalEpub(uri, targetMediaId)
+            val remaining = repository.getLocalEpubsForMediaOnce(currentId)
+            val currentLive = repository.getMediaByIdOnce(currentId)
+            if (currentLive != null) {
+                repository.updateMedia(
+                    currentLive.copy(
+                        localEpubUri = remaining.firstOrNull()?.uri,
+                        lastUpdated = System.currentTimeMillis()
+                    )
+                )
+            }
+            val targetLive = repository.getMediaByIdOnce(targetMediaId)
+            if (targetLive != null) {
+                val targetEpubs = repository.getLocalEpubsForMediaOnce(targetMediaId)
+                repository.updateMedia(
+                    targetLive.copy(
+                        localEpubUri = targetLive.localEpubUri?.takeIf { it.isNotBlank() } ?: uri,
+                        totalProgress = targetLive.totalProgress?.takeIf { it > 0.0 } ?: targetEpubs.size.toDouble(),
+                        lastUpdated = System.currentTimeMillis()
+                    )
+                )
+            }
+            withContext(Dispatchers.Main) {
+                onDone(targetLive?.title ?: "target entry")
+            }
+        }
+    }
+
+    fun toggleLocalEpubReadState(volumeIndex: Int, epub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity, markRead: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (volumeIndex + 1)
+            repository.setEpisodeWatched(currentId, 1, volNum, markRead)
+            val watchedCount = repository.getAllEpisodeProgressOnce(currentId).count { it.isWatched }.toDouble()
+            val live = repository.getMediaByIdOnce(currentId) ?: return@launch
+            val epubCount = repository.getLocalEpubsForMediaOnce(currentId).size.toDouble()
+            val total = live.totalProgress?.takeIf { it > 0.0 } ?: epubCount.takeIf { it > 0.0 }
+            val nextStatus = when {
+                total != null && watchedCount >= total && watchedCount > 0.0 -> TrackingStatus.COMPLETED
+                watchedCount > 0.0 && live.status == TrackingStatus.PLAN_TO_TRACK -> TrackingStatus.IN_PROGRESS
+                else -> live.status
+            }
+            repository.updateMedia(
+                live.copy(
+                    currentProgress = watchedCount,
+                    totalProgress = total,
+                    status = nextStatus,
+                    lastUpdated = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun unlinkOnlineMetadataFromLocalEpub(onDone: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            val live = repository.getMediaByIdOnce(currentId) ?: return@launch
+            val epubs = repository.getLocalEpubsForMediaOnce(currentId)
+            val primary = epubs.firstOrNull()
+            val localTitle = primary?.seriesTitle?.takeIf { it.isNotBlank() } ?: live.title
+            val localCover = epubs.firstNotNullOfOrNull { it.coverPath } ?: ""
+            val localTotal = when {
+                epubs.size > 1 -> epubs.size.toDouble()
+                primary?.chapterCount != null && primary.chapterCount >= 15 -> primary.chapterCount.toDouble()
+                else -> null
+            }
+            val unlinked = live.copy(
+                title = localTitle,
+                nativeTitle = null,
+                coverUrl = localCover,
+                bannerUrl = null,
+                clearartUrl = null,
+                anilistId = null,
+                malId = null,
+                hardcoverId = null,
+                openLibraryId = null,
+                tmdbId = null,
+                imdbId = null,
+                communityScore = null,
+                totalProgress = localTotal,
+                platform = if (epubs.size == 1 && (primary?.chapterCount ?: 0) >= 15) "WEB_NOVEL" else "Local EPUB",
+                lastUpdated = System.currentTimeMillis()
+            )
+            repository.updateMedia(unlinked)
+            latestRoomItemCache[unlinked.id] = unlinked
+            activeSeriesFetchKey = null
+            _realSeasons.value = emptyList()
+            _episodesBySeason.value = emptyMap()
+            _realEpisodes.value = emptyList()
+            withContext(Dispatchers.Main) {
+                onDone()
+            }
         }
     }
 

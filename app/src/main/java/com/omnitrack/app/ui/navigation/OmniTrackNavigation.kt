@@ -294,6 +294,10 @@ fun OmniTrackNavigation(
                     .toSet()
             }
 
+            val prefManager = remember { (context.applicationContext as OmniTrackApplication).preferenceManager }
+            val hideDroppedAndOnHold by prefManager.calendarHideDroppedAndOnHold.collectAsState(initial = false)
+            val calendarScope = rememberCoroutineScope()
+
             LaunchedEffect(Unit) {
                 calendarHomeViewModel.loadReleaseCalendar()
             }
@@ -301,6 +305,10 @@ fun OmniTrackNavigation(
             ReleaseCalendarScreen(
                 releases = releases,
                 excludedLibraryIds = excludedIds,
+                hideDroppedAndOnHold = hideDroppedAndOnHold,
+                onToggleHideDroppedAndOnHold = { hide ->
+                    calendarScope.launch { prefManager.setCalendarHideDroppedAndOnHold(hide) }
+                },
                 isLoading = isLoading,
                 onBack = { navController.popBackStack() },
                 onRefresh = { calendarHomeViewModel.loadReleaseCalendar(force = true) },

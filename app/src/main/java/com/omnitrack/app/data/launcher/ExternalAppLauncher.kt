@@ -165,7 +165,8 @@ object ExternalAppLauncher {
     }
 
     fun launchInChimanew(context: Context, item: MediaItemEntity): Boolean {
-        val mangaId = item.chimanewMangaId
+        val mangaId = item.chimanewMangaId?.takeIf { it > 0L }
+            ?: resolveChimanewMangaIdFromBridge(context, item)
         if (mangaId != null && mangaId > 0L) {
             if (launchChimanewMangaId(context, mangaId, item.title)) return true
         }
@@ -186,6 +187,53 @@ object ExternalAppLauncher {
             true
         }.getOrDefault(false)
     }
+
+    private fun resolveChimanewMangaIdFromBridge(context: Context, item: MediaItemEntity): Long? {
+        val pkg = findInstalledChimanewPackage(context) ?: return null
+        val providerUri = Uri.parse("content://$pkg.omnitrack.bridge/library")
+        val targetTitles = buildSet {
+            add(normalizeSimpleTitle(item.title))
+            item.nativeTitle?.let { add(normalizeSimpleTitle(it)) }
+            item.searchAliases?.split("|")?.forEach { add(normalizeSimpleTitle(it)) }
+        }.filter { it.isNotBlank() }.toSet()
+
+        return runCatching {
+            context.contentResolver.query(providerUri, null, null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex("manga_id")
+                val titleIdx = c.getColumnIndex("title")
+                val malIdx = c.getColumnIndex("mal_id")
+                val alIdx = c.getColumnIndex("anilist_id")
+                val muIdx = c.getColumnIndex("mangaupdates_id")
+                val bgmIdx = c.getColumnIndex("bangumi_id")
+                var titleMatchId: Long? = null
+                while (c.moveToNext()) {
+                    val mId = if (idIdx >= 0) c.getLong(idIdx) else 0L
+                    if (mId <= 0L) continue
+                    val mal = if (malIdx >= 0) c.getString(malIdx)?.toLongOrNull() else null
+                    val al = if (alIdx >= 0) c.getString(alIdx)?.toLongOrNull() else null
+                    val mu = if (muIdx >= 0) c.getString(muIdx)?.takeIf { it.isNotBlank() } else null
+                    val bgm = if (bgmIdx >= 0) c.getString(bgmIdx)?.toLongOrNull() else null
+                    if ((item.anilistId != null && al == item.anilistId) ||
+                        (item.malId != null && mal == item.malId) ||
+                        (!item.mangaUpdatesId.isNullOrBlank() && mu == item.mangaUpdatesId) ||
+                        (item.bangumiId != null && bgm == item.bangumiId)
+                    ) {
+                        return@use mId
+                    }
+                    if (titleMatchId == null && titleIdx >= 0) {
+                        val normTitle = normalizeSimpleTitle(c.getString(titleIdx).orEmpty())
+                        if (normTitle.isNotBlank() && normTitle in targetTitles) {
+                            titleMatchId = mId
+                        }
+                    }
+                }
+                titleMatchId
+            }
+        }.getOrNull()
+    }
+
+    private fun normalizeSimpleTitle(raw: String): String =
+        raw.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
     fun launchChimanewMangaId(context: Context, mangaId: Long, fallbackTitle: String = ""): Boolean {
         val pkg = findInstalledChimanewPackage(context) ?: return false

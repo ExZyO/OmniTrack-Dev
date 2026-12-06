@@ -85,6 +85,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.fanficNsfwFilterMode.collect { PreferenceManager.cachedFanficNsfwFilterMode = it } }
             launch { preferenceManager.tmdbApiKey.collect { PreferenceManager.cachedTmdbApiKey = it } }
             launch { preferenceManager.mdblistApiKey.collect { PreferenceManager.cachedMdblistApiKey = it } }
+            launch { preferenceManager.mdblistTrackerEnabled.collect { PreferenceManager.cachedMdblistTrackerEnabled = it } }
             launch { preferenceManager.omdbApiKey.collect { PreferenceManager.cachedOmdbApiKey = it } }
             launch { preferenceManager.klipyApiKey.collect { PreferenceManager.cachedKlipyApiKey = it } }
             launch { preferenceManager.steamGridDbApiKey.collect { PreferenceManager.cachedSteamGridDbApiKey = it } }

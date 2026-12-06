@@ -67,6 +67,12 @@ import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.ui.theme.AccentGold
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.omnitrack.app.ui.theme.AccentJade
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceCard
@@ -81,10 +87,13 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReleaseCalendarScreen(
     releases: List<CalendarReleaseItem>,
     excludedLibraryIds: Set<Long>,
+    hideDroppedAndOnHold: Boolean = false,
+    onToggleHideDroppedAndOnHold: (Boolean) -> Unit = {},
     isLoading: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
@@ -97,8 +106,10 @@ fun ReleaseCalendarScreen(
     val today = remember { LocalDate.now(zone) }
     val windowDays = remember(today) { (0..13).map { today.plusDays(it.toLong()) } }
 
-    val activeLibraryReleases = remember(releases, excludedLibraryIds) {
-        releases.filter { it.localMediaId != null && it.localMediaId !in excludedLibraryIds }
+    val activeLibraryReleases = remember(releases, excludedLibraryIds, hideDroppedAndOnHold) {
+        releases.filter {
+            it.localMediaId != null && (!hideDroppedAndOnHold || it.localMediaId !in excludedLibraryIds)
+        }
     }
     val hasLibraryMatches = activeLibraryReleases.isNotEmpty()
     var onlyLibrary by remember(hasLibraryMatches) { mutableStateOf(hasLibraryMatches) }
@@ -106,6 +117,7 @@ fun ReleaseCalendarScreen(
     var selectedDate by remember { mutableStateOf(today) }
     var isMonthView by remember { mutableStateOf(false) }
     var blurSpoilers by remember { mutableStateOf(false) }
+    var showFilterSheet by remember { mutableStateOf(false) }
     var displayedMonth by remember { mutableStateOf(YearMonth.from(today)) }
 
     LaunchedEffect(isMonthView) {
@@ -168,22 +180,25 @@ fun ReleaseCalendarScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            // Quiet borderless Blur toggle (matches Details Posters/Next button style)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .clickable { blurSpoilers = !blurSpoilers }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = if (blurSpoilers) "Blur: On" else "Blur: Off",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (blurSpoilers) TextPrimary else TextMuted
-                )
+            val hasActiveFilters = hideDroppedAndOnHold || blurSpoilers
+            IconButton(onClick = { showFilterSheet = true }) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Calendar Filters",
+                        tint = if (hasActiveFilters) AccentGold else TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    if (hasActiveFilters) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(AccentGold)
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
             IconButton(onClick = onRefresh) {
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -276,26 +291,86 @@ fun ReleaseCalendarScreen(
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-        // Subtle metadata strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (onlyLibrary) "Dropped & On Hold excluded" else "All upcoming releases",
-                fontSize = 11.5.sp,
-                color = TextMuted
-            )
-            Text(
-                text = "${dayReleases.size} ${if (dayReleases.size == 1) "release" else "releases"}",
-                fontSize = 11.5.sp,
-                color = TextMuted
-            )
+        if (showFilterSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showFilterSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = AmoledBlack,
+                dragHandle = null
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Calendar Options",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${dayReleases.size} ${if (dayReleases.size == 1) "release" else "releases"}",
+                            fontSize = 12.sp,
+                            color = TextMuted
+                        )
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Hide Dropped & On Hold",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        Switch(
+                            checked = hideDroppedAndOnHold,
+                            onCheckedChange = onToggleHideDroppedAndOnHold,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AmoledBlack,
+                                checkedTrackColor = AccentGold
+                            )
+                        )
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Blur Unwatched Spoilers",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary
+                        )
+                        Switch(
+                            checked = blurSpoilers,
+                            onCheckedChange = { blurSpoilers = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = AmoledBlack,
+                                checkedTrackColor = AccentGold
+                            )
+                        )
+                    }
+                }
+            }
         }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
 
         if (!isMonthView) {
             // Frameless 14-Day Date Strip

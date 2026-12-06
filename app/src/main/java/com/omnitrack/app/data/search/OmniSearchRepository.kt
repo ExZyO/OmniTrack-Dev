@@ -2451,7 +2451,7 @@ class OmniSearchRepository(
             try {
                 val req = Request.Builder()
                     .url("https://www.goodreads.com/shelf/show/$shelfSlug?page=$safePage")
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
                     .header("Accept", "text/html")
                     .get()
                     .build()

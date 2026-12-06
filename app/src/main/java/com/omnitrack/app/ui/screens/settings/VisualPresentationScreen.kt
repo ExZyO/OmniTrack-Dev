@@ -360,46 +360,7 @@ fun VisualPresentationScreen(
                 }
             }
 
-            // Section 2: Banner Sizing
-            PresentationSectionTitle("HERO BANNER SIZING")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val isFullBleed = presentationSettings.bannerSizing == BannerSizing.FULL_BLEED
-                VisualOptionTile(
-                    title = "Full-Bleed Hero",
-                    subtitle = "Tall backdrop fading cleanly to black",
-                    isSelected = isFullBleed,
-                    modifier = Modifier.weight(1f),
-                    previewHeight = 76.dp,
-                    onClick = {
-                        scope.launch {
-                            prefManager.updateBannerSizing(BannerSizing.FULL_BLEED)
-                        }
-                    }
-                ) {
-                    BannerSizingWireframe(isFullBleed = true)
-                }
-
-                val isCinema = presentationSettings.bannerSizing == BannerSizing.CINEMA_SHOWCASE
-                VisualOptionTile(
-                    title = "Cinema Showcase",
-                    subtitle = "Floating 16:9 frame with ambient glow",
-                    isSelected = isCinema,
-                    modifier = Modifier.weight(1f),
-                    previewHeight = 76.dp,
-                    onClick = {
-                        scope.launch {
-                            prefManager.updateBannerSizing(BannerSizing.CINEMA_SHOWCASE)
-                        }
-                    }
-                ) {
-                    BannerSizingWireframe(isFullBleed = false)
-                }
-            }
-
-            // Section 3: Fallback Ambient Atmosphere
+            // Section 2: Fallback Ambient Atmosphere
             PresentationSectionTitle("FALLBACK AMBIENT AURA")
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -832,7 +793,6 @@ private fun LivePresentationMockup(
     val mode = settings.detailsPagePresentation
     val isCenteredCover = mode == DetailsPagePresentation.CENTERED_COVER
     val isClassic = mode == DetailsPagePresentation.CLASSIC
-    val isFullBleed = settings.bannerSizing == BannerSizing.FULL_BLEED
     val isSolidBlack = settings.fallbackBackgroundStyle == FallbackBackgroundStyle.SOLID_BLACK
 
     val posterAlpha by animateFloatAsState(
@@ -910,72 +870,25 @@ private fun LivePresentationMockup(
 
             // Banner Sizing Mockup Area (hidden in CENTERED_COVER mode)
             if (!isCenteredCover) {
-                if (isFullBleed) {
-                    // MODE A: Full-Bleed Edge-to-Edge Banner dissolving via smoothstep
+                // Full-Bleed Edge-to-Edge Banner dissolving via smoothstep
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp)
+                ) {
+                    AnimeArtworkCanvas(modifier = Modifier.fillMaxSize())
+
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(144.dp)
-                    ) {
-                        AnimeArtworkCanvas(modifier = Modifier.fillMaxSize())
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.15f to Color.Transparent,
-                                        0.60f to dissolveTarget.copy(alpha = 0.58f),
-                                        1.00f to dissolveTarget
-                                    )
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.15f to Color.Transparent,
+                                    0.60f to dissolveTarget.copy(alpha = 0.58f),
+                                    1.00f to dissolveTarget
                                 )
-                        )
-                    }
-                } else {
-                    // MODE B: Cinema Showcase Floating 16:9 Widescreen Card with Theme Ambient Aura
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .height(108.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.06f
-                                    scaleY = 1.18f
-                                    alpha = 0.65f
-                                }
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            accent.copy(alpha = 0.48f),
-                                            variant.copy(alpha = 0.30f),
-                                            Color.Transparent
-                                        )
-                                    )
-                                )
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
-                        ) {
-                            AnimeArtworkCanvas(modifier = Modifier.fillMaxSize())
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
-                                        )
-                                    )
                             )
-                        }
-                    }
+                    )
                 }
             } else {
                 // Soft centered ambient glow behind the centered poster

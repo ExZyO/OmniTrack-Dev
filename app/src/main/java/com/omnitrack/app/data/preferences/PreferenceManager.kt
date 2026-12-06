@@ -928,6 +928,9 @@ class PreferenceManager(private val context: Context) {
         val IGDB_CLIENT_ID = stringPreferencesKey("igdb_client_id")
         val IGDB_CLIENT_SECRET = stringPreferencesKey("igdb_client_secret")
         val MDBLIST_API_KEY = stringPreferencesKey("mdblist_api_key")
+        val MDBLIST_TRACKER_ENABLED = booleanPreferencesKey("mdblist_tracker_enabled")
+        val CALENDAR_HIDE_DROPPED_ON_HOLD = booleanPreferencesKey("calendar_hide_dropped_on_hold")
+        val LOCAL_EPUB_FILTER_BY_MOON_SHELF = booleanPreferencesKey("local_epub_filter_by_moon_shelf")
         val OMDB_API_KEY = stringPreferencesKey("omdb_api_key")
         val KLIPY_API_KEY = stringPreferencesKey("klipy_api_key")
         val COMIC_VINE_API_KEY = stringPreferencesKey("comic_vine_api_key")
@@ -1002,9 +1005,8 @@ class PreferenceManager(private val context: Context) {
                     DetailsPagePresentation.fromName(it)
                 } ?: DetailsPagePresentation.HERO,
                 autoCenterCoverWhenNoBanner = prefs[PreferencesKeys.AUTO_CENTER_COVER_WHEN_NO_BANNER] ?: true,
-                bannerSizing = prefs[PreferencesKeys.BANNER_SIZING]?.let {
-                    runCatching { BannerSizing.valueOf(it) }.getOrNull()
-                } ?: BannerSizing.FULL_BLEED,
+                // Cinema Showcase was retired; always coerce to Full-Bleed Hero cleanly.
+                bannerSizing = BannerSizing.FULL_BLEED,
                 fallbackBackgroundStyle = prefs[PreferencesKeys.FALLBACK_BACKGROUND_STYLE]?.let {
                     runCatching { FallbackBackgroundStyle.valueOf(it) }.getOrNull()
                 } ?: FallbackBackgroundStyle.CINEMATIC_BLUR,
@@ -3134,6 +3136,44 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    val calendarHideDroppedAndOnHold: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.CALENDAR_HIDE_DROPPED_ON_HOLD] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setCalendarHideDroppedAndOnHold(hide: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.CALENDAR_HIDE_DROPPED_ON_HOLD] = hide
+        }
+    }
+
+    val mdblistTrackerEnabled: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val enabled = prefs[PreferencesKeys.MDBLIST_TRACKER_ENABLED] ?: false
+            cachedMdblistTrackerEnabled = enabled
+            enabled
+        }
+        .distinctUntilChanged()
+
+    suspend fun setMdblistTrackerEnabled(enabled: Boolean) {
+        cachedMdblistTrackerEnabled = enabled
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.MDBLIST_TRACKER_ENABLED] = enabled
+        }
+    }
+
+    val localEpubFilterByMoonShelf: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.LOCAL_EPUB_FILTER_BY_MOON_SHELF] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setLocalEpubFilterByMoonShelf(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.LOCAL_EPUB_FILTER_BY_MOON_SHELF] = enabled
+        }
+    }
+
     suspend fun saveLastHeroSnapshot(bannerUrl: String?, logoUrl: String?) {
         val cleanBanner = bannerUrl?.trim().orEmpty()
         val cleanLogo = logoUrl?.trim().orEmpty()
@@ -3179,6 +3219,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedLastHeroLogoUrl: String = ""
+
+        @Volatile
+        var cachedMdblistTrackerEnabled: Boolean = false
+
+        @Volatile
+        var cachedStartupSummaries: List<com.omnitrack.app.data.db.dto.MediaCardSummary> = emptyList()
 
         @Volatile
         var cachedHomeRows: List<HomeRowItem> = HomeLayoutDefaults.defaultRows

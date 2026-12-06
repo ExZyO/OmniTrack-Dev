@@ -238,7 +238,12 @@ class HomeViewModel(
     }.distinctUntilChanged().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = HomeUiState()
+        initialValue = HomeUiState(
+            mediaSummaries = com.omnitrack.app.data.preferences.PreferenceManager.cachedStartupSummaries,
+            allMediaSummaries = com.omnitrack.app.data.preferences.PreferenceManager.cachedStartupSummaries,
+            isLoading = com.omnitrack.app.data.preferences.PreferenceManager.cachedStartupSummaries.isEmpty(),
+            isSeeded = com.omnitrack.app.data.preferences.PreferenceManager.cachedStartupSummaries.isNotEmpty()
+        )
     )
 
     init {
@@ -935,7 +940,19 @@ class HomeViewModel(
                     HomeRowKey.DISCOVER_MANGA -> homeSearchRepository.fetchDiscoverMangaShelves("trending", nextPage)
                     HomeRowKey.DISCOVER_COMICS -> com.omnitrack.app.data.enrichment.ComicEnrichmentSource()
                         .fetchDiscoverComicsShelves("trending", nextPage)
-                    HomeRowKey.DISCOVER_NOVELS -> homeSearchRepository.fetchDiscoverNovelsShelves("top_webnovels", nextPage)
+                    HomeRowKey.DISCOVER_NOVELS -> coroutineScope {
+                        val wnDef = async { runCatching { homeSearchRepository.fetchDiscoverNovelsShelves("top_webnovels", nextPage) }.getOrDefault(emptyList()) }
+                        val lnDef = async { runCatching { homeSearchRepository.fetchDiscoverNovelsShelves("trending_ln", nextPage) }.getOrDefault(emptyList()) }
+                        val wn = wnDef.await()
+                        val ln = lnDef.await()
+                        val combined = mutableListOf<SearchResultItem>()
+                        val maxLen = maxOf(wn.size, ln.size)
+                        for (i in 0 until maxLen) {
+                            if (i < wn.size) combined.add(wn[i])
+                            if (i < ln.size) combined.add(ln[i])
+                        }
+                        combined.distinctBy { it.title.trim().lowercase() }
+                    }
                     HomeRowKey.DISCOVER_BOOKS -> homeSearchRepository.fetchDiscoverBooksShelves("trending", nextPage)
                     HomeRowKey.DISCOVER_SHOWS -> homeSearchRepository.fetchDiscoverShowsShelves("trending", effectiveTmdbKey, nextPage)
                     HomeRowKey.DISCOVER_MOVIES -> homeSearchRepository.fetchDiscoverMoviesShelves("trending", effectiveTmdbKey, nextPage)

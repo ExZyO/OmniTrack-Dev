@@ -1412,7 +1412,7 @@ fun DiscoverView(
                     }
                     if (selectedFilter == MediaType.NOVEL) {
                         when (selectedNovelSubFilter) {
-                            "WEB_NOVEL" -> if (def.id !in setOf("NOVEL:top_webnovels", "NOVEL:progression_webnovels")) return@filter false
+                            "WEB_NOVEL" -> if (def.id !in setOf("NOVEL:top_webnovels", "NOVEL:progression_webnovels", "NOVEL:wattpad_webnovels")) return@filter false
                             "LIGHT_NOVEL" -> if (def.id !in setOf("NOVEL:trending_ln", "NOVEL:top_rated_ln")) return@filter false
                         }
                     }

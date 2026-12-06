@@ -284,7 +284,11 @@ fun HomeDashboardView(
     var heroRefreshNonce by remember { mutableIntStateOf(0) }
     var appliedRefreshNonce by remember { mutableIntStateOf(0) }
     val heroRefreshAlpha = remember { Animatable(1f) }
-    var heroSessionSeed by rememberSaveable { mutableLongStateOf(System.nanoTime() xor (System.currentTimeMillis() shl 16)) }
+    // Stable daily seed on cold start so Shuffle mode keeps the pre-warmed slide 0 without a swap flash;
+    // pull-to-refresh rotates heroSessionSeed immediately.
+    var heroSessionSeed by rememberSaveable {
+        mutableLongStateOf(java.time.LocalDate.now().toEpochDay() * 2654435761L)
+    }
     var lastVisibleHeroKey by remember { mutableStateOf<String?>(null) }
     var avoidFirstHeroKeyOnRefresh by remember { mutableStateOf<String?>(null) }
     var lastHandledRefreshNonce by remember { mutableIntStateOf(0) }
@@ -1238,7 +1242,7 @@ fun HomeDashboardView(
                                 }
                             }
                         }
-                    } else if (!isInitialLoading) {
+                    } else if (!isInitialLoading && !isLoadingTrending) {
                         EmptyHomeHeroCard(onDiscoverClick = onNavigateToDiscover)
                     } else {
                         val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }
@@ -1255,6 +1259,7 @@ fun HomeDashboardView(
                                 AsyncImage(
                                     model = ImageRequest.Builder(heroContext)
                                         .data(snapModel)
+                                        .memoryCacheKey("hero_slide_0:$cachedBanner")
                                         .crossfade(false)
                                         .build(),
                                     contentDescription = null,
@@ -2472,9 +2477,15 @@ private fun ChimanewHeroBackdropLayer(
             kotlin.math.abs(data.bannerZoom - 1f) > 0.01f
         val focusKey = (data.authenticBannerModel as? String) ?: (data.authenticBannerModel as? File)?.absolutePath
         val focusState = rememberBackdropFocusState(cacheKey = focusKey, enabled = !hasManualFraming)
-        val bannerRequest = remember(data.authenticBannerModel, context) {
+        val rawBannerUrl = (data.authenticBannerModel as? String)?.trim()
+        val bannerRequest = remember(data.authenticBannerModel, rawBannerUrl, context) {
             ImageRequest.Builder(context)
                 .data(data.authenticBannerModel)
+                .apply {
+                    if (!rawBannerUrl.isNullOrBlank() && rawBannerUrl == PreferenceManager.cachedLastHeroBannerUrl) {
+                        memoryCacheKey("hero_slide_0:$rawBannerUrl")
+                    }
+                }
                 .crossfade(false)
                 .build()
         }

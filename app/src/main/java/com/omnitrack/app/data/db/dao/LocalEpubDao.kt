@@ -9,13 +9,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LocalEpubDao {
-    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
+    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
     fun observeForMedia(mediaId: Long): Flow<List<LocalEpubFileEntity>>
 
-    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
+    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
     suspend fun getForMediaOnce(mediaId: Long): List<LocalEpubFileEntity>
 
-    @Query("SELECT * FROM local_epub_files WHERE folderId = :folderId ORDER BY seriesTitle ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC")
+    @Query("SELECT * FROM local_epub_files WHERE folderId = :folderId ORDER BY seriesTitle ASC, COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC")
     suspend fun getForFolderOnce(folderId: String): List<LocalEpubFileEntity>
 
     @Query("SELECT * FROM local_epub_files")
@@ -29,6 +29,12 @@ interface LocalEpubDao {
 
     @Query("UPDATE local_epub_files SET volumeLabel = :label, volumeSortKey = :sortKey WHERE uri = :uri")
     suspend fun updateVolumeLabel(uri: String, label: String?, sortKey: Float?)
+
+    @Query("UPDATE local_epub_files SET manualSortOrder = :order WHERE uri = :uri")
+    suspend fun updateManualSortOrder(uri: String, order: Int)
+
+    @Query("UPDATE local_epub_files SET mediaId = :newMediaId, manualSortOrder = NULL WHERE uri = :uri")
+    suspend fun reassignSingleUriMediaId(uri: String, newMediaId: Long)
 
     @Query("DELETE FROM local_epub_files WHERE uri = :uri")
     suspend fun deleteByUri(uri: String)

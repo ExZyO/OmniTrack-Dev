@@ -110,6 +110,7 @@ private enum class TrackerServiceId(
     COMICK("CM", "Comick", "Manga & Webtoon reading bridge", "ANIME & MANGA"),
     TRAKT("TR", "Trakt.tv", "Movies & Shows watched history & watchlist", "MOVIES & TV"),
     SIMKL("SK", "SIMKL", "Unified TV, Movies & Anime tracker", "MOVIES & TV"),
+    MDBLIST("MD", "MDBList", "Watched progress, watchlist & episode ratings", "MOVIES & TV"),
     TMDB("TM", "TMDb", "Movie & TV metadata & ratings API key", "MOVIES & TV"),
     STEAM("ST", "Steam", "PC games library & playtime", "GAMES & VISUAL NOVELS"),
     VNDB("VN", "VNDB", "Visual Novels tracking & votes", "GAMES & VISUAL NOVELS"),
@@ -129,6 +130,8 @@ fun TrackerAccountsSheet(
     val scope = rememberCoroutineScope()
 
     val tokens by tokenManager.tokens.collectAsState(initial = TrackerTokens())
+    val mdblistApiKey by app.preferenceManager.mdblistApiKey.collectAsState(initial = "")
+    val mdblistTrackerEnabled by app.preferenceManager.mdblistTrackerEnabled.collectAsState(initial = false)
     val customTraktClientId by app.preferenceManager.customTraktClientId.collectAsState(initial = "")
     val customTraktClientSecret by app.preferenceManager.customTraktClientSecret.collectAsState(initial = "")
     val customMalClientId by app.preferenceManager.customMalClientId.collectAsState(initial = "")
@@ -163,9 +166,9 @@ fun TrackerAccountsSheet(
         }
     }
 
-    LaunchedEffect(tokens) {
+    LaunchedEffect(tokens, mdblistApiKey, mdblistTrackerEnabled) {
         TrackerServiceId.entries.forEach { svc ->
-            if (isServiceConnected(svc, tokens)) {
+            if (isServiceConnected(svc, tokens, mdblistApiKey, mdblistTrackerEnabled)) {
                 val existing = verifiedNames[svc]
                 val needsTmdbReverify = svc == TrackerServiceId.TMDB &&
                     existing is VerificationState.Verified &&
@@ -399,7 +402,7 @@ fun TrackerAccountsSheet(
                                 .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                         ) {
                             services.forEachIndexed { index, svc ->
-                                val connected = isServiceConnected(svc, tokens)
+                                val connected = isServiceConnected(svc, tokens, mdblistApiKey, mdblistTrackerEnabled)
                                 val verState = verifiedNames[svc]
                                 val statusSubtitle = when {
                                     !connected -> "Not connected"
@@ -479,6 +482,8 @@ fun TrackerAccountsSheet(
                 TrackerAccountDetailView(
                     service = activeService,
                     tokens = tokens,
+                    mdblistApiKey = mdblistApiKey,
+                    mdblistTrackerEnabled = mdblistTrackerEnabled,
                     verificationState = verifiedNames[activeService] ?: VerificationState.Idle,
                     onBack = { selectedService = null },
                     onRefreshCheck = { refreshVerification(activeService, tokens) },
@@ -602,6 +607,13 @@ fun TrackerAccountsSheet(
                                 TrackerServiceId.SIMKL -> tokenManager.saveSimklToken(clean)
                                 TrackerServiceId.BANGUMI -> tokenManager.saveBangumiToken(clean)
                                 TrackerServiceId.COMICK -> tokenManager.saveComickToken(clean)
+                                TrackerServiceId.MDBLIST -> {
+                                    val keyToSave = clean.ifBlank { mdblistApiKey.trim() }
+                                    if (keyToSave.isNotBlank()) {
+                                        app.preferenceManager.updateMdblistApiKey(keyToSave)
+                                        app.preferenceManager.setMdblistTrackerEnabled(true)
+                                    }
+                                }
                                 TrackerServiceId.STEAM -> {}
                             }
                             Toast.makeText(context, "${activeService.title} token saved", Toast.LENGTH_SHORT).show()
@@ -627,6 +639,7 @@ fun TrackerAccountsSheet(
                                 TrackerServiceId.VNDB -> syncEngine.importVndbLibrary {}
                                 TrackerServiceId.HARDCOVER -> syncEngine.importHardcoverLibraryDetailed {}
                                 TrackerServiceId.STEAM -> syncEngine.importSteamLibraryDetailed {}
+                                TrackerServiceId.MDBLIST -> syncEngine.importMdblistLibrary {}
                                 TrackerServiceId.COMICK, TrackerServiceId.TMDB -> null
                             }
                             com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary finish: ${activeService.name} result=$res")
@@ -675,7 +688,11 @@ fun TrackerAccountsSheet(
                     },
                     onDisconnect = {
                         scope.launch {
-                            tokenManager.clearTrackerToken(activeService.name)
+                            if (activeService == TrackerServiceId.MDBLIST) {
+                                app.preferenceManager.setMdblistTrackerEnabled(false)
+                            } else {
+                                tokenManager.clearTrackerToken(activeService.name)
+                            }
                             Toast.makeText(context, "${activeService.title} disconnected", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -793,13 +810,19 @@ fun TrackerAccountsSheet(
     }
 }
 
-private fun isServiceConnected(service: TrackerServiceId, tokens: TrackerTokens): Boolean = when (service) {
+private fun isServiceConnected(
+    service: TrackerServiceId,
+    tokens: TrackerTokens,
+    mdblistApiKey: String = "",
+    mdblistTrackerEnabled: Boolean = false
+): Boolean = when (service) {
     TrackerServiceId.ANILIST -> !tokens.anilistToken.isNullOrBlank()
     TrackerServiceId.MAL -> !tokens.malToken.isNullOrBlank()
     TrackerServiceId.BANGUMI -> !tokens.bangumiToken.isNullOrBlank()
     TrackerServiceId.COMICK -> !tokens.comickToken.isNullOrBlank()
     TrackerServiceId.TRAKT -> !tokens.traktToken.isNullOrBlank()
     TrackerServiceId.SIMKL -> !tokens.simklToken.isNullOrBlank()
+    TrackerServiceId.MDBLIST -> mdblistTrackerEnabled && mdblistApiKey.isNotBlank()
     TrackerServiceId.TMDB -> !tokens.tmdbToken.isNullOrBlank()
     TrackerServiceId.STEAM -> !tokens.steamApiKey.isNullOrBlank() && !tokens.steamId64.isNullOrBlank()
     TrackerServiceId.VNDB -> !tokens.vndbToken.isNullOrBlank()
@@ -872,6 +895,8 @@ private fun TrackerGroupedRow(
 private fun TrackerAccountDetailView(
     service: TrackerServiceId,
     tokens: TrackerTokens,
+    mdblistApiKey: String = "",
+    mdblistTrackerEnabled: Boolean = false,
     verificationState: VerificationState,
     onBack: () -> Unit,
     onRefreshCheck: () -> Unit,
@@ -886,14 +911,16 @@ private fun TrackerAccountDetailView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val connected = isServiceConnected(service, tokens)
+    val connected = isServiceConnected(service, tokens, mdblistApiKey, mdblistTrackerEnabled)
 
     var isImporting by remember(service) { mutableStateOf(false) }
     var lastImportResult by remember(service) { mutableStateOf<TrackerImportResult?>(null) }
     var isSyncingNow by remember(service) { mutableStateOf(false) }
     var lastSyncMessage by remember(service) { mutableStateOf<String?>(null) }
 
-    var manualTokenInput by remember(service) { mutableStateOf("") }
+    var manualTokenInput by remember(service, mdblistApiKey) {
+        mutableStateOf(if (service == TrackerServiceId.MDBLIST) mdblistApiKey else "")
+    }
     var showTokenText by remember { mutableStateOf(false) }
 
     var steamKeyInput by remember(service, tokens.steamApiKey) { mutableStateOf(tokens.steamApiKey.orEmpty()) }
@@ -1274,6 +1301,7 @@ private fun TrackerAccountDetailView(
                 val tokenUrl = when (service) {
                     TrackerServiceId.VNDB -> "https://vndb.org/u/tokens"
                     TrackerServiceId.TMDB -> "https://www.themoviedb.org/settings/api"
+                    TrackerServiceId.MDBLIST -> "https://mdblist.com/preferences/"
                     TrackerServiceId.HARDCOVER -> "https://hardcover.app/account/api"
                     else -> ""
                 }

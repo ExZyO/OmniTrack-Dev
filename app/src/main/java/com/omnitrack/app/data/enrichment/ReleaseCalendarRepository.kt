@@ -1052,11 +1052,7 @@ class ReleaseCalendarRepository(
         val minDate = today.minusDays(1)
         val maxDate = today.plusDays(daysAhead.coerceAtLeast(1).toLong())
         val activeNovels = library
-            .filter {
-                it.mediaType == MediaType.NOVEL &&
-                    it.status != com.omnitrack.app.data.model.TrackingStatus.DROPPED &&
-                    it.status != com.omnitrack.app.data.model.TrackingStatus.ON_HOLD
-            }
+            .filter { it.mediaType == MediaType.NOVEL }
             .sortedByDescending { it.lastUpdated }
             .take(15)
         if (activeNovels.isEmpty()) return@withContext emptyList()

@@ -1367,13 +1367,13 @@ object FanficSiteEngine {
             query = "fantasy romance",
             page = page,
             cookie = cookie,
-            targetMediaType = MediaType.FANFICTION
+            targetMediaType = MediaType.NOVEL
         )
         "wattpad_scifi_novels" -> searchWattpad(
             query = "sci-fi adventure",
             page = page,
             cookie = cookie,
-            targetMediaType = MediaType.FANFICTION
+            targetMediaType = MediaType.NOVEL
         )
         else -> searchWattpad(
             query = "popular",

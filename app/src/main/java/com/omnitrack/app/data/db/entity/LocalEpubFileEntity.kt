@@ -27,5 +27,7 @@ data class LocalEpubFileEntity(
     val fileSizeBytes: Long = 0L,
     val moonProgressPercent: Float? = null,
     val moonChapterIndex: Int? = null,
-    val moonLastReadMs: Long? = null
+    val moonLastReadMs: Long? = null,
+    val manualSortOrder: Int? = null,
+    val chapterCount: Int? = null
 )

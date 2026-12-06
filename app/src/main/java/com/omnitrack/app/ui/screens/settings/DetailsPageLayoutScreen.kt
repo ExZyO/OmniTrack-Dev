@@ -265,53 +265,6 @@ fun DetailsPageLayoutScreen(
                     )
                 )
             }
-
-            if (showExternalLaunchButton) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Button Width",
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ExternalLaunchButtonWidth.entries.forEach { widthOpt ->
-                            val selected = externalLaunchButtonWidth == widthOpt
-                            Column(
-                                modifier = Modifier
-                                    .width(IntrinsicSize.Max)
-                                    .clickable {
-                                        coroutineScope.launch { prefManager.setExternalLaunchButtonWidth(widthOpt) }
-                                    }
-                                    .padding(top = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = widthOpt.displayName,
-                                    color = if (selected) TextPrimary else TextMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(if (selected) AccentGold else Color.Transparent)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         // Horizontal Option A Category Underline Tabs

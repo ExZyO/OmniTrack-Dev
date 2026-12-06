@@ -20,6 +20,32 @@ data class MoonSyncResult(
 
 object MoonReaderSyncParser {
 
+    private const val MOON_SHELF_CACHE_FILE = "moon_shelf_books.json"
+
+    fun loadMoonShelfBooks(context: Context): Set<String> {
+        val file = File(context.filesDir, MOON_SHELF_CACHE_FILE)
+        if (!file.exists()) return emptySet()
+        return runCatching {
+            file.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    private fun saveMoonShelfBooks(context: Context, names: Set<String>) {
+        if (names.isEmpty()) return
+        runCatching {
+            val merged = loadMoonShelfBooks(context) + names
+            File(context.filesDir, MOON_SHELF_CACHE_FILE).writeText(merged.joinToString("\n"))
+        }
+    }
+
+    internal fun normalizeMoonBookKey(rawFileName: String): String =
+        rawFileName.substringAfterLast('/')
+            .substringAfterLast('\\')
+            .substringBeforeLast('.')
+            .lowercase()
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+            .trim()
+
     private data class MoonProgressRecord(
         val fileName: String,
         val percent: Float,
@@ -95,7 +121,7 @@ object MoonReaderSyncParser {
                                 name.endsWith(".po", ignoreCase = true) -> {
                                     parsePoFile(context, docUri, name, mod)?.let { records.add(it) }
                                 }
-                                name.endsWith(".mrpro", ignoreCase = true) -> {
+                                name.endsWith(".mrpro", ignoreCase = true) || name.endsWith(".backup", ignoreCase = true) -> {
                                     if (newestMrpro == null || mod > newestMrpro!!.second) {
                                         newestMrpro = docUri to mod
                                     }
@@ -223,7 +249,19 @@ object MoonReaderSyncParser {
             }
 
             if (extractedDb && tempDbFile.exists() && tempDbFile.length() > 0L) {
-                records.addAll(readMoonSqliteReadOnly(tempDbFile, modMs))
+                val (dbRecords, shelfKeys) = readMoonSqliteReadOnly(tempDbFile, modMs)
+                records.addAll(dbRecords)
+                if (shelfKeys.isNotEmpty()) {
+                    saveMoonShelfBooks(context, shelfKeys)
+                }
+            }
+            if (records.isNotEmpty()) {
+                val keysFromProgress = records.mapNotNull { r ->
+                    normalizeMoonBookKey(r.fileName).takeIf { it.isNotBlank() }
+                }.toSet()
+                if (keysFromProgress.isNotEmpty()) {
+                    saveMoonShelfBooks(context, keysFromProgress)
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -232,8 +270,9 @@ object MoonReaderSyncParser {
         return records
     }
 
-    private fun readMoonSqliteReadOnly(dbFile: File, fallbackModMs: Long): List<MoonProgressRecord> {
+    private fun readMoonSqliteReadOnly(dbFile: File, fallbackModMs: Long): Pair<List<MoonProgressRecord>, Set<String>> {
         val out = mutableListOf<MoonProgressRecord>()
+        val shelfKeys = mutableSetOf<String>()
         var db: SQLiteDatabase? = null
         try {
             db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
@@ -250,25 +289,29 @@ object MoonReaderSyncParser {
                     }
                 }
                 val fileCol = cols.firstOrNull {
-                    it.equals("filename", true) || it.equals("book", true) || it.equals("path", true)
+                    it.equals("filename", true) || it.equals("book", true) || it.equals("path", true) || it.equals("bookname", true)
                 } ?: continue
                 val pctCol = cols.firstOrNull {
                     it.contains("percent", true) || it.contains("progress", true) || it.equals("lastPosition", true)
                 }
                 val chapCol = cols.firstOrNull { it.contains("chapter", true) }
                 val timeCol = cols.firstOrNull { it.contains("time", true) || it.contains("date", true) }
-                if (pctCol == null) continue
 
                 db.rawQuery("SELECT * FROM \"$table\"", null).use { c ->
                     val fIdx = c.getColumnIndex(fileCol)
-                    val pIdx = c.getColumnIndex(pctCol)
+                    val pIdx = pctCol?.let { c.getColumnIndex(it) } ?: -1
                     val chIdx = chapCol?.let { c.getColumnIndex(it) } ?: -1
                     val tIdx = timeCol?.let { c.getColumnIndex(it) } ?: -1
                     while (c.moveToNext()) {
                         val rawFile = if (fIdx >= 0) c.getString(fIdx).orEmpty() else ""
                         if (rawFile.isBlank()) continue
                         val cleanName = rawFile.substringAfterLast('/').substringAfterLast('\\').trim()
-                        val rawPctStr = if (pIdx >= 0) c.getString(pIdx).orEmpty() else ""
+                        if (cleanName.isNotBlank()) {
+                            val norm = normalizeMoonBookKey(cleanName)
+                            if (norm.isNotBlank()) shelfKeys.add(norm)
+                        }
+                        if (pIdx < 0) continue
+                        val rawPctStr = c.getString(pIdx).orEmpty()
                         val pct = parseFlexiblePercent(rawPctStr) ?: continue
                         val ch = if (chIdx >= 0) c.getString(chIdx)?.toIntOrNull() else null
                         val ts = if (tIdx >= 0) c.getLong(tIdx).takeIf { it > 1_000_000_000L } ?: fallbackModMs else fallbackModMs
@@ -280,7 +323,7 @@ object MoonReaderSyncParser {
         } finally {
             runCatching { db?.close() }
         }
-        return out
+        return out to shelfKeys
     }
 
     private fun parseFlexiblePercent(raw: String): Float? {

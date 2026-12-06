@@ -1001,6 +1001,9 @@ object TrackerAccountVerifier {
             "VNDB" -> tok.vndbToken?.takeIf { it.isNotBlank() }?.let { verifyVndb(it) } ?: VerificationState.Idle
             "HARDCOVER" -> tok.hardcoverToken?.takeIf { it.isNotBlank() }?.let { verifyHardcover(it) } ?: VerificationState.Idle
             "TMDB" -> tok.tmdbToken?.takeIf { it.isNotBlank() }?.let { verifyTmdb(it, tok.tmdbSessionId) } ?: VerificationState.Idle
+            "MDBLIST" -> com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey
+                .takeIf { it.isNotBlank() && com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled }
+                ?.let { verifyMdblist(it) } ?: VerificationState.Idle
             "STEAM" -> if (!tok.steamApiKey.isNullOrBlank() && !tok.steamId64.isNullOrBlank()) {
                 verifySteam(tok.steamApiKey, tok.steamId64)
             } else VerificationState.Idle
@@ -1019,6 +1022,33 @@ object TrackerAccountVerifier {
             }
         }
         return initial
+    }
+
+    suspend fun verifyMdblist(apiKey: String): VerificationState = withContext(Dispatchers.IO) {
+        val clean = apiKey.trim()
+        if (clean.isBlank()) return@withContext VerificationState.Idle
+        try {
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val request = Request.Builder()
+                .url("https://api.mdblist.com/user?apikey=$encoded")
+                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext VerificationState.Failed("HTTP ${response.code}")
+                }
+                val bodyStr = response.body?.string().orEmpty()
+                val obj = runCatching { json.parseToJsonElement(bodyStr).jsonObject }.getOrNull()
+                val username = obj?.get("username")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: obj?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: "MDBList Active"
+                VerificationState.Verified(username)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            VerificationState.Failed(e.message ?: "Network error")
+        }
     }
 
     suspend fun verifyHardcover(token: String): VerificationState = withContext(Dispatchers.IO) {

@@ -50,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,9 +127,11 @@ fun SettingsView(
         initial = com.omnitrack.app.data.preferences.ReleaseAlertSettings()
     )
     val tokens by tokenManager.tokens.collectAsState(initial = TrackerTokens())
+    val mdblistApiKey by prefManager.mdblistApiKey.collectAsState(initial = "")
+    val mdblistTrackerEnabled by prefManager.mdblistTrackerEnabled.collectAsState(initial = false)
     val fanficConnectedSites by tokenManager.fanficConnectedSites.collectAsState(initial = emptySet())
 
-    val connectedCount = remember(tokens) {
+    val connectedCount = remember(tokens, mdblistApiKey, mdblistTrackerEnabled) {
         listOf(
             tokens.anilistToken,
             tokens.malToken,
@@ -140,16 +143,12 @@ fun SettingsView(
             tokens.bangumiToken,
             tokens.tmdbToken,
             tokens.igdbToken,
-            tokens.hardcoverToken
+            tokens.hardcoverToken,
+            if (mdblistTrackerEnabled && mdblistApiKey.isNotBlank()) mdblistApiKey else null
         ).count { !it.isNullOrBlank() }
     }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
-
-    BackHandler(enabled = activeSection != null) {
-        activeSection = null
-    }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var showApiConfigSheet by remember { mutableStateOf(false) }
     var showBackupRestoreSheet by remember { mutableStateOf(false) }
     var showTrackerAccountsSheet by remember { mutableStateOf(false) }
@@ -308,54 +307,25 @@ fun SettingsView(
             icon = Icons.Default.Info,
             title = "About OmniTrack & Licenses",
             keywords = "about schema version database library count license gpl credits tmdb dantotsu privacy",
-            trailingText = "v30",
+            trailingText = "v31",
             onClick = onOpenAboutLicenses
         )
     )
 
-    val topLevelRows = listOf(
-        SettingRowEntry(
-            icon = Icons.Default.Palette,
-            title = SettingsSection.APPEARANCE.title,
-            keywords = "appearance layout home discover visual colors details poster artwork",
-            onClick = { activeSection = SettingsSection.APPEARANCE }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.CloudSync,
-            title = SettingsSection.LIBRARY_TRACKING.title,
-            keywords = "library tracking accounts categories fanfiction release alerts",
-            onClick = { activeSection = SettingsSection.LIBRARY_TRACKING }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Archive,
-            title = SettingsSection.BACKUP_DATA.title,
-            keywords = "backup restore repair api keys integrations",
-            onClick = { activeSection = SettingsSection.BACKUP_DATA }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Tune,
-            title = SettingsSection.ADVANCED.title,
-            keywords = "advanced local books epub moon reader chimanew bridge performance diagnostics addons",
-            onClick = { activeSection = SettingsSection.ADVANCED }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Info,
-            title = SettingsSection.ABOUT.title,
-            keywords = "about updates version guide licenses",
-            onClick = { activeSection = SettingsSection.ABOUT }
-        )
-    )
-
-    val q = searchQuery.trim()
-    val searchGroups = remember(q, appearanceRows, libraryTrackingRows, backupDataRows, advancedRows, aboutRows) {
-        if (q.isEmpty()) emptyList()
-        else listOf(
+    val allSections = remember(appearanceRows, libraryTrackingRows, backupDataRows, advancedRows, aboutRows) {
+        listOf(
             "APPEARANCE & LAYOUT" to appearanceRows,
             "LIBRARY & TRACKING" to libraryTrackingRows,
             "BACKUP & DATA" to backupDataRows,
             "ADVANCED" to advancedRows,
             "ABOUT & UPDATES" to aboutRows
-        ).mapNotNull { (header, rows) ->
+        )
+    }
+
+    val q = searchQuery.trim()
+    val visibleGroups = remember(q, allSections) {
+        if (q.isEmpty()) allSections
+        else allSections.mapNotNull { (header, rows) ->
             val matched = rows.filter { row ->
                 row.title.contains(q, ignoreCase = true) ||
                     row.keywords.contains(q, ignoreCase = true)
@@ -374,48 +344,19 @@ fun SettingsView(
             .padding(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header (switches cleanly when inside a section subpage)
-        if (activeSection != null && q.isEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(
-                    onClick = { activeSection = null },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = TextPrimary
-                    )
-                }
-                Text(
-                    text = activeSection!!.title,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    letterSpacing = (-0.3).sp
-                )
-            }
-        } else {
-            Column(modifier = Modifier.padding(top = 14.dp)) {
-                Text(
-                    text = "Settings",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    letterSpacing = (-0.5).sp
-                )
-                Text(
-                    text = "${allMedia.size} tracked \u00B7 $connectedCount connected",
-                    fontSize = 12.sp,
-                    color = TextSecondary
-                )
-            }
+        Column(modifier = Modifier.padding(top = 14.dp)) {
+            Text(
+                text = "Settings",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = "${allMedia.size} tracked \u00B7 $connectedCount connected",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
         }
 
         // Clean Flat Search Bar (searches across ALL nested settings)
@@ -463,46 +404,27 @@ fun SettingsView(
             }
         }
 
-        // Body: Search results OR Active Subpage OR Top-Level Categories
-        if (q.isNotEmpty()) {
-            if (searchGroups.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No matching settings for \"$searchQuery\"",
-                        fontSize = 14.sp,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                searchGroups.forEach { (sectionTitle, rows) ->
-                    SettingsHairlineGroup(
-                        title = sectionTitle,
-                        rows = rows
-                    )
-                }
+        // Body: Hairline-separated category groups directly on the main Settings page
+        if (visibleGroups.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 40.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No matching settings for \"$searchQuery\"",
+                    fontSize = 14.sp,
+                    color = TextSecondary
+                )
             }
-        } else if (activeSection != null) {
-            val sectionRows = when (activeSection!!) {
-                SettingsSection.APPEARANCE -> appearanceRows
-                SettingsSection.LIBRARY_TRACKING -> libraryTrackingRows
-                SettingsSection.BACKUP_DATA -> backupDataRows
-                SettingsSection.ADVANCED -> advancedRows
-                SettingsSection.ABOUT -> aboutRows
-            }
-            SettingsHairlineGroup(
-                title = activeSection!!.title.uppercase(),
-                rows = sectionRows
-            )
         } else {
-            SettingsHairlineGroup(
-                title = "SECTIONS",
-                rows = topLevelRows
-            )
+            visibleGroups.forEach { (sectionTitle, rows) ->
+                SettingsHairlineGroup(
+                    title = sectionTitle,
+                    rows = rows
+                )
+            }
         }
     }
 

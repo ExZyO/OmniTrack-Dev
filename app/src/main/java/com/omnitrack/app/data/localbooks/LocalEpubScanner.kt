@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -50,7 +51,8 @@ object LocalEpubScanner {
     data class VolumeToken(
         val volumeNumber: Int?,
         val label: String,
-        val sortKey: Float
+        val sortKey: Float,
+        val yearNumber: Int? = null
     )
 
     private data class ParsedEpubMeta(
@@ -61,7 +63,8 @@ object LocalEpubScanner {
         val volumeLabel: String?,
         val volumeSortKey: Float?,
         val synopsis: String?,
-        val coverPath: String?
+        val coverPath: String?,
+        val chapterCount: Int? = null
     )
 
     suspend fun scanFolder(
@@ -124,8 +127,22 @@ object LocalEpubScanner {
             }
         }
 
+        val appPrefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
+        val filterByMoonShelf = appPrefs?.let {
+            runCatching { it.localEpubFilterByMoonShelf.first() }.getOrDefault(false)
+        } ?: false
+        val moonShelfKeys = if (filterByMoonShelf) MoonReaderSyncParser.loadMoonShelfBooks(context) else emptySet()
+        val effectiveDiscovered = if (filterByMoonShelf && moonShelfKeys.isNotEmpty()) {
+            discovered.filter { doc ->
+                val norm = MoonReaderSyncParser.normalizeMoonBookKey(doc.displayName)
+                norm in moonShelfKeys
+            }
+        } else {
+            discovered
+        }
+
         val existingRows = repository.getLocalEpubsForFolderOnce(folder.id).associateBy { it.uri }
-        val discoveredUris = discovered.map { it.uri.toString() }.toSet()
+        val discoveredUris = effectiveDiscovered.map { it.uri.toString() }.toSet()
         val staleUris = existingRows.keys.filter { it !in discoveredUris }
         if (staleUris.isNotEmpty()) {
             repository.deleteLocalEpubsByUris(staleUris)
@@ -137,7 +154,7 @@ object LocalEpubScanner {
         val parseGate = Semaphore(4)
 
         val scannedEntities: List<LocalEpubFileEntity> = coroutineScope {
-            discovered.map { doc ->
+            effectiveDiscovered.map { doc ->
                 async(Dispatchers.IO) {
                     val uriStr = doc.uri.toString()
                     val cached = existingRows[uriStr]
@@ -145,6 +162,7 @@ object LocalEpubScanner {
                     if (cached != null &&
                         cached.lastModifiedMs == doc.lastModifiedMs &&
                         cached.fileSizeBytes == doc.sizeBytes &&
+                        cached.chapterCount != null &&
                         (cached.coverPath == null || coverStillExists)
                     ) {
                         processedCounter.incrementAndGet()
@@ -153,7 +171,7 @@ object LocalEpubScanner {
                         parseGate.withPermit {
                             val idx = processedCounter.incrementAndGet()
                             if (idx % 10 == 0 || idx == 1) {
-                                onProgress("Reading EPUB $idx / ${discovered.size}...")
+                                onProgress("Reading EPUB $idx / ${effectiveDiscovered.size}...")
                             }
                             val parsed = parseEpubFromUri(context, doc.uri, doc.displayName, coverDir)
                             newlyParsedCounter.incrementAndGet()
@@ -173,7 +191,9 @@ object LocalEpubScanner {
                                 fileSizeBytes = doc.sizeBytes,
                                 moonProgressPercent = cached?.moonProgressPercent,
                                 moonChapterIndex = cached?.moonChapterIndex,
-                                moonLastReadMs = cached?.moonLastReadMs
+                                moonLastReadMs = cached?.moonLastReadMs,
+                                manualSortOrder = cached?.manualSortOrder,
+                                chapterCount = parsed.chapterCount
                             )
                         }
                     }
@@ -203,9 +223,17 @@ object LocalEpubScanner {
 
         for ((_, groupFiles) in groups) {
             val primaryFile = groupFiles.first()
+            val singleFileChapters = if (groupFiles.size == 1) primaryFile.chapterCount?.takeIf { it >= 15 } else null
             val isMultiVol = folder.combineSeries && (groupFiles.size > 1 || groupFiles.any { it.volumeNumber != null })
+            val isCompiledWebNovel = !isMultiVol && singleFileChapters != null
             val entryTitle = if (folder.combineSeries) primaryFile.seriesTitle else primaryFile.displayTitle
-            val targetMediaType = if (isMultiVol) MediaType.NOVEL else MediaType.BOOK
+            val targetMediaType = if (isMultiVol || isCompiledWebNovel) MediaType.NOVEL else MediaType.BOOK
+            val targetPlatform = if (isCompiledWebNovel) "WEB_NOVEL" else "Local EPUB"
+            val inferredTotalProgress = when {
+                isCompiledWebNovel -> singleFileChapters!!.toDouble()
+                isMultiVol -> groupFiles.size.toDouble()
+                else -> null
+            }
             val normalizedGroupKey = normalizeMatchKey(entryTitle)
 
             // 1. Try matching by previously assigned mediaId (if still in Library)
@@ -238,7 +266,8 @@ object LocalEpubScanner {
                     coverUrl = matchedItem.coverUrl.ifBlank { coverPath.orEmpty() },
                     bookAuthor = matchedItem.bookAuthor?.takeIf { it.isNotBlank() } ?: primaryFile.author,
                     totalProgress = matchedItem.totalProgress?.takeIf { it > 0.0 }
-                        ?: if (isMultiVol) groupFiles.size.toDouble() else matchedItem.totalProgress
+                        ?: inferredTotalProgress
+                        ?: matchedItem.totalProgress
                 )
                 if (updated != matchedItem) {
                     repository.updateMedia(updated)
@@ -252,9 +281,9 @@ object LocalEpubScanner {
                     coverUrl = coverPath.orEmpty(),
                     mediaType = targetMediaType,
                     status = TrackingStatus.PLAN_TO_TRACK,
-                    totalProgress = if (isMultiVol) groupFiles.size.toDouble() else null,
+                    totalProgress = inferredTotalProgress,
                     bookAuthor = primaryFile.author,
-                    platform = "Local EPUB",
+                    platform = targetPlatform,
                     localEpubUri = bestOpenFile.uri,
                     localEpubFolderId = folder.id
                 )
@@ -321,25 +350,33 @@ object LocalEpubScanner {
         var opfSeries: String? = null
         var opfSeriesIndex: Int? = null
         var coverPath: String? = null
+        var parsedChapterCount: Int? = null
 
         runCatching {
-            // Pass 1: find OPF path from container.xml and read OPF XML
+            // Pass 1: find OPF path from container.xml, read OPF XML, and capture TOC XML for accurate chapter counts
             var opfPath: String? = null
             var opfXml: String? = null
+            var ncxXml: String? = null
+            var navXhtml: String? = null
             context.contentResolver.openInputStream(uri)?.use { raw ->
                 ZipInputStream(raw.buffered()).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
                         val name = entry.name
+                        val lower = name.lowercase()
                         if (name.equals("META-INF/container.xml", ignoreCase = true)) {
                             val containerXml = readZipEntryText(zis, maxBytes = 64 * 1024)
                             opfPath = Regex("""full-path\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                                 .find(containerXml)?.groupValues?.getOrNull(1)
-                        } else if (name.endsWith(".opf", ignoreCase = true) && (opfPath == null || name.equals(opfPath, ignoreCase = true))) {
+                        } else if (lower.endsWith(".opf") && (opfPath == null || name.equals(opfPath, ignoreCase = true))) {
                             opfPath = name
                             opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
-                            break
+                        } else if (ncxXml == null && lower.endsWith(".ncx")) {
+                            ncxXml = readZipEntryText(zis, maxBytes = 512 * 1024)
+                        } else if (navXhtml == null && (lower.endsWith("nav.xhtml") || lower.endsWith("toc.xhtml"))) {
+                            navXhtml = readZipEntryText(zis, maxBytes = 512 * 1024)
                         }
+                        if (opfXml != null && (ncxXml != null || navXhtml != null)) break
                         entry = zis.nextEntry
                     }
                 }
@@ -392,6 +429,41 @@ object LocalEpubScanner {
                 coverHref = coverItemTag?.let { tag ->
                     Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.getOrNull(1)
                 }
+
+                // Compute accurate internal chapter count from TOC (NCX / EPUB3 nav) or OPF <spine>
+                val boilerplateRegex = Regex(
+                    """(?i)^\s*(cover|title\s*page|copyright|table\s*of\s*contents|contents|toc|illustrations?|gallery|credits?|colophon|acknowledgements?|about\s+the\s+author|newsletter|dedication|also\s+by|legal|information|info)\s*$"""
+                )
+                val ncxLabels = ncxXml?.let { ncx ->
+                    Regex("""<navLabel[^>]*>\s*<text[^>]*>(.*?)</text>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                        .findAll(ncx)
+                        .map { it.groupValues[1].replace(Regex("<[^>]+>"), "").trim() }
+                        .filter { it.isNotBlank() && !boilerplateRegex.matches(it) }
+                        .toList()
+                }.orEmpty()
+                val navLabels = if (ncxLabels.isEmpty()) {
+                    navXhtml?.let { nav ->
+                        val tocBlock = Regex("""<nav\b[^>]*toc[^>]*>(.*?)</nav>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .find(nav)?.groupValues?.getOrNull(1) ?: nav
+                        Regex("""<a\b[^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .findAll(tocBlock)
+                            .map { it.groupValues[1].replace(Regex("<[^>]+>"), "").trim() }
+                            .filter { it.isNotBlank() && !boilerplateRegex.matches(it) }
+                            .toList()
+                    }.orEmpty()
+                } else emptyList()
+                val spineCount = Regex("""<itemref\b[^>]*>""", RegexOption.IGNORE_CASE)
+                    .findAll(xml)
+                    .count { tag ->
+                        !tag.contains("linear=\"no\"", ignoreCase = true) &&
+                            !Regex("""idref\s*=\s*["'](?:cover|title|toc|nav|copyright|colophon|insert)""", RegexOption.IGNORE_CASE).containsMatchIn(tag)
+                    }
+                parsedChapterCount = when {
+                    ncxLabels.isNotEmpty() -> ncxLabels.size
+                    navLabels.isNotEmpty() -> navLabels.size
+                    spineCount > 0 -> spineCount
+                    else -> null
+                }
             }
 
             // Pass 2: extract cover image bytes and save scaled JPEG to covers/epub/
@@ -433,8 +505,16 @@ object LocalEpubScanner {
         val inferredSortKey = tokenFromTitle?.sortKey
             ?: opfSeriesIndex?.toFloat()
             ?: fallback.volumeSortKey
-        val inferredSeries = opfSeries?.takeIf { it.isNotBlank() }
+        val baseSeries = opfSeries?.takeIf { it.isNotBlank() }
             ?: stripVolumeSuffix(rawTitle).ifBlank { fallback.seriesTitle }
+        // Auto-split multi-year light novel series (e.g. Classroom of the Elite: Year 1 / Year 2 / Year 3)
+        val inferredSeries = if (tokenFromTitle?.yearNumber != null &&
+            !Regex("""(?i)\byear\s*${tokenFromTitle.yearNumber}\b""").containsMatchIn(baseSeries)
+        ) {
+            "$baseSeries: Year ${tokenFromTitle.yearNumber}"
+        } else {
+            baseSeries
+        }
 
         return ParsedEpubMeta(
             displayTitle = rawTitle,
@@ -444,7 +524,8 @@ object LocalEpubScanner {
             volumeLabel = inferredLabel,
             volumeSortKey = inferredSortKey,
             synopsis = opfSynopsis?.takeIf { it.isNotBlank() },
-            coverPath = coverPath
+            coverPath = coverPath,
+            chapterCount = parsedChapterCount
         )
     }
 
@@ -517,9 +598,10 @@ object LocalEpubScanner {
             val sortKey = year * 1000f + volFloat
             val cleanVol = if (volFloat % 1f == 0f) volFloat.toInt().toString() else volStr
             return VolumeToken(
-                volumeNumber = year * 1000 + volFloat.toInt(),
+                volumeNumber = volFloat.toInt(),
                 label = "Y$year Vol. $cleanVol",
-                sortKey = sortKey
+                sortKey = sortKey,
+                yearNumber = year
             )
         }
 
@@ -532,9 +614,10 @@ object LocalEpubScanner {
             val sortKey = year * 1000f + volFloat
             val cleanVol = if (volFloat % 1f == 0f) volFloat.toInt().toString() else volStr
             return VolumeToken(
-                volumeNumber = year * 1000 + volFloat.toInt(),
+                volumeNumber = volFloat.toInt(),
                 label = "Y$year Vol. $cleanVol",
-                sortKey = sortKey
+                sortKey = sortKey,
+                yearNumber = year
             )
         }
 

@@ -81,6 +81,16 @@ class MediaRepository(
         localEpubDao?.updateVolumeLabel(uri, label, sortKey)
     }
 
+    suspend fun updateLocalEpubSortOrders(orderedUris: List<String>) {
+        orderedUris.forEachIndexed { idx, uri ->
+            localEpubDao?.updateManualSortOrder(uri, idx)
+        }
+    }
+
+    suspend fun reassignSingleLocalEpub(uri: String, newMediaId: Long) {
+        localEpubDao?.reassignSingleUriMediaId(uri, newMediaId)
+    }
+
     suspend fun deleteLocalEpubByUri(uri: String) {
         localEpubDao?.deleteByUri(uri)
     }

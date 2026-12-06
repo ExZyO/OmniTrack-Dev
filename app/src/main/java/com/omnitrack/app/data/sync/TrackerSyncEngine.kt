@@ -356,6 +356,11 @@ class TrackerSyncEngine(
                     if (item.malId != null && !tokens.malToken.isNullOrBlank()) add("MAL")
                     if (!tokens.traktToken.isNullOrBlank() && (item.traktId != null || (item.tmdbId != null && (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW)))) add("TRAKT")
                     if (!tokens.simklToken.isNullOrBlank() && (item.simklId != null || item.tmdbId != null || item.malId != null)) add("SIMKL")
+                    if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
+                        com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank() &&
+                        (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
+                        (!item.imdbId.isNullOrBlank() || item.tmdbId != null)
+                    ) add("MDBLIST")
                     if (item.bangumiId != null && !tokens.bangumiToken.isNullOrBlank()) add("BANGUMI")
                     if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank()) add("VNDB")
                     if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank()) add("TMDB")
@@ -403,6 +408,7 @@ class TrackerSyncEngine(
                             "MAL" -> latestItem.malId?.toString()
                             "TRAKT" -> latestItem.traktId?.toString() ?: latestItem.tmdbId?.toString()
                             "SIMKL" -> latestItem.simklId?.toString() ?: latestItem.tmdbId?.toString()
+                            "MDBLIST" -> latestItem.imdbId ?: latestItem.tmdbId?.toString()
                             "BANGUMI" -> latestItem.bangumiId?.toString()
                             "VNDB" -> latestItem.vndbId
                             "TMDB" -> latestItem.tmdbId?.toString()
@@ -446,6 +452,7 @@ class TrackerSyncEngine(
         "MAL" -> pushMal(item, tokens.malToken, progressOverride)
         "TRAKT" -> pushTrakt(item, tokens.traktToken)
         "SIMKL" -> pushSimkl(item, tokens.simklToken)
+        "MDBLIST" -> pushMdblist(item, com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey)
         "BANGUMI" -> pushBangumi(item, tokens.bangumiToken, progressOverride)
         "VNDB" -> pushVndb(item, tokens.vndbToken)
         "TMDB" -> pushTmdb(item, tokens.tmdbToken, tokens.tmdbSessionId)
@@ -948,33 +955,47 @@ class TrackerSyncEngine(
      */
     suspend fun syncSingleItemFromNuvioReturn(item: MediaItemEntity): String? = withContext(Dispatchers.IO) {
         if (item.id <= 0L) return@withContext null
-        val tokens = tokenManager.tokens.firstOrNull() ?: return@withContext null
-        var changedSource: String? = null
-        val traktToken = tokens.traktToken?.trim().orEmpty()
+        var tokens = tokenManager.tokens.firstOrNull() ?: return@withContext null
+        var changedMessage: String? = null
+        var traktToken = tokens.traktToken?.trim().orEmpty()
         val clientId = TrackerAccountVerifier.TRAKT_CLIENT_ID
+        val isMovieLike = item.mediaType == MediaType.MOVIE ||
+            (item.mediaType == MediaType.ANIME && (item.totalProgress ?: 0.0) == 1.0)
 
         if (traktToken.isNotBlank() && (item.traktId != null || !item.imdbId.isNullOrBlank() || item.tmdbId != null)) {
             runCatching {
-                suspend fun getTraktJson(path: String): String? = NetworkPacer.withGeneralPacing {
-                    val req = Request.Builder()
-                        .url("https://api.trakt.tv/$path")
-                        .header("Authorization", "Bearer $traktToken")
-                        .header("trakt-api-version", "2")
-                        .header("trakt-api-key", clientId)
-                        .header("User-Agent", "OmniTrack/1.0 (Android)")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful || resp.code == 204) return@withGeneralPacing null
-                        resp.body?.string()
+                suspend fun getTraktJson(path: String): String? {
+                    suspend fun executeOnce(tok: String): Pair<Int, String?> = NetworkPacer.withGeneralPacing {
+                        val req = Request.Builder()
+                            .url("https://api.trakt.tv/$path")
+                            .header("Authorization", "Bearer $tok")
+                            .header("trakt-api-version", "2")
+                            .header("trakt-api-key", clientId)
+                            .header("User-Agent", "OmniTrack/1.0 (Android)")
+                            .get()
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful || resp.code == 204) resp.code to null
+                            else resp.code to resp.body?.string()
+                        }
                     }
+                    val (code, body) = executeOnce(traktToken)
+                    if ((code == 401 || code == 403)) {
+                        val refreshed = TrackerAccountVerifier.refreshAccessToken("TRAKT", tokenManager)
+                        if (!refreshed.isNullOrBlank()) {
+                            traktToken = refreshed
+                            tokens = tokenManager.tokens.firstOrNull() ?: tokens
+                            return executeOnce(traktToken).second
+                        }
+                    }
+                    return body
                 }
 
                 // Resolve a Trakt-accepted show/movie path ID (traktId -> imdbId -> lookup via tmdbId)
                 var traktPathId: String? = item.traktId?.toString()
                     ?: item.imdbId?.trim()?.takeIf { it.startsWith("tt") }
                 if (traktPathId == null && item.tmdbId != null) {
-                    val lookupType = if (item.mediaType == MediaType.MOVIE) "movie" else "show"
+                    val lookupType = if (isMovieLike) "movie" else "show"
                     val searchBody = getTraktJson("search/tmdb/${item.tmdbId}?type=$lookupType")
                     val arr = searchBody?.let { json.parseToJsonElement(it).asSafeArr() }
                     val firstObj = arr?.firstOrNull()?.asSafeObj()
@@ -983,7 +1004,7 @@ class TrackerSyncEngine(
                 }
 
                 val liveItem = repository.getMediaByIdOnce(item.id) ?: item
-                if (liveItem.mediaType == MediaType.MOVIE) {
+                if (isMovieLike) {
                     if (traktPathId != null) {
                         val histBody = getTraktJson("sync/history/movies/$traktPathId")
                         val histArr = histBody?.let { json.parseToJsonElement(it).asSafeArr() }
@@ -997,10 +1018,10 @@ class TrackerSyncEngine(
                                     lastUpdated = System.currentTimeMillis()
                                 )
                             )
-                            changedSource = "Trakt"
+                            changedMessage = "Marked watched from Trakt"
                         }
                     }
-                    if (changedSource == null && liveItem.status != TrackingStatus.COMPLETED) {
+                    if (changedMessage == null && liveItem.status != TrackingStatus.COMPLETED) {
                         val pbBody = getTraktJson("sync/playback/movies")
                         val pbArr = pbBody?.let { json.parseToJsonElement(it).asSafeArr() }
                         val matchedPb = pbArr?.firstOrNull { el ->
@@ -1010,21 +1031,28 @@ class TrackerSyncEngine(
                             val idMatch = (liveItem.traktId != null && ids["trakt"].asSafeLong() == liveItem.traktId) ||
                                 (liveItem.tmdbId != null && ids["tmdb"].asSafeLong() == liveItem.tmdbId) ||
                                 (!liveItem.imdbId.isNullOrBlank() && ids["imdb"].asSafeStr().equals(liveItem.imdbId, ignoreCase = true))
-                            idMatch && progress >= 5f
-                        }
+                            idMatch && progress >= 3f
+                        }?.asSafeObj()
                         if (matchedPb != null) {
-                            repository.updateMedia(
-                                liveItem.copy(
-                                    status = TrackingStatus.IN_PROGRESS,
-                                    startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
-                                    lastUpdated = System.currentTimeMillis()
+                            val pct = (matchedPb["progress"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.toInt() ?: 0
+                            if (liveItem.status != TrackingStatus.IN_PROGRESS) {
+                                repository.updateMedia(
+                                    liveItem.copy(
+                                        status = TrackingStatus.IN_PROGRESS,
+                                        startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
+                                        lastUpdated = System.currentTimeMillis()
+                                    )
                                 )
-                            )
-                            changedSource = "Trakt"
+                            }
+                            changedMessage = "Paused at $pct% on Trakt"
                         }
                     }
                 } else {
                     if (traktPathId != null) {
+                        val beforeWatched = repository.getAllEpisodeProgressOnce(liveItem.id)
+                            .filter { it.isWatched }
+                            .map { it.seasonNumber to it.episodeNumber }
+                            .toSet()
                         val progBody = getTraktJson("shows/$traktPathId/progress/watched?hidden=false&specials=false")
                         val progObj = progBody?.let { json.parseToJsonElement(it).asSafeObj() }
                         if (progObj != null) {
@@ -1041,10 +1069,14 @@ class TrackerSyncEngine(
                                 }
                             }
                             if (watchedPairs.isNotEmpty()) {
+                                val newlyWatchedCount = watchedPairs.count { it !in beforeWatched }
                                 repository.markEpisodesWatchedAdditive(liveItem.id, watchedPairs)
-                                val completedCount = progObj["completed"].asSafeInt()?.toDouble() ?: watchedPairs.size.toDouble()
+                                val completedCount = maxOf(
+                                    progObj["completed"].asSafeInt()?.toDouble() ?: 0.0,
+                                    (beforeWatched + watchedPairs).size.toDouble()
+                                )
                                 val airedCount = progObj["aired"].asSafeInt()?.takeIf { it > 0 }?.toDouble()
-                                if (completedCount > liveItem.currentProgress) {
+                                if (newlyWatchedCount > 0 || completedCount > liveItem.currentProgress) {
                                     val nextStatus = when {
                                         airedCount != null && completedCount >= airedCount -> TrackingStatus.COMPLETED
                                         liveItem.status == TrackingStatus.PLAN_TO_TRACK || liveItem.status == TrackingStatus.ON_HOLD -> TrackingStatus.IN_PROGRESS
@@ -1052,19 +1084,19 @@ class TrackerSyncEngine(
                                     }
                                     repository.updateMedia(
                                         liveItem.copy(
-                                            currentProgress = completedCount,
+                                            currentProgress = maxOf(liveItem.currentProgress, completedCount),
                                             totalProgress = liveItem.totalProgress ?: airedCount,
                                             status = nextStatus,
                                             startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
                                             lastUpdated = System.currentTimeMillis()
                                         )
                                     )
-                                    changedSource = "Trakt"
+                                    changedMessage = "Synced progress from Trakt"
                                 }
                             }
                         }
                     }
-                    if (changedSource == null && liveItem.status != TrackingStatus.COMPLETED) {
+                    if (changedMessage == null && liveItem.status != TrackingStatus.COMPLETED) {
                         val pbBody = getTraktJson("sync/playback/episodes")
                         val pbArr = pbBody?.let { json.parseToJsonElement(it).asSafeArr() }
                         val matchedPb = pbArr?.firstOrNull { el ->
@@ -1074,36 +1106,556 @@ class TrackerSyncEngine(
                             val idMatch = (liveItem.traktId != null && ids["trakt"].asSafeLong() == liveItem.traktId) ||
                                 (liveItem.tmdbId != null && ids["tmdb"].asSafeLong() == liveItem.tmdbId) ||
                                 (!liveItem.imdbId.isNullOrBlank() && ids["imdb"].asSafeStr().equals(liveItem.imdbId, ignoreCase = true))
-                            idMatch && progress >= 5f
-                        }
+                            idMatch && progress >= 3f
+                        }?.asSafeObj()
                         if (matchedPb != null) {
-                            repository.updateMedia(
-                                liveItem.copy(
-                                    status = TrackingStatus.IN_PROGRESS,
-                                    startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
-                                    lastUpdated = System.currentTimeMillis()
+                            val pct = (matchedPb["progress"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.toInt() ?: 0
+                            val epObj = matchedPb["episode"].asSafeObj()
+                            val sNum = epObj?.get("season").asSafeInt()
+                            val eNum = epObj?.get("number").asSafeInt()
+                            if (liveItem.status != TrackingStatus.IN_PROGRESS) {
+                                repository.updateMedia(
+                                    liveItem.copy(
+                                        status = TrackingStatus.IN_PROGRESS,
+                                        startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
+                                        lastUpdated = System.currentTimeMillis()
+                                    )
                                 )
-                            )
-                            changedSource = "Trakt"
+                            }
+                            changedMessage = if (sNum != null && eNum != null) {
+                                "Paused at S${sNum}E${eNum} ($pct%) on Trakt"
+                            } else {
+                                "Paused at $pct% on Trakt"
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (changedSource == null && !tokens.simklToken.isNullOrBlank() &&
-            (item.simklId != null || item.tmdbId != null || item.malId != null)
+        // 2. Authenticated SIMKL Return Sync (/sync/all-items/{type}?extended=full)
+        val simklToken = tokens.simklToken?.trim().orEmpty()
+        if (changedMessage == null && simklToken.isNotBlank() &&
+            (item.simklId != null || !item.imdbId.isNullOrBlank() || item.tmdbId != null || item.malId != null)
         ) {
-            val before = repository.getMediaByIdOnce(item.id) ?: item
-            val (pulled, outcome) = pullFromTracker("SIMKL", before)
-            if (outcome.success && pulled != null &&
-                (pulled.currentProgress != before.currentProgress || pulled.status != before.status)
-            ) {
-                changedSource = "SIMKL"
+            runCatching {
+                val seg = when {
+                    isMovieLike -> "movies"
+                    item.mediaType == MediaType.ANIME -> "anime"
+                    else -> "shows"
+                }
+                val simklBody = NetworkPacer.withGeneralPacing {
+                    val req = Request.Builder()
+                        .url("https://api.simkl.com/sync/all-items/$seg?extended=full")
+                        .header("Authorization", "Bearer $simklToken")
+                        .header("simkl-api-key", TrackerAccountVerifier.SIMKL_CLIENT_ID)
+                        .header("User-Agent", "OmniTrack/1.0 (Android)")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string() else null
+                    }
+                }
+                val root = simklBody?.let { json.parseToJsonElement(it).asSafeObj() }
+                val arr = root?.get(seg).asSafeArr()
+                val liveItem = repository.getMediaByIdOnce(item.id) ?: item
+                val mediaField = if (isMovieLike) "movie" else "show"
+                val matchedEntry = arr?.firstOrNull { el ->
+                    val o = el.asSafeObj() ?: return@firstOrNull false
+                    val ids = o[mediaField].asSafeObj()?.get("ids").asSafeObj() ?: return@firstOrNull false
+                    (liveItem.simklId != null && ids["simkl"].asSafeLong() == liveItem.simklId) ||
+                        (liveItem.tmdbId != null && ids["tmdb"].asSafeLong() == liveItem.tmdbId) ||
+                        (!liveItem.imdbId.isNullOrBlank() && ids["imdb"].asSafeStr().equals(liveItem.imdbId, ignoreCase = true)) ||
+                        (liveItem.malId != null && ids["mal"].asSafeLong() == liveItem.malId)
+                }?.asSafeObj()
+
+                if (matchedEntry != null) {
+                    val remoteStatusStr = matchedEntry["status"].asSafeStr()?.lowercase().orEmpty()
+                    val mappedStatus = when (remoteStatusStr) {
+                        "completed" -> TrackingStatus.COMPLETED
+                        "watching" -> TrackingStatus.IN_PROGRESS
+                        "hold" -> TrackingStatus.ON_HOLD
+                        "dropped" -> TrackingStatus.DROPPED
+                        "plantowatch" -> TrackingStatus.PLAN_TO_TRACK
+                        else -> liveItem.status
+                    }
+                    if (isMovieLike) {
+                        if (mappedStatus == TrackingStatus.COMPLETED && liveItem.status != TrackingStatus.COMPLETED) {
+                            repository.updateMedia(
+                                liveItem.copy(
+                                    status = TrackingStatus.COMPLETED,
+                                    currentProgress = 1.0,
+                                    totalProgress = liveItem.totalProgress ?: 1.0,
+                                    finishedAtMs = liveItem.finishedAtMs ?: System.currentTimeMillis(),
+                                    lastUpdated = System.currentTimeMillis()
+                                )
+                            )
+                            changedMessage = "Synced progress from SIMKL"
+                        }
+                    } else {
+                        val beforeWatched = repository.getAllEpisodeProgressOnce(liveItem.id)
+                            .filter { it.isWatched }
+                            .map { it.seasonNumber to it.episodeNumber }
+                            .toSet()
+                        val watchedPairs = mutableListOf<Pair<Int, Int>>()
+                        matchedEntry["seasons"].asSafeArr()?.forEach { sEl ->
+                            val sObj = sEl.asSafeObj() ?: return@forEach
+                            val sNum = sObj["number"].asSafeInt() ?: 1
+                            sObj["episodes"].asSafeArr()?.forEach { epEl ->
+                                val epNum = epEl.asSafeObj()?.get("number").asSafeInt() ?: return@forEach
+                                if (epNum > 0) watchedPairs.add(sNum to epNum)
+                            }
+                        }
+                        val watchedCount = maxOf(
+                            matchedEntry["watched_episodes_count"].asSafeInt() ?: 0,
+                            watchedPairs.size
+                        ).toDouble()
+                        val newlyWatched = watchedPairs.count { it !in beforeWatched }
+                        if (watchedPairs.isNotEmpty()) {
+                            repository.markEpisodesWatchedAdditive(liveItem.id, watchedPairs)
+                        }
+                        if (newlyWatched > 0 || watchedCount > liveItem.currentProgress || mappedStatus != liveItem.status) {
+                            repository.updateMedia(
+                                liveItem.copy(
+                                    status = mappedStatus,
+                                    currentProgress = maxOf(liveItem.currentProgress, watchedCount),
+                                    startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
+                                    lastUpdated = System.currentTimeMillis()
+                                )
+                            )
+                            changedMessage = "Synced progress from SIMKL"
+                        }
+                    }
+                }
             }
         }
 
-        changedSource?.let { "Synced progress from $it" }
+        // 3. MDBList Return Sync (watched, half-watched playback, and per-episode user ratings)
+        val mdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
+        if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
+            mdbKey.isNotBlank() &&
+            (!item.imdbId.isNullOrBlank() || item.tmdbId != null)
+        ) {
+            val mdbMsg = syncSingleItemFromMdblist(item, mdbKey, isMovieLike)
+            if (changedMessage == null && !mdbMsg.isNullOrBlank()) {
+                changedMessage = mdbMsg
+            }
+        }
+
+        changedMessage
+    }
+
+    private fun mdblistIdsObject(item: MediaItemEntity): JsonObject? {
+        val cleanImdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val tmdb = item.tmdbId?.takeIf { it > 0L }
+        if (cleanImdb == null && tmdb == null) return null
+        return buildJsonObject {
+            cleanImdb?.let { put("imdb", it) }
+            tmdb?.let { put("tmdb", it) }
+        }
+    }
+
+    private fun mdblistMatchesItem(idsObj: JsonObject?, item: MediaItemEntity): Boolean {
+        if (idsObj == null) return false
+        val rImdb = idsObj["imdb"].asSafeStr()
+        val rTmdb = idsObj["tmdb"].asSafeLong()
+        return (!item.imdbId.isNullOrBlank() && !rImdb.isNullOrBlank() && rImdb.equals(item.imdbId.trim(), ignoreCase = true)) ||
+            (item.tmdbId != null && rTmdb != null && rTmdb == item.tmdbId)
+    }
+
+    private suspend fun mdblistGet(path: String, apiKey: String): String? = NetworkPacer.withGeneralPacing {
+        try {
+            val sep = if (path.contains('?')) "&" else "?"
+            val encoded = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val req = Request.Builder()
+                .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun mdblistPost(path: String, payload: String, apiKey: String): Pair<Boolean, Int?> = NetworkPacer.withGeneralPacing {
+        try {
+            val sep = if (path.contains('?')) "&" else "?"
+            val encoded = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val req = Request.Builder()
+                .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.isSuccessful to resp.code
+            }
+        } catch (_: Exception) {
+            false to null
+        }
+    }
+
+    suspend fun pushEpisodeRatingToMdblist(
+        item: MediaItemEntity,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        rating: Float?
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) return@withContext false
+        val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
+        if (apiKey.isBlank()) return@withContext false
+        val ids = mdblistIdsObject(item) ?: return@withContext false
+        val intRating = rating?.let { kotlin.math.round(it).toInt().coerceIn(1, 10) }
+        val payload = buildJsonObject {
+            put("shows", buildJsonArray {
+                add(buildJsonObject {
+                    put("ids", ids)
+                    put("seasons", buildJsonArray {
+                        add(buildJsonObject {
+                            put("number", seasonNumber)
+                            put("episodes", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("number", episodeNumber)
+                                    if (intRating != null) put("rating", intRating)
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        }.toString()
+        val endpoint = if (intRating == null) "/sync/ratings/remove" else "/sync/ratings"
+        mdblistPost(endpoint, payload, apiKey).first
+    }
+
+    private suspend fun pushMdblist(item: MediaItemEntity, apiKey: String): TrackerSyncOutcome {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return TrackerSyncOutcome("MDBLIST", false, null, "MDBList API key not configured")
+        val ids = mdblistIdsObject(item)
+            ?: return TrackerSyncOutcome("MDBLIST", false, null, "IMDb or TMDb ID required for MDBList")
+        val isMovieLike = item.mediaType == MediaType.MOVIE ||
+            (item.mediaType == MediaType.ANIME && (item.totalProgress ?: 0.0) == 1.0)
+        val arrayKey = if (isMovieLike) "movies" else "shows"
+
+        var lastCode: Int? = 200
+        if (item.status == TrackingStatus.PLAN_TO_TRACK) {
+            val payload = buildJsonObject {
+                put(arrayKey, buildJsonArray { add(buildJsonObject { put("ids", ids) }) })
+            }.toString()
+            val (ok, code) = mdblistPost("/watchlist/items/add", payload, cleanKey)
+            lastCode = code
+            if (!ok) return TrackerSyncOutcome("MDBLIST", false, code, "MDBList watchlist push failed")
+        } else if (item.status == TrackingStatus.COMPLETED || item.status == TrackingStatus.IN_PROGRESS) {
+            val payload = if (isMovieLike) {
+                buildJsonObject {
+                    put("movies", buildJsonArray { add(buildJsonObject { put("ids", ids) }) })
+                }.toString()
+            } else {
+                val watchedEps = repository.getAllEpisodeProgressOnce(item.id).filter { it.isWatched }
+                if (watchedEps.isNotEmpty()) {
+                    val bySeason = watchedEps.groupBy { it.seasonNumber }
+                    buildJsonObject {
+                        put("shows", buildJsonArray {
+                            add(buildJsonObject {
+                                put("ids", ids)
+                                put("seasons", buildJsonArray {
+                                    bySeason.forEach { (sNum, eps) ->
+                                        add(buildJsonObject {
+                                            put("number", sNum)
+                                            put("episodes", buildJsonArray {
+                                                eps.forEach { ep -> add(buildJsonObject { put("number", ep.episodeNumber) }) }
+                                            })
+                                        })
+                                    }
+                                })
+                            })
+                        })
+                    }.toString()
+                } else if (item.status == TrackingStatus.COMPLETED) {
+                    buildJsonObject {
+                        put("shows", buildJsonArray { add(buildJsonObject { put("ids", ids) }) })
+                    }.toString()
+                } else null
+            }
+            if (payload != null) {
+                val (ok, code) = mdblistPost("/sync/watched", payload, cleanKey)
+                lastCode = code
+                if (!ok) return TrackerSyncOutcome("MDBLIST", false, code, "MDBList watched push failed")
+            }
+        }
+
+        val userRatingInt = item.userRating?.takeIf { it > 0f }?.let { kotlin.math.round(it).toInt().coerceIn(1, 10) }
+        if (userRatingInt != null) {
+            val ratingPayload = buildJsonObject {
+                put(arrayKey, buildJsonArray {
+                    add(buildJsonObject {
+                        put("ids", ids)
+                        put("rating", userRatingInt)
+                    })
+                })
+            }.toString()
+            mdblistPost("/sync/ratings", ratingPayload, cleanKey)
+        }
+        return TrackerSyncOutcome("MDBLIST", true, lastCode, "Synced to MDBList")
+    }
+
+    private suspend fun syncSingleItemFromMdblist(
+        item: MediaItemEntity,
+        apiKey: String,
+        isMovieLike: Boolean
+    ): String? {
+        var msg: String? = null
+        val liveItem = repository.getMediaByIdOnce(item.id) ?: item
+
+        // 1. Watched history
+        val watchedBody = mdblistGet("/sync/watched", apiKey)
+        val watchedRoot = watchedBody?.let { runCatching { json.parseToJsonElement(it).asSafeObj() }.getOrNull() }
+        if (watchedRoot != null) {
+            if (isMovieLike) {
+                val movies = watchedRoot["movies"].asSafeArr().orEmpty()
+                val found = movies.any { el ->
+                    val o = el.asSafeObj()
+                    val ids = o?.get("movie")?.asSafeObj()?.get("ids").asSafeObj() ?: o?.get("ids").asSafeObj()
+                    mdblistMatchesItem(ids, liveItem)
+                }
+                if (found && liveItem.status != TrackingStatus.COMPLETED) {
+                    repository.updateMedia(
+                        liveItem.copy(
+                            status = TrackingStatus.COMPLETED,
+                            currentProgress = 1.0,
+                            totalProgress = liveItem.totalProgress ?: 1.0,
+                            finishedAtMs = liveItem.finishedAtMs ?: System.currentTimeMillis(),
+                            lastUpdated = System.currentTimeMillis()
+                        )
+                    )
+                    msg = "Marked watched from MDBList"
+                }
+            } else {
+                val beforeWatched = repository.getAllEpisodeProgressOnce(liveItem.id)
+                    .filter { it.isWatched }
+                    .map { it.seasonNumber to it.episodeNumber }
+                    .toSet()
+                val watchedPairs = mutableListOf<Pair<Int, Int>>()
+                val shows = watchedRoot["shows"].asSafeArr().orEmpty()
+                shows.forEach { el ->
+                    val o = el.asSafeObj() ?: return@forEach
+                    val ids = o["show"]?.asSafeObj()?.get("ids").asSafeObj() ?: o["ids"].asSafeObj()
+                    if (!mdblistMatchesItem(ids, liveItem)) return@forEach
+                    o["seasons"].asSafeArr()?.forEach { sEl ->
+                        val sObj = sEl.asSafeObj() ?: return@forEach
+                        val sNum = sObj["number"].asSafeInt() ?: return@forEach
+                        sObj["episodes"].asSafeArr()?.forEach { eEl ->
+                            val eNum = eEl.asSafeObj()?.get("number").asSafeInt() ?: return@forEach
+                            if (eNum > 0) watchedPairs.add(sNum to eNum)
+                        }
+                    }
+                }
+                val episodesFlat = watchedRoot["episodes"].asSafeArr().orEmpty()
+                episodesFlat.forEach { el ->
+                    val o = el.asSafeObj() ?: return@forEach
+                    val ep = o["episode"]?.asSafeObj() ?: o
+                    val showIds = ep["show"]?.asSafeObj()?.get("ids").asSafeObj() ?: o["show"]?.asSafeObj()?.get("ids").asSafeObj()
+                    if (!mdblistMatchesItem(showIds, liveItem)) return@forEach
+                    val sNum = ep["season"].asSafeInt() ?: return@forEach
+                    val eNum = ep["number"].asSafeInt() ?: return@forEach
+                    if (eNum > 0) watchedPairs.add(sNum to eNum)
+                }
+                if (watchedPairs.isNotEmpty()) {
+                    val newlyWatched = watchedPairs.count { it !in beforeWatched }
+                    repository.markEpisodesWatchedAdditive(liveItem.id, watchedPairs)
+                    val newCount = (beforeWatched + watchedPairs).size.toDouble()
+                    if (newlyWatched > 0 || newCount > liveItem.currentProgress) {
+                        val nextStatus = if (liveItem.status == TrackingStatus.PLAN_TO_TRACK || liveItem.status == TrackingStatus.ON_HOLD) {
+                            TrackingStatus.IN_PROGRESS
+                        } else liveItem.status
+                        repository.updateMedia(
+                            liveItem.copy(
+                                currentProgress = maxOf(liveItem.currentProgress, newCount),
+                                status = nextStatus,
+                                startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
+                                lastUpdated = System.currentTimeMillis()
+                            )
+                        )
+                        msg = "Synced progress from MDBList"
+                    }
+                }
+            }
+        }
+
+        // 2. Half-watched playback
+        if (msg == null && liveItem.status != TrackingStatus.COMPLETED) {
+            val pbBody = mdblistGet("/sync/playback", apiKey)
+            val pbArr = pbBody?.let { runCatching { json.parseToJsonElement(it).asSafeArr() }.getOrNull() }.orEmpty()
+            val matchedPb = pbArr.firstOrNull { el ->
+                val o = el.asSafeObj() ?: return@firstOrNull false
+                val prog = (o["progress"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
+                val ids = o["movie"]?.asSafeObj()?.get("ids").asSafeObj()
+                    ?: o["show"]?.asSafeObj()?.get("ids").asSafeObj()
+                mdblistMatchesItem(ids, liveItem) && prog >= 3f
+            }?.asSafeObj()
+            if (matchedPb != null) {
+                val pct = (matchedPb["progress"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.toInt() ?: 0
+                val epObj = matchedPb["episode"].asSafeObj()
+                val sNum = epObj?.get("season").asSafeInt()
+                val eNum = epObj?.get("number").asSafeInt()
+                if (liveItem.status != TrackingStatus.IN_PROGRESS) {
+                    repository.updateMedia(
+                        liveItem.copy(
+                            status = TrackingStatus.IN_PROGRESS,
+                            startedAtMs = liveItem.startedAtMs ?: System.currentTimeMillis(),
+                            lastUpdated = System.currentTimeMillis()
+                        )
+                    )
+                }
+                msg = if (sNum != null && eNum != null) "Paused at S${sNum}E${eNum} ($pct%) on MDBList" else "Paused at $pct% on MDBList"
+            }
+        }
+
+        // 3. Per-episode & title user ratings
+        val ratingsBody = mdblistGet("/sync/ratings", apiKey)
+        val ratingsRoot = ratingsBody?.let { runCatching { json.parseToJsonElement(it).asSafeObj() }.getOrNull() }
+        if (ratingsRoot != null) {
+            var ratingsSynced = 0
+            val existingEpMap = repository.getAllEpisodeProgressOnce(liveItem.id)
+                .associateBy { it.seasonNumber to it.episodeNumber }
+            ratingsRoot["episodes"].asSafeArr()?.forEach { el ->
+                val o = el.asSafeObj() ?: return@forEach
+                val ep = o["episode"]?.asSafeObj() ?: o
+                val showIds = ep["show"]?.asSafeObj()?.get("ids").asSafeObj() ?: o["show"]?.asSafeObj()?.get("ids").asSafeObj()
+                if (!mdblistMatchesItem(showIds, liveItem)) return@forEach
+                val sNum = ep["season"].asSafeInt() ?: return@forEach
+                val eNum = ep["number"].asSafeInt() ?: return@forEach
+                val r = (o["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                    ?: (ep["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                    ?: return@forEach
+                val prev = existingEpMap[sNum to eNum]
+                if (prev?.userRating != r) {
+                    repository.updateEpisodeMetadata(
+                        mediaId = liveItem.id,
+                        seasonNumber = sNum,
+                        episodeNumber = eNum,
+                        userRating = r,
+                        userNote = prev?.userNote,
+                        isBookmarked = prev?.isBookmarked ?: false,
+                        customLabel = prev?.customLabel
+                    )
+                    ratingsSynced++
+                }
+            }
+            if (ratingsSynced > 0 && msg == null) {
+                msg = "Synced $ratingsSynced episode rating(s) from MDBList"
+            }
+        }
+
+        return msg
+    }
+
+    suspend fun importMdblistLibrary(onStatus: (String) -> Unit): TrackerImportResult = withContext(Dispatchers.IO) {
+        val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
+        if (apiKey.isBlank() || !com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) {
+            return@withContext TrackerImportResult(0, 0, "MDBList tracker not enabled")
+        }
+        onStatus("Pulling MDBList watched history & ratings...")
+        var updated = 0
+        val allLocal = repository.getAllMedia().first()
+        val eligible = allLocal.filter {
+            (it.mediaType == MediaType.MOVIE || it.mediaType == MediaType.SHOW || it.mediaType == MediaType.ANIME) &&
+                (!it.imdbId.isNullOrBlank() || it.tmdbId != null)
+        }
+        if (eligible.isEmpty()) return@withContext TrackerImportResult(0, 0, null)
+
+        val watchedBody = mdblistGet("/sync/watched", apiKey)
+        val ratingsBody = mdblistGet("/sync/ratings", apiKey)
+        val watchedRoot = watchedBody?.let { runCatching { json.parseToJsonElement(it).asSafeObj() }.getOrNull() }
+        val ratingsRoot = ratingsBody?.let { runCatching { json.parseToJsonElement(it).asSafeObj() }.getOrNull() }
+
+        for (local in eligible) {
+            val isMovieLike = local.mediaType == MediaType.MOVIE ||
+                (local.mediaType == MediaType.ANIME && (local.totalProgress ?: 0.0) == 1.0)
+            var changed = false
+            if (watchedRoot != null) {
+                if (isMovieLike) {
+                    val found = watchedRoot["movies"].asSafeArr().orEmpty().any { el ->
+                        val o = el.asSafeObj()
+                        val ids = o?.get("movie")?.asSafeObj()?.get("ids").asSafeObj() ?: o?.get("ids").asSafeObj()
+                        mdblistMatchesItem(ids, local)
+                    }
+                    if (found && local.status != TrackingStatus.COMPLETED) {
+                        repository.updateMedia(
+                            local.copy(
+                                status = TrackingStatus.COMPLETED,
+                                currentProgress = 1.0,
+                                totalProgress = local.totalProgress ?: 1.0,
+                                finishedAtMs = local.finishedAtMs ?: System.currentTimeMillis(),
+                                lastUpdated = System.currentTimeMillis()
+                            )
+                        )
+                        changed = true
+                    }
+                } else {
+                    val pairs = mutableListOf<Pair<Int, Int>>()
+                    watchedRoot["shows"].asSafeArr().orEmpty().forEach { el ->
+                        val o = el.asSafeObj() ?: return@forEach
+                        val ids = o["show"]?.asSafeObj()?.get("ids").asSafeObj() ?: o["ids"].asSafeObj()
+                        if (!mdblistMatchesItem(ids, local)) return@forEach
+                        o["seasons"].asSafeArr()?.forEach { sEl ->
+                            val sObj = sEl.asSafeObj() ?: return@forEach
+                            val sNum = sObj["number"].asSafeInt() ?: return@forEach
+                            sObj["episodes"].asSafeArr()?.forEach { eEl ->
+                                val eNum = eEl.asSafeObj()?.get("number").asSafeInt() ?: return@forEach
+                                if (eNum > 0) pairs.add(sNum to eNum)
+                            }
+                        }
+                    }
+                    if (pairs.isNotEmpty()) {
+                        repository.markEpisodesWatchedAdditive(local.id, pairs)
+                        if (pairs.size.toDouble() > local.currentProgress) {
+                            repository.updateMedia(
+                                local.copy(
+                                    currentProgress = pairs.size.toDouble(),
+                                    status = if (local.status == TrackingStatus.PLAN_TO_TRACK) TrackingStatus.IN_PROGRESS else local.status,
+                                    lastUpdated = System.currentTimeMillis()
+                                )
+                            )
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (ratingsRoot != null && !isMovieLike) {
+                val existingEps = repository.getAllEpisodeProgressOnce(local.id)
+                    .associateBy { it.seasonNumber to it.episodeNumber }
+                ratingsRoot["episodes"].asSafeArr().orEmpty().forEach { el ->
+                    val o = el.asSafeObj() ?: return@forEach
+                    val ep = o["episode"]?.asSafeObj() ?: o
+                    val showIds = ep["show"]?.asSafeObj()?.get("ids").asSafeObj() ?: o["show"]?.asSafeObj()?.get("ids").asSafeObj()
+                    if (!mdblistMatchesItem(showIds, local)) return@forEach
+                    val sNum = ep["season"].asSafeInt() ?: return@forEach
+                    val eNum = ep["number"].asSafeInt() ?: return@forEach
+                    val r = (o["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                        ?: (ep["rating"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                        ?: return@forEach
+                    val prev = existingEps[sNum to eNum]
+                    if (prev?.userRating != r) {
+                        repository.updateEpisodeMetadata(
+                            mediaId = local.id,
+                            seasonNumber = sNum,
+                            episodeNumber = eNum,
+                            userRating = r,
+                            userNote = prev?.userNote,
+                            isBookmarked = prev?.isBookmarked ?: false,
+                            customLabel = prev?.customLabel
+                        )
+                        changed = true
+                    }
+                }
+            }
+            if (changed) updated++
+        }
+        TrackerImportResult(0, updated, null)
     }
 
     private suspend fun pushSimkl(
@@ -1647,6 +2199,15 @@ class TrackerSyncEngine(
         if (!tokens.simklToken.isNullOrBlank()) {
             onStatus("Pulling SIMKL library...")
             val res = importSimklLibrary(onStatus)
+            totalImported += res.imported + res.updated
+        }
+
+        // 5b. MDBList Library & Episode Ratings Pull
+        if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
+            com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank()
+        ) {
+            onStatus("Pulling MDBList history & episode ratings...")
+            val res = importMdblistLibrary(onStatus)
             totalImported += res.imported + res.updated
         }
 
