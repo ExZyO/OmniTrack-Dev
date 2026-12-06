@@ -39,6 +39,7 @@ import com.omnitrack.app.ui.screens.onboarding.OnboardingScreen
 import com.omnitrack.app.ui.screens.settings.AboutLicensesScreen
 import com.omnitrack.app.ui.screens.settings.ArtworkPriorityScreen
 import com.omnitrack.app.ui.screens.settings.CatalogAddonsScreen
+import com.omnitrack.app.ui.screens.settings.ExternalAppsSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ChimanewBridgeSettingsScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
@@ -58,6 +59,7 @@ object Routes {
     const val VISUAL_PRESENTATION = "settings/visual_presentation"
     const val DETAILS_PAGE_LAYOUT = "settings/details_page_layout"
     const val MANAGE_CATEGORIES = "settings/manage_categories"
+    const val EXTERNAL_APPS_SETTINGS = "settings/external_apps"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
     const val CHIMANEW_BRIDGE = "settings/chimanew_bridge"
     const val CATALOG_ADDONS = "settings/catalog_addons"
@@ -139,6 +141,9 @@ fun OmniTrackNavigation(
                 },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)
+                },
+                onNavigateToExternalApps = {
+                    navigateDebounced(Routes.EXTERNAL_APPS_SETTINGS)
                 },
                 onNavigateToLocalBooks = {
                     navigateDebounced(Routes.LOCAL_BOOKS_SETTINGS)
@@ -478,6 +483,33 @@ fun OmniTrackNavigation(
         ) {
             ChimanewBridgeSettingsScreen(
                 onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Routes.EXTERNAL_APPS_SETTINGS,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            ExternalAppsSettingsScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToLocalBooks = { navigateDebounced(Routes.LOCAL_BOOKS_SETTINGS) },
+                onNavigateToChimanewBridge = { navigateDebounced(Routes.CHIMANEW_BRIDGE) },
+                onNavigateToCatalogAddons = { navigateDebounced(Routes.CATALOG_ADDONS) }
             )
         }
 

@@ -224,12 +224,10 @@ object ChimanewBridgeManager {
             else -> item.status
         }
         val nextChimanewId = item.chimanewMangaId ?: bestCopy.chimanewMangaId.takeIf { it > 0L }
-        val nextSourceId = item.chimanewSourceId ?: bestCopy.sourceId.takeIf { it > 0L }
         val changed = nextProgress != item.currentProgress ||
             nextTotal != item.totalProgress ||
             nextStatus != item.status ||
-            nextChimanewId != item.chimanewMangaId ||
-            nextSourceId != item.chimanewSourceId
+            nextChimanewId != item.chimanewMangaId
 
         if (changed) {
             val updated = item.copy(
@@ -237,20 +235,30 @@ object ChimanewBridgeManager {
                 totalProgress = nextTotal,
                 status = nextStatus,
                 chimanewMangaId = nextChimanewId,
-                chimanewSourceId = nextSourceId,
                 lastUpdated = System.currentTimeMillis()
             )
             repository.updateMedia(updated)
         }
 
         val settings = preferenceManager.chimanewBridgeSettings.first()
-        if (settings.syncCategories) {
+        if (!settings.syncMangaCategoriesOnly || item.mediaType == MediaType.MANGA) {
             val allCats = matches.flatMap { it.categories }.distinct()
             if (allCats.isNotEmpty()) {
                 syncMangaCategories(item.id, allCats, repository, preferenceManager)
             }
         }
         changed
+    }
+
+    /**
+     * Clears remembered Chimanew source IDs on all library entries so the source picker appears again.
+     */
+    suspend fun resetAllRememberedSources(repository: MediaRepository): Int = withContext(Dispatchers.IO) {
+        val items = repository.getAllMediaOnce().filter { it.chimanewMangaId != null }
+        for (item in items) {
+            repository.updateMedia(item.copy(chimanewMangaId = null, lastUpdated = System.currentTimeMillis()))
+        }
+        items.size
     }
 
     /**
@@ -276,6 +284,7 @@ object ChimanewBridgeManager {
 
             val settings = preferenceManager.chimanewBridgeSettings.first()
             val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, "Live Bridge")
+            preferenceManager.updateChimanewBridgeSettings { it.copy(lastStartupError = null) }
             Result.success(report)
         } finally {
             com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("chimanew_sync")

@@ -3,6 +3,7 @@ package com.omnitrack.app.ui.screens.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.withTimeoutOrNull
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.BookEntryEntity
@@ -6991,7 +6992,8 @@ class DetailViewModel(
                         com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
                             context = context,
                             folderUriString = moonUri,
-                            repository = repository
+                            repository = repository,
+                            preferenceManager = prefs
                         )
                     }.getOrNull()
                     if (res != null && res.matchedBooks > 0) {
@@ -7055,7 +7057,8 @@ class DetailViewModel(
                 com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
                     context = context,
                     folderUriString = moonUri,
-                    repository = repository
+                    repository = repository,
+                    preferenceManager = prefs
                 )
             }.getOrNull() ?: return@launch
             if (res.matchedBooks > 0) {
@@ -7531,6 +7534,21 @@ class DetailViewModel(
             if (live.chimanewMangaId != chimanewMangaId) {
                 val updated = live.copy(
                     chimanewMangaId = chimanewMangaId,
+                    lastUpdated = System.currentTimeMillis()
+                )
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+            }
+        }
+    }
+
+    fun clearRememberedChimanewMangaId() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            val live = repository.getMediaByIdOnce(currentId) ?: return@launch
+            if (live.chimanewMangaId != null) {
+                val updated = live.copy(
+                    chimanewMangaId = null,
                     lastUpdated = System.currentTimeMillis()
                 )
                 repository.updateMedia(updated)

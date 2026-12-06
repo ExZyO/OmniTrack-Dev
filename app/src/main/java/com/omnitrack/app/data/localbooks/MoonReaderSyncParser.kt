@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.repository.MediaRepository
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -14,6 +15,7 @@ import java.io.InputStream
 import java.util.zip.InflaterInputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,6 +25,12 @@ data class MoonSyncResult(
     val updatedEntries: Int,
     val sourceSummary: String,
     val shelfBooksFound: Int = 0
+)
+
+private data class MoonParsedBundle(
+    val records: List<MoonProgressRecord>,
+    val shelfKeys: Set<String>,
+    val bookShelvesByKey: Map<String, Set<String>>
 )
 
 object MoonReaderSyncParser {
@@ -104,7 +112,8 @@ object MoonReaderSyncParser {
     suspend fun syncFromMoonFolder(
         context: Context,
         folderUriString: String,
-        repository: MediaRepository
+        repository: MediaRepository,
+        preferenceManager: PreferenceManager? = null
     ): MoonSyncResult = withContext(Dispatchers.IO) {
         com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
             id = "moon_reader_sync",
@@ -122,6 +131,7 @@ object MoonReaderSyncParser {
 
         val records = mutableListOf<MoonProgressRecord>()
         val allShelfKeys = LinkedHashSet<String>()
+        val allBookShelvesByKey = HashMap<String, MutableSet<String>>()
         var newestMrpro: Pair<Uri, Long>? = null
         val sourcesUsed = mutableListOf<String>()
 
@@ -195,10 +205,13 @@ object MoonReaderSyncParser {
                                             tmpDb.outputStream().use { out -> input.copyTo(out) }
                                         }
                                         if (tmpDb.exists() && tmpDb.length() > 0L) {
-                                            val (dbRecs, dbShelf) = readMoonSqliteReadOnly(tmpDb, mod)
-                                            if (dbRecs.isNotEmpty() || dbShelf.isNotEmpty()) {
-                                                records.addAll(dbRecs)
-                                                allShelfKeys.addAll(dbShelf)
+                                            val dbBundle = readMoonSqliteReadOnly(tmpDb, mod)
+                                            if (dbBundle.records.isNotEmpty() || dbBundle.shelfKeys.isNotEmpty()) {
+                                                records.addAll(dbBundle.records)
+                                                allShelfKeys.addAll(dbBundle.shelfKeys)
+                                                dbBundle.bookShelvesByKey.forEach { (k, v) ->
+                                                    allBookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                                                }
                                                 sourcesUsed.add("mrbooks.db")
                                             }
                                         }
@@ -232,10 +245,13 @@ object MoonReaderSyncParser {
         }
 
         newestMrpro?.let { (mrproUri, mod) ->
-            val (fromBackup, backupShelf) = parseMrproZip(context, mrproUri, mod)
-            if (fromBackup.isNotEmpty() || backupShelf.isNotEmpty()) {
-                records.addAll(fromBackup)
-                allShelfKeys.addAll(backupShelf)
+            val backupBundle = parseMrproZip(context, mrproUri, mod)
+            if (backupBundle.records.isNotEmpty() || backupBundle.shelfKeys.isNotEmpty()) {
+                records.addAll(backupBundle.records)
+                allShelfKeys.addAll(backupBundle.shelfKeys)
+                backupBundle.bookShelvesByKey.forEach { (k, v) ->
+                    allBookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                }
                 sourcesUsed.add("backup (.mrpro)")
             }
         }
@@ -257,7 +273,9 @@ object MoonReaderSyncParser {
                 records = records,
                 repository = repository,
                 sourceSummary = sourcesUsed.distinct().joinToString(" + ").ifBlank { ".Moon+" },
-                shelfBooksFound = allShelfKeys.size
+                shelfBooksFound = allShelfKeys.size,
+                bookShelvesByKey = allBookShelvesByKey,
+                preferenceManager = preferenceManager
             )
         } finally {
             com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("moon_reader_sync")
@@ -271,22 +289,25 @@ object MoonReaderSyncParser {
     suspend fun syncFromMrproFile(
         context: Context,
         mrproUri: Uri,
-        repository: MediaRepository
+        repository: MediaRepository,
+        preferenceManager: PreferenceManager? = null
     ): MoonSyncResult = withContext(Dispatchers.IO) {
         com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
             id = "moon_reader_sync",
             label = "Importing Moon+ backup"
         )
         try {
-            val (records, shelfKeys) = parseMrproZip(context, mrproUri, System.currentTimeMillis())
-            if (shelfKeys.isNotEmpty()) {
-                saveMoonShelfBooks(context, shelfKeys, replace = true)
+            val bundle = parseMrproZip(context, mrproUri, System.currentTimeMillis())
+            if (bundle.shelfKeys.isNotEmpty()) {
+                saveMoonShelfBooks(context, bundle.shelfKeys, replace = true)
             }
             applyRecordsToLibrary(
-                records = records,
+                records = bundle.records,
                 repository = repository,
                 sourceSummary = ".mrpro backup",
-                shelfBooksFound = shelfKeys.size
+                shelfBooksFound = bundle.shelfKeys.size,
+                bookShelvesByKey = bundle.bookShelvesByKey,
+                preferenceManager = preferenceManager
             )
         } finally {
             com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("moon_reader_sync")
@@ -446,9 +467,10 @@ object MoonReaderSyncParser {
         context: Context,
         uri: Uri,
         modMs: Long
-    ): Pair<List<MoonProgressRecord>, Set<String>> {
+    ): MoonParsedBundle {
         val records = mutableListOf<MoonProgressRecord>()
         val shelfKeys = LinkedHashSet<String>()
+        val bookShelvesByKey = HashMap<String, MutableSet<String>>()
         val tempDbFile = File(context.cacheDir, "omnitrack_mrpro_tmp_${System.currentTimeMillis()}.db")
         try {
             // Pass 1: read *_names.list mapping (1-based line N -> "N.tag")
@@ -546,9 +568,12 @@ object MoonReaderSyncParser {
             }
 
             if (tempDbFile.exists() && tempDbFile.length() > 0L) {
-                val (dbRecords, dbShelfKeys) = readMoonSqliteReadOnly(tempDbFile, modMs)
-                records.addAll(dbRecords)
-                shelfKeys.addAll(dbShelfKeys)
+                val dbBundle = readMoonSqliteReadOnly(tempDbFile, modMs)
+                records.addAll(dbBundle.records)
+                shelfKeys.addAll(dbBundle.shelfKeys)
+                dbBundle.bookShelvesByKey.forEach { (k, v) ->
+                    bookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                }
             }
             for (rec in records) {
                 normalizeMoonBookKey(rec.fileName).takeIf { it.isNotBlank() }?.let { shelfKeys.add(it) }
@@ -557,12 +582,13 @@ object MoonReaderSyncParser {
         } finally {
             runCatching { tempDbFile.delete() }
         }
-        return records to shelfKeys
+        return MoonParsedBundle(records, shelfKeys, bookShelvesByKey)
     }
 
-    private fun readMoonSqliteReadOnly(dbFile: File, fallbackModMs: Long): Pair<List<MoonProgressRecord>, Set<String>> {
+    private fun readMoonSqliteReadOnly(dbFile: File, fallbackModMs: Long): MoonParsedBundle {
         val out = mutableListOf<MoonProgressRecord>()
         val shelfKeys = LinkedHashSet<String>()
+        val bookShelvesByKey = HashMap<String, MutableSet<String>>()
         var db: SQLiteDatabase? = null
         try {
             db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
@@ -571,23 +597,55 @@ object MoonReaderSyncParser {
                 while (c.moveToNext()) tables.add(c.getString(0))
             }
 
-            // 1. Explicit Moon+ `books` table: every book currently on the user's shelf
+            // 1. Explicit Moon+ `books` table: every book currently on the user's shelf + custom groups/categories
             if (tables.any { it.equals("books", ignoreCase = true) }) {
                 runCatching {
-                    db.rawQuery("SELECT book, filename, lowerFilename FROM books", null).use { c ->
+                    val bookCols = mutableListOf<String>()
+                    db.rawQuery("PRAGMA table_info(\"books\")", null).use { ci ->
+                        val nIdx = ci.getColumnIndex("name")
+                        while (ci.moveToNext()) {
+                            if (nIdx >= 0) bookCols.add(ci.getString(nIdx))
+                        }
+                    }
+                    val shelfColNames = bookCols.filter { col ->
+                        val lower = col.lowercase()
+                        lower == "category" || lower == "groupname" || lower == "groups" ||
+                            lower == "shelf" || lower == "shelves" || lower == "tag" || lower == "tags"
+                    }
+                    val ignoredShelves = setOf("", "null", "none", "unclassified", "default", "0", "all", "all books")
+                    db.rawQuery("SELECT * FROM books", null).use { c ->
                         val bookIdx = c.getColumnIndex("book")
                         val fileIdx = c.getColumnIndex("filename")
                         val lowerIdx = c.getColumnIndex("lowerFilename")
+                        val shelfColIndices = shelfColNames.mapNotNull { name ->
+                            c.getColumnIndex(name).takeIf { it >= 0 }
+                        }
                         while (c.moveToNext()) {
                             val rawTitle = if (bookIdx >= 0) c.getString(bookIdx).orEmpty().trim() else ""
                             val rawFile = if (fileIdx >= 0) c.getString(fileIdx).orEmpty().trim() else ""
                             val rawLower = if (lowerIdx >= 0) c.getString(lowerIdx).orEmpty().trim() else ""
                             val bestFile = rawFile.ifBlank { rawLower }
-                            if (bestFile.isNotBlank()) {
-                                normalizeMoonBookKey(bestFile).takeIf { it.isNotBlank() }?.let { shelfKeys.add(it) }
-                            }
-                            if (rawTitle.isNotBlank()) {
-                                normalizeMoonBookKey(rawTitle).takeIf { it.isNotBlank() }?.let { shelfKeys.add(it) }
+                            val fileKey = bestFile.takeIf { it.isNotBlank() }?.let { normalizeMoonBookKey(it) }?.takeIf { it.isNotBlank() }
+                            val titleKey = rawTitle.takeIf { it.isNotBlank() }?.let { normalizeMoonBookKey(it) }?.takeIf { it.isNotBlank() }
+                            if (fileKey != null) shelfKeys.add(fileKey)
+                            if (titleKey != null) shelfKeys.add(titleKey)
+
+                            if (shelfColIndices.isNotEmpty() && (fileKey != null || titleKey != null)) {
+                                val parsedShelves = LinkedHashSet<String>()
+                                for (sIdx in shelfColIndices) {
+                                    val rawShelf = c.getString(sIdx).orEmpty().trim()
+                                    if (rawShelf.isBlank()) continue
+                                    rawShelf.split(',', ';', '|').forEach { part ->
+                                        val clean = part.trim()
+                                        if (clean.length >= 2 && clean.lowercase() !in ignoredShelves && !clean.all { it.isDigit() }) {
+                                            parsedShelves.add(clean)
+                                        }
+                                    }
+                                }
+                                if (parsedShelves.isNotEmpty()) {
+                                    if (fileKey != null) bookShelvesByKey.getOrPut(fileKey) { LinkedHashSet() }.addAll(parsedShelves)
+                                    if (titleKey != null) bookShelvesByKey.getOrPut(titleKey) { LinkedHashSet() }.addAll(parsedShelves)
+                                }
                             }
                         }
                     }
@@ -675,7 +733,7 @@ object MoonReaderSyncParser {
         } finally {
             runCatching { db?.close() }
         }
-        return out to shelfKeys
+        return MoonParsedBundle(out, shelfKeys, bookShelvesByKey)
     }
 
     private fun parseFlexiblePercent(raw: String): Float? {
@@ -731,8 +789,42 @@ object MoonReaderSyncParser {
         records: List<MoonProgressRecord>,
         repository: MediaRepository,
         sourceSummary: String,
-        shelfBooksFound: Int
+        shelfBooksFound: Int,
+        bookShelvesByKey: Map<String, Set<String>> = emptyMap(),
+        preferenceManager: PreferenceManager? = null
     ): MoonSyncResult {
+        val allLocal = repository.getAllLocalEpubsOnce()
+        if (allLocal.isEmpty()) return MoonSyncResult(0, 0, sourceSummary, shelfBooksFound)
+
+        // Sync Moon+ custom shelves / groups into OmniTrack Library categories when enabled
+        if (preferenceManager != null && bookShelvesByKey.isNotEmpty()) {
+            val syncShelves = runCatching {
+                preferenceManager.localBooksSettings.first().syncMoonShelvesAsCategories
+            }.getOrDefault(false)
+            if (syncShelves) {
+                val shelvesByMediaId = HashMap<Long, MutableSet<String>>()
+                for (epub in allLocal) {
+                    val mId = epub.mediaId ?: continue
+                    val fileKey = normalizeMoonBookKey(epub.fileName)
+                    val titleKey = normalizeMoonBookKey(epub.displayTitle)
+                    val found = bookShelvesByKey[fileKey] ?: bookShelvesByKey[titleKey]
+                    if (!found.isNullOrEmpty()) {
+                        shelvesByMediaId.getOrPut(mId) { LinkedHashSet() }.addAll(found)
+                    }
+                }
+                for ((mediaId, shelves) in shelvesByMediaId) {
+                    runCatching {
+                        com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncMangaCategories(
+                            mediaId = mediaId,
+                            categoryNames = shelves.toList(),
+                            repository = repository,
+                            preferenceManager = preferenceManager
+                        )
+                    }
+                }
+            }
+        }
+
         if (records.isEmpty()) return MoonSyncResult(0, 0, sourceSummary, shelfBooksFound)
 
         // Keep highest / most recent progress per normalized filename
@@ -752,9 +844,6 @@ object MoonReaderSyncParser {
                 }
             }
         }
-
-        val allLocal = repository.getAllLocalEpubsOnce()
-        if (allLocal.isEmpty()) return MoonSyncResult(0, 0, sourceSummary, shelfBooksFound)
 
         val updatedEpubs = mutableListOf<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
         val affectedMediaIds = LinkedHashSet<Long>()

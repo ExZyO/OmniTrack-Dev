@@ -1902,26 +1902,26 @@ fun DiscoverView(
                 visibleDiscoverAddonRails.forEach { rail ->
                     item(key = "discover_${rail.railId}") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
                                     text = rail.title,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = rail.addonName,
                                     fontSize = 11.5.sp,
-                                    color = TextSecondary.copy(alpha = 0.7f)
+                                    color = TextSecondary.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             LazyRow(

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +64,7 @@ import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,6 +85,17 @@ fun ChimanewBridgeSettingsScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var untrackedEntries by remember { mutableStateOf(ChimanewBridgeManager.loadUntrackedEntries(context)) }
     var showUntrackedSheet by remember { mutableStateOf(false) }
+    var showTutorialSheet by remember { mutableStateOf(false) }
+    var checkedFirstTutorial by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!checkedFirstTutorial) {
+            checkedFirstTutorial = true
+            val actual = runCatching { prefManager.chimanewBridgeSettings.first() }.getOrNull()
+            if (actual != null && !actual.hasSeenChimanewTutorial) {
+                showTutorialSheet = true
+            }
+        }
+    }
 
     val importTachibkLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -131,6 +145,14 @@ fun ChimanewBridgeSettingsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(onClick = { showTutorialSheet = true }) {
+                Icon(
+                    Icons.Default.HelpOutline,
+                    contentDescription = "Setup Guide",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -178,6 +200,56 @@ fun ChimanewBridgeSettingsScreen(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            settings.lastStartupError?.takeIf { it.isNotBlank() }?.let { startupErr ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Last startup sync didn't finish",
+                            color = Color(0xFFFBBF24),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = startupErr,
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = "Retry",
+                        color = AccentGold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable(enabled = !isSyncing) {
+                                scope.launch {
+                                    isSyncing = true
+                                    statusMessage = "Syncing with Chimanew..."
+                                    val res = ChimanewBridgeManager.syncFromInstalledChimanew(context, repository, prefManager)
+                                    res.fold(
+                                        onSuccess = { report ->
+                                            untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
+                                            statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                                        },
+                                        onFailure = { err ->
+                                            statusMessage = err.message ?: "Could not sync"
+                                        }
+                                    )
+                                    isSyncing = false
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
 
@@ -269,12 +341,64 @@ fun ChimanewBridgeSettingsScreen(
             )
 
             BridgeToggleRow(
+                title = "Auto-Sync on Startup",
+                checked = settings.autoSyncOnStartup,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoSyncOnStartup = on) } }
+                }
+            )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            BridgeToggleRow(
                 title = "Keep Highest Chapter Across Duplicates",
                 checked = settings.keepHighestAcrossDuplicates,
                 onCheckedChange = { on ->
                     scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(keepHighestAcrossDuplicates = on) } }
                 }
             )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch {
+                            val cleared = ChimanewBridgeManager.resetAllRememberedSources(repository)
+                            val msg = if (cleared > 0) {
+                                "Reset remembered Chimanew source on $cleared ${if (cleared == 1) "entry" else "entries"}"
+                            } else {
+                                "No remembered Chimanew sources to reset"
+                            }
+                            statusMessage = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Reset Remembered Sources",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Tip: You can also long-press Open in Chimanew on any manga's Details page",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
             // Untracked Entries Review (shown whenever unmatched Chimanew entries exist)
@@ -459,6 +583,21 @@ fun ChimanewBridgeSettingsScreen(
                 if (remaining.isEmpty()) showUntrackedSheet = false
             },
             onDismiss = { showUntrackedSheet = false }
+        )
+    }
+
+    if (showTutorialSheet) {
+        ChimanewTutorialSheet(
+            onDismiss = {
+                showTutorialSheet = false
+                if (!settings.hasSeenChimanewTutorial) {
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(hasSeenChimanewTutorial = true) } }
+                }
+            },
+            onDontShowAgain = {
+                showTutorialSheet = false
+                scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(hasSeenChimanewTutorial = true) } }
+            }
         )
     }
 }

@@ -71,11 +71,12 @@ import kotlinx.coroutines.withContext
 fun ChimanewSourcePickerSheet(
     mangaTitle: String,
     copies: List<ChimanewSourceCopy>,
+    currentRememberedMangaId: Long? = null,
     onPickCopy: (copy: ChimanewSourceCopy, rememberChoice: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var rememberChoice by remember { mutableStateOf(true) }
+    var rememberChoice by remember(currentRememberedMangaId) { mutableStateOf(true) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -132,14 +133,29 @@ fun ChimanewSourcePickerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = copy.sourceName,
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val isCurrent = currentRememberedMangaId != null && copy.chimanewMangaId == currentRememberedMangaId
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = copy.sourceName,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isCurrent) {
+                                Text(
+                                    text = "Current",
+                                    color = AccentGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                         Text(
                             text = buildString {
                                 append("Ch. $chLabel read")

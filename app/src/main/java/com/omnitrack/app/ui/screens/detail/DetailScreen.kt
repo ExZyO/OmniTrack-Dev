@@ -1392,36 +1392,54 @@ fun DetailScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
-                                        .clickable {
-                                            if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW && item.chimanewMangaId == null) {
-                                                val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
-                                                    .getDuplicateCopiesForMedia(context, item.id)
-                                                if (copies.size > 1) {
-                                                    chimanewDuplicateCopies = copies
-                                                    return@clickable
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW && item.chimanewMangaId == null) {
+                                                    val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                                        .getDuplicateCopiesForMedia(context, item.id)
+                                                    if (copies.size > 1) {
+                                                        chimanewDuplicateCopies = copies
+                                                        return@combinedClickable
+                                                    }
+                                                }
+                                                val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
+                                                        launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
+                                                    bestLocalEpub != null
+                                                ) {
+                                                    ExternalAppLauncher.launchEpubUri(
+                                                        context = context,
+                                                        uriString = bestLocalEpub.uri,
+                                                        preferMoonReader = localBooksSettings.preferMoonReader,
+                                                        mediaId = item.id
+                                                    )
+                                                } else {
+                                                    ExternalAppLauncher.launch(context, item, launchAction.kind)
+                                                }
+                                                if (!ok) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Could not open ${launchAction.label}",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
+                                                    val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                                        .getDuplicateCopiesForMedia(context, item.id)
+                                                    if (copies.isNotEmpty()) {
+                                                        chimanewDuplicateCopies = copies
+                                                    } else if (item.chimanewMangaId != null) {
+                                                        viewModel.clearRememberedChimanewMangaId()
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Cleared remembered Chimanew source",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
                                                 }
                                             }
-                                            val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
-                                                    launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                                                bestLocalEpub != null
-                                            ) {
-                                                ExternalAppLauncher.launchEpubUri(
-                                                    context = context,
-                                                    uriString = bestLocalEpub.uri,
-                                                    preferMoonReader = localBooksSettings.preferMoonReader,
-                                                    mediaId = item.id
-                                                )
-                                            } else {
-                                                ExternalAppLauncher.launch(context, item, launchAction.kind)
-                                            }
-                                            if (!ok) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Could not open ${launchAction.label}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
+                                        )
                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -3339,10 +3357,13 @@ fun DetailScreen(
                 com.omnitrack.app.ui.screens.detail.components.ChimanewSourcePickerSheet(
                     mangaTitle = item.title,
                     copies = chimanewDuplicateCopies,
+                    currentRememberedMangaId = item.chimanewMangaId,
                     onPickCopy = { copy, rememberChoice ->
                         chimanewDuplicateCopies = emptyList()
                         if (rememberChoice && copy.chimanewMangaId > 0L) {
                             viewModel.rememberChimanewMangaId(copy.chimanewMangaId)
+                        } else if (!rememberChoice && item.chimanewMangaId != null) {
+                            viewModel.clearRememberedChimanewMangaId()
                         }
                         val ok = ExternalAppLauncher.launchChimanewMangaId(
                             context = context,

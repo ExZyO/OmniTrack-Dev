@@ -311,7 +311,9 @@ data class LocalBooksSettings(
     val autoSyncOnReturn: Boolean = true,
     val autoLinkOnlineMetadata: Boolean = false,
     val useArtworkPriorityForLocalBooks: Boolean = true,
-    val preferMoonReader: Boolean = true
+    val preferMoonReader: Boolean = true,
+    val syncMoonShelvesAsCategories: Boolean = true,
+    val hasSeenLocalBooksTutorial: Boolean = false
 )
 
 @Serializable
@@ -319,8 +321,11 @@ data class ChimanewBridgeSettings(
     val instantChapterSync: Boolean = true,
     val syncMangaCategoriesOnly: Boolean = true,
     val keepHighestAcrossDuplicates: Boolean = true,
+    val autoSyncOnStartup: Boolean = true,
     val lastSyncedMs: Long = 0L,
-    val lastSyncSummary: String = ""
+    val lastSyncSummary: String = "",
+    val lastStartupError: String? = null,
+    val hasSeenChimanewTutorial: Boolean = false
 )
 
 @Serializable

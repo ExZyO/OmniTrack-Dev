@@ -1884,7 +1884,8 @@ fun HomeDashboardView(
                 item(key = "home_${rail.railId}", contentType = "discover_shelf") {
                     HomeDiscoverSearchShelf(
                         title = rail.title,
-                        actionLabel = rail.addonName,
+                        subtitle = rail.addonName,
+                        actionLabel = "",
                         items = rail.items,
                         allMedia = allMedia,
                         cardWidth = posterWidthDp,
@@ -3552,6 +3553,7 @@ private fun EmptyHomeHeroCard(onDiscoverClick: () -> Unit) {
 @Composable
 private fun HomeShelfHeader(
     title: String,
+    subtitle: String? = null,
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null
 ) {
@@ -3562,16 +3564,26 @@ private fun HomeShelfHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        if (actionLabel != null && onActionClick != null) {
+        Column(modifier = Modifier.weight(1f).padding(end = if (!actionLabel.isNullOrBlank()) 10.dp else 0.dp)) {
+            Text(
+                text = title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                maxLines = if (subtitle.isNullOrBlank()) 1 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = TextSecondary.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (!actionLabel.isNullOrBlank() && onActionClick != null) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -4220,7 +4232,8 @@ private fun HomeDiscoverSearchShelf(
     onActionClick: () -> Unit,
     onItemClick: (Long) -> Unit,
     onPreviewSearchItem: (SearchResultItem) -> Unit,
-    onLoadMore: (() -> Unit)? = null
+    onLoadMore: (() -> Unit)? = null,
+    subtitle: String? = null
 ) {
     val rowState = rememberLazyListState()
     LaunchedEffect(rowState, items.size, onLoadMore) {
@@ -4237,6 +4250,7 @@ private fun HomeDiscoverSearchShelf(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeShelfHeader(
             title = title,
+            subtitle = subtitle,
             actionLabel = actionLabel,
             onActionClick = onActionClick
         )
@@ -4307,6 +4321,7 @@ private fun MediaSummaryRail(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeShelfHeader(
             title = title,
+            subtitle = subtitle,
             actionLabel = actionLabel,
             onActionClick = onActionClick
         )

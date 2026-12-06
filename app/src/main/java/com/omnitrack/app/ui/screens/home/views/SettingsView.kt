@@ -107,6 +107,7 @@ fun SettingsView(
     onNavigateToVisualPresentation: () -> Unit = {},
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
+    onNavigateToExternalApps: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
     onNavigateToChimanewBridge: () -> Unit = {},
     onNavigateToCatalogAddons: () -> Unit = {},
@@ -255,22 +256,10 @@ fun SettingsView(
 
     val advancedRows = listOf(
         SettingRowEntry(
-            icon = Icons.Default.AutoStories,
-            title = "Local Books & External Readers",
-            keywords = "local epub books novels folders moon reader pro sync mrpro offline",
-            onClick = onNavigateToLocalBooks
-        ),
-        SettingRowEntry(
             icon = Icons.Default.SyncAlt,
-            title = "Chimanew Live Bridge",
-            keywords = "chimanew bridge manga chapters categories tachibk backup sync duplicate",
-            onClick = onNavigateToChimanewBridge
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Explore,
-            title = "Catalog Addons",
-            keywords = "addons catalog metadata aiometadata bingecat stremio manifest discover home",
-            onClick = onNavigateToCatalogAddons
+            title = "External Apps",
+            keywords = "external apps local books epub novels folders moon reader pro sync mrpro chimanew bridge manga chapters categories tachibk backup catalog addons aiometadata bingecat",
+            onClick = onNavigateToExternalApps
         ),
         SettingRowEntry(
             icon = Icons.Default.Speed,

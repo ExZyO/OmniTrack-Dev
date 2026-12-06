@@ -250,6 +250,58 @@ class HomeViewModel(
         initializeLibraryMaintenance()
     }
 
+    private fun launchQuietStartupExternalSync() {
+        if (hasRunStartupExternalSync) return
+        hasRunStartupExternalSync = true
+        viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(1_800L)
+            val app = runCatching { com.omnitrack.app.OmniTrackApplication.instance }.getOrNull() ?: return@launch
+            val prefManager = app.preferenceManager
+
+            // 1. Quiet Chimanew startup sync (stores any error in settings instead of noisy popups)
+            runCatching {
+                val chimanewSettings = prefManager.chimanewBridgeSettings.first()
+                if (chimanewSettings.autoSyncOnStartup &&
+                    com.omnitrack.app.data.launcher.ExternalAppLauncher.findInstalledChimanewPackage(app) != null
+                ) {
+                    val res = com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncFromInstalledChimanew(
+                        context = app,
+                        repository = repository,
+                        preferenceManager = prefManager
+                    )
+                    res.fold(
+                        onSuccess = {
+                            if (!chimanewSettings.lastStartupError.isNullOrBlank()) {
+                                prefManager.updateChimanewBridgeSettings { it.copy(lastStartupError = null) }
+                            }
+                        },
+                        onFailure = { err ->
+                            val msg = err.message?.takeIf { it.isNotBlank() } ?: "Could not connect to Chimanew"
+                            prefManager.updateChimanewBridgeSettings { it.copy(lastStartupError = msg) }
+                        }
+                    )
+                }
+            }
+
+            // 2. Quiet Moon+ Reader Pro startup sync (progress + shelves as categories)
+            runCatching {
+                val localSettings = prefManager.localBooksSettings.first()
+                val moonUri = localSettings.moonSyncFolderUri?.takeIf { it.isNotBlank() }
+                if (localSettings.autoSyncOnReturn && moonUri != null) {
+                    val res = com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
+                        context = app,
+                        folderUriString = moonUri,
+                        repository = repository,
+                        preferenceManager = prefManager
+                    )
+                    if (res.matchedBooks > 0 || res.shelfBooksFound > 0) {
+                        prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                    }
+                }
+            }
+        }
+    }
+
     private fun initializeLibraryMaintenance() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -263,6 +315,7 @@ class HomeViewModel(
                 }
                 val items = repository.getAllMediaSummaries().first()
                 _isLoading.value = false
+                launchQuietStartupExternalSync()
                 if (items.isNotEmpty()) {
                     // Smart sync canonical ID updates without requiring data wipe
                     val allItems = repository.getAllMedia().first()
@@ -1777,6 +1830,9 @@ class HomeViewModel(
     }
 
     companion object {
+        @Volatile
+        private var hasRunStartupExternalSync: Boolean = false
+
         fun factory(
             repository: MediaRepository,
             coverCache: com.omnitrack.app.data.cache.CoverCache? = null,

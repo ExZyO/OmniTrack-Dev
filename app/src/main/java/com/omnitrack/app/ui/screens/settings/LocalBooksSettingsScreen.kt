@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +69,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -145,7 +148,7 @@ fun LocalBooksSettingsScreen(
             isSyncingMoon = true
             localStatusText = "Syncing Moon+ Reader Pro progress..."
             val res = runCatching {
-                MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository)
+                MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository, prefManager)
             }.getOrNull()
             if (res != null) {
                 moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
@@ -164,7 +167,7 @@ fun LocalBooksSettingsScreen(
             isSyncingMoon = true
             localStatusText = "Reading .mrpro backup..."
             val res = runCatching {
-                MoonReaderSyncParser.syncFromMrproFile(context, uri, repository)
+                MoonReaderSyncParser.syncFromMrproFile(context, uri, repository, prefManager)
             }.getOrNull()
             if (res != null) {
                 moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
@@ -175,6 +178,18 @@ fun LocalBooksSettingsScreen(
                 localStatusText = "Could not read .mrpro backup"
             }
             isSyncingMoon = false
+        }
+    }
+
+    var showTutorialSheet by remember { mutableStateOf(false) }
+    var checkedFirstTutorial by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!checkedFirstTutorial) {
+            checkedFirstTutorial = true
+            val actual = runCatching { prefManager.localBooksSettings.first() }.getOrNull()
+            if (actual != null && !actual.hasSeenLocalBooksTutorial) {
+                showTutorialSheet = true
+            }
         }
     }
 
@@ -189,14 +204,14 @@ fun LocalBooksSettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+                .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
             Text(
-                text = "Local Books & Readers",
+                text = "Local Books & Moon+",
                 color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
@@ -204,6 +219,14 @@ fun LocalBooksSettingsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(onClick = { showTutorialSheet = true }) {
+                Icon(
+                    Icons.Default.HelpOutline,
+                    contentDescription = "Setup Guide",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             if (settings.folders.isNotEmpty()) {
                 Box(
                     modifier = Modifier
@@ -577,7 +600,8 @@ fun LocalBooksSettingsScreen(
                                         MoonReaderSyncParser.syncFromMoonFolder(
                                             context,
                                             settings.moonSyncFolderUri!!,
-                                            repository
+                                            repository,
+                                            prefManager
                                         )
                                     }.getOrNull()
                                     if (res != null) {
@@ -694,7 +718,7 @@ fun LocalBooksSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
-            // Auto-Sync on App Return
+            // Sync Moon+ Shelves as Categories
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -702,12 +726,57 @@ fun LocalBooksSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Auto-Sync on App Return",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Sync Moon+ Shelves as Categories",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Auto-creates matching Library categories from Moon+ groups",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = settings.syncMoonShelvesAsCategories,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(syncMoonShelvesAsCategories = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
                 )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            // Auto-Sync on Startup & Return
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Auto-Sync on Startup & Return",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Quietly updates progress and shelves in the background",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
                 Switch(
                     checked = settings.autoSyncOnReturn,
                     onCheckedChange = { on ->
@@ -751,6 +820,21 @@ fun LocalBooksSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showTutorialSheet) {
+        MoonReaderTutorialSheet(
+            onDismiss = {
+                showTutorialSheet = false
+                if (!settings.hasSeenLocalBooksTutorial) {
+                    scope.launch { prefManager.updateLocalBooksSettings { it.copy(hasSeenLocalBooksTutorial = true) } }
+                }
+            },
+            onDontShowAgain = {
+                showTutorialSheet = false
+                scope.launch { prefManager.updateLocalBooksSettings { it.copy(hasSeenLocalBooksTutorial = true) } }
+            }
+        )
     }
 }
 
