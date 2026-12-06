@@ -3248,8 +3248,14 @@ class DetailViewModel(
                         val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
                         val allowedBookBanner = bookData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded, "WIKIMEDIA COMMONS") }
                         val allowedBookCover = bookData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                        val isLocalBook = !latest.localEpubUri.isNullOrBlank() ||
+                            !latest.localEpubFolderId.isNullOrBlank() ||
+                            latest.platform.equals("Local EPUB", ignoreCase = true)
+                        val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
+                            ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
                         val nextBanner = latest.bannerUrl
-                        val nextCover = latest.coverUrl.takeIf { it.isNotBlank() } ?: allowedBookCover.orEmpty()
+                        val nextCover = latest.coverUrl.takeIf { it.isNotBlank() }
+                            ?: if (!isLocalBook || allowLocalOnlineArt) allowedBookCover.orEmpty() else ""
                         val updated = latest.copy(
                             openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId,
                             hardcoverId = latest.hardcoverId?.takeIf { it.isNotBlank() } ?: bookData.resolvedHardcoverId,
@@ -3907,8 +3913,13 @@ class DetailViewModel(
                                         currentSyn.endsWith("[") ||
                                         (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
                                     val freshAlCover = animeDetails.coverUrl?.takeIf { it.isNotBlank() }
+                                    val isLocalEntry = !currentItem.localEpubUri.isNullOrBlank() ||
+                                        !currentItem.localEpubFolderId.isNullOrBlank() ||
+                                        currentItem.platform.equals("Local EPUB", ignoreCase = true)
+                                    val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
+                                        ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
                                     val shouldRefreshCover = freshAlCover != null && (
-                                        currentItem.coverUrl.isBlank() ||
+                                        (currentItem.coverUrl.isBlank() && (!isLocalEntry || allowLocalOnlineArt)) ||
                                             (currentItem.coverUrl.contains("anilist.co", ignoreCase = true) &&
                                                 currentItem.coverUrl != freshAlCover &&
                                                 (currentItem.customCoverPath.isNullOrBlank() ||

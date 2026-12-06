@@ -460,15 +460,25 @@ fun LocalBooksSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Use Artwork Priority for Local Books",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Use Artwork Priority for Local Books",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Auto-fetch missing covers online; when off, generates a local book cover instead",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
                 Switch(
                     checked = settings.useArtworkPriorityForLocalBooks,
                     onCheckedChange = { on ->
+                        if (!on) {
+                            com.omnitrack.app.data.artwork.CoverAutoHealManager.clearAllHealed()
+                        }
                         scope.launch { prefManager.updateLocalBooksSettings { it.copy(useArtworkPriorityForLocalBooks = on) } }
                     },
                     colors = SwitchDefaults.colors(

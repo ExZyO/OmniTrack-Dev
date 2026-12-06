@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.model.FanficRating
 import com.omnitrack.app.data.model.FanficSite
+import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.VnNsfwFilterMode
 import com.omnitrack.app.data.model.formatWordCountShort
 import com.omnitrack.app.data.preferences.PreferenceManager
@@ -268,6 +269,167 @@ fun FanficTypographicCover(
                         )
                         Spacer(Modifier.width(4.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+fun isLocalBookEntry(
+    localEpubUri: String? = null,
+    localEpubFolderId: String? = null,
+    platform: String? = null
+): Boolean = !localEpubUri.isNullOrBlank() ||
+    !localEpubFolderId.isNullOrBlank() ||
+    platform.equals("Local EPUB", ignoreCase = true)
+
+fun shouldUseEditorialCoverFallback(
+    mediaType: MediaType,
+    isCustomEntry: Boolean,
+    localEpubUri: String? = null,
+    localEpubFolderId: String? = null,
+    platform: String? = null
+): Boolean = mediaType != MediaType.FANFICTION &&
+    (isCustomEntry || isLocalBookEntry(localEpubUri, localEpubFolderId, platform))
+
+fun resolveEditorialCoverBadge(
+    mediaType: MediaType,
+    isCustomEntry: Boolean,
+    localEpubUri: String? = null,
+    platform: String? = null
+): String = when {
+    platform.equals("WEB_NOVEL", ignoreCase = true) -> "WEBNOVEL"
+    isLocalBookEntry(localEpubUri, null, platform) -> "LOCAL EPUB"
+    isCustomEntry -> mediaType.displayName.uppercase()
+    else -> mediaType.displayName.uppercase()
+}
+
+/**
+ * Editorial book-spine cover rendered automatically for local EPUB and manual entries
+ * when no cover image is available (e.g. embedded cover missing and online auto-fetch disabled).
+ */
+@Composable
+fun EditorialTypographicCover(
+    title: String,
+    author: String? = null,
+    badgeLabel: String? = null,
+    footerLabel: String? = null,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val palette = remember(title, author) {
+        val seed = (title.trim() + "|" + author.orEmpty().trim()).hashCode()
+        FANFIC_PALETTES[abs(seed) % FANFIC_PALETTES.size]
+    }
+    val topLabel = badgeLabel?.trim()?.takeIf { it.isNotBlank() } ?: "LOCAL BOOK"
+    val bottomLabel = footerLabel?.trim()?.takeIf { it.isNotBlank() } ?: "OmniTrack"
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.topColor, palette.bottomColor)
+                    )
+                )
+        ) {
+            // Left book-spine crease highlight
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.accentColor.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            // Subtle inner editorial frame rule
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (compact) 6.dp else 9.dp)
+                    .border(
+                        width = 0.75.dp,
+                        color = palette.accentColor.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (compact) 8.dp else 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Top subtle category label
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.accentColor.copy(alpha = 0.20f))
+                        .border(0.6.dp, palette.accentColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = topLabel,
+                        color = palette.accentColor,
+                        fontSize = if (compact) 7.5.sp else 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Center editorial serif title + optional author
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = title.ifBlank { "Untitled" },
+                        color = Color(0xFFF8FAFC),
+                        fontSize = if (compact) 11.5.sp else 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Serif,
+                        lineHeight = if (compact) 14.5.sp else 18.5.sp,
+                        maxLines = if (compact) 3 else 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!author.isNullOrBlank()) {
+                        Text(
+                            text = "by $author",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = if (compact) 8.5.sp else 10.sp,
+                            fontStyle = FontStyle.Italic,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Bottom spine footer: thin accent rule + label
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(palette.accentColor.copy(alpha = 0.35f))
+                    )
+                    Text(
+                        text = bottomLabel,
+                        color = Color(0xFFCBD5E1),
+                        fontSize = if (compact) 8.sp else 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

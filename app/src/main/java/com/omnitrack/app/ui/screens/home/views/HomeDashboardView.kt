@@ -138,7 +138,10 @@ import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.PreferredTitleLanguage
 import com.omnitrack.app.data.preferences.heroRatingsCacheKey
 import com.omnitrack.app.data.search.SearchResultItem
+import com.omnitrack.app.ui.components.EditorialTypographicCover
 import com.omnitrack.app.ui.components.FanficTypographicCover
+import com.omnitrack.app.ui.components.resolveEditorialCoverBadge
+import com.omnitrack.app.ui.components.shouldUseEditorialCoverFallback
 import com.omnitrack.app.ui.components.focusedAlignment
 import com.omnitrack.app.ui.components.HERO_BACKGROUND_PARALLAX
 import com.omnitrack.app.ui.components.HERO_CONTENT_PARALLAX
@@ -2063,6 +2066,25 @@ fun HomeDashboardView(
                                     compact = true,
                                     isBlurred = false
                                 )
+                            } else if (shouldUseEditorialCoverFallback(
+                                    mediaType = sheetTarget.mediaType,
+                                    isCustomEntry = sheetTarget.isCustomEntry,
+                                    localEpubUri = sheetTarget.localEpubUri,
+                                    platform = sheetTarget.platform
+                                )
+                            ) {
+                                EditorialTypographicCover(
+                                    title = sheetTarget.title,
+                                    author = sheetTarget.bookAuthor,
+                                    badgeLabel = resolveEditorialCoverBadge(
+                                        mediaType = sheetTarget.mediaType,
+                                        isCustomEntry = sheetTarget.isCustomEntry,
+                                        localEpubUri = sheetTarget.localEpubUri,
+                                        platform = sheetTarget.platform
+                                    ),
+                                    footerLabel = sheetTarget.mediaType.displayName,
+                                    compact = true
+                                )
                             }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2382,6 +2404,27 @@ private fun rememberResolvedHomeHeroSlide(
                         isCrossover = localItem.fanficIsCrossover,
                         compact = true,
                         isBlurred = false
+                    )
+                }
+            } else if (coverModel == null && shouldUseEditorialCoverFallback(
+                    mediaType = localItem.mediaType,
+                    isCustomEntry = localItem.isCustomEntry,
+                    localEpubUri = localItem.localEpubUri,
+                    platform = localItem.platform
+                )
+            ) {
+                {
+                    EditorialTypographicCover(
+                        title = localItem.title,
+                        author = localItem.bookAuthor,
+                        badgeLabel = resolveEditorialCoverBadge(
+                            mediaType = localItem.mediaType,
+                            isCustomEntry = localItem.isCustomEntry,
+                            localEpubUri = localItem.localEpubUri,
+                            platform = localItem.platform
+                        ),
+                        footerLabel = localItem.mediaType.displayName,
+                        compact = true
                     )
                 }
             } else null,
@@ -3685,6 +3728,25 @@ private fun ContinueTrackingCard(
                             compact = true,
                             isBlurred = false
                         )
+                    } else if (shouldUseEditorialCoverFallback(
+                            mediaType = item.mediaType,
+                            isCustomEntry = item.isCustomEntry,
+                            localEpubUri = item.localEpubUri,
+                            platform = item.platform
+                        )
+                    ) {
+                        EditorialTypographicCover(
+                            title = item.title,
+                            author = item.bookAuthor,
+                            badgeLabel = resolveEditorialCoverBadge(
+                                mediaType = item.mediaType,
+                                isCustomEntry = item.isCustomEntry,
+                                localEpubUri = item.localEpubUri,
+                                platform = item.platform
+                            ),
+                            footerLabel = item.mediaType.displayName,
+                            compact = true
+                        )
                     }
 
                     if (showQuickPlus) {
@@ -3796,6 +3858,25 @@ private fun ContinueTrackingCard(
                                 isCrossover = item.fanficIsCrossover,
                                 compact = true,
                                 isBlurred = false
+                            )
+                        } else if (shouldUseEditorialCoverFallback(
+                                mediaType = item.mediaType,
+                                isCustomEntry = item.isCustomEntry,
+                                localEpubUri = item.localEpubUri,
+                                platform = item.platform
+                            )
+                        ) {
+                            EditorialTypographicCover(
+                                title = item.title,
+                                author = item.bookAuthor,
+                                badgeLabel = resolveEditorialCoverBadge(
+                                    mediaType = item.mediaType,
+                                    isCustomEntry = item.isCustomEntry,
+                                    localEpubUri = item.localEpubUri,
+                                    platform = item.platform
+                                ),
+                                footerLabel = item.mediaType.displayName,
+                                compact = true
                             )
                         }
                     }
@@ -3944,6 +4025,25 @@ private fun ContinueTrackingCard(
                             isCrossover = item.fanficIsCrossover,
                             compact = true,
                             isBlurred = false
+                        )
+                    } else if (shouldUseEditorialCoverFallback(
+                            mediaType = item.mediaType,
+                            isCustomEntry = item.isCustomEntry,
+                            localEpubUri = item.localEpubUri,
+                            platform = item.platform
+                        )
+                    ) {
+                        EditorialTypographicCover(
+                            title = item.title,
+                            author = item.bookAuthor,
+                            badgeLabel = resolveEditorialCoverBadge(
+                                mediaType = item.mediaType,
+                                isCustomEntry = item.isCustomEntry,
+                                localEpubUri = item.localEpubUri,
+                                platform = item.platform
+                            ),
+                            footerLabel = item.mediaType.displayName,
+                            compact = true
                         )
                     }
 
@@ -4349,7 +4449,20 @@ private fun MediaSummaryRail(
                     fanficSiteCode = summary.fanficSourceSite,
                     fanficRating = summary.fanficRating,
                     fanficWordCount = summary.fanficWordCount,
-                    fanficIsCrossover = summary.fanficIsCrossover
+                    fanficIsCrossover = summary.fanficIsCrossover,
+                    useEditorialFallback = shouldUseEditorialCoverFallback(
+                        mediaType = summary.mediaType,
+                        isCustomEntry = summary.isCustomEntry,
+                        localEpubUri = summary.localEpubUri,
+                        platform = summary.platform
+                    ),
+                    editorialBadge = resolveEditorialCoverBadge(
+                        mediaType = summary.mediaType,
+                        isCustomEntry = summary.isCustomEntry,
+                        localEpubUri = summary.localEpubUri,
+                        platform = summary.platform
+                    ),
+                    editorialFooter = summary.mediaType.displayName
                 )
             }
         }

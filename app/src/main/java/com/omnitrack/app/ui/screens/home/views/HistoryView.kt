@@ -76,7 +76,10 @@ import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.ui.components.EditorialTypographicCover
 import com.omnitrack.app.ui.components.FanficTypographicCover
+import com.omnitrack.app.ui.components.resolveEditorialCoverBadge
+import com.omnitrack.app.ui.components.shouldUseEditorialCoverFallback
 import com.omnitrack.app.ui.components.MultiSelectBottomActionDock
 import com.omnitrack.app.ui.components.MultiSelectCheckBadge
 import com.omnitrack.app.ui.components.MultiSelectTopBar
@@ -685,6 +688,25 @@ fun HistoryView(
                                 compact = true,
                                 isBlurred = false
                             )
+                        } else if (shouldUseEditorialCoverFallback(
+                                mediaType = sheetTarget.mediaType,
+                                isCustomEntry = sheetTarget.isCustomEntry,
+                                localEpubUri = sheetTarget.localEpubUri,
+                                platform = sheetTarget.platform
+                            )
+                        ) {
+                            EditorialTypographicCover(
+                                title = sheetTarget.title,
+                                author = sheetTarget.bookAuthor,
+                                badgeLabel = resolveEditorialCoverBadge(
+                                    mediaType = sheetTarget.mediaType,
+                                    isCustomEntry = sheetTarget.isCustomEntry,
+                                    localEpubUri = sheetTarget.localEpubUri,
+                                    platform = sheetTarget.platform
+                                ),
+                                footerLabel = sheetTarget.mediaType.displayName,
+                                compact = true
+                            )
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -938,6 +960,25 @@ private fun HistoryHairlineRow(
                     isCrossover = item.fanficIsCrossover,
                     compact = true,
                     isBlurred = false
+                )
+            } else if (shouldUseEditorialCoverFallback(
+                    mediaType = item.mediaType,
+                    isCustomEntry = item.isCustomEntry,
+                    localEpubUri = item.localEpubUri,
+                    platform = item.platform
+                )
+            ) {
+                EditorialTypographicCover(
+                    title = item.title,
+                    author = item.bookAuthor,
+                    badgeLabel = resolveEditorialCoverBadge(
+                        mediaType = item.mediaType,
+                        isCustomEntry = item.isCustomEntry,
+                        localEpubUri = item.localEpubUri,
+                        platform = item.platform
+                    ),
+                    footerLabel = item.mediaType.displayName,
+                    compact = true
                 )
             }
         }

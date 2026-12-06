@@ -325,6 +325,21 @@ fun MediaCard(
                 null -> false
                 else -> !fanficArtFailed
             }
+            val useEditorialCover = !hasRenderableArt && shouldUseEditorialCoverFallback(
+                mediaType = item.mediaType,
+                isCustomEntry = item.isCustomEntry,
+                localEpubUri = item.localEpubUri,
+                platform = item.platform
+            )
+            androidx.compose.runtime.LaunchedEffect(hasRenderableArt, healedCover, item.id, item.mediaType, item.isCustomEntry, isLandscape) {
+                if (!isLandscape && !hasRenderableArt && healedCover == null && item.id > 0L && item.mediaType != MediaType.FANFICTION && !item.isCustomEntry) {
+                    com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                        context = context,
+                        mediaId = item.id,
+                        failedUrl = item.customCoverPath ?: item.coverUrl
+                    )
+                }
+            }
             var unblurredByTap by remember(item.id, activeModel) { mutableStateOf(false) }
             val isFanficBlurred = item.mediaType == MediaType.FANFICTION &&
                 !unblurredByTap &&
@@ -341,6 +356,19 @@ fun MediaCard(
                     isCrossover = item.fanficIsCrossover,
                     compact = isLandscape,
                     isBlurred = false
+                )
+            } else if (useEditorialCover) {
+                EditorialTypographicCover(
+                    title = item.title,
+                    author = item.bookAuthor,
+                    badgeLabel = resolveEditorialCoverBadge(
+                        mediaType = item.mediaType,
+                        isCustomEntry = item.isCustomEntry,
+                        localEpubUri = item.localEpubUri,
+                        platform = item.platform
+                    ),
+                    footerLabel = item.mediaType.displayName,
+                    compact = isLandscape
                 )
             } else {
                 AsyncImage(

@@ -1021,6 +1021,11 @@ object LocalEpubScanner {
                 lastUpdated = System.currentTimeMillis()
             )
             repository.updateMedia(updated)
+            com.omnitrack.app.data.artwork.CoverAutoHealManager.clearHealedForItem(
+                url1 = item.customCoverPath,
+                url2 = item.coverUrl,
+                itemKey = com.omnitrack.app.data.artwork.CoverAutoHealManager.itemKeyForEntity(item)
+            )
             unlinkedCount++
         }
         unlinkedCount

@@ -3141,6 +3141,25 @@ private fun LibraryListRow(
                     isCrossover = item.fanficIsCrossover,
                     compact = true
                 )
+            } else if (!hasThumbImg && com.omnitrack.app.ui.components.shouldUseEditorialCoverFallback(
+                    mediaType = item.mediaType,
+                    isCustomEntry = item.isCustomEntry,
+                    localEpubUri = item.localEpubUri,
+                    platform = item.platform
+                )
+            ) {
+                com.omnitrack.app.ui.components.EditorialTypographicCover(
+                    title = item.title,
+                    author = item.bookAuthor,
+                    badgeLabel = com.omnitrack.app.ui.components.resolveEditorialCoverBadge(
+                        mediaType = item.mediaType,
+                        isCustomEntry = item.isCustomEntry,
+                        localEpubUri = item.localEpubUri,
+                        platform = item.platform
+                    ),
+                    footerLabel = item.mediaType.displayName,
+                    compact = true
+                )
             } else {
                 AsyncImage(
                     model = rowImageRequest,

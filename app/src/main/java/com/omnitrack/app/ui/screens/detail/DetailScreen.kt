@@ -148,7 +148,10 @@ import com.omnitrack.app.ui.components.BackgroundMode
 import com.omnitrack.app.ui.components.ChapterStepper
 import com.omnitrack.app.ui.components.CoverGlowBox
 import com.omnitrack.app.ui.components.CustomEntryEditorSheet
+import com.omnitrack.app.ui.components.EditorialTypographicCover
 import com.omnitrack.app.ui.components.FanficTypographicCover
+import com.omnitrack.app.ui.components.resolveEditorialCoverBadge
+import com.omnitrack.app.ui.components.shouldUseEditorialCoverFallback
 import com.omnitrack.app.ui.components.FanficWebViewSheet
 import com.omnitrack.app.ui.components.FullScreenCoverViewerDialog
 import com.omnitrack.app.ui.components.featherArtwork
@@ -5101,6 +5104,10 @@ private fun DetailCenteredCoverHeroSection(
                     }
                     var coverAttempt by remember(coverCandidates) { mutableIntStateOf(0) }
                     val activeCoverModel = coverCandidates.getOrNull(coverAttempt) ?: coverImageModel
+                    var centeredCoverFailed by remember(activeCoverModel) { mutableStateOf(false) }
+                    val hasCenteredRenderableCover = activeCoverModel != null &&
+                        (activeCoverModel !is String || activeCoverModel.isNotBlank()) &&
+                        !centeredCoverFailed
                     LaunchedEffect(activeCoverModel, healedCover, item.id, item.mediaType) {
                         val isBlankCover = activeCoverModel == null || (activeCoverModel is String && activeCoverModel.isBlank())
                         if (isBlankCover && healedCover == null && item.mediaType != MediaType.FANFICTION) {
@@ -5135,52 +5142,77 @@ private fun DetailCenteredCoverHeroSection(
                             }
                         }
                     }
-                    val centeredCoverReq = remember(activeCoverModel, context) {
-                        ImageRequest.Builder(context)
-                            .data(activeCoverModel)
-                            .crossfade(false)
-                            .build()
+                    if (!hasCenteredRenderableCover && shouldUseEditorialCoverFallback(
+                            mediaType = item.mediaType,
+                            isCustomEntry = item.isCustomEntry,
+                            localEpubUri = item.localEpubUri,
+                            localEpubFolderId = item.localEpubFolderId,
+                            platform = item.platform
+                        )
+                    ) {
+                        EditorialTypographicCover(
+                            title = item.title,
+                            author = item.bookAuthor,
+                            badgeLabel = resolveEditorialCoverBadge(
+                                mediaType = item.mediaType,
+                                isCustomEntry = item.isCustomEntry,
+                                localEpubUri = item.localEpubUri,
+                                platform = item.platform
+                            ),
+                            footerLabel = item.mediaType.displayName,
+                            compact = false
+                        )
+                    } else {
+                        val centeredCoverReq = remember(activeCoverModel, context) {
+                            ImageRequest.Builder(context)
+                                .data(activeCoverModel)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = centeredCoverReq,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            onError = {
+                                (activeCoverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                    (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                                }
+                                if (coverAttempt + 1 < coverCandidates.size) {
+                                    coverAttempt += 1
+                                } else {
+                                    centeredCoverFailed = true
+                                    if (item.id > 0L) {
+                                        com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                            context = context,
+                                            mediaId = item.id,
+                                            failedUrl = (activeCoverModel as? String) ?: item.customCoverPath ?: item.coverUrl
+                                        )
+                                    } else if (item.mediaType != MediaType.FANFICTION) {
+                                        com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealExternalCover(
+                                            context = context,
+                                            request = com.omnitrack.app.data.artwork.ExternalCoverHealRequest(
+                                                title = item.title,
+                                                mediaType = item.mediaType,
+                                                nativeTitle = item.nativeTitle,
+                                                originCountry = item.originCountry,
+                                                anilistId = item.anilistId,
+                                                malId = item.malId,
+                                                tmdbId = item.tmdbId,
+                                                mangadexId = item.mangadexId,
+                                                vndbId = item.vndbId,
+                                                steamAppId = item.steamAppId,
+                                                openLibraryId = item.openLibraryId,
+                                                bookAuthor = item.bookAuthor,
+                                                comicVineId = item.comicVineId,
+                                                failedUrl = (activeCoverModel as? String) ?: item.coverUrl
+                                            )
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
-                    AsyncImage(
-                        model = centeredCoverReq,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        onError = {
-                            (activeCoverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
-                                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
-                            }
-                            if (coverAttempt + 1 < coverCandidates.size) {
-                                coverAttempt += 1
-                            } else if (item.id > 0L) {
-                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
-                                    context = context,
-                                    mediaId = item.id,
-                                    failedUrl = (activeCoverModel as? String) ?: item.customCoverPath ?: item.coverUrl
-                                )
-                            } else if (item.mediaType != MediaType.FANFICTION) {
-                                com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealExternalCover(
-                                    context = context,
-                                    request = com.omnitrack.app.data.artwork.ExternalCoverHealRequest(
-                                        title = item.title,
-                                        mediaType = item.mediaType,
-                                        nativeTitle = item.nativeTitle,
-                                        originCountry = item.originCountry,
-                                        anilistId = item.anilistId,
-                                        malId = item.malId,
-                                        tmdbId = item.tmdbId,
-                                        mangadexId = item.mangadexId,
-                                        vndbId = item.vndbId,
-                                        steamAppId = item.steamAppId,
-                                        openLibraryId = item.openLibraryId,
-                                        bookAuthor = item.bookAuthor,
-                                        comicVineId = item.comicVineId,
-                                        failedUrl = (activeCoverModel as? String) ?: item.coverUrl
-                                    )
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
                 }
                 if (isEditorialBookLike) {
                     Box(
@@ -5545,6 +5577,10 @@ private fun DetailClassicHeaderSection(
                 }
                 var classicCoverAttempt by remember(classicCoverCandidates) { mutableIntStateOf(0) }
                 val activeClassicCover = classicCoverCandidates.getOrNull(classicCoverAttempt) ?: coverImageModel
+                var classicCoverFailed by remember(activeClassicCover) { mutableStateOf(false) }
+                val hasClassicRenderableCover = activeClassicCover != null &&
+                    (activeClassicCover !is String || activeClassicCover.isNotBlank()) &&
+                    !classicCoverFailed
                 LaunchedEffect(activeClassicCover, healedClassicCover, item.id, item.mediaType) {
                     val isBlankCover = activeClassicCover == null || (activeClassicCover is String && activeClassicCover.isBlank())
                     if (isBlankCover && healedClassicCover == null && item.mediaType != MediaType.FANFICTION) {
@@ -5577,51 +5613,76 @@ private fun DetailClassicHeaderSection(
                         }
                     }
                 }
-                AsyncImage(
-                    model = activeClassicCover,
-                    contentDescription = item.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    onError = {
-                        (activeClassicCover as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
-                            (coverContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                if (!hasClassicRenderableCover && shouldUseEditorialCoverFallback(
+                        mediaType = item.mediaType,
+                        isCustomEntry = item.isCustomEntry,
+                        localEpubUri = item.localEpubUri,
+                        localEpubFolderId = item.localEpubFolderId,
+                        platform = item.platform
+                    )
+                ) {
+                    EditorialTypographicCover(
+                        title = item.title,
+                        author = item.bookAuthor,
+                        badgeLabel = resolveEditorialCoverBadge(
+                            mediaType = item.mediaType,
+                            isCustomEntry = item.isCustomEntry,
+                            localEpubUri = item.localEpubUri,
+                            platform = item.platform
+                        ),
+                        footerLabel = item.mediaType.displayName,
+                        compact = true
+                    )
+                } else {
+                    AsyncImage(
+                        model = activeClassicCover,
+                        contentDescription = item.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        onError = {
+                            (activeClassicCover as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
+                                (coverContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
+                            }
+                            if (classicCoverAttempt + 1 < classicCoverCandidates.size) {
+                                classicCoverAttempt += 1
+                            } else {
+                                classicCoverFailed = true
+                                if (item.id > 0L) {
+                                    com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
+                                        context = coverContext,
+                                        mediaId = item.id,
+                                        failedUrl = (activeClassicCover as? String) ?: item.customCoverPath ?: item.coverUrl
+                                    )
+                                } else if (item.mediaType != MediaType.FANFICTION) {
+                                    com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealExternalCover(
+                                        context = coverContext,
+                                        request = com.omnitrack.app.data.artwork.ExternalCoverHealRequest(
+                                            title = item.title,
+                                            mediaType = item.mediaType,
+                                            nativeTitle = item.nativeTitle,
+                                            originCountry = item.originCountry,
+                                            anilistId = item.anilistId,
+                                            malId = item.malId,
+                                            tmdbId = item.tmdbId,
+                                            mangadexId = item.mangadexId,
+                                            vndbId = item.vndbId,
+                                            steamAppId = item.steamAppId,
+                                            openLibraryId = item.openLibraryId,
+                                            bookAuthor = item.bookAuthor,
+                                            comicVineId = item.comicVineId,
+                                            failedUrl = (activeClassicCover as? String) ?: item.coverUrl
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        onSuccess = {
+                            if (activeClassicCover is String) {
+                                onCoverLoaded(activeClassicCover)
+                            }
                         }
-                        if (classicCoverAttempt + 1 < classicCoverCandidates.size) {
-                            classicCoverAttempt += 1
-                        } else if (item.id > 0L) {
-                            com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
-                                context = coverContext,
-                                mediaId = item.id,
-                                failedUrl = (activeClassicCover as? String) ?: item.customCoverPath ?: item.coverUrl
-                            )
-                        } else if (item.mediaType != MediaType.FANFICTION) {
-                            com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealExternalCover(
-                                context = coverContext,
-                                request = com.omnitrack.app.data.artwork.ExternalCoverHealRequest(
-                                    title = item.title,
-                                    mediaType = item.mediaType,
-                                    nativeTitle = item.nativeTitle,
-                                    originCountry = item.originCountry,
-                                    anilistId = item.anilistId,
-                                    malId = item.malId,
-                                    tmdbId = item.tmdbId,
-                                    mangadexId = item.mangadexId,
-                                    vndbId = item.vndbId,
-                                    steamAppId = item.steamAppId,
-                                    openLibraryId = item.openLibraryId,
-                                    bookAuthor = item.bookAuthor,
-                                    comicVineId = item.comicVineId,
-                                    failedUrl = (activeClassicCover as? String) ?: item.coverUrl
-                                )
-                            )
-                        }
-                    },
-                    onSuccess = {
-                        if (activeClassicCover is String) {
-                            onCoverLoaded(activeClassicCover)
-                        }
-                    }
-                )
+                    )
+                }
             }
         }
 

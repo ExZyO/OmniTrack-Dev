@@ -2499,11 +2499,13 @@ class PreferenceManager(private val context: Context) {
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
             val raw = prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON].orEmpty()
-            if (raw.isBlank()) LocalBooksSettings()
+            val resolved = if (raw.isBlank()) LocalBooksSettings()
             else runCatching {
                 kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
                     .decodeFromString<LocalBooksSettings>(raw)
             }.getOrDefault(LocalBooksSettings())
+            cachedLocalBooksSettings = resolved
+            resolved
         }
         .distinctUntilChanged()
 
@@ -2514,6 +2516,7 @@ class PreferenceManager(private val context: Context) {
             val current = if (raw.isBlank()) LocalBooksSettings()
             else runCatching { codec.decodeFromString<LocalBooksSettings>(raw) }.getOrDefault(LocalBooksSettings())
             val next = transform(current)
+            cachedLocalBooksSettings = next
             prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON] = codec.encodeToString(LocalBooksSettings.serializer(), next)
         }
     }
@@ -3352,6 +3355,9 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedFanficNsfwFilterMode: VnNsfwFilterMode = VnNsfwFilterMode.BLUR_TAP
+
+        @Volatile
+        var cachedLocalBooksSettings: LocalBooksSettings = LocalBooksSettings()
 
         @Volatile
         var cachedSteamGridDbApiKey: String = ""
