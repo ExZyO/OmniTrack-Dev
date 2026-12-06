@@ -1242,7 +1242,7 @@ fun HomeDashboardView(
                                 }
                             }
                         }
-                    } else if (!isInitialLoading && !isLoadingTrending) {
+                    } else if (!isInitialLoading && (heroSettings.heroSource != HomeHeroSource.TRENDING || trendingItems.isNotEmpty())) {
                         EmptyHomeHeroCard(onDiscoverClick = onNavigateToDiscover)
                     } else {
                         val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }

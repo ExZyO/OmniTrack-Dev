@@ -340,8 +340,9 @@ class EnrichmentRepository(
                     newClearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
                 }
             }
-            if (newClearart.isNullOrBlank() && !resolvedImdbId.isNullOrBlank() && resolvedImdbId.startsWith("tt", ignoreCase = true)) {
-                newClearart = fetchMetahubClearart(resolvedImdbId)
+            val imdb = item.imdbId
+            if (newClearart.isNullOrBlank() && !imdb.isNullOrBlank() && imdb.startsWith("tt", ignoreCase = true)) {
+                newClearart = fetchMetahubClearart(imdb)
             }
             if (newClearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0) {
                 newClearart = fetchAniZipClearlogo(item.anilistId)

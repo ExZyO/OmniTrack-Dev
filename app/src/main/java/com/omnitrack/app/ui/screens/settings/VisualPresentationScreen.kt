@@ -1077,7 +1077,7 @@ private fun LivePresentationMockup(
             )
             if (!isCenteredCover) {
                 Text(
-                    text = if (isFullBleed) "Full-Bleed" else "16:9 Cinema",
+                    text = "Full-Bleed",
                     fontSize = 10.5.sp,
                     color = TextSecondary,
                     fontWeight = FontWeight.Medium

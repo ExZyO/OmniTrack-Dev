@@ -454,7 +454,8 @@ object LocalEpubScanner {
                 } else emptyList()
                 val spineCount = Regex("""<itemref\b[^>]*>""", RegexOption.IGNORE_CASE)
                     .findAll(xml)
-                    .count { tag ->
+                    .count { match ->
+                        val tag = match.value
                         !tag.contains("linear=\"no\"", ignoreCase = true) &&
                             !Regex("""idref\s*=\s*["'](?:cover|title|toc|nav|copyright|colophon|insert)""", RegexOption.IGNORE_CASE).containsMatchIn(tag)
                     }

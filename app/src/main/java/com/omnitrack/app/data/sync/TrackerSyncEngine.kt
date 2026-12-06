@@ -1556,16 +1556,16 @@ class TrackerSyncEngine(
     suspend fun importMdblistLibrary(onStatus: (String) -> Unit): TrackerImportResult = withContext(Dispatchers.IO) {
         val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
         if (apiKey.isBlank() || !com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) {
-            return@withContext TrackerImportResult(0, 0, "MDBList tracker not enabled")
+            return@withContext TrackerImportResult(0, 0, 0, "MDBList tracker not enabled")
         }
         onStatus("Pulling MDBList watched history & ratings...")
         var updated = 0
-        val allLocal = repository.getAllMedia().first()
+        val allLocal = repository.getAllMedia().firstOrNull().orEmpty()
         val eligible = allLocal.filter {
             (it.mediaType == MediaType.MOVIE || it.mediaType == MediaType.SHOW || it.mediaType == MediaType.ANIME) &&
                 (!it.imdbId.isNullOrBlank() || it.tmdbId != null)
         }
-        if (eligible.isEmpty()) return@withContext TrackerImportResult(0, 0, null)
+        if (eligible.isEmpty()) return@withContext TrackerImportResult(0, 0, 0, null)
 
         val watchedBody = mdblistGet("/sync/watched", apiKey)
         val ratingsBody = mdblistGet("/sync/ratings", apiKey)
@@ -1655,7 +1655,7 @@ class TrackerSyncEngine(
             }
             if (changed) updated++
         }
-        TrackerImportResult(0, updated, null)
+        TrackerImportResult(0, updated, 0, null)
     }
 
     private suspend fun pushSimkl(
