@@ -356,7 +356,8 @@ data class InstalledCatalogAddon(
 @Serializable
 data class CatalogAddonsSettings(
     val addons: List<InstalledCatalogAddon> = emptyList(),
-    val useAddonsForDetailsMeta: Boolean = true
+    val useAddonsForDetailsMeta: Boolean = true,
+    val disabledHomeAddonRailIds: Set<String> = emptySet()
 )
 
 enum class BannerSizing(val displayName: String, val description: String) {
@@ -400,6 +401,7 @@ enum class HomeRowKey(val displayName: String, val description: String) {
     ON_HOLD("On Hold", "Paused entries waiting to be resumed"),
     DROPPED("Dropped", "Titles you decided to stop tracking"),
     CUSTOM_CATEGORIES("Custom Categories", "Horizontal shelves for your visible custom categories"),
+    CATALOG_ADDONS("Catalog Addon Shelves", "Custom catalog rows from your installed addons"),
     DISCOVER_TASTE_MATCHED("Because You Liked", "Personalized picks matched to your highest-rated titles"),
     DISCOVER_TOP_10("Top 10 Today", "Numbered countdown of today's most popular titles"),
     DISCOVER_CRITICS_PICK("Daily Critics' Pick", "Acclaimed spotlight recommendation updated daily"),
@@ -1185,6 +1187,15 @@ class PreferenceManager(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = (prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] ?: emptySet()).toMutableSet()
             if (enabled) current.removeAll(ids.toSet()) else current.addAll(ids)
+            prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] = current
+        }
+    }
+
+    suspend fun setDiscoverShelvesEnabled(shelfIds: List<String>, enabled: Boolean) {
+        if (shelfIds.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] ?: emptySet()).toMutableSet()
+            if (enabled) current.removeAll(shelfIds.toSet()) else current.addAll(shelfIds)
             prefs[PreferencesKeys.DISCOVER_DISABLED_SHELVES] = current
         }
     }
@@ -2564,6 +2575,17 @@ class PreferenceManager(private val context: Context) {
             else runCatching { codec.decodeFromString<CatalogAddonsSettings>(raw) }.getOrDefault(CatalogAddonsSettings())
             val next = transform(current)
             prefs[PreferencesKeys.CATALOG_ADDONS_SETTINGS_JSON] = codec.encodeToString(CatalogAddonsSettings.serializer(), next)
+        }
+    }
+
+    suspend fun setHomeAddonRailEnabled(railId: String, enabled: Boolean) {
+        updateCatalogAddonsSettings { current ->
+            val nextDisabled = if (enabled) {
+                current.disabledHomeAddonRailIds - railId
+            } else {
+                current.disabledHomeAddonRailIds + railId
+            }
+            current.copy(disabledHomeAddonRailIds = nextDisabled)
         }
     }
 

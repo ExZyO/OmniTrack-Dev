@@ -279,6 +279,11 @@ fun HomeDashboardView(
     val homeAddonRails by remember(homeViewModel) {
         homeViewModel?.addonRails ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val catalogAddonsSettings by remember(heroPrefManager) {
+        heroPrefManager?.catalogAddonsSettings ?: kotlinx.coroutines.flow.flowOf(
+            com.omnitrack.app.data.preferences.CatalogAddonsSettings()
+        )
+    }.collectAsState(initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings())
     val showHeroTitleLogos by remember(heroPrefManager) {
         heroPrefManager?.showHeroTitleLogos ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedShowHeroTitleLogos)
     }.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
@@ -318,10 +323,11 @@ fun HomeDashboardView(
     LaunchedEffect(heroSettings.defaultCategory) {
         selectedCategory = heroSettings.defaultCategory
     }
-    val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory) {
+    val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory, catalogAddonsSettings.disabledHomeAddonRailIds) {
         homeAddonRails.filter { rail ->
             rail.showOnHome &&
                 rail.items.isNotEmpty() &&
+                rail.railId !in catalogAddonsSettings.disabledHomeAddonRailIds &&
                 (selectedCategory == MediaType.ALL || rail.mediaType == selectedCategory)
         }
     }
@@ -1675,6 +1681,25 @@ fun HomeDashboardView(
                         }
                     }
 
+                    HomeRowKey.CATALOG_ADDONS -> {
+                        visibleHomeAddonRails.forEach { rail ->
+                            item(key = "home_${rail.railId}", contentType = "discover_shelf") {
+                                HomeDiscoverSearchShelf(
+                                    title = rail.title,
+                                    subtitle = rail.addonName,
+                                    actionLabel = "",
+                                    items = rail.items,
+                                    allMedia = allMedia,
+                                    cardWidth = posterWidthDp,
+                                    cardHeight = posterHeightDp,
+                                    onActionClick = onNavigateToDiscover,
+                                    onItemClick = onItemClick,
+                                    onPreviewSearchItem = onPreviewSearchItem
+                                )
+                            }
+                        }
+                    }
+
                     HomeRowKey.DISCOVER_TASTE_MATCHED -> {
                         if (tasteMatchedSeed != null && tasteMatchedItems.isNotEmpty()) {
                             item(key = "row_discover_taste_matched") {
@@ -1879,24 +1904,6 @@ fun HomeDashboardView(
                             }
                         }
                     }
-                }
-            }
-
-            // Catalog Addon Rails configured for Home (AIOMetadata / BingeCat / custom manifests)
-            visibleHomeAddonRails.forEach { rail ->
-                item(key = "home_${rail.railId}", contentType = "discover_shelf") {
-                    HomeDiscoverSearchShelf(
-                        title = rail.title,
-                        subtitle = rail.addonName,
-                        actionLabel = "",
-                        items = rail.items,
-                        allMedia = allMedia,
-                        cardWidth = posterWidthDp,
-                        cardHeight = posterHeightDp,
-                        onActionClick = onNavigateToDiscover,
-                        onItemClick = onItemClick,
-                        onPreviewSearchItem = onPreviewSearchItem
-                    )
                 }
             }
         }

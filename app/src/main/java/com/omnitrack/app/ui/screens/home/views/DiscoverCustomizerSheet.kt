@@ -94,6 +94,9 @@ fun DiscoverCustomizerSheet(
     val settings by preferenceManager.discoverCustomizationSettings.collectAsState(
         initial = DiscoverCustomizationSettings()
     )
+    val catalogAddonsSettings by preferenceManager.catalogAddonsSettings.collectAsState(
+        initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
+    )
     val fanfictionEnabled by preferenceManager.fanfictionEnabled.collectAsState(initial = true)
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedShelfCategory by remember { mutableStateOf(MediaType.ALL) }
@@ -102,8 +105,26 @@ fun DiscoverCustomizerSheet(
     val orderedCategoryShelves = remember { mutableStateListOf<DiscoverShelfDef>() }
     var isDraggingShelf by remember { mutableStateOf(false) }
 
-    val baseShelvesForCategory = remember(selectedShelfCategory, settings.shelfOrders) {
-        val raw = DiscoverShelfCatalog.shelvesForCategory(selectedShelfCategory)
+    val baseShelvesForCategory = remember(selectedShelfCategory, settings.shelfOrders, catalogAddonsSettings) {
+        val addonDefs = catalogAddonsSettings.addons
+            .filter { it.enabled && it.showInDiscover }
+            .flatMap { addon ->
+                addon.catalogs.filterNot { it.isSearchOnly }.take(6).map { addon to it }
+            }
+            .take(12)
+            .filter { (_, cat) ->
+                selectedShelfCategory == MediaType.ALL ||
+                    inferAddonCatalogMediaType(cat.type, cat.id, cat.name) == selectedShelfCategory
+            }
+            .map { (addon, cat) ->
+                DiscoverShelfDef(
+                    id = "addon_${addon.id}_${cat.type}_${cat.id}",
+                    category = selectedShelfCategory,
+                    key = cat.id,
+                    title = "${cat.name} · ${addon.name}"
+                )
+            }
+        val raw = DiscoverShelfCatalog.shelvesForCategory(selectedShelfCategory) + addonDefs
         val savedOrder = settings.shelfOrders[selectedShelfCategory.name].orEmpty()
         if (savedOrder.isEmpty()) raw
         else {
@@ -319,8 +340,9 @@ fun DiscoverCustomizerSheet(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
+                                    val targetIds = orderedCategoryShelves.map { it.id }
                                     scope.launch {
-                                        preferenceManager.setDiscoverVerticalShelvesEnabled(selectedShelfCategory, !anyEnabled)
+                                        preferenceManager.setDiscoverShelvesEnabled(targetIds, !anyEnabled)
                                     }
                                 }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -382,17 +404,40 @@ fun DiscoverCustomizerSheet(
 
                                     Spacer(modifier = Modifier.width(10.dp))
 
-                                    Text(
-                                        text = def.title,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (enabled) TextPrimary else TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(end = 8.dp)
-                                    )
+                                            .padding(end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = def.title,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (enabled) TextPrimary else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (def.id.startsWith("addon_")) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(AccentGold.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ADDON",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = AccentGold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
 
                                     Switch(
                                         checked = enabled,
@@ -786,5 +831,19 @@ private fun DiscoverSwitchRow(
                 uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
             )
         )
+    }
+}
+
+private fun inferAddonCatalogMediaType(type: String, id: String, name: String): MediaType {
+    val t = type.trim().lowercase()
+    val hint = "${id.lowercase()} ${name.lowercase()}"
+    return when {
+        t == "anime" || "anime" in hint -> MediaType.ANIME
+        t == "movie" || t == "movies" -> MediaType.MOVIE
+        t == "book" || t == "books" -> MediaType.BOOK
+        t == "manga" -> MediaType.MANGA
+        t == "comic" || t == "comics" -> MediaType.COMIC
+        t == "game" || t == "games" -> MediaType.GAME
+        else -> MediaType.SHOW
     }
 }

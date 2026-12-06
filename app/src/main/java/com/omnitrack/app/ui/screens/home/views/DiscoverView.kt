@@ -210,10 +210,11 @@ fun DiscoverView(
         homeViewModel?.addonRails ?: MutableStateFlow<List<com.omnitrack.app.data.addons.AddonCatalogRail>>(emptyList())
     }
     val addonRails by addonRailsFlow.collectAsState()
-    val visibleDiscoverAddonRails = remember(addonRails, selectedFilter) {
+    val visibleDiscoverAddonRails = remember(addonRails, selectedFilter, discoverSettings.disabledShelves) {
         addonRails.filter { rail ->
             rail.showInDiscover &&
                 rail.items.isNotEmpty() &&
+                rail.railId !in discoverSettings.disabledShelves &&
                 (selectedFilter == MediaType.ALL || rail.mediaType == selectedFilter)
         }
     }
@@ -1430,6 +1431,20 @@ fun DiscoverView(
                 }
             }
 
+            val orderedDiscoverShelves = remember(activeDefs, visibleDiscoverAddonRails, discoverSettings.shelfOrders, selectedFilter) {
+                val combined: List<DiscoverOrderedShelf> =
+                    activeDefs.map { DiscoverOrderedShelf.Native(it) } +
+                        visibleDiscoverAddonRails.map { DiscoverOrderedShelf.Addon(it) }
+                val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
+                if (savedOrder.isEmpty()) combined
+                else {
+                    val rank = savedOrder.withIndex().associate { (i, id) -> id to i }
+                    combined.withIndex()
+                        .sortedWith(compareBy<IndexedValue<DiscoverOrderedShelf>> { rank[it.value.shelfId] ?: Int.MAX_VALUE }.thenBy { it.index })
+                        .map { it.value }
+                }
+            }
+
             val heroPool = remember(activeDefs, discoverShelves, allMedia) {
                 val raw = activeDefs.flatMap { def ->
                     discoverShelves[def.id]?.items?.take(4).orEmpty()
@@ -1744,7 +1759,7 @@ fun DiscoverView(
                     }
                 }
 
-                if (activeDefs.isEmpty()) {
+                if (orderedDiscoverShelves.isEmpty()) {
                     item(key = "discover_all_disabled") {
                         Column(
                             modifier = Modifier
@@ -1774,184 +1789,207 @@ fun DiscoverView(
                     }
                 }
 
-                // Curated & Infinitely Paginated Horizontal Poster Rails
-                activeDefs.forEach { def ->
-                    val state = discoverShelves[def.id]
-                    val rawItems = state?.items.orEmpty()
-                    val filteredItems = filterBySubfilters(rawItems, if (def.category == MediaType.ALL) selectedFilter else def.category)
-                    val isAudiobooks = def.id == "BOOK:audiobooks"
+                // Curated & Infinitely Paginated Horizontal Poster Rails + Catalog Addon Rails (unified order)
+                orderedDiscoverShelves.forEach { orderedEntry ->
+                    when (orderedEntry) {
+                        is DiscoverOrderedShelf.Native -> {
+                            val def = orderedEntry.def
+                            val state = discoverShelves[def.id]
+                            val rawItems = state?.items.orEmpty()
+                            val filteredItems = filterBySubfilters(rawItems, if (def.category == MediaType.ALL) selectedFilter else def.category)
+                            val isAudiobooks = def.id == "BOOK:audiobooks"
 
-                    if (state == null || (state.isLoading && rawItems.isEmpty())) {
-                        item(key = "skel_${def.id}") {
-                            DiscoverShelfSkeletonRow(
-                                title = def.title,
-                                isSquare = isAudiobooks,
-                                onHideShelf = {
-                                    scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
-                                }
-                            )
-                        }
-                    } else if (filteredItems.isNotEmpty()) {
-                        item(key = "shelf_${def.id}") {
-                            val rowState = rememberLazyListState()
-                            LaunchedEffect(rowState, filteredItems.size, state.hasMore, state.isLoading) {
-                                snapshotFlow {
-                                    rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                }.collect { lastIdx ->
-                                    if (state.hasMore && !state.isLoading && lastIdx >= (filteredItems.lastIndex - 3).coerceAtLeast(0)) {
-                                        homeViewModel?.loadMoreDiscoverShelf(def.id, tmdbKey)
-                                    }
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = def.title,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.VisibilityOff,
-                                        contentDescription = "Hide Shelf",
-                                        tint = TextSecondary.copy(alpha = 0.55f),
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable {
-                                                scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
-                                            }
-                                    )
-                                }
-
-                                LazyRow(
-                                    state = rowState,
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    lazyRowItemsIndexed(
-                                        items = filteredItems,
-                                        key = { idx, item ->
-                                            "${def.id}_${idx}_${item.mediaType}_${item.sourceProvider}_${item.anilistId ?: item.vndbId ?: item.tmdbId ?: item.steamAppId ?: item.openLibraryId ?: item.comicVineId ?: item.metronId ?: item.title}"
+                            if (state == null || (state.isLoading && rawItems.isEmpty())) {
+                                item(key = "skel_${def.id}") {
+                                    DiscoverShelfSkeletonRow(
+                                        title = def.title,
+                                        isSquare = isAudiobooks,
+                                        onHideShelf = {
+                                            scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
                                         }
-                                    ) { _, item ->
-                                        val inLib = findLibraryMatch(allMedia, item)
-                                        NuvioRailPosterCard(
-                                            title = item.title,
-                                            coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
-                                            fallbackCoverUrl = item.coverUrl,
-                                            healMediaId = inLib?.id,
-                                            externalHealRequest = if (inLib == null && item.mediaType != MediaType.FANFICTION) {
-                                                item.toExternalCoverHealRequest(item.coverUrl)
-                                            } else null,
-                                            subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
-                                            rating = item.communityScore,
-                                            inLibraryBadge = inLib != null,
-                                            isFanfic = item.mediaType == MediaType.FANFICTION,
-                                            fanficAuthor = item.bookAuthor,
-                                            fanficFandom = item.fanficPrimaryFandom,
-                                            fanficSiteCode = item.fanficSourceSite,
-                                            fanficRating = item.fanficRating,
-                                            fanficWordCount = item.fanficWordCount,
-                                            fanficIsCrossover = item.fanficIsCrossover,
-                                            onClick = {
-                                                if (inLib != null) {
-                                                    onItemClick(inLib.id)
-                                                } else {
-                                                    EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
-                                                    onItemClick(-1L)
-                                                }
-                                            },
-                                            cardWidth = 114.dp,
-                                            cardHeight = if (isAudiobooks) 114.dp else androidx.compose.ui.unit.Dp.Unspecified
-                                        )
+                                    )
+                                }
+                            } else if (filteredItems.isNotEmpty()) {
+                                item(key = "shelf_${def.id}") {
+                                    val rowState = rememberLazyListState()
+                                    LaunchedEffect(rowState, filteredItems.size, state.hasMore, state.isLoading) {
+                                        snapshotFlow {
+                                            rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                        }.collect { lastIdx ->
+                                            if (state.hasMore && !state.isLoading && lastIdx >= (filteredItems.lastIndex - 3).coerceAtLeast(0)) {
+                                                homeViewModel?.loadMoreDiscoverShelf(def.id, tmdbKey)
+                                            }
+                                        }
                                     }
 
-                                    if (state.isLoading) {
-                                        item(key = "tail_load_${def.id}") {
-                                            Box(
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = def.title,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.VisibilityOff,
+                                                contentDescription = "Hide Shelf",
+                                                tint = TextSecondary.copy(alpha = 0.55f),
                                                 modifier = Modifier
-                                                    .width(48.dp)
-                                                    .height(if (isAudiobooks) 114.dp else 171.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    color = AccentGold,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(20.dp)
+                                                    .size(16.dp)
+                                                    .clickable {
+                                                        scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
+                                                    }
+                                            )
+                                        }
+
+                                        LazyRow(
+                                            state = rowState,
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            lazyRowItemsIndexed(
+                                                items = filteredItems,
+                                                key = { idx, item ->
+                                                    "${def.id}_${idx}_${item.mediaType}_${item.sourceProvider}_${item.anilistId ?: item.vndbId ?: item.tmdbId ?: item.steamAppId ?: item.openLibraryId ?: item.comicVineId ?: item.metronId ?: item.title}"
+                                                }
+                                            ) { _, item ->
+                                                val inLib = findLibraryMatch(allMedia, item)
+                                                NuvioRailPosterCard(
+                                                    title = item.title,
+                                                    coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                                                    fallbackCoverUrl = item.coverUrl,
+                                                    healMediaId = inLib?.id,
+                                                    externalHealRequest = if (inLib == null && item.mediaType != MediaType.FANFICTION) {
+                                                        item.toExternalCoverHealRequest(item.coverUrl)
+                                                    } else null,
+                                                    subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
+                                                    rating = item.communityScore,
+                                                    inLibraryBadge = inLib != null,
+                                                    isFanfic = item.mediaType == MediaType.FANFICTION,
+                                                    fanficAuthor = item.bookAuthor,
+                                                    fanficFandom = item.fanficPrimaryFandom,
+                                                    fanficSiteCode = item.fanficSourceSite,
+                                                    fanficRating = item.fanficRating,
+                                                    fanficWordCount = item.fanficWordCount,
+                                                    fanficIsCrossover = item.fanficIsCrossover,
+                                                    onClick = {
+                                                        if (inLib != null) {
+                                                            onItemClick(inLib.id)
+                                                        } else {
+                                                            EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
+                                                            onItemClick(-1L)
+                                                        }
+                                                    },
+                                                    cardWidth = 114.dp,
+                                                    cardHeight = if (isAudiobooks) 114.dp else androidx.compose.ui.unit.Dp.Unspecified
                                                 )
                                             }
+
+                                            if (state.isLoading) {
+                                                item(key = "tail_load_${def.id}") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(48.dp)
+                                                            .height(if (isAudiobooks) 114.dp else 171.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            color = AccentGold,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Catalog Addon Rails configured for Discover (AIOMetadata / BingeCat / custom manifests)
-                visibleDiscoverAddonRails.forEach { rail ->
-                    item(key = "discover_${rail.railId}") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = rail.title,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = rail.addonName,
-                                    fontSize = 11.5.sp,
-                                    color = TextSecondary.copy(alpha = 0.72f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                lazyRowItemsIndexed(
-                                    items = rail.items,
-                                    key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
-                                ) { _, item ->
-                                    val inLib = findLibraryMatch(allMedia, item)
-                                    NuvioRailPosterCard(
-                                        title = item.title,
-                                        coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
-                                        fallbackCoverUrl = item.coverUrl,
-                                        healMediaId = inLib?.id,
-                                        subtitle = item.releaseYear ?: item.mediaType.displayName,
-                                        rating = item.communityScore,
-                                        inLibraryBadge = inLib != null,
-                                        onClick = {
-                                            if (inLib != null) {
-                                                onItemClick(inLib.id)
-                                            } else {
-                                                com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder.previewItem =
-                                                    item.toMediaItemEntity()
-                                                onItemClick(-1L)
-                                            }
-                                        },
-                                        cardWidth = 114.dp
-                                    )
+                        is DiscoverOrderedShelf.Addon -> {
+                            val rail = orderedEntry.rail
+                            item(key = "discover_${rail.railId}") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = rail.title,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = rail.addonName,
+                                                fontSize = 11.5.sp,
+                                                color = TextSecondary.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.VisibilityOff,
+                                            contentDescription = "Hide Shelf",
+                                            tint = TextSecondary.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable {
+                                                    scope.launch { prefManager.setDiscoverShelfEnabled(rail.railId, false) }
+                                                }
+                                        )
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        lazyRowItemsIndexed(
+                                            items = rail.items,
+                                            key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
+                                        ) { _, item ->
+                                            val inLib = findLibraryMatch(allMedia, item)
+                                            NuvioRailPosterCard(
+                                                title = item.title,
+                                                coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                                                fallbackCoverUrl = item.coverUrl,
+                                                healMediaId = inLib?.id,
+                                                subtitle = item.releaseYear ?: item.mediaType.displayName,
+                                                rating = item.communityScore,
+                                                inLibraryBadge = inLib != null,
+                                                onClick = {
+                                                    if (inLib != null) {
+                                                        onItemClick(inLib.id)
+                                                    } else {
+                                                        com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder.previewItem =
+                                                            item.toMediaItemEntity()
+                                                        onItemClick(-1L)
+                                                    }
+                                                },
+                                                cardWidth = 114.dp
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2776,5 +2814,15 @@ private fun DiscoverCustomEntryCard(
             )
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+    }
+}
+
+private sealed interface DiscoverOrderedShelf {
+    val shelfId: String
+    data class Native(val def: DiscoverShelfDef) : DiscoverOrderedShelf {
+        override val shelfId: String get() = def.id
+    }
+    data class Addon(val rail: com.omnitrack.app.data.addons.AddonCatalogRail) : DiscoverOrderedShelf {
+        override val shelfId: String get() = rail.railId
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -71,12 +72,14 @@ import androidx.compose.ui.zIndex
 import com.omnitrack.app.data.db.entity.CategoryEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.data.preferences.CatalogAddonsSettings
 import com.omnitrack.app.data.preferences.ContinueTrackingStyle
 import com.omnitrack.app.data.preferences.HeroBannerBlurLevel
 import com.omnitrack.app.data.preferences.HomeHeroSettings
 import com.omnitrack.app.data.preferences.HomeHeroSource
 import com.omnitrack.app.data.preferences.HomeLayoutDefaults
 import com.omnitrack.app.data.preferences.HomeRowItem
+import com.omnitrack.app.data.preferences.HomeRowKey
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.ContinueStyleWireframe
 import com.omnitrack.app.ui.components.HeroHeightWireframe
@@ -109,6 +112,23 @@ fun HomeCustomizerSheet(
     // Initial null avoids phantom animated jump from defaults to saved order on open
     val savedRowsNullable by preferenceManager.homeRowOrder.collectAsState(initial = null)
     val heroSettings by preferenceManager.homeHeroSettings.collectAsState(initial = HomeHeroSettings())
+    val catalogAddonsSettings by preferenceManager.catalogAddonsSettings.collectAsState(
+        initial = CatalogAddonsSettings()
+    )
+    val homeAddonCatalogs = remember(catalogAddonsSettings) {
+        catalogAddonsSettings.addons
+            .filter { it.enabled && it.showOnHome }
+            .flatMap { addon ->
+                addon.catalogs.filterNot { it.isSearchOnly }.take(6).map { cat ->
+                    Triple(
+                        "addon_${addon.id}_${cat.type}_${cat.id}",
+                        cat.name,
+                        addon.name
+                    )
+                }
+            }
+            .take(12)
+    }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val currentRows = remember { mutableStateListOf<HomeRowItem>() }
@@ -442,6 +462,7 @@ fun HomeCustomizerSheet(
                     ) { index, item ->
                         ReorderableItem(reorderableState, key = item.key.name) { isBeingDragged ->
                             val isDiscoverRow = item.key.name.startsWith("DISCOVER_")
+                            val isAddonRow = item.key == HomeRowKey.CATALOG_ADDONS
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -506,7 +527,7 @@ fun HomeCustomizerSheet(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (isDiscoverRow) {
+                                        if (isDiscoverRow || isAddonRow) {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
@@ -514,7 +535,7 @@ fun HomeCustomizerSheet(
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {
                                                 Text(
-                                                    text = "DISCOVER",
+                                                    text = if (isAddonRow) "ADDON" else "DISCOVER",
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = AccentGold,
@@ -577,6 +598,97 @@ fun HomeCustomizerSheet(
                                         contentDescription = "Drag to reorder",
                                         tint = if (isBeingDragged) AccentGold else TextSecondary,
                                         modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (homeAddonCatalogs.isNotEmpty()) {
+                        val addonSectionEnabled = currentRows.firstOrNull { it.key == HomeRowKey.CATALOG_ADDONS }?.isEnabled != false
+                        item(key = "home_addon_shelves_header") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp, bottom = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "CATALOG ADDON SHELVES (HOME)",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextSecondary,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = "Toggle individual addon catalogs shown inside Catalog Addon Shelves",
+                                    fontSize = 11.5.sp,
+                                    color = TextSecondary.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
+
+                        items(
+                            items = homeAddonCatalogs,
+                            key = { "home_addon_toggle_${it.first}" }
+                        ) { (railId, catName, addonName) ->
+                            val isEnabled = railId !in catalogAddonsSettings.disabledHomeAddonRailIds
+                            val activeVisual = isEnabled && addonSectionEnabled
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        coroutineScope.launch {
+                                            preferenceManager.setHomeAddonRailEnabled(railId, !isEnabled)
+                                        }
+                                    }
+                                    .drawBehind {
+                                        drawLine(
+                                            color = Color.White.copy(alpha = 0.06f),
+                                            start = Offset(0f, size.height),
+                                            end = Offset(size.width, size.height),
+                                            strokeWidth = 0.6.dp.toPx()
+                                        )
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = catName,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (activeVisual) TextPrimary else TextSecondary.copy(alpha = 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = addonName,
+                                        fontSize = 11.sp,
+                                        color = TextSecondary.copy(alpha = if (activeVisual) 0.75f else 0.45f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            preferenceManager.setHomeAddonRailEnabled(railId, !isEnabled)
+                                        }
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isEnabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (isEnabled) "Hide Addon Shelf" else "Show Addon Shelf",
+                                        tint = if (activeVisual) AccentGold else TextSecondary.copy(alpha = 0.55f),
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
