@@ -2,8 +2,9 @@ package com.omnitrack.app.data.artwork
 
 import android.content.Context
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.db.dto.MediaCardSummary
@@ -62,6 +63,7 @@ object CoverAutoHealManager {
 
     private val _healedUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val healedUrls: StateFlow<Map<String, String>> = _healedUrls.asStateFlow()
+    private val healedUrlsState = mutableStateOf<Map<String, String>>(emptyMap())
 
     fun clearHealedForItem(
         url1: String? = null,
@@ -74,14 +76,19 @@ object CoverAutoHealManager {
             url2?.trim()?.takeIf { it.isNotBlank() }?.let { addAll(buildDeadVariants(it)) }
         }
         if (keysToRemove.isEmpty()) return
+        var latestMap: Map<String, String> = emptyMap()
         _healedUrls.update { prev ->
-            if (prev.isEmpty()) prev else prev.filterKeys { it !in keysToRemove }
+            val next = if (prev.isEmpty()) prev else prev.filterKeys { it !in keysToRemove }
+            latestMap = next
+            next
         }
+        healedUrlsState.value = latestMap
         attemptedKeys.keys.removeAll { key -> keysToRemove.any { key.contains(it) } }
     }
 
     fun clearAllHealed() {
         _healedUrls.value = emptyMap()
+        healedUrlsState.value = emptyMap()
         attemptedKeys.clear()
     }
 
@@ -163,6 +170,7 @@ object CoverAutoHealManager {
         itemKey: String?
     ) {
         if (healedUrl.isBlank()) return
+        var latestMap: Map<String, String> = emptyMap()
         _healedUrls.update { prev ->
             val next = HashMap<String, String>(prev.size + deadVariants.size + 1)
             next.putAll(prev)
@@ -174,8 +182,10 @@ object CoverAutoHealManager {
                     next[dead] = healedUrl
                 }
             }
+            latestMap = next
             next
         }
+        healedUrlsState.value = latestMap
     }
 
     fun lookupHealedUrl(
@@ -214,14 +224,12 @@ object CoverAutoHealManager {
         url3: String? = null,
         itemKey: String? = null
     ): String? {
-        val healedFlow = remember(url1, url2, url3, itemKey) {
-            healedUrls
-                .map { map -> lookupHealedUrl(map, url1, url2, url3, itemKey) }
-                .distinctUntilChanged()
+        val healed by remember(url1, url2, url3, itemKey) {
+            derivedStateOf {
+                val map = healedUrlsState.value
+                if (map.isEmpty()) null else lookupHealedUrl(map, url1, url2, url3, itemKey)
+            }
         }
-        val healed by healedFlow.collectAsState(
-            initial = lookupHealedUrl(_healedUrls.value, url1, url2, url3, itemKey)
-        )
         return healed
     }
 

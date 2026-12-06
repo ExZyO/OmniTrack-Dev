@@ -1288,6 +1288,20 @@ fun HomeScreen(
                                     else -> (maxWidth / posterStyle.widthDp.dp).toInt().coerceAtLeast(2)
                                 }
                                 val isDense = resolvedCols >= 4 && !posterStyle.isLandscape
+                                val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
+                                val groupIdsByMediaId = remember(allLibraryGroupMemberships) {
+                                    allLibraryGroupMemberships
+                                        .groupBy({ it.mediaId }, { it.groupId })
+                                        .mapValues { it.value.toSet() }
+                                }
+                                val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
+                                    allLibraryGroupMemberships
+                                        .groupBy { it.groupId }
+                                        .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs })) }
+                                }
+                                val summaryById = remember(uiState.allMediaSummaries) {
+                                    uiState.allMediaSummaries.associateBy { it.id }
+                                }
 
                                 HorizontalPager(
                                     state = pagerState,
@@ -1362,21 +1376,6 @@ fun HomeScreen(
                                                 randomShuffleNonce = randomShuffleNonce
                                             )
                                         }
-                                    }
-
-                                    val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
-                                    val groupIdsByMediaId = remember(allLibraryGroupMemberships) {
-                                        allLibraryGroupMemberships
-                                            .groupBy({ it.mediaId }, { it.groupId })
-                                            .mapValues { it.value.toSet() }
-                                    }
-                                    val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
-                                        allLibraryGroupMemberships
-                                            .groupBy { it.groupId }
-                                            .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs })) }
-                                    }
-                                    val summaryById = remember(uiState.allMediaSummaries) {
-                                        uiState.allMediaSummaries.associateBy { it.id }
                                     }
 
                                     val (pageGroupModels, pageLooseItems) = remember(

@@ -334,8 +334,8 @@ fun MediaCard(
                 localEpubUri = item.localEpubUri,
                 platform = item.platform
             )
-            androidx.compose.runtime.LaunchedEffect(hasRenderableArt, healedCover, item.id, item.mediaType, item.isCustomEntry, isLandscape) {
-                if (!isLandscape && !hasRenderableArt && healedCover == null && item.id > 0L && item.mediaType != MediaType.FANFICTION && !item.isCustomEntry) {
+            if (!isLandscape && !hasRenderableArt && healedCover == null && item.id > 0L && item.mediaType != MediaType.FANFICTION && !item.isCustomEntry) {
+                androidx.compose.runtime.LaunchedEffect(item.id, item.customCoverPath, item.coverUrl) {
                     com.omnitrack.app.data.artwork.CoverAutoHealManager.requestHealLibraryCover(
                         context = context,
                         mediaId = item.id,

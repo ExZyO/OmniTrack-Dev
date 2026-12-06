@@ -4428,7 +4428,11 @@ private fun MediaSummaryRail(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(items, key = { "${title}_${it.id}" }) { summary ->
+            items(
+                items = items,
+                key = { "${title}_${it.id}" },
+                contentType = { "media_summary_poster" }
+            ) { summary ->
                 val cover = remember(summary.customCoverPath, summary.artworkRole, summary.coverUrl) {
                     ArtworkModelResolver.preferredCover(summary)
                 }

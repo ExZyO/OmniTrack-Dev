@@ -135,8 +135,8 @@ fun NuvioRailPosterCard(
             }
             var attemptIndex by remember(imageCandidates) { mutableIntStateOf(0) }
             val imageModel = imageCandidates.getOrNull(attemptIndex)
-            androidx.compose.runtime.LaunchedEffect(imageModel, healedCover, healMediaId, externalHealRequest, isFanfic) {
-                if (!isFanfic && imageModel == null && healedCover == null) {
+            if (!isFanfic && imageModel == null && healedCover == null) {
+                androidx.compose.runtime.LaunchedEffect(healMediaId, externalHealRequest, coverUrl) {
                     if (healMediaId != null && healMediaId > 0L) {
                         CoverAutoHealManager.requestHealLibraryCover(
                             context = context,
