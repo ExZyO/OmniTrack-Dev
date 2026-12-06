@@ -99,7 +99,7 @@ object MoonReaderSyncParser {
 
     /**
      * Reads progress & shelf books from a Moon+ Reader Pro `.Moon+` folder
-     * (ZLIB/JSON books.sync, Cache/*.po files, and newest Backup .mrpro / .backup).
+     * (ZLIB/JSON books.sync, Cache .po files, and newest Backup .mrpro / .backup).
      */
     suspend fun syncFromMoonFolder(
         context: Context,
