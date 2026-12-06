@@ -298,6 +298,24 @@ class HomeViewModel(
                         prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
                     }
                 }
+                // 3. Quiet incremental EPUB folder check for newly added books (no-op when unchanged)
+                if (localSettings.autoSyncOnReturn && localSettings.folders.isNotEmpty()) {
+                    val addedNewEpubs = com.omnitrack.app.data.localbooks.LocalEpubScanner.autoScanNewEpubsSilently(
+                        context = app,
+                        folders = localSettings.folders,
+                        settings = localSettings,
+                        repository = repository,
+                        prefManager = prefManager
+                    )
+                    if (addedNewEpubs > 0 && moonUri != null) {
+                        com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
+                            context = app,
+                            folderUriString = moonUri,
+                            repository = repository,
+                            preferenceManager = prefManager
+                        )
+                    }
+                }
             }
         }
     }

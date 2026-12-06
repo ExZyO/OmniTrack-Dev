@@ -62,6 +62,8 @@ object LocalEpubScanner {
     val scanState: StateFlow<LocalEpubScanState> = _scanState.asStateFlow()
     @Volatile
     private var hasRunLegacyCoverUpgrade: Boolean = false
+    @Volatile
+    private var hasRunStartupAutoScan: Boolean = false
 
     fun startScanFoldersInBackground(
         context: Context,
@@ -194,11 +196,54 @@ object LocalEpubScanner {
         val chapterCount: Int? = null
     )
 
+    suspend fun autoScanNewEpubsSilently(
+        context: Context,
+        folders: List<LocalEpubFolderConfig>,
+        settings: LocalBooksSettings,
+        repository: MediaRepository,
+        prefManager: com.omnitrack.app.data.preferences.PreferenceManager
+    ): Int = withContext(Dispatchers.IO) {
+        if (hasRunStartupAutoScan || folders.isEmpty() || _scanState.value.isScanning) return@withContext 0
+        hasRunStartupAutoScan = true
+        val appCtx = context.applicationContext
+        var totalCreated = 0
+        for (folder in folders) {
+            val result = runCatching {
+                scanFolder(
+                    context = appCtx,
+                    folder = folder,
+                    settings = settings,
+                    repository = repository,
+                    skipIfUnchanged = true,
+                    onProgress = {}
+                )
+            }.getOrNull() ?: continue
+            totalCreated += result.createdEntries
+            if (result.createdEntries > 0 || result.newlyParsed > 0 || result.totalEpubs != folder.epubCount) {
+                prefManager.updateLocalBooksSettings { cur ->
+                    cur.copy(
+                        folders = cur.folders.map { f ->
+                            if (f.id == folder.id) f.copy(
+                                lastScannedMs = System.currentTimeMillis(),
+                                epubCount = result.totalEpubs
+                            ) else f
+                        },
+                        moonSyncFolderUri = cur.moonSyncFolderUri ?: result.detectedMoonFolderUri,
+                        moonSyncFolderName = cur.moonSyncFolderName
+                            ?: result.detectedMoonFolderUri?.let { "${folder.displayName} / .Moon+" }
+                    )
+                }
+            }
+        }
+        totalCreated
+    }
+
     suspend fun scanFolder(
         context: Context,
         folder: LocalEpubFolderConfig,
         settings: LocalBooksSettings,
         repository: MediaRepository,
+        skipIfUnchanged: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): EpubScanResult = withContext(Dispatchers.IO) {
         val treeUri = Uri.parse(folder.treeUri)
@@ -353,6 +398,20 @@ object LocalEpubScanner {
             }.awaitAll()
         }
         val newlyParsed = newlyParsedCounter.get()
+        if (skipIfUnchanged &&
+            newlyParsed == 0 &&
+            staleUris.isEmpty() &&
+            scannedEntities.size == existingRows.size &&
+            scannedEntities.all { it.mediaId != null }
+        ) {
+            return@withContext EpubScanResult(
+                totalEpubs = scannedEntities.size,
+                newlyParsed = 0,
+                linkedEntries = 0,
+                createdEntries = 0,
+                detectedMoonFolderUri = detectedMoonUri
+            )
+        }
 
         // Group either by seriesTitle (Combined Series) or per-file (Separate Books)
         val groups: Map<String, List<LocalEpubFileEntity>> = if (folder.combineSeries) {
