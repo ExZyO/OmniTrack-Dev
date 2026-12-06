@@ -101,6 +101,16 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.performanceSettings.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
             launch { preferenceManager.chimanewLibrarySettings.collect { } }
+            launch { preferenceManager.localBooksSettings.collect { } }
+            launch {
+                kotlinx.coroutines.delay(3_000L)
+                runCatching {
+                    com.omnitrack.app.data.localbooks.LocalEpubScanner.upgradeLegacyEpubCoversIfNeeded(
+                        this@OmniTrackApplication,
+                        repository
+                    )
+                }
+            }
             launch { preferenceManager.groupGlobalDefaults.collect { } }
             launch { preferenceManager.perGroupViewSettings.collect { } }
             launch { preferenceManager.watchProviderRegion.collect { } }
@@ -145,7 +155,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25)
+                    .maxSizePercent(context, 0.28)
                     .build()
             }
             .diskCache {
@@ -157,7 +167,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             .crossfade(true)
             .allowHardware(true)
             .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(12))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(4))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(6))
             .build()
     }
 }

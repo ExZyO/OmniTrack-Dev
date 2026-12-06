@@ -209,14 +209,16 @@ fun MediaCard(
         downsampleCovers
     ) {
         if (isLandscape) {
+            val landscapeFallback = item.bannerUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl
             com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
                 item.customBannerPath?.takeIf { it != "NONE" && it.isNotBlank() },
                 preferGridThumbnail = downsampleCovers
             )
                 ?: if (!customPosterFailed && customPosterUrl != null) customPosterUrl
-                else (item.bannerUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl).let {
-                    if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(it) else LosslessCoverMapper.toLosslessUrl(it)
-                }
+                else com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                    landscapeFallback,
+                    preferGridThumbnail = downsampleCovers
+                ) ?: landscapeFallback.takeIf { it.isNotBlank() }
         } else {
             val healedModel = healedCover?.takeIf { it.isNotBlank() }?.let { healed ->
                 com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
@@ -230,15 +232,16 @@ fun MediaCard(
                     preferGridThumbnail = downsampleCovers
                 )
                 ?: if (!customPosterFailed && customPosterUrl != null) customPosterUrl
-                else {
-                    if (downsampleCovers) LosslessCoverMapper.toGridThumbnailUrl(item.coverUrl)
-                    else LosslessCoverMapper.toLosslessUrl(item.coverUrl)
-                }
+                else com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+                    item.coverUrl,
+                    preferGridThumbnail = downsampleCovers
+                ) ?: item.coverUrl.takeIf { it.isNotBlank() }
         }
     }
     val rawFallbackModel: Any? = remember(isLandscape, item.coverUrl, item.bannerUrl) {
         val candidate = if (isLandscape) (item.bannerUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl) else item.coverUrl
-        candidate.trim().takeIf { it.isNotBlank() }
+        com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(candidate, preferGridThumbnail = false)
+            ?: candidate.trim().takeIf { it.isNotBlank() }
     }
     var useRawFallback by remember(primaryModel, rawFallbackModel) { mutableStateOf(false) }
     val activeModel = if (useRawFallback && rawFallbackModel != null && rawFallbackModel != primaryModel) {
@@ -269,9 +272,9 @@ fun MediaCard(
             .apply {
                 if (downsampleCovers) {
                     val (wPx, hPx) = when {
-                        isLandscape -> 640 to 360
-                        isDenseGrid -> 300 to 440
-                        else -> 440 to 650
+                        isLandscape -> 800 to 450
+                        isDenseGrid -> 380 to 560
+                        else -> 600 to 900
                     }
                     size(wPx, hPx)
                     precision(Precision.INEXACT)
