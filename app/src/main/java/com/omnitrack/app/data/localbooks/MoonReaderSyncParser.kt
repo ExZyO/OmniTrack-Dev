@@ -27,13 +27,13 @@ data class MoonSyncResult(
     val shelfBooksFound: Int = 0
 )
 
-private data class MoonParsedBundle(
-    val records: List<MoonProgressRecord>,
-    val shelfKeys: Set<String>,
-    val bookShelvesByKey: Map<String, Set<String>>
-)
-
 object MoonReaderSyncParser {
+
+    private data class MoonParsedBundle(
+        val records: List<MoonProgressRecord>,
+        val shelfKeys: Set<String>,
+        val bookShelvesByKey: Map<String, Set<String>>
+    )
 
     private const val MOON_SHELF_CACHE_FILE = "moon_shelf_books.json"
     private const val MAX_TEXT_BYTES = 2 * 1024 * 1024

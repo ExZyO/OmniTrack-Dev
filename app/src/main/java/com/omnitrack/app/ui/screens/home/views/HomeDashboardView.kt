@@ -4321,7 +4321,6 @@ private fun MediaSummaryRail(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeShelfHeader(
             title = title,
-            subtitle = subtitle,
             actionLabel = actionLabel,
             onActionClick = onActionClick
         )
