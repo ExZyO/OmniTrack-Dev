@@ -28,7 +28,7 @@ object MoonReaderSyncParser {
     )
 
     /**
-     * Reads progress from a Moon+ Reader Pro `.Moon+` folder (books.sync, *.po, and newest Backup/*.mrpro).
+     * Reads progress from a Moon+ Reader Pro `.Moon+` folder (books.sync, .po files, and newest Backup .mrpro).
      */
     suspend fun syncFromMoonFolder(
         context: Context,
