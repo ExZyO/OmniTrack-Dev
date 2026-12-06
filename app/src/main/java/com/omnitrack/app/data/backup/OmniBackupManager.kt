@@ -469,12 +469,29 @@ object OmniBackupManager {
             var dbDumpBytes: ByteArray? = null
             var prefsBytes: ByteArray? = null
             var tokensBytes: ByteArray? = null
-            val customArtworks = mutableMapOf<String, ByteArray>()
-            val epubCoverArtworks = mutableMapOf<String, ByteArray>()
-            val cacheArtworks = mutableMapOf<String, ByteArray>()
-            val sidecarFiles = mutableMapOf<String, ByteArray>()
+            var restoredArtworkCount = 0
+            val customDir = coverCache.customCoverDir
+            val epubCoverDir = File(context.filesDir, "covers/epub")
+            val cacheDir = coverCache.cacheDir
+            if (options.includeCustomArtwork) {
+                if (!customDir.exists()) customDir.mkdirs()
+                if (!epubCoverDir.exists()) epubCoverDir.mkdirs()
+            }
+            if (options.includeCachedCovers && !cacheDir.exists()) {
+                cacheDir.mkdirs()
+            }
 
             ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
+                val copyBuf = ByteArray(16384)
+                fun writeStreamToFile(target: File) {
+                    FileOutputStream(target).use { fos ->
+                        while (true) {
+                            val r = zipIn.read(copyBuf)
+                            if (r <= 0) break
+                            fos.write(copyBuf, 0, r)
+                        }
+                    }
+                }
                 var entry: ZipEntry? = zipIn.nextEntry
                 while (entry != null) {
                     val name = normalizeZipEntryName(entry.name)
@@ -482,33 +499,50 @@ object OmniBackupManager {
                         name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) ->
                             manifestBytes = zipIn.readBytes()
                         name == "database_dump.json" || (dbDumpBytes == null && name.endsWith("/database_dump.json")) ->
-                            dbDumpBytes = zipIn.readBytes()
+                            if (options.includeLibrary || options.includeSubEntries) {
+                                dbDumpBytes = zipIn.readBytes()
+                            }
                         name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
-                            prefsBytes = zipIn.readBytes()
+                            if (options.includeSettings || options.includeCredentials) {
+                                prefsBytes = zipIn.readBytes()
+                            }
                         name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
-                            tokensBytes = zipIn.readBytes()
+                            if (options.includeCredentials) {
+                                tokensBytes = zipIn.readBytes()
+                            }
                         name.contains("artwork/custom/") && !entry.isDirectory -> {
-                            val fileName = File(name.substringAfter("artwork/custom/")).name
-                            if (fileName.isNotBlank()) {
-                                customArtworks[fileName] = zipIn.readBytes()
+                            if (options.includeCustomArtwork) {
+                                val fileName = File(name.substringAfter("artwork/custom/")).name
+                                if (fileName.isNotBlank()) {
+                                    writeStreamToFile(File(customDir, fileName))
+                                    restoredArtworkCount++
+                                }
                             }
                         }
                         name.contains("artwork/epub/") && !entry.isDirectory -> {
-                            val fileName = File(name.substringAfter("artwork/epub/")).name
-                            if (fileName.isNotBlank()) {
-                                epubCoverArtworks[fileName] = zipIn.readBytes()
+                            if (options.includeCustomArtwork) {
+                                val fileName = File(name.substringAfter("artwork/epub/")).name
+                                if (fileName.isNotBlank()) {
+                                    writeStreamToFile(File(epubCoverDir, fileName))
+                                    restoredArtworkCount++
+                                }
                             }
                         }
                         name.contains("artwork/cache/") && !entry.isDirectory -> {
-                            val fileName = File(name.substringAfter("artwork/cache/")).name
-                            if (fileName.isNotBlank()) {
-                                cacheArtworks[fileName] = zipIn.readBytes()
+                            if (options.includeCachedCovers) {
+                                val fileName = File(name.substringAfter("artwork/cache/")).name
+                                if (fileName.isNotBlank()) {
+                                    writeStreamToFile(File(cacheDir, fileName))
+                                    restoredArtworkCount++
+                                }
                             }
                         }
                         name.contains("sidecars/") && !entry.isDirectory -> {
-                            val fileName = File(name.substringAfter("sidecars/")).name
-                            if (fileName.isNotBlank()) {
-                                sidecarFiles[fileName] = zipIn.readBytes()
+                            if (options.includeSettings) {
+                                val fileName = File(name.substringAfter("sidecars/")).name
+                                if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
+                                    runCatching { writeStreamToFile(File(context.filesDir, fileName)) }
+                                }
                             }
                         }
                     }
@@ -526,19 +560,22 @@ object OmniBackupManager {
             }
 
             val manifest = json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
+            manifestBytes = null
 
             var dump: OmniDatabaseDump? = null
             if (dbDumpBytes != null && (options.includeLibrary || options.includeSubEntries)) {
-                val dbDumpStr = String(dbDumpBytes!!, StandardCharsets.UTF_8)
-                val calculatedChecksum = sha256(dbDumpStr)
+                val rawDbBytes = dbDumpBytes!!
+                dbDumpBytes = null
+                val calculatedChecksum = sha256Bytes(rawDbBytes)
                 if (manifest.databaseChecksumSha256.isNotBlank() && manifest.databaseChecksumSha256 != calculatedChecksum) {
                     return@withContext RestoreResult(
                         success = false,
                         errorMessage = "Integrity check failed: database checksum does not match manifest"
                     )
                 }
-                dump = json.decodeFromString<OmniDatabaseDump>(dbDumpStr)
+                dump = json.decodeFromString<OmniDatabaseDump>(String(rawDbBytes, StandardCharsets.UTF_8))
             }
+            dbDumpBytes = null
 
             var restoredMediaCount = 0
             var restoredCategoryCount = 0
@@ -612,37 +649,12 @@ object OmniBackupManager {
                     }
 
                     if (options.includeLibrary || options.includeSubEntries) {
-                        if (options.includeLibrary || dump.localEpubFiles.isNotEmpty()) {
+                        if (dump.localEpubFiles.isNotEmpty() || options.includeLibrary) {
                             database.localEpubDao().deleteAll()
                             if (dump.localEpubFiles.isNotEmpty()) {
                                 database.localEpubDao().upsertAll(dump.localEpubFiles)
                             }
                         }
-                    }
-                }
-            }
-
-            var restoredArtworkCount = 0
-            val customDir = coverCache.customCoverDir
-            val epubCoverDir = File(context.filesDir, "covers/epub")
-            if (options.includeCustomArtwork && customArtworks.isNotEmpty()) {
-                if (!customDir.exists()) customDir.mkdirs()
-                for ((fileName, bytes) in customArtworks) {
-                    File(customDir, fileName).writeBytes(bytes)
-                    restoredArtworkCount++
-                }
-            }
-            if (options.includeCustomArtwork && epubCoverArtworks.isNotEmpty()) {
-                if (!epubCoverDir.exists()) epubCoverDir.mkdirs()
-                for ((fileName, bytes) in epubCoverArtworks) {
-                    File(epubCoverDir, fileName).writeBytes(bytes)
-                    restoredArtworkCount++
-                }
-            }
-            if (options.includeSettings && sidecarFiles.isNotEmpty()) {
-                for ((fileName, bytes) in sidecarFiles) {
-                    if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
-                        runCatching { File(context.filesDir, fileName).writeBytes(bytes) }
                     }
                 }
             }
@@ -710,13 +722,8 @@ object OmniBackupManager {
                 com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
 
-            if (options.includeCachedCovers && cacheArtworks.isNotEmpty()) {
-                val cacheDir = coverCache.cacheDir
-                if (!cacheDir.exists()) cacheDir.mkdirs()
-                for ((fileName, bytes) in cacheArtworks) {
-                    File(cacheDir, fileName).writeBytes(bytes)
-                    restoredArtworkCount++
-                }
+            if (options.includeCachedCovers) {
+                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
 
             val prefsDump = if (prefsBytes != null) {
@@ -939,9 +946,12 @@ object OmniBackupManager {
         zipOut.closeEntry()
     }
 
-    private fun sha256(input: String): String {
+    private fun sha256(input: String): String =
+        sha256Bytes(input.toByteArray(StandardCharsets.UTF_8))
+
+    private fun sha256Bytes(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val hash = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
+        val hash = digest.digest(bytes)
         return hash.joinToString("") { "%02x".format(it) }
     }
 }
