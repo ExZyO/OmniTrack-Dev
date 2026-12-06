@@ -341,7 +341,7 @@ class MainActivity : ComponentActivity() {
             }
 
             // OAuth2 CSRF state verification for authorization-code redirects
-            val authCodeServices = setOf("mal", "myanimelist", "trakt", "bangumi", "bgm", "comick")
+            val authCodeServices = setOf("mal", "myanimelist", "trakt", "bangumi", "bgm", "comick", "mdblist")
             if (!code.isNullOrBlank() && service in authCodeServices) {
                 val expectedState = TrackerAccountVerifier.pendingOAuthState?.takeIf { it.isNotBlank() }
                     ?: tokenManager.getOAuthState()
@@ -523,6 +523,46 @@ class MainActivity : ComponentActivity() {
                             tokenManager.saveTraktVerifier(null)
                         } catch (_: Exception) {}
                     }
+                    "mdblist" -> {
+                        try {
+                            val effectiveClientId = TrackerAccountVerifier.MDBLIST_CLIENT_ID.trim()
+                            val verifier = TrackerAccountVerifier.pendingMdblistVerifier?.takeIf { it.isNotBlank() }
+                                ?: tokenManager.getMdblistVerifier().orEmpty()
+                            val form = FormBody.Builder()
+                                .add("grant_type", "authorization_code")
+                                .add("client_id", effectiveClientId)
+                                .add("code", code)
+                                .add("redirect_uri", "omnitrack://auth/mdblist")
+                                .add("code_verifier", verifier)
+                                .build()
+                            val req = Request.Builder()
+                                .url("https://api.mdblist.com/oauth/token/")
+                                .header("Accept", "application/json")
+                                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                                .post(form)
+                                .build()
+                            client.newCall(req).execute().use { resp ->
+                                val body = resp.body?.string().orEmpty()
+                                if (resp.isSuccessful) {
+                                    val parsed = Json { ignoreUnknownKeys = true }.parseToJsonElement(body) as? JsonObject
+                                    finalAccessToken = (parsed?.get("access_token") as? JsonPrimitive)
+                                        ?.takeIf { it !is JsonNull }
+                                        ?.contentOrNull
+                                    finalRefreshToken = (parsed?.get("refresh_token") as? JsonPrimitive)
+                                        ?.takeIf { it !is JsonNull }
+                                        ?.contentOrNull
+                                        ?: finalRefreshToken
+                                } else {
+                                    AppLogger.w("OAuth", "MDBList token exchange failed: HTTP ${resp.code} body=${body.take(200)}")
+                                }
+                            }
+                        } catch (e: Exception) {
+                            AppLogger.e("OAuth", "Exception during MDBList token exchange", e)
+                        } finally {
+                            TrackerAccountVerifier.pendingMdblistVerifier = null
+                            tokenManager.saveMdblistVerifier(null)
+                        }
+                    }
                 }
             }
 
@@ -538,6 +578,10 @@ class MainActivity : ComponentActivity() {
                     "bangumi", "bgm" -> tokenManager.saveBangumiTokens(tokenToSave, finalRefreshToken)
                     "tmdb" -> tokenManager.saveTmdbToken(tokenToSave)
                     "igdb" -> tokenManager.saveIgdbToken(tokenToSave)
+                    "mdblist" -> {
+                        tokenManager.saveMdblistTokens(tokenToSave, finalRefreshToken)
+                        (application as OmniTrackApplication).preferenceManager.setMdblistTrackerEnabled(true)
+                    }
                 }
 
                 launch(Dispatchers.Main) {

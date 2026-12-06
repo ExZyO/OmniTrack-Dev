@@ -68,6 +68,9 @@ object TrackerAccountVerifier {
     var pendingTraktVerifier: String? = null
 
     @Volatile
+    var pendingMdblistVerifier: String? = null
+
+    @Volatile
     var pendingOAuthState: String? = null
 
     fun generateOAuthState(): String {

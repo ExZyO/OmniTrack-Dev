@@ -88,6 +88,7 @@ class TrackerTokenManager(private val context: Context) {
         val COMICK_VERIFIER = stringPreferencesKey("pkce_comick_verifier")
         val MAL_VERIFIER = stringPreferencesKey("pkce_mal_verifier")
         val TRAKT_VERIFIER = stringPreferencesKey("pkce_trakt_verifier")
+        val MDBLIST_VERIFIER = stringPreferencesKey("pkce_mdblist_verifier")
         val OAUTH_STATE = stringPreferencesKey("pkce_oauth_state")
         val FANFIC_COOKIE_AO3 = stringPreferencesKey("fanfic_cookie_ao3")
         val FANFIC_COOKIE_SB = stringPreferencesKey("fanfic_cookie_sb")
@@ -266,6 +267,8 @@ class TrackerTokenManager(private val context: Context) {
     suspend fun getMalVerifier(): String? = context.dataStore.data.firstOrNull()?.get(Keys.MAL_VERIFIER)?.let { decrypt(it) }
     suspend fun saveTraktVerifier(verifier: String?) = saveToken(Keys.TRAKT_VERIFIER, verifier)
     suspend fun getTraktVerifier(): String? = context.dataStore.data.firstOrNull()?.get(Keys.TRAKT_VERIFIER)?.let { decrypt(it) }
+    suspend fun saveMdblistVerifier(verifier: String?) = saveToken(Keys.MDBLIST_VERIFIER, verifier)
+    suspend fun getMdblistVerifier(): String? = context.dataStore.data.firstOrNull()?.get(Keys.MDBLIST_VERIFIER)?.let { decrypt(it) }
     suspend fun saveOAuthState(state: String?) = saveToken(Keys.OAUTH_STATE, state)
     suspend fun getOAuthState(): String? = context.dataStore.data.firstOrNull()?.get(Keys.OAUTH_STATE)?.let { decrypt(it) }
 
