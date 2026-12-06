@@ -58,6 +58,30 @@ object CatalogAddonRepository {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val client: OkHttpClient get() = NetworkClient.sharedClient
 
+    @Volatile
+    private var cachedRailsSignature: String = ""
+
+    @Volatile
+    private var cachedRailsAtMs: Long = 0L
+
+    @Volatile
+    private var cachedRails: List<AddonCatalogRail> = emptyList()
+
+    fun buildConfigureUrl(manifestUrl: String): String {
+        val normalized = normalizeManifestUrl(manifestUrl)
+        val qIdx = normalized.indexOf('?')
+        val pathPart = if (qIdx >= 0) normalized.substring(0, qIdx) else normalized
+        val queryPart = if (qIdx >= 0) normalized.substring(qIdx) else ""
+        val base = pathPart.removeSuffix("/manifest.json").trimEnd('/')
+        return "$base/configure$queryPart"
+    }
+
+    fun clearRailsCache() {
+        cachedRailsSignature = ""
+        cachedRailsAtMs = 0L
+        cachedRails = emptyList()
+    }
+
     fun normalizeManifestUrl(rawUrl: String): String {
         var cleaned = rawUrl.trim()
         if (cleaned.startsWith("stremio://", ignoreCase = true)) {
@@ -199,15 +223,26 @@ object CatalogAddonRepository {
         }
     }
 
-    suspend fun fetchAllAddonRails(settings: CatalogAddonsSettings): List<AddonCatalogRail> = withContext(Dispatchers.IO) {
+    suspend fun fetchAllAddonRails(
+        settings: CatalogAddonsSettings,
+        forceRefresh: Boolean = false
+    ): List<AddonCatalogRail> = withContext(Dispatchers.IO) {
         val activeAddons = settings.addons.filter { it.enabled && (it.showOnHome || it.showInDiscover) }
         if (activeAddons.isEmpty()) return@withContext emptyList()
+
+        val sig = activeAddons.joinToString("|") {
+            "${it.id}:${it.manifestUrl}:${it.showOnHome}:${it.showInDiscover}"
+        }
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && sig == cachedRailsSignature && cachedRails.isNotEmpty() && now - cachedRailsAtMs < 5 * 60_000L) {
+            return@withContext cachedRails
+        }
 
         val targets = activeAddons.flatMap { addon ->
             addon.catalogs.filterNot { it.isSearchOnly }.take(6).map { addon to it }
         }.take(12)
 
-        coroutineScope {
+        val result = coroutineScope {
             targets.map { (addon, cat) ->
                 async {
                     val items = withTimeoutOrNull(8_000L) {
@@ -227,6 +262,10 @@ object CatalogAddonRepository {
                 }
             }.awaitAll().filterNotNull()
         }
+        cachedRailsSignature = sig
+        cachedRailsAtMs = now
+        cachedRails = result
+        result
     }
 
     suspend fun searchEnabledAddons(

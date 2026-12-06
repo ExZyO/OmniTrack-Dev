@@ -83,7 +83,9 @@ object MoonReaderSyncParser {
     private fun saveMoonShelfBooks(context: Context, names: Set<String>, replace: Boolean = false) {
         if (names.isEmpty()) return
         runCatching {
-            val target = if (replace) names else (loadMoonShelfBooks(context) + names)
+            val existing = loadMoonShelfBooks(context)
+            val target = if (replace) names else (existing + names)
+            if (target == existing) return
             File(context.filesDir, MOON_SHELF_CACHE_FILE).writeText(target.joinToString("\n"))
         }
     }

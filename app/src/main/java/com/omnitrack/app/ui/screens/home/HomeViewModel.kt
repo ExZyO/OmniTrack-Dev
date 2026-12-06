@@ -316,7 +316,8 @@ class HomeViewModel(
                 val items = repository.getAllMediaSummaries().first()
                 _isLoading.value = false
                 launchQuietStartupExternalSync()
-                if (items.isNotEmpty()) {
+                if (items.isNotEmpty() && !hasRunLegacyMaintenance) {
+                    hasRunLegacyMaintenance = true
                     // Smart sync canonical ID updates without requiring data wipe
                     val allItems = repository.getAllMedia().first()
                     for (existing in allItems) {
@@ -1832,6 +1833,9 @@ class HomeViewModel(
     companion object {
         @Volatile
         private var hasRunStartupExternalSync: Boolean = false
+
+        @Volatile
+        private var hasRunLegacyMaintenance: Boolean = false
 
         fun factory(
             repository: MediaRepository,
