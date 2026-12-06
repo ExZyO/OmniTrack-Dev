@@ -903,6 +903,53 @@ class DetailViewModel(
 
         enrichmentFetchJob?.cancel()
         enrichmentFetchJob = viewModelScope.launch(Dispatchers.IO) {
+            // Fast background ID bridge for addon-origin items missing AniList/MAL/TMDB IDs (0ms tap navigation!)
+            val needsIdBridge = (item.mediaType == MediaType.ANIME && item.anilistId == null && item.malId == null) ||
+                ((item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW) && item.tmdbId == null && !item.imdbId.isNullOrBlank())
+            if (needsIdBridge) {
+                runCatching {
+                    val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository.enrichAddonItemForLibraryOrPreview(
+                        com.omnitrack.app.data.search.SearchResultItem(
+                            title = item.title,
+                            nativeTitle = item.nativeTitle,
+                            synopsis = item.synopsis,
+                            coverUrl = item.coverUrl,
+                            bannerUrl = item.bannerUrl,
+                            mediaType = item.mediaType,
+                            releaseYear = item.releaseYear,
+                            communityScore = item.communityScore,
+                            sourceProvider = "Addon",
+                            anilistId = item.anilistId,
+                            malId = item.malId,
+                            bangumiId = item.bangumiId,
+                            tmdbId = item.tmdbId,
+                            imdbId = item.imdbId,
+                            totalProgress = item.totalProgress,
+                            searchAliases = item.searchAliases
+                        )
+                    )
+                    val live = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
+                    val patched = live.copy(
+                        nativeTitle = live.nativeTitle ?: bridged.nativeTitle,
+                        synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: bridged.synopsis,
+                        anilistId = live.anilistId ?: bridged.anilistId,
+                        malId = live.malId ?: bridged.malId,
+                        bangumiId = live.bangumiId ?: bridged.bangumiId,
+                        tmdbId = live.tmdbId ?: bridged.tmdbId,
+                        imdbId = live.imdbId ?: bridged.imdbId,
+                        searchAliases = live.searchAliases ?: bridged.searchAliases
+                    )
+                    if (patched != live) {
+                        if (patched.id > 0L) {
+                            repository.updateMedia(patched)
+                            latestRoomItemCache[patched.id] = patched
+                        } else {
+                            updatePreviewEntity { patched }
+                        }
+                    }
+                }
+            }
+
             // Optional Catalog Addon Metadata Enrichment (non-destructive, fills missing fields only)
             runCatching {
                 val prefs = preferenceManager

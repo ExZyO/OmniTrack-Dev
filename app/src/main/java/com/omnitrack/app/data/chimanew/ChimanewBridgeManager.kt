@@ -274,11 +274,12 @@ object ChimanewBridgeManager {
         sourceLabel: String
     ): ChimanewSyncReport {
         val allManga = repository.getAllMediaOnce().filter { it.mediaType == MediaType.MANGA }
+        val lookupIndex = MangaLookupIndex(allManga)
         val matchedGroups = LinkedHashMap<Long, MutableList<ParsedChimanewManga>>()
         val unmatched = mutableListOf<UntrackedChimanewEntry>()
 
         for (entry in parsed) {
-            val match = matchLibraryManga(entry, allManga)
+            val match = lookupIndex.match(entry)
             if (match != null) {
                 matchedGroups.getOrPut(match.id) { mutableListOf() }.add(entry)
             } else {
@@ -374,6 +375,49 @@ object ChimanewBridgeManager {
         )
     }
 
+    private class MangaLookupIndex(libraryManga: List<MediaItemEntity>) {
+        private val byChimanewId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val byMalId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val byAnilistId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val byMuId = HashMap<String, MediaItemEntity>(libraryManga.size)
+        private val byBgmId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val bySimklId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val byKitsuId = HashMap<Long, MediaItemEntity>(libraryManga.size)
+        private val byComickId = HashMap<String, MediaItemEntity>(libraryManga.size)
+        private val byNormTitle = HashMap<String, MediaItemEntity>(libraryManga.size * 2)
+
+        init {
+            for (lib in libraryManga) {
+                lib.chimanewMangaId?.takeIf { it > 0L }?.let { byChimanewId.putIfAbsent(it, lib) }
+                lib.malId?.let { byMalId.putIfAbsent(it, lib) }
+                lib.anilistId?.let { byAnilistId.putIfAbsent(it, lib) }
+                lib.mangaUpdatesId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { byMuId.putIfAbsent(it, lib) }
+                lib.bangumiId?.let { byBgmId.putIfAbsent(it, lib) }
+                lib.simklId?.let { bySimklId.putIfAbsent(it, lib) }
+                lib.kitsuId?.let { byKitsuId.putIfAbsent(it, lib) }
+                lib.comickId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { byComickId.putIfAbsent(it, lib) }
+                LocalEpubScanner.normalizeMatchKey(lib.title).takeIf { it.isNotBlank() }?.let { byNormTitle.putIfAbsent(it, lib) }
+                lib.nativeTitle?.let { LocalEpubScanner.normalizeMatchKey(it) }?.takeIf { it.isNotBlank() }?.let { byNormTitle.putIfAbsent(it, lib) }
+                lib.searchAliases?.split("|")?.forEach { alias ->
+                    LocalEpubScanner.normalizeMatchKey(alias).takeIf { it.isNotBlank() }?.let { byNormTitle.putIfAbsent(it, lib) }
+                }
+            }
+        }
+
+        fun match(entry: ParsedChimanewManga): MediaItemEntity? {
+            if (entry.chimanewMangaId > 0L) byChimanewId[entry.chimanewMangaId]?.let { return it }
+            entry.trackerIds[TRACKER_MAL]?.toLongOrNull()?.let { byMalId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_ANILIST]?.toLongOrNull()?.let { byAnilistId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_MANGAUPDATES]?.trim()?.lowercase()?.let { byMuId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_BANGUMI]?.toLongOrNull()?.let { byBgmId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_SIMKL]?.toLongOrNull()?.let { bySimklId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_KITSU]?.toLongOrNull()?.let { byKitsuId[it] }?.let { return it }
+            entry.trackerIds[TRACKER_COMICK]?.trim()?.lowercase()?.let { byComickId[it] }?.let { return it }
+            val normTitle = LocalEpubScanner.normalizeMatchKey(entry.title)
+            return if (normTitle.isNotBlank()) byNormTitle[normTitle] else null
+        }
+    }
+
     /**
      * Internal tracker-priority matching:
      * 1) Exact chimanewMangaId
@@ -385,41 +429,7 @@ object ChimanewBridgeManager {
     private fun matchLibraryManga(
         entry: ParsedChimanewManga,
         libraryManga: List<MediaItemEntity>
-    ): MediaItemEntity? {
-        if (entry.chimanewMangaId > 0L) {
-            libraryManga.firstOrNull { it.chimanewMangaId == entry.chimanewMangaId }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_MAL]?.toLongOrNull()?.let { mal ->
-            libraryManga.firstOrNull { it.malId == mal }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_ANILIST]?.toLongOrNull()?.let { al ->
-            libraryManga.firstOrNull { it.anilistId == al }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_MANGAUPDATES]?.let { mu ->
-            libraryManga.firstOrNull { it.mangaUpdatesId.equals(mu, ignoreCase = true) }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_BANGUMI]?.toLongOrNull()?.let { bgm ->
-            libraryManga.firstOrNull { it.bangumiId == bgm }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_SIMKL]?.toLongOrNull()?.let { simkl ->
-            libraryManga.firstOrNull { it.simklId == simkl }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_KITSU]?.toLongOrNull()?.let { kitsu ->
-            libraryManga.firstOrNull { it.kitsuId == kitsu }?.let { return it }
-        }
-        entry.trackerIds[TRACKER_COMICK]?.let { ck ->
-            libraryManga.firstOrNull { it.comickId.equals(ck, ignoreCase = true) }?.let { return it }
-        }
-        val normTitle = LocalEpubScanner.normalizeMatchKey(entry.title)
-        if (normTitle.isBlank()) return null
-        return libraryManga.firstOrNull { lib ->
-            LocalEpubScanner.normalizeMatchKey(lib.title) == normTitle ||
-                (!lib.nativeTitle.isNullOrBlank() && LocalEpubScanner.normalizeMatchKey(lib.nativeTitle) == normTitle) ||
-                (!lib.searchAliases.isNullOrBlank() && lib.searchAliases.split("|").any {
-                    LocalEpubScanner.normalizeMatchKey(it) == normTitle
-                })
-        }
-    }
+    ): MediaItemEntity? = MangaLookupIndex(libraryManga).match(entry)
 
     private suspend fun syncMangaCategories(
         mediaId: Long,

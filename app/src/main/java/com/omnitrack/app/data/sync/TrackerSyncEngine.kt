@@ -2441,6 +2441,27 @@ class TrackerSyncEngine(
                 }
             }
 
+            // Snapshot library once for O(1) lookups during Trakt season ratings & playback sync
+            val libSnapshot = repository.getAllMediaOnce()
+            val showsByTrakt = HashMap<Long, MediaItemEntity>()
+            val showsByTmdb = HashMap<Long, MediaItemEntity>()
+            val showsByImdb = HashMap<String, MediaItemEntity>()
+            val moviesByTrakt = HashMap<Long, MediaItemEntity>()
+            val moviesByTmdb = HashMap<Long, MediaItemEntity>()
+            val moviesByImdb = HashMap<String, MediaItemEntity>()
+            for (lib in libSnapshot) {
+                if (lib.mediaType == MediaType.MOVIE) {
+                    lib.traktId?.let { moviesByTrakt[it] = lib }
+                    lib.tmdbId?.let { moviesByTmdb[it] = lib }
+                    lib.imdbId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { moviesByImdb[it] = lib }
+                } else {
+                    lib.traktId?.let { showsByTrakt[it] = lib }
+                    lib.tmdbId?.let { showsByTmdb[it] = lib }
+                    lib.imdbId?.trim()?.takeIf { it.isNotBlank() }?.lowercase()?.let { showsByImdb[it] = lib }
+                }
+            }
+            val seasonNotesCache = HashMap<Long, Map<Int, String?>>()
+
             // Pull Trakt per-season ratings and merge into local SeasonMeta (preserving local notes)
             fetchTraktArr("sync/ratings/seasons")?.forEach { elem ->
                 val obj = elem.asSafeObj() ?: return@forEach
@@ -2449,17 +2470,15 @@ class TrackerSyncEngine(
                 val showIds = obj["show"].asSafeObj()?.get("ids").asSafeObj() ?: return@forEach
                 val trId = showIds["trakt"].asSafeLong()
                 val tmId = showIds["tmdb"].asSafeLong()
-                val imId = showIds["imdb"].asSafeStr()
-                val existingShow = repository.getAllMedia().first().firstOrNull { lib ->
-                    lib.mediaType != MediaType.MOVIE && (
-                        (trId != null && lib.traktId == trId) ||
-                            (tmId != null && lib.tmdbId == tmId) ||
-                            (!imId.isNullOrBlank() && lib.imdbId.equals(imId, ignoreCase = true))
-                        )
-                } ?: return@forEach
-                val existingNote = repository.getSeasonMetaOnce(existingShow.id)
-                    .firstOrNull { it.seasonNumber == seasonNum }?.userNote
-                repository.upsertSeasonMeta(existingShow.id, seasonNum, r, existingNote)
+                val imId = showIds["imdb"].asSafeStr()?.trim()?.lowercase()
+                val existingShow = (trId?.let { showsByTrakt[it] })
+                    ?: (tmId?.let { showsByTmdb[it] })
+                    ?: (imId?.let { showsByImdb[it] })
+                    ?: return@forEach
+                val notesMap = seasonNotesCache.getOrPut(existingShow.id) {
+                    repository.getSeasonMetaOnce(existingShow.id).associate { it.seasonNumber to it.userNote }
+                }
+                repository.upsertSeasonMeta(existingShow.id, seasonNum, r, notesMap[seasonNum])
             }
 
             // Pull Trakt active playback (Continue Watching from Nuvio / Trakt scrobbling)
@@ -2476,14 +2495,11 @@ class TrackerSyncEngine(
                 val ids = mediaObj["ids"].asSafeObj() ?: return@forEach
                 val trId = ids["trakt"].asSafeLong()
                 val tmId = ids["tmdb"].asSafeLong()
-                val imId = ids["imdb"].asSafeStr()
-                val match = repository.getAllMedia().first().firstOrNull { lib ->
-                    val typeOk = if (typeStr == "movie") lib.mediaType == MediaType.MOVIE else lib.mediaType != MediaType.MOVIE
-                    typeOk && (
-                        (trId != null && lib.traktId == trId) ||
-                            (tmId != null && lib.tmdbId == tmId) ||
-                            (!imId.isNullOrBlank() && lib.imdbId.equals(imId, ignoreCase = true))
-                        )
+                val imId = ids["imdb"].asSafeStr()?.trim()?.lowercase()
+                val match = if (typeStr == "movie") {
+                    (trId?.let { moviesByTrakt[it] }) ?: (tmId?.let { moviesByTmdb[it] }) ?: (imId?.let { moviesByImdb[it] })
+                } else {
+                    (trId?.let { showsByTrakt[it] }) ?: (tmId?.let { showsByTmdb[it] }) ?: (imId?.let { showsByImdb[it] })
                 } ?: return@forEach
                 if (match.status == TrackingStatus.PLAN_TO_TRACK || match.status == TrackingStatus.ON_HOLD) {
                     repository.updateMedia(

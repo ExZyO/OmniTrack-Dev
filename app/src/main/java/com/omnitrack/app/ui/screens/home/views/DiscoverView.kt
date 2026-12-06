@@ -209,6 +209,13 @@ fun DiscoverView(
         homeViewModel?.addonRails ?: MutableStateFlow<List<com.omnitrack.app.data.addons.AddonCatalogRail>>(emptyList())
     }
     val addonRails by addonRailsFlow.collectAsState()
+    val visibleDiscoverAddonRails = remember(addonRails, selectedFilter) {
+        addonRails.filter { rail ->
+            rail.showInDiscover &&
+                rail.items.isNotEmpty() &&
+                (selectedFilter == MediaType.ALL || rail.mediaType == selectedFilter)
+        }
+    }
     val catalogAddonsSettings by prefManager.catalogAddonsSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
     )
@@ -1891,11 +1898,6 @@ fun DiscoverView(
                 }
 
                 // Catalog Addon Rails configured for Discover (AIOMetadata / BingeCat / custom manifests)
-                val visibleDiscoverAddonRails = addonRails.filter { rail ->
-                    rail.showInDiscover &&
-                        rail.items.isNotEmpty() &&
-                        (selectedFilter == MediaType.ALL || rail.mediaType == selectedFilter)
-                }
                 visibleDiscoverAddonRails.forEach { rail ->
                     item(key = "discover_${rail.railId}") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1942,13 +1944,9 @@ fun DiscoverView(
                                             if (inLib != null) {
                                                 onItemClick(inLib.id)
                                             } else {
-                                                scope.launch {
-                                                    val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository
-                                                        .enrichAddonItemForLibraryOrPreview(item)
-                                                    com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
-                                                        bridged.toMediaItemEntity()
-                                                    onItemClick(-1L)
-                                                }
+                                                com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
+                                                    item.toMediaItemEntity()
+                                                onItemClick(-1L)
                                             }
                                         },
                                         cardWidth = 114.dp

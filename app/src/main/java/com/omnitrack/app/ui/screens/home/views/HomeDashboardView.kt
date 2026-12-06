@@ -269,6 +269,13 @@ fun HomeDashboardView(
     val homeAddonRails by remember(homeViewModel) {
         homeViewModel?.addonRails ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory) {
+        homeAddonRails.filter { rail ->
+            rail.showOnHome &&
+                rail.items.isNotEmpty() &&
+                (selectedCategory == MediaType.ALL || rail.mediaType == selectedCategory)
+        }
+    }
     val showHeroTitleLogos by remember(heroPrefManager) {
         heroPrefManager?.showHeroTitleLogos ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedShowHeroTitleLogos)
     }.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
@@ -1861,11 +1868,6 @@ fun HomeDashboardView(
             }
 
             // Catalog Addon Rails configured for Home (AIOMetadata / BingeCat / custom manifests)
-            val visibleHomeAddonRails = homeAddonRails.filter { rail ->
-                rail.showOnHome &&
-                    rail.items.isNotEmpty() &&
-                    (selectedCategory == MediaType.ALL || rail.mediaType == selectedCategory)
-            }
             visibleHomeAddonRails.forEach { rail ->
                 item(key = "home_${rail.railId}", contentType = "discover_shelf") {
                     HomeDiscoverSearchShelf(
@@ -1877,13 +1879,7 @@ fun HomeDashboardView(
                         cardHeight = posterHeightDp,
                         onActionClick = onNavigateToDiscover,
                         onItemClick = onItemClick,
-                        onPreviewSearchItem = { searchItem ->
-                            scope.launch {
-                                val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository
-                                    .enrichAddonItemForLibraryOrPreview(searchItem)
-                                onPreviewSearchItem(bridged)
-                            }
-                        }
+                        onPreviewSearchItem = onPreviewSearchItem
                     )
                 }
             }

@@ -18,9 +18,15 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 data class EpubScanResult(
@@ -125,48 +131,56 @@ object LocalEpubScanner {
             repository.deleteLocalEpubsByUris(staleUris)
         }
 
-        var newlyParsed = 0
-        val scannedEntities = mutableListOf<LocalEpubFileEntity>()
+        val newlyParsedCounter = AtomicInteger(0)
+        val processedCounter = AtomicInteger(0)
         val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
+        val parseGate = Semaphore(4)
 
-        discovered.forEachIndexed { idx, doc ->
-            val uriStr = doc.uri.toString()
-            val cached = existingRows[uriStr]
-            val coverStillExists = cached?.coverPath?.let { File(it).exists() } ?: false
-            if (cached != null &&
-                cached.lastModifiedMs == doc.lastModifiedMs &&
-                cached.fileSizeBytes == doc.sizeBytes &&
-                (cached.coverPath == null || coverStillExists)
-            ) {
-                scannedEntities.add(cached)
-            } else {
-                if (idx % 10 == 0 || newlyParsed == 0) {
-                    onProgress("Reading EPUB ${idx + 1} / ${discovered.size}...")
+        val scannedEntities: List<LocalEpubFileEntity> = coroutineScope {
+            discovered.map { doc ->
+                async(Dispatchers.IO) {
+                    val uriStr = doc.uri.toString()
+                    val cached = existingRows[uriStr]
+                    val coverStillExists = cached?.coverPath?.let { File(it).exists() } ?: false
+                    if (cached != null &&
+                        cached.lastModifiedMs == doc.lastModifiedMs &&
+                        cached.fileSizeBytes == doc.sizeBytes &&
+                        (cached.coverPath == null || coverStillExists)
+                    ) {
+                        processedCounter.incrementAndGet()
+                        cached
+                    } else {
+                        parseGate.withPermit {
+                            val idx = processedCounter.incrementAndGet()
+                            if (idx % 10 == 0 || idx == 1) {
+                                onProgress("Reading EPUB $idx / ${discovered.size}...")
+                            }
+                            val parsed = parseEpubFromUri(context, doc.uri, doc.displayName, coverDir)
+                            newlyParsedCounter.incrementAndGet()
+                            LocalEpubFileEntity(
+                                uri = uriStr,
+                                folderId = folder.id,
+                                mediaId = cached?.mediaId,
+                                fileName = doc.displayName,
+                                displayTitle = parsed.displayTitle,
+                                seriesTitle = parsed.seriesTitle,
+                                author = parsed.author,
+                                volumeNumber = parsed.volumeNumber,
+                                volumeLabel = parsed.volumeLabel,
+                                volumeSortKey = parsed.volumeSortKey,
+                                coverPath = parsed.coverPath,
+                                lastModifiedMs = doc.lastModifiedMs,
+                                fileSizeBytes = doc.sizeBytes,
+                                moonProgressPercent = cached?.moonProgressPercent,
+                                moonChapterIndex = cached?.moonChapterIndex,
+                                moonLastReadMs = cached?.moonLastReadMs
+                            )
+                        }
+                    }
                 }
-                val parsed = parseEpubFromUri(context, doc.uri, doc.displayName, coverDir)
-                newlyParsed++
-                scannedEntities.add(
-                    LocalEpubFileEntity(
-                        uri = uriStr,
-                        folderId = folder.id,
-                        mediaId = cached?.mediaId,
-                        fileName = doc.displayName,
-                        displayTitle = parsed.displayTitle,
-                        seriesTitle = parsed.seriesTitle,
-                        author = parsed.author,
-                        volumeNumber = parsed.volumeNumber,
-                        volumeLabel = parsed.volumeLabel,
-                        volumeSortKey = parsed.volumeSortKey,
-                        coverPath = parsed.coverPath,
-                        lastModifiedMs = doc.lastModifiedMs,
-                        fileSizeBytes = doc.sizeBytes,
-                        moonProgressPercent = cached?.moonProgressPercent,
-                        moonChapterIndex = cached?.moonChapterIndex,
-                        moonLastReadMs = cached?.moonLastReadMs
-                    )
-                )
-            }
+            }.awaitAll()
         }
+        val newlyParsed = newlyParsedCounter.get()
 
         // Group either by seriesTitle (Combined Series) or per-file (Separate Books)
         val groups: Map<String, List<LocalEpubFileEntity>> = if (folder.combineSeries) {

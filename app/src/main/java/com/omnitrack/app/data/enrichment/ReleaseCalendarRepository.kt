@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -109,6 +111,12 @@ class ReleaseCalendarRepository(
 
         @Volatile
         private var cachedTrendingAtMs: Long = 0L
+
+        @Volatile
+        private var cachedNovelVolumes: List<CalendarReleaseItem> = emptyList()
+
+        @Volatile
+        private var cachedNovelVolumesAtMs: Long = 0L
 
         private const val CACHE_TTL_MS = 30 * 60 * 1000L
         private const val DISK_CACHE_FILE = "release_calendar_cache.json"
@@ -1032,8 +1040,13 @@ class ReleaseCalendarRepository(
      */
     suspend fun fetchLibraryNovelVolumeReleases(
         library: List<com.omnitrack.app.data.model.MediaItemEntity>,
-        daysAhead: Int = 30
+        daysAhead: Int = 30,
+        force: Boolean = false
     ): List<CalendarReleaseItem> = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        if (!force && cachedNovelVolumes.isNotEmpty() && (nowMs - cachedNovelVolumesAtMs) < CACHE_TTL_MS) {
+            return@withContext cachedNovelVolumes
+        }
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val minDate = today.minusDays(1)
@@ -1049,37 +1062,44 @@ class ReleaseCalendarRepository(
         if (activeNovels.isEmpty()) return@withContext emptyList()
 
         val enrichment = EnrichmentRepository(client)
-        val out = mutableListOf<CalendarReleaseItem>()
-        for (lib in activeNovels) {
-            val details = runCatching {
-                enrichment.fetchRanobeDbSeriesDetails(lib.title, lib.nativeTitle)
-            }.getOrNull() ?: continue
-            for (vol in details.volumes) {
-                val rawDate = vol.releaseDate?.trim()?.take(10) ?: continue
-                val relDate = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: continue
-                if (relDate.isBefore(minDate) || relDate.isAfter(maxDate)) continue
-                val volNum = vol.number.takeIf { it > 0 }
-                val volLabel = if (volNum != null) "Volume $volNum" else vol.title.ifBlank { "New Volume" }
-                out.add(
-                    CalendarReleaseItem(
-                        id = "ranobedb_${details.seriesId}_vol_${vol.bookId ?: volNum ?: rawDate}",
-                        title = lib.title,
-                        coverUrl = vol.coverUrl?.takeIf { it.isNotBlank() } ?: lib.coverUrl,
-                        mediaType = MediaType.NOVEL,
-                        episodeNumber = volNum,
-                        chapterLabel = volLabel,
-                        airingAtEpochSec = relDate.atTime(9, 0).atZone(zone).toEpochSecond(),
-                        anilistId = lib.anilistId ?: details.anilistId,
-                        malId = lib.malId ?: details.malId,
-                        isDateOnly = true,
-                        formatLabel = "Light Novel",
-                        localMediaId = lib.id,
-                        titleNative = lib.nativeTitle ?: details.nativeTitle,
-                        isVerifiedRelease = true
-                    )
-                )
-            }
-        }
-        out.distinctBy { "${it.localMediaId}_${it.chapterLabel ?: it.episodeNumber}_${it.airingAtEpochSec}" }
+        val gate = Semaphore(4)
+        val out = coroutineScope {
+            activeNovels.map { lib ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val details = runCatching {
+                            enrichment.fetchRanobeDbSeriesDetails(lib.title, lib.nativeTitle)
+                        }.getOrNull() ?: return@withPermit emptyList()
+                        details.volumes.mapNotNull { vol ->
+                            val rawDate = vol.releaseDate?.trim()?.take(10) ?: return@mapNotNull null
+                            val relDate = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: return@mapNotNull null
+                            if (relDate.isBefore(minDate) || relDate.isAfter(maxDate)) return@mapNotNull null
+                            val volNum = vol.number.takeIf { it > 0 }
+                            val volLabel = if (volNum != null) "Volume $volNum" else vol.title.ifBlank { "New Volume" }
+                            CalendarReleaseItem(
+                                id = "ranobedb_${details.seriesId}_vol_${vol.bookId ?: volNum ?: rawDate}",
+                                title = lib.title,
+                                coverUrl = vol.coverUrl?.takeIf { it.isNotBlank() } ?: lib.coverUrl,
+                                mediaType = MediaType.NOVEL,
+                                episodeNumber = volNum,
+                                chapterLabel = volLabel,
+                                airingAtEpochSec = relDate.atTime(9, 0).atZone(zone).toEpochSecond(),
+                                anilistId = lib.anilistId ?: details.anilistId,
+                                malId = lib.malId ?: details.malId,
+                                isDateOnly = true,
+                                formatLabel = "Light Novel",
+                                localMediaId = lib.id,
+                                titleNative = lib.nativeTitle ?: details.nativeTitle,
+                                isVerifiedRelease = true
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().flatten()
+        }.distinctBy { "${it.localMediaId}_${it.chapterLabel ?: it.episodeNumber}_${it.airingAtEpochSec}" }
+
+        cachedNovelVolumes = out
+        cachedNovelVolumesAtMs = System.currentTimeMillis()
+        out
     }
 }

@@ -8,6 +8,7 @@ import android.os.Build
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
+import java.util.concurrent.ConcurrentHashMap
 
 object ExternalAppLauncher {
 
@@ -48,8 +49,15 @@ object ExternalAppLauncher {
     @Volatile
     private var pendingReaderLaunchMs: Long = 0L
 
+    private val installedCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private const val INSTALLED_CACHE_TTL_MS = 30_000L
+
     fun isPackageInstalled(context: Context, packageName: String): Boolean {
-        return runCatching {
+        val now = System.currentTimeMillis()
+        installedCache[packageName]?.let { (cached, ts) ->
+            if (now - ts < INSTALLED_CACHE_TTL_MS) return cached
+        }
+        val installed = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(
                     packageName,
@@ -61,6 +69,8 @@ object ExternalAppLauncher {
             }
             true
         }.getOrDefault(false)
+        installedCache[packageName] = installed to now
+        return installed
     }
 
     fun findInstalledNuvioPackage(context: Context): String? =
