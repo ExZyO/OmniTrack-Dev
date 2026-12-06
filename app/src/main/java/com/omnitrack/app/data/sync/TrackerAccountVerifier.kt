@@ -189,24 +189,35 @@ object TrackerAccountVerifier {
                     return@withContext MdblistDevicePollResult.Error("Invalid token response")
                 }
                 val errCode = obj?.get("error")?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
-                val errDesc = obj?.get("error_description")?.jsonPrimitive?.contentOrNull
-                when (errCode) {
-                    "authorization_pending" -> MdblistDevicePollResult.Pending
-                    "slow_down" -> {
+                val errDesc = obj?.get("error_description")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: obj?.get("detail")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: obj?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                when {
+                    errCode == "authorization_pending" || errDesc?.contains("pending", ignoreCase = true) == true -> {
+                        MdblistDevicePollResult.Pending
+                    }
+                    errCode == "slow_down" -> {
                         AppLogger.i("TrackerVerify", "service=MDBLIST op=device_poll status=slow_down")
                         MdblistDevicePollResult.SlowDown
                     }
-                    "access_denied" -> {
+                    errCode == "access_denied" -> {
                         AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll status=access_denied")
                         MdblistDevicePollResult.Denied
                     }
-                    "expired_token" -> {
+                    errCode == "expired_token" -> {
                         AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll status=expired_token")
                         MdblistDevicePollResult.Expired
                     }
+                    errCode == "invalid_client" || errCode == "unauthorized_client" -> {
+                        AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll http=${resp.code} err=$errCode body=${raw.take(200)}")
+                        MdblistDevicePollResult.Error(
+                            "MDBList rejected sign-in ($errCode) — check that the MDBList app type is Public/Device, not Confidential Web App"
+                        )
+                    }
                     else -> {
                         AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll http=${resp.code} err=$errCode body=${raw.take(200)}")
-                        MdblistDevicePollResult.Error(errDesc?.takeIf { it.isNotBlank() } ?: "MDBList sign-in failed (HTTP ${resp.code})")
+                        val reason = errDesc ?: errCode.takeIf { it.isNotBlank() } ?: "HTTP ${resp.code}"
+                        MdblistDevicePollResult.Error("MDBList sign-in failed ($reason)")
                     }
                 }
             }

@@ -137,15 +137,6 @@ fun ExternalAppsSettingsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "Guides",
-                color = AccentGold,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clickable { showMoonTutorial = true }
-                    .padding(horizontal = 4.dp, vertical = 6.dp)
-            )
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 

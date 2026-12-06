@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -144,6 +146,9 @@ fun ManageCategoriesScreen(
     var newCategoryName by remember { mutableStateOf("") }
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var deleteConfirmTarget by remember { mutableStateOf<CategoryEntity?>(null) }
+    var isBulkSelectMode by remember { mutableStateOf(false) }
+    var selectedCategoryIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(dbCategories) {
         val loaded = dbCategories ?: return@LaunchedEffect
@@ -242,20 +247,42 @@ fun ManageCategoriesScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             } else {
-                Text(
-                    text = if (showInlineCreator) "Close" else "+ Add",
-                    color = AccentGold,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                            showInlineCreator = !showInlineCreator
-                            if (!showInlineCreator) newCategoryName = ""
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (currentCategories.isNotEmpty()) {
+                        Text(
+                            text = if (isBulkSelectMode) "Done" else "Select",
+                            color = if (isBulkSelectMode) AccentGold else TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    isBulkSelectMode = !isBulkSelectMode
+                                    if (!isBulkSelectMode) selectedCategoryIds = emptySet()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                    if (!isBulkSelectMode) {
+                        Text(
+                            text = if (showInlineCreator) "Close" else "+ Add",
+                            color = AccentGold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showInlineCreator = !showInlineCreator
+                                    if (!showInlineCreator) newCategoryName = ""
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -598,6 +625,40 @@ fun ManageCategoriesScreen(
                 }
             }
         } else {
+            if (isBulkSelectMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val allSelected = selectedCategoryIds.size == currentCategories.size && currentCategories.isNotEmpty()
+                    Text(
+                        text = if (allSelected) "Deselect All" else "Select All (${currentCategories.size})",
+                        color = AccentGold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable {
+                                selectedCategoryIds = if (allSelected) emptySet() else currentCategories.map { it.id }.toSet()
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                    Text(
+                        text = "Delete (${selectedCategoryIds.size})",
+                        color = if (selectedCategoryIds.isNotEmpty()) Color(0xFFF87171) else TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable(enabled = selectedCategoryIds.isNotEmpty()) {
+                                showBulkDeleteConfirm = true
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+            }
             LazyColumn(
                 state = lazyListState,
                 modifier = Modifier
@@ -652,25 +713,50 @@ fun ManageCategoriesScreen(
                                         )
                                     }
                                 }
-                                .clickable { editingCategory = cat }
+                                .clickable {
+                                    if (isBulkSelectMode) {
+                                        selectedCategoryIds = if (cat.id in selectedCategoryIds) {
+                                            selectedCategoryIds - cat.id
+                                        } else {
+                                            selectedCategoryIds + cat.id
+                                        }
+                                    } else {
+                                        editingCategory = cat
+                                    }
+                                }
                                 .padding(vertical = 12.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Left: Eye Icon Toggle (Show / Hide in Library tabs)
-                            IconButton(
-                                onClick = {
-                                    val updated = cat.copy(isVisible = !cat.isVisible)
-                                    currentCategories[idx] = updated
-                                    coroutineScope.launch { repository.updateCategory(updated) }
-                                },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isEnabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = if (isEnabled) "Hide Category" else "Show Category",
-                                    tint = if (isEnabled) AccentGold else TextMuted.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(20.dp)
+                            if (isBulkSelectMode) {
+                                Checkbox(
+                                    checked = cat.id in selectedCategoryIds,
+                                    onCheckedChange = { checked ->
+                                        selectedCategoryIds = if (checked) selectedCategoryIds + cat.id else selectedCategoryIds - cat.id
+                                    },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = AccentGold,
+                                        uncheckedColor = TextMuted,
+                                        checkmarkColor = AmoledBlack
+                                    ),
+                                    modifier = Modifier.size(38.dp)
                                 )
+                            } else {
+                                // Left: Eye Icon Toggle (Show / Hide in Library tabs)
+                                IconButton(
+                                    onClick = {
+                                        val updated = cat.copy(isVisible = !cat.isVisible)
+                                        currentCategories[idx] = updated
+                                        coroutineScope.launch { repository.updateCategory(updated) }
+                                    },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isEnabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (isEnabled) "Hide Category" else "Show Category",
+                                        tint = if (isEnabled) AccentGold else TextMuted.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
 
                             // Rank Badge Pill (#1 / OFF)
@@ -941,6 +1027,56 @@ fun ManageCategoriesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteConfirmTarget = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm && selectedCategoryIds.isNotEmpty()) {
+        val toDelete = currentCategories.filter { it.id in selectedCategoryIds }
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            containerColor = DarkSurfaceElevated,
+            title = {
+                Text(
+                    text = "Delete ${toDelete.size} Categories?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the selected categories and clears them from Home & Library. Your books and media entries will not be deleted.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBulkDeleteConfirm = false
+                        val targets = toDelete.toList()
+                        selectedCategoryIds = emptySet()
+                        isBulkSelectMode = false
+                        coroutineScope.launch {
+                            for (delCat in targets) {
+                                repository.deleteCategory(delCat)
+                                preferenceManager.removeCategoryFromAllMedia(delCat.id)
+                            }
+                            Toast.makeText(
+                                context,
+                                "Deleted ${targets.size} ${if (targets.size == 1) "category" else "categories"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text("Delete All", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

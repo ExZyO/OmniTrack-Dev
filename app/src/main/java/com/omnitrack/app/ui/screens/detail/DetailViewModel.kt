@@ -6931,6 +6931,121 @@ class DetailViewModel(
     @Volatile
     private var lastGlobalMoonAutoSyncMs: Long = 0L
 
+    private val _isPullRefreshingDetails = MutableStateFlow(false)
+    val isPullRefreshingDetails: StateFlow<Boolean> = _isPullRefreshingDetails.asStateFlow()
+
+    /**
+     * Explicit user pull-to-refresh on any library entry's Details page.
+     * Bypasses cooldowns and freshly checks Chimanew, Moon+ Reader Pro, and connected Trackers.
+     */
+    fun pullToRefreshDetails(
+        context: android.content.Context,
+        onFinished: (String?) -> Unit = {}
+    ) {
+        val current = uiState.value.item?.takeIf { it.id > 0L && !uiState.value.isPreviewMode } ?: return
+        if (_isPullRefreshingDetails.value) return
+        autoSyncTimestamps[current.id] = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            _isPullRefreshingDetails.value = true
+            val updatedSources = mutableListOf<String>()
+            try {
+                val prefs = preferenceManager
+                    ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                    ?: return@launch
+                val live = repository.getMediaByIdOnce(current.id) ?: current
+
+                // 1. Chimanew Live Bridge (force fresh query)
+                if (live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) {
+                    val chimanewChanged = runCatching {
+                        com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
+                            context = context,
+                            item = live,
+                            repository = repository,
+                            preferenceManager = prefs,
+                            forceRefresh = true
+                        )
+                    }.getOrDefault(false)
+                    if (chimanewChanged) updatedSources.add("Chimanew")
+                    val refreshed = repository.getMediaByIdOnce(live.id) ?: live
+                    val maxLoadedEp = _realEpisodes.value.maxOfOrNull { it.episodeNumber } ?: 0
+                    val shouldReloadSeries = chimanewChanged ||
+                        _realSeasons.value.isEmpty() ||
+                        (refreshed.mediaType == MediaType.MANGA && (refreshed.totalProgress ?: 0.0) > maxLoadedEp.toDouble())
+                    if (shouldReloadSeries) {
+                        latestRoomItemCache[refreshed.id] = refreshed
+                        enrichmentRepository.clearMangaSeriesCacheFor(refreshed)
+                        enrichmentRepository.clearNovelSeriesCacheFor(refreshed)
+                        SeriesContentMemoryCache.clearEpisodeCaches()
+                        activeSeriesFetchKey = null
+                        withContext(Dispatchers.Main) {
+                            if (refreshed.mediaType == MediaType.MANGA) {
+                                launchMangaSeriesFetch(refreshed)
+                            } else if (refreshed.mediaType == MediaType.NOVEL) {
+                                launchNovelSeriesFetch(refreshed)
+                            }
+                        }
+                    }
+                }
+
+                // 2. Moon+ Reader Pro (force fresh check if linked)
+                if (live.mediaType == MediaType.NOVEL || live.mediaType == MediaType.BOOK) {
+                    val localSettings = prefs.localBooksSettings.first()
+                    val moonUri = localSettings.moonSyncFolderUri?.takeIf { it.isNotBlank() }
+                    if (moonUri != null && repository.getLocalEpubsForMediaOnce(live.id).isNotEmpty()) {
+                        lastGlobalMoonAutoSyncMs = System.currentTimeMillis()
+                        val res = runCatching {
+                            com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
+                                context = context,
+                                folderUriString = moonUri,
+                                repository = repository,
+                                preferenceManager = prefs
+                            )
+                        }.getOrNull()
+                        if (res != null && res.matchedBooks > 0) {
+                            prefs.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                            updatedSources.add("Moon+ Reader")
+                        }
+                    }
+                }
+
+                // 3. Connected Trackers
+                if (live.mediaType == MediaType.MOVIE ||
+                    live.mediaType == MediaType.SHOW ||
+                    live.mediaType == MediaType.ANIME ||
+                    live.mediaType == MediaType.MANGA
+                ) {
+                    val latestBeforeTracker = repository.getMediaByIdOnce(live.id) ?: live
+                    val trackerMsg = runCatching {
+                        trackerSyncEngine?.syncSingleItemFromNuvioReturn(latestBeforeTracker)
+                    }.getOrNull()
+                    if (!trackerMsg.isNullOrBlank()) {
+                        updatedSources.add("Trackers")
+                        if (latestBeforeTracker.mediaType == MediaType.MANGA) {
+                            val afterTracker = repository.getMediaByIdOnce(live.id) ?: latestBeforeTracker
+                            latestRoomItemCache[afterTracker.id] = afterTracker
+                            enrichmentRepository.clearMangaSeriesCacheFor(afterTracker)
+                            SeriesContentMemoryCache.clearEpisodeCaches()
+                            activeSeriesFetchKey = null
+                            withContext(Dispatchers.Main) {
+                                launchMangaSeriesFetch(afterTracker)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _isPullRefreshingDetails.value = false
+            }
+            val msg = if (updatedSources.isNotEmpty()) {
+                "Updated from ${updatedSources.distinct().joinToString(" & ")}"
+            } else {
+                "Up to date"
+            }
+            withContext(Dispatchers.Main) {
+                onFinished(msg)
+            }
+        }
+    }
+
     /**
      * Quietly checks for fresh updates when opening a library entry's Details page:
      * - Manga/Novel: pulls latest read chapter & total chapters from Chimanew's live bridge and reloads chapters if newly populated
@@ -6958,16 +7073,20 @@ class DetailViewModel(
                         context = context,
                         item = live,
                         repository = repository,
-                        preferenceManager = prefs
+                        preferenceManager = prefs,
+                        forceRefresh = false
                     )
                 }.getOrDefault(false)
                 val refreshed = repository.getMediaByIdOnce(live.id) ?: live
+                val maxLoadedEp = _realEpisodes.value.maxOfOrNull { it.episodeNumber } ?: 0
                 val needsChapterReload = chimanewChanged ||
                     (refreshed.mediaType == MediaType.MANGA &&
-                        (refreshed.totalProgress ?: 0.0) > 0.0 &&
-                        _realSeasons.value.isEmpty())
+                        (refreshed.totalProgress ?: 0.0) > maxLoadedEp.toDouble())
                 if (needsChapterReload) {
                     latestRoomItemCache[refreshed.id] = refreshed
+                    enrichmentRepository.clearMangaSeriesCacheFor(refreshed)
+                    enrichmentRepository.clearNovelSeriesCacheFor(refreshed)
+                    SeriesContentMemoryCache.clearEpisodeCaches()
                     activeSeriesFetchKey = null
                     withContext(Dispatchers.Main) {
                         if (refreshed.mediaType == MediaType.MANGA) {

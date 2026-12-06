@@ -3789,6 +3789,19 @@ class EnrichmentRepository(
         }
     }
 
+    fun clearMangaSeriesCacheFor(item: com.omnitrack.app.data.db.entity.MediaItemEntity) {
+        val keys = listOfNotNull(
+            item.anilistId?.toString(),
+            item.malId?.toString(),
+            item.mangadexId?.takeIf { it.isNotBlank() },
+            item.mangaUpdatesId?.takeIf { it.isNotBlank() },
+            item.title.trim().lowercase().takeIf { it.isNotBlank() }
+        )
+        for (k in keys) {
+            mangaSeriesContentCache.remove(k)
+        }
+    }
+
     suspend fun fetchMangaVolumesAndChapters(
         title: String,
         anilistId: Long? = null,
@@ -3814,8 +3827,9 @@ class EnrichmentRepository(
             .sortedByDescending { if (hasLatinChars(it)) 1 else 0 }
             .take(2)
         val cacheKey = "${anilistId ?: malId ?: mangadexId ?: mangaUpdatesId ?: primarySearchTitle.lowercase()}"
+        val requiredFloor = maxOf(currentProgressFloor, knownTotalChapters ?: 0)
         mangaSeriesContentCache[cacheKey]?.let { cached ->
-            if (cached.seasons.isNotEmpty() && (cached.totalChapters ?: 0) > 0 && (cached.totalChapters ?: 0) >= currentProgressFloor) {
+            if (cached.seasons.isNotEmpty() && (cached.totalChapters ?: 0) > 0 && (cached.totalChapters ?: 0) >= requiredFloor) {
                 return@withContext cached
             }
         }

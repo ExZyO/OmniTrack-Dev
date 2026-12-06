@@ -477,185 +477,16 @@ fun LazyListScope.detailSeriesItems(
                         text = if (isMangaMode) "$watchedInSeason of $totalInSeason read" else "$watchedInSeason of $totalInSeason watched",
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (isMangaMode && onStepProgress != null) {
-                        val chValue = currentTotalProgress ?: watchedEpisodes.size
-                        val unitPrefix = if (isLightNovelVolumeMode) "Vol." else "Ch."
-                        Row(
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.08f)),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .clickable { onStepProgress(-1) }
-                                    .padding(horizontal = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "−1",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.88f)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(16.dp)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .then(
-                                        if (onJumpToProgress != null) Modifier.clickable { seriesState.showJumpDialog = true }
-                                        else Modifier
-                                    )
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "$unitPrefix $chValue",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                if (onJumpToProgress != null) {
-                                    Icon(
-                                        imageVector = Icons.Default.Keyboard,
-                                        contentDescription = "Jump",
-                                        tint = Color.White.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(16.dp)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .clickable { onStepProgress(1) }
-                                    .padding(horizontal = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "+1",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = com.omnitrack.app.ui.theme.AccentGold
-                                )
-                            }
-                        }
-                    }
-
-                    val effectiveRenderMode = if (!isLightNovelVolumeMode && seriesState.currentLayoutMode == EpisodeLayoutMode.POSTER_GRID) {
-                        EpisodeLayoutMode.LIST
-                    } else {
-                        seriesState.currentLayoutMode
-                    }
-                    val resumeEpIdx = computeResumeEpisodeIndex(
-                        episodes = filteredSeasonEpisodes,
-                        watchedEpisodes = watchedEpisodes,
-                        seasons = seasons,
-                        episodesBySeason = episodesBySeason,
-                        selectedSeasonNumber = selectedSeasonNumber,
-                        useProgressAsWatchedTruth = useProgressAsWatchedTruth,
-                        currentTotalProgress = currentTotalProgress,
-                        isMangaMode = isMangaMode
-                    )
-                    val canJumpNext = when (effectiveRenderMode) {
-                        EpisodeLayoutMode.HORIZONTAL -> true
-                        else -> onJumpToVerticalEpisodeOffset != null
-                    }
-                    if (canJumpNext &&
-                        resumeEpIdx > 0 &&
-                        resumeEpIdx < filteredSeasonEpisodes.size &&
-                        !filteredSeasonEpisodes[resumeEpIdx].isExtra
-                    ) {
-                        val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
-                        val nextLabel = when {
-                            isLightNovelVolumeMode -> "Next: Vol $nextEpNum"
-                            isMangaMode -> "Next: Ch $nextEpNum"
-                            else -> "Next: E$nextEpNum"
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable {
-                                    if (effectiveRenderMode == EpisodeLayoutMode.HORIZONTAL) {
-                                        seriesState.horizontalJumpTargetIdx = resumeEpIdx
-                                        seriesState.horizontalJumpTick++
-                                    } else {
-                                        val rowOffset = if (isLightNovelVolumeMode && effectiveRenderMode == EpisodeLayoutMode.POSTER_GRID) {
-                                            resumeEpIdx / 3
-                                        } else {
-                                            resumeEpIdx
-                                        }
-                                        onJumpToVerticalEpisodeOffset?.invoke(rowOffset)
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = nextLabel,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                        }
-                    }
-
-                    val hasFillersInSeason = seasonEpisodes.any { it.isFiller }
-                    if (hasFillersInSeason) {
-                        Box(
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isFillerSkipEnabled) AccentJade.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
-                                .clickable { onToggleSkipFillers?.invoke() }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (isFillerSkipEnabled) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = AccentJade,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Skip fillers",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isFillerSkipEnabled) AccentJade else Color.White.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
-                    }
-
                     if (!showSeasonsBlock && onOpenManageSeasons != null && !isMangaMode && !isLightNovelVolumeMode) {
                         IconButton(
                             onClick = onOpenManageSeasons,
@@ -711,6 +542,188 @@ fun LazyListScope.detailSeriesItems(
                             tint = AccentJade,
                             modifier = Modifier.size(19.dp)
                         )
+                    }
+                }
+            }
+
+            val effectiveRenderMode = if (!isLightNovelVolumeMode && seriesState.currentLayoutMode == EpisodeLayoutMode.POSTER_GRID) {
+                EpisodeLayoutMode.LIST
+            } else {
+                seriesState.currentLayoutMode
+            }
+            val resumeEpIdx = computeResumeEpisodeIndex(
+                episodes = filteredSeasonEpisodes,
+                watchedEpisodes = watchedEpisodes,
+                seasons = seasons,
+                episodesBySeason = episodesBySeason,
+                selectedSeasonNumber = selectedSeasonNumber,
+                useProgressAsWatchedTruth = useProgressAsWatchedTruth,
+                currentTotalProgress = currentTotalProgress,
+                isMangaMode = isMangaMode
+            )
+            val canJumpNext = when (effectiveRenderMode) {
+                EpisodeLayoutMode.HORIZONTAL -> true
+                else -> onJumpToVerticalEpisodeOffset != null
+            }
+            val showNextPill = canJumpNext &&
+                resumeEpIdx > 0 &&
+                resumeEpIdx < filteredSeasonEpisodes.size &&
+                !filteredSeasonEpisodes[resumeEpIdx].isExtra
+            val hasFillersInSeason = seasonEpisodes.any { it.isFiller }
+            val showCompactControlsRow = (isMangaMode && onStepProgress != null) || showNextPill || hasFillersInSeason
+
+            if (showCompactControlsRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isMangaMode && onStepProgress != null) {
+                        val chValue = currentTotalProgress ?: watchedEpisodes.size
+                        val unitPrefix = if (isLightNovelVolumeMode) "Vol." else "Ch."
+                        Row(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color.White.copy(alpha = 0.08f)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clickable { onStepProgress(-1) }
+                                    .padding(horizontal = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "−1",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .then(
+                                        if (onJumpToProgress != null) Modifier.clickable { seriesState.showJumpDialog = true }
+                                        else Modifier
+                                    )
+                                    .padding(horizontal = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "$unitPrefix $chValue",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                if (onJumpToProgress != null) {
+                                    Icon(
+                                        imageVector = Icons.Default.Keyboard,
+                                        contentDescription = "Jump",
+                                        tint = Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clickable { onStepProgress(1) }
+                                    .padding(horizontal = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+1",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.omnitrack.app.ui.theme.AccentGold
+                                )
+                            }
+                        }
+                    }
+
+                    if (showNextPill) {
+                        val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
+                        val nextLabel = when {
+                            isLightNovelVolumeMode -> "Next: Vol $nextEpNum"
+                            isMangaMode -> "Next: Ch $nextEpNum"
+                            else -> "Next: E$nextEpNum"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable {
+                                    if (effectiveRenderMode == EpisodeLayoutMode.HORIZONTAL) {
+                                        seriesState.horizontalJumpTargetIdx = resumeEpIdx
+                                        seriesState.horizontalJumpTick++
+                                    } else {
+                                        val rowOffset = if (isLightNovelVolumeMode && effectiveRenderMode == EpisodeLayoutMode.POSTER_GRID) {
+                                            resumeEpIdx / 3
+                                        } else {
+                                            resumeEpIdx
+                                        }
+                                        onJumpToVerticalEpisodeOffset?.invoke(rowOffset)
+                                    }
+                                }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = nextLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    if (hasFillersInSeason) {
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isFillerSkipEnabled) AccentJade.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
+                                .clickable { onToggleSkipFillers?.invoke() }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isFillerSkipEnabled) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = AccentJade,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Skip fillers",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isFillerSkipEnabled) AccentJade else Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
                     }
                 }
             }

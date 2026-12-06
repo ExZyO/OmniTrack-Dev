@@ -10,6 +10,7 @@ data class GlobalSyncTask(
     val label: String,
     val progress: Float? = null,
     val detail: String? = null,
+    val isError: Boolean = false,
     val startedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -30,7 +31,25 @@ object GlobalSyncStatusManager {
                 id = id,
                 label = label,
                 progress = clamped,
-                detail = detail
+                detail = detail,
+                isError = false
+            )
+        }
+    }
+
+    fun reportError(
+        id: String,
+        label: String,
+        detail: String? = null
+    ) {
+        _activeTasks.update { current ->
+            val without = current.filterNot { it.id == id }
+            without + GlobalSyncTask(
+                id = id,
+                label = label,
+                progress = null,
+                detail = detail,
+                isError = true
             )
         }
     }

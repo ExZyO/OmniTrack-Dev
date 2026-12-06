@@ -202,12 +202,21 @@ object ChimanewBridgeManager {
         context: Context,
         item: MediaItemEntity,
         repository: MediaRepository,
-        preferenceManager: PreferenceManager
+        preferenceManager: PreferenceManager,
+        forceRefresh: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
-        val snapshot = queryInstalledChimanewLibrary(context, forceRefresh = false) ?: return@withContext false
+        val snapshot = queryInstalledChimanewLibrary(context, forceRefresh = forceRefresh)
+        if (snapshot == null) {
+            com.omnitrack.app.util.AppLogger.w("ChimanewSync", "singleSync title='${item.title}' snapshot=null")
+            return@withContext false
+        }
         if (snapshot.isEmpty()) return@withContext false
         val index = MangaLookupIndex(listOf(item))
         val matches = snapshot.filter { index.match(it) != null }
+        com.omnitrack.app.util.AppLogger.i(
+            "ChimanewSync",
+            "singleSync title='${item.title}' snapshot=${snapshot.size} matches=${matches.size}"
+        )
         if (matches.isEmpty()) return@withContext false
 
         val bestRead = matches.maxOf { it.highestChapterRead }

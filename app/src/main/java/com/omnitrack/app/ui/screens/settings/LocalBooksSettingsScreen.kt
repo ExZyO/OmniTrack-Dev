@@ -794,6 +794,44 @@ fun LocalBooksSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
+            // Hide Sync Loading Banner (errors still appear)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Hide Sync Loading Banner",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Hides the top syncing bar during background syncs; errors still appear",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = settings.hideSyncLoadingBanner,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(hideSyncLoadingBanner = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
             // Default EPUB Reader
             Column(
                 modifier = Modifier

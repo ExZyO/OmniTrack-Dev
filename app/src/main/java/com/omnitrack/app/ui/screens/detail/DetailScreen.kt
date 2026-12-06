@@ -1072,8 +1072,10 @@ fun DetailScreen(
             }
             val supportsFanficPullRefresh = item.mediaType == MediaType.FANFICTION ||
                 (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
+            val supportsPullRefresh = supportsFanficPullRefresh || (item.id > 0L && !uiState.isPreviewMode)
+            val isPullRefreshingDetails by viewModel.isPullRefreshingDetails.collectAsState()
             val detailStretchPx: () -> Float = {
-                if (!animateHeroScroll || supportsFanficPullRefresh) 0f else heroStretchState.stretchPx
+                if (!animateHeroScroll || supportsPullRefresh) 0f else heroStretchState.stretchPx
             }
 
             val openAuthorOnTap: (String, String?) -> Unit = { rawName, roleHint ->
@@ -2395,11 +2397,21 @@ fun DetailScreen(
                 }
             }
 
-            if (supportsFanficPullRefresh) {
+            if (supportsPullRefresh) {
                 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                    isRefreshing = fanficAuxState.isCheckingUpdates,
-                    onRefresh = { viewModel.checkFanficUpdates() },
+                    isRefreshing = fanficAuxState.isCheckingUpdates || isPullRefreshingDetails,
+                    onRefresh = {
+                        if (supportsFanficPullRefresh) {
+                            viewModel.checkFanficUpdates()
+                        } else {
+                            viewModel.pullToRefreshDetails(context) { msg ->
+                                if (!msg.isNullOrBlank()) {
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 ) {
                     detailScrollBody()

@@ -607,10 +607,16 @@ object MoonReaderSyncParser {
                             if (nIdx >= 0) bookCols.add(ci.getString(nIdx))
                         }
                     }
+                    com.omnitrack.app.util.AppLogger.i(
+                        "MoonReader",
+                        "mrbooks.db tables=${tables.joinToString(",")} booksCols=${bookCols.joinToString(",")}"
+                    )
+                    // Strictly read ONLY explicit user-created Moon+ group/bookshelf columns.
+                    // Never read `category` or `tag`/`tags` — those contain raw embedded EPUB metadata/subject tags.
                     val shelfColNames = bookCols.filter { col ->
                         val lower = col.lowercase()
-                        lower == "category" || lower == "groupname" || lower == "groups" ||
-                            lower == "shelf" || lower == "shelves" || lower == "tag" || lower == "tags"
+                        lower == "groupname" || lower == "groupbooks" || lower == "bookshelf" ||
+                            lower == "shelf" || lower == "shelves" || lower == "customshelf"
                     }
                     val ignoredShelves = setOf("", "null", "none", "unclassified", "default", "0", "all", "all books")
                     db.rawQuery("SELECT * FROM books", null).use { c ->

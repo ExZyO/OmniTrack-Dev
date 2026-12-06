@@ -226,14 +226,20 @@ fun DiagnosticsSheet(
     }
 
     fun buildExportText(): String {
+        val eventsText = appEventLogs.joinToString("\n") { it.toFormattedString() }.trim()
         val body = if (activeTab == 0) {
-            filteredLogcat.joinToString("\n") { it.raw }
+            val logcatText = filteredLogcat.joinToString("\n") { it.raw }
+            if (eventsText.isNotBlank()) {
+                "=== OMNITRACK APP EVENTS (${appEventLogs.size}) ===\n$eventsText\n\n=== ANDROID LOGCAT ===\n$logcatText"
+            } else {
+                logcatText
+            }
         } else {
             filteredEvents.joinToString("\n") { it.toFormattedString() }
         }
         val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }
         return if (crash != null) {
-            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n=== LOGS ===\n$body"
+            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$body"
         } else {
             body
         }

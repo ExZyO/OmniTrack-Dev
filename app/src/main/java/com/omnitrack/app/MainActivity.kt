@@ -93,15 +93,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeSettings by app.preferenceManager.themeSettings.collectAsState(initial = PreferenceManager.cachedThemeSettings)
             val perfSettings by app.preferenceManager.performanceSettings.collectAsState(initial = PreferenceManager.cachedPerformanceSettings)
+            val localBooksSettings by app.preferenceManager.localBooksSettings.collectAsState(
+                initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
+            )
             val activeSyncTasks by com.omnitrack.app.data.sync.GlobalSyncStatusManager.activeTasks.collectAsState()
-            val hasSyncBanner = activeSyncTasks.isNotEmpty()
+            val visibleSyncTasks = if (localBooksSettings.hideSyncLoadingBanner) {
+                activeSyncTasks.filter { it.isError }
+            } else {
+                activeSyncTasks
+            }
+            val hasSyncBanner = visibleSyncTasks.isNotEmpty()
+            val hasLightSyncBanner = visibleSyncTasks.lastOrNull()?.let { !it.isError } == true
             val resolvedStart by startDestinationState
             LaunchedEffect(themeSettings) {
                 OmniThemeState.apply(themeSettings)
             }
-            LaunchedEffect(hasSyncBanner) {
+            LaunchedEffect(hasLightSyncBanner) {
                 val darkNav = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                val statusStyle = if (hasSyncBanner) {
+                val statusStyle = if (hasLightSyncBanner) {
                     SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
                 } else {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -120,7 +129,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val navController = rememberNavController()
                         Column(modifier = Modifier.fillMaxSize()) {
-                            com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = activeSyncTasks)
+                            com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = visibleSyncTasks)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,8 @@ import kotlin.math.roundToInt
 private val WhiteSyncBannerBg = Color(0xFFF6F7F9)
 private val WhiteSyncBannerFg = Color(0xFF121418)
 private val WhiteSyncBannerTrack = Color(0x1F121418)
+private val ErrorSyncBannerBg = Color(0xFF3A1216)
+private val ErrorSyncBannerFg = Color(0xFFFCA5A5)
 
 @Composable
 fun GlobalSyncBanner(
@@ -67,10 +70,20 @@ fun GlobalSyncBanner(
             if (extraCount.isNotEmpty()) append(extraCount)
         }
 
+        val bgColor = if (task.isError) ErrorSyncBannerBg else WhiteSyncBannerBg
+        val fgColor = if (task.isError) ErrorSyncBannerFg else WhiteSyncBannerFg
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(WhiteSyncBannerBg)
+                .background(bgColor)
+                .then(
+                    if (task.isError) {
+                        Modifier.clickable {
+                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish(task.id)
+                        }
+                    } else Modifier
+                )
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
             Row(
@@ -81,15 +94,17 @@ fun GlobalSyncBanner(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 var textHeight by remember { mutableStateOf(14.dp) }
-                CircularProgressIndicator(
-                    modifier = Modifier.requiredSize(textHeight.coerceIn(12.dp, 18.dp)),
-                    color = WhiteSyncBannerFg,
-                    strokeWidth = (textHeight / 8f).coerceAtLeast(1.8.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                if (!task.isError) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.requiredSize(textHeight.coerceIn(12.dp, 18.dp)),
+                        color = fgColor,
+                        strokeWidth = (textHeight / 8f).coerceAtLeast(1.8.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Text(
-                    text = displayLine,
-                    color = WhiteSyncBannerFg,
+                    text = if (task.isError) "$displayLine · Tap to dismiss" else displayLine,
+                    color = fgColor,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,

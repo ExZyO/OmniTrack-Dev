@@ -312,8 +312,10 @@ data class LocalBooksSettings(
     val autoLinkOnlineMetadata: Boolean = false,
     val useArtworkPriorityForLocalBooks: Boolean = true,
     val preferMoonReader: Boolean = true,
-    val syncMoonShelvesAsCategories: Boolean = true,
-    val hasSeenLocalBooksTutorial: Boolean = false
+    val syncMoonShelvesAsCategories: Boolean = false,
+    val hasSeenLocalBooksTutorial: Boolean = false,
+    val hideSyncLoadingBanner: Boolean = false,
+    val moonCreatedCategoryIds: Set<Long> = emptySet()
 )
 
 @Serializable

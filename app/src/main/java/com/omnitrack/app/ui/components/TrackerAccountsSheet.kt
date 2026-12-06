@@ -281,11 +281,18 @@ fun TrackerAccountsSheet(
                 }
             }
         }
+        val listScrollState = rememberScrollState()
+        val detailScrollState = rememberScrollState()
+        LaunchedEffect(selectedService) {
+            if (selectedService != null) {
+                detailScrollState.scrollTo(0)
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 780.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(if (selectedService == null) listScrollState else detailScrollState)
                 .padding(horizontal = 20.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
