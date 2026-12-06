@@ -32,7 +32,8 @@ object MoonReaderSyncParser {
     private data class MoonParsedBundle(
         val records: List<MoonProgressRecord>,
         val shelfKeys: Set<String>,
-        val bookShelvesByKey: Map<String, Set<String>>
+        val bookShelvesByKey: Map<String, Set<String>>,
+        val bookGroupsByKey: Map<String, Set<String>> = emptyMap()
     )
 
     private const val MOON_SHELF_CACHE_FILE = "moon_shelf_books.json"
@@ -134,6 +135,7 @@ object MoonReaderSyncParser {
         val records = mutableListOf<MoonProgressRecord>()
         val allShelfKeys = LinkedHashSet<String>()
         val allBookShelvesByKey = HashMap<String, MutableSet<String>>()
+        val allBookGroupsByKey = HashMap<String, MutableSet<String>>()
         var newestMrpro: Pair<Uri, Long>? = null
         val sourcesUsed = mutableListOf<String>()
 
@@ -214,6 +216,9 @@ object MoonReaderSyncParser {
                                                 dbBundle.bookShelvesByKey.forEach { (k, v) ->
                                                     allBookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
                                                 }
+                                                dbBundle.bookGroupsByKey.forEach { (k, v) ->
+                                                    allBookGroupsByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                                                }
                                                 sourcesUsed.add("mrbooks.db")
                                             }
                                         }
@@ -254,6 +259,9 @@ object MoonReaderSyncParser {
                 backupBundle.bookShelvesByKey.forEach { (k, v) ->
                     allBookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
                 }
+                backupBundle.bookGroupsByKey.forEach { (k, v) ->
+                    allBookGroupsByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                }
                 sourcesUsed.add("backup (.mrpro)")
             }
         }
@@ -277,6 +285,7 @@ object MoonReaderSyncParser {
                 sourceSummary = sourcesUsed.distinct().joinToString(" + ").ifBlank { ".Moon+" },
                 shelfBooksFound = allShelfKeys.size,
                 bookShelvesByKey = allBookShelvesByKey,
+                bookGroupsByKey = allBookGroupsByKey,
                 preferenceManager = preferenceManager
             )
         } finally {
@@ -309,6 +318,7 @@ object MoonReaderSyncParser {
                 sourceSummary = ".mrpro backup",
                 shelfBooksFound = bundle.shelfKeys.size,
                 bookShelvesByKey = bundle.bookShelvesByKey,
+                bookGroupsByKey = bundle.bookGroupsByKey,
                 preferenceManager = preferenceManager
             )
         } finally {
@@ -473,6 +483,7 @@ object MoonReaderSyncParser {
         val records = mutableListOf<MoonProgressRecord>()
         val shelfKeys = LinkedHashSet<String>()
         val bookShelvesByKey = HashMap<String, MutableSet<String>>()
+        val bookGroupsByKey = HashMap<String, MutableSet<String>>()
         val tempDbFile = File(context.cacheDir, "omnitrack_mrpro_tmp_${System.currentTimeMillis()}.db")
         try {
             // Pass 1: read *_names.list mapping (1-based line N -> "N.tag")
@@ -491,6 +502,21 @@ object MoonReaderSyncParser {
                                 if (cleaned.isNotEmpty()) {
                                     tagToPath["$lineNum.tag"] = cleaned
                                 }
+                            }
+                            val nonSensitiveBasenames = tagToPath.values
+                                .filterNot { isPrivacySensitiveEntry(it) }
+                                .map { it.substringAfterLast('/').substringAfterLast('\\') }
+                                .filter { b ->
+                                    val l = b.lowercase()
+                                    l.endsWith(".db") || l.endsWith(".xml") || l.endsWith(".json") || l.endsWith(".list") || l.endsWith(".sync")
+                                }
+                                .distinct()
+                                .take(25)
+                            if (nonSensitiveBasenames.isNotEmpty()) {
+                                com.omnitrack.app.util.AppLogger.i(
+                                    "MoonReader",
+                                    "mrpro non-sensitive files: ${nonSensitiveBasenames.joinToString(", ")}"
+                                )
                             }
                             break
                         }
@@ -576,6 +602,9 @@ object MoonReaderSyncParser {
                 dbBundle.bookShelvesByKey.forEach { (k, v) ->
                     bookShelvesByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
                 }
+                dbBundle.bookGroupsByKey.forEach { (k, v) ->
+                    bookGroupsByKey.getOrPut(k) { LinkedHashSet() }.addAll(v)
+                }
             }
             for (rec in records) {
                 normalizeMoonBookKey(rec.fileName).takeIf { it.isNotBlank() }?.let { shelfKeys.add(it) }
@@ -584,13 +613,28 @@ object MoonReaderSyncParser {
         } finally {
             runCatching { tempDbFile.delete() }
         }
-        return MoonParsedBundle(records, shelfKeys, bookShelvesByKey)
+        return MoonParsedBundle(records, shelfKeys, bookShelvesByKey, bookGroupsByKey)
+    }
+
+    private fun isLikelyMoonGroupLabel(raw: String, ignored: Set<String>): Boolean {
+        val clean = raw.trim().trim('#', '"', '\'').trim()
+        if (clean.length !in 2..64) return false
+        val lower = clean.lowercase()
+        if (lower in ignored || lower == "true" || lower == "false") return false
+        if (clean.toDoubleOrNull() != null) return false
+        if (clean.contains('/') || clean.contains('\\') || clean.contains('@')) return false
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return false
+        if (clean.startsWith("{") || clean.startsWith("[") || clean.startsWith("<")) return false
+        if (lower.endsWith(".epub") || lower.endsWith(".pdf") || lower.endsWith(".jpg") || lower.endsWith(".png")) return false
+        if (Regex("""^\d{4}[-/]\d{2}[-/]\d{2}""").containsMatchIn(clean)) return false
+        return true
     }
 
     private fun readMoonSqliteReadOnly(dbFile: File, fallbackModMs: Long): MoonParsedBundle {
         val out = mutableListOf<MoonProgressRecord>()
         val shelfKeys = LinkedHashSet<String>()
         val bookShelvesByKey = HashMap<String, MutableSet<String>>()
+        val bookGroupsByKey = HashMap<String, MutableSet<String>>()
         var db: SQLiteDatabase? = null
         try {
             db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
@@ -645,6 +689,9 @@ object MoonReaderSyncParser {
                         val bookIdx = c.getColumnIndex("book")
                         val fileIdx = c.getColumnIndex("filename")
                         val lowerIdx = c.getColumnIndex("lowerFilename")
+                        val favIdx = c.getColumnIndex("favorite")
+                        val bak1Idx = c.getColumnIndex("bak1")
+                        val bak2Idx = c.getColumnIndex("bak2")
                         val groupNameIdx = c.getColumnIndex("groupName").takeIf { it >= 0 }
                             ?: c.getColumnIndex("groupname").takeIf { it >= 0 }
                             ?: -1
@@ -673,7 +720,49 @@ object MoonReaderSyncParser {
                             if (fileKey != null) shelfKeys.add(fileKey)
                             if (titleKey != null) shelfKeys.add(titleKey)
 
-                            // Handle Moon+ virtual group container rows: groupName + delimited groupBooks list
+                            // A. Moon+ Custom Shelves / Favorites (`favorite` column -> OmniTrack Categories)
+                            if (favIdx >= 0 && (fileKey != null || titleKey != null)) {
+                                val rawFav = runCatching { c.getString(favIdx) }.getOrNull().orEmpty().trim()
+                                if (rawFav.isNotBlank() && rawFav != "0" && !rawFav.equals("false", true) && !rawFav.equals("null", true)) {
+                                    val favShelves = LinkedHashSet<String>()
+                                    if (rawFav == "1" || rawFav.equals("true", true)) {
+                                        favShelves.add("Favorites")
+                                    } else {
+                                        rawFav.split(',', ';', '|', '\n').forEach { part ->
+                                            val clean = part.trim().trim('#').trim()
+                                            if (clean.length >= 2 && clean.lowercase() !in ignoredShelves && !clean.all { it.isDigit() }) {
+                                                favShelves.add(clean)
+                                            }
+                                        }
+                                    }
+                                    if (favShelves.isNotEmpty()) {
+                                        if (fileKey != null) bookShelvesByKey.getOrPut(fileKey) { LinkedHashSet() }.addAll(favShelves)
+                                        if (titleKey != null) bookShelvesByKey.getOrPut(titleKey) { LinkedHashSet() }.addAll(favShelves)
+                                    }
+                                }
+                            }
+
+                            // B. Moon+ Book Groups (`bak1` / `bak2` human-readable group labels -> OmniTrack Library Groups)
+                            if (fileKey != null || titleKey != null) {
+                                val parsedGroups = LinkedHashSet<String>()
+                                listOf(bak1Idx, bak2Idx).filter { it >= 0 }.forEach { bIdx ->
+                                    val rawVal = runCatching { c.getString(bIdx) }.getOrNull().orEmpty().trim()
+                                    if (rawVal.isNotBlank()) {
+                                        rawVal.split(',', ';', '|', '\n').forEach { part ->
+                                            val clean = part.trim().trim('#', '"', '\'').trim()
+                                            if (isLikelyMoonGroupLabel(clean, ignoredShelves)) {
+                                                parsedGroups.add(clean)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (parsedGroups.isNotEmpty()) {
+                                    if (fileKey != null) bookGroupsByKey.getOrPut(fileKey) { LinkedHashSet() }.addAll(parsedGroups)
+                                    if (titleKey != null) bookGroupsByKey.getOrPut(titleKey) { LinkedHashSet() }.addAll(parsedGroups)
+                                }
+                            }
+
+                            // C. Handle Moon+ virtual group container rows: groupName + delimited groupBooks list
                             if (groupNameIdx >= 0 && groupBooksIdx >= 0) {
                                 val gName = c.getString(groupNameIdx).orEmpty().trim()
                                 val gBooksRaw = c.getString(groupBooksIdx).orEmpty().trim()
@@ -685,7 +774,7 @@ object MoonReaderSyncParser {
                                             .trim()
                                         val memberKey = normalizeMoonBookKey(cleanMember)
                                         if (memberKey.isNotBlank()) {
-                                            bookShelvesByKey.getOrPut(memberKey) { LinkedHashSet() }.add(gName)
+                                            bookGroupsByKey.getOrPut(memberKey) { LinkedHashSet() }.add(gName)
                                         }
                                     }
                                 }
@@ -710,12 +799,16 @@ object MoonReaderSyncParser {
                             }
                         }
                     }
-                    val countSummary = colDistinctCounts.entries
-                        .sortedBy { it.key }
-                        .joinToString(", ") { "${it.key}(distinct=${it.value.size})" }
+                    fun safeSample(col: String): String {
+                        val vals = colDistinctCounts[col].orEmpty()
+                            .filter { v -> !v.contains('@') && !v.contains('/') && !v.contains('\\') && !v.startsWith("http", true) }
+                            .take(5)
+                            .map { it.take(24) }
+                        return "$col(distinct=${colDistinctCounts[col]?.size ?: 0}, samples=${vals.joinToString("|")})"
+                    }
                     com.omnitrack.app.util.AppLogger.i(
                         "MoonReader",
-                        "books non-empty col stats: $countSummary | mappedBookShelves=${bookShelvesByKey.size}"
+                        "books col samples: ${safeSample("favorite")}; ${safeSample("bak1")}; ${safeSample("bak2")} | shelvesMapped=${bookShelvesByKey.size} groupsMapped=${bookGroupsByKey.size}"
                     )
                 }
             }
@@ -836,7 +929,7 @@ object MoonReaderSyncParser {
         } finally {
             runCatching { db?.close() }
         }
-        return MoonParsedBundle(out, shelfKeys, bookShelvesByKey)
+        return MoonParsedBundle(out, shelfKeys, bookShelvesByKey, bookGroupsByKey)
     }
 
     private fun parseFlexiblePercent(raw: String): Float? {
@@ -894,25 +987,33 @@ object MoonReaderSyncParser {
         sourceSummary: String,
         shelfBooksFound: Int,
         bookShelvesByKey: Map<String, Set<String>> = emptyMap(),
+        bookGroupsByKey: Map<String, Set<String>> = emptyMap(),
         preferenceManager: PreferenceManager? = null
     ): MoonSyncResult {
         val allLocal = repository.getAllLocalEpubsOnce()
         if (allLocal.isEmpty()) return MoonSyncResult(0, 0, sourceSummary, shelfBooksFound)
 
-        // Sync Moon+ custom shelves / groups into OmniTrack Library categories when enabled
-        if (preferenceManager != null && bookShelvesByKey.isNotEmpty()) {
-            val syncShelves = runCatching {
+        // Sync Moon+ custom shelves -> OmniTrack Categories, and Moon+ book groups -> OmniTrack Library Groups
+        if (preferenceManager != null && (bookShelvesByKey.isNotEmpty() || bookGroupsByKey.isNotEmpty())) {
+            val syncEnabled = runCatching {
                 preferenceManager.localBooksSettings.first().syncMoonShelvesAsCategories
             }.getOrDefault(false)
-            if (syncShelves) {
+            if (syncEnabled) {
                 val shelvesByMediaId = HashMap<Long, MutableSet<String>>()
+                val mediaIdsByGroupName = LinkedHashMap<String, MutableSet<Long>>()
                 for (epub in allLocal) {
                     val mId = epub.mediaId ?: continue
                     val fileKey = normalizeMoonBookKey(epub.fileName)
                     val titleKey = normalizeMoonBookKey(epub.displayTitle)
-                    val found = bookShelvesByKey[fileKey] ?: bookShelvesByKey[titleKey]
-                    if (!found.isNullOrEmpty()) {
-                        shelvesByMediaId.getOrPut(mId) { LinkedHashSet() }.addAll(found)
+                    val foundShelves = bookShelvesByKey[fileKey] ?: bookShelvesByKey[titleKey]
+                    if (!foundShelves.isNullOrEmpty()) {
+                        shelvesByMediaId.getOrPut(mId) { LinkedHashSet() }.addAll(foundShelves)
+                    }
+                    val foundGroups = bookGroupsByKey[fileKey] ?: bookGroupsByKey[titleKey]
+                    if (!foundGroups.isNullOrEmpty()) {
+                        for (gName in foundGroups) {
+                            mediaIdsByGroupName.getOrPut(gName) { LinkedHashSet() }.add(mId)
+                        }
                     }
                 }
                 for ((mediaId, shelves) in shelvesByMediaId) {
@@ -925,6 +1026,31 @@ object MoonReaderSyncParser {
                         )
                     }
                 }
+                if (mediaIdsByGroupName.isNotEmpty()) {
+                    val existingGroups = repository.getAllLibraryGroupsOnce()
+                        .associateBy { it.name.trim().lowercase() }
+                        .toMutableMap()
+                    for ((groupName, mediaIds) in mediaIdsByGroupName) {
+                        if (mediaIds.isEmpty()) continue
+                        val normKey = groupName.trim().lowercase()
+                        val groupId = existingGroups[normKey]?.id
+                            ?: repository.createLibraryGroup(groupName.trim())?.also { newId ->
+                                existingGroups[normKey] = com.omnitrack.app.data.db.entity.LibraryGroupEntity(
+                                    id = newId,
+                                    name = groupName.trim()
+                                )
+                            }
+                        if (groupId != null && groupId > 0L) {
+                            runCatching {
+                                repository.assignMediaListToLibraryGroup(mediaIds.toList(), groupId)
+                            }
+                        }
+                    }
+                }
+                com.omnitrack.app.util.AppLogger.i(
+                    "MoonReader",
+                    "Applied Moon+ organization: ${shelvesByMediaId.size} items -> Categories, ${mediaIdsByGroupName.size} groups -> Library Groups"
+                )
             }
         }
 

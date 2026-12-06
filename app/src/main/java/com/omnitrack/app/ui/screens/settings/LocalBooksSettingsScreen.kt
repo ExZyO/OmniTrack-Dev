@@ -738,13 +738,13 @@ fun LocalBooksSettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Sync Moon+ Shelves as Categories",
+                        text = "Sync Moon+ Shelves & Groups",
                         color = TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "Auto-creates matching Library categories from Moon+ groups",
+                        text = "Syncs Moon+ custom shelves as Library Categories and Moon+ book groups as Library Groups",
                         color = TextMuted,
                         fontSize = 11.5.sp
                     )

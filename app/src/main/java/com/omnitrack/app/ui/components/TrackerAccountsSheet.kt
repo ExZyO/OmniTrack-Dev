@@ -627,12 +627,25 @@ fun TrackerAccountsSheet(
                             val verifier = TrackerAccountVerifier.generatePkceVerifier()
                             val challenge = TrackerAccountVerifier.generatePkceS256Challenge(verifier)
                             val state = TrackerAccountVerifier.generateOAuthState()
-                            TrackerAccountVerifier.pendingMdblistVerifier = verifier
-                            TrackerAccountVerifier.pendingOAuthState = state
-                            tokenManager.saveMdblistVerifier(verifier)
-                            tokenManager.saveOAuthState(state)
+                            val started = com.omnitrack.app.data.sync.MdblistLoopbackOAuth.startLoopbackAuth(
+                                appContext = context.applicationContext,
+                                clientId = effectiveId,
+                                codeVerifier = verifier,
+                                expectedState = state
+                            )
+                            if (!started) {
+                                Toast.makeText(
+                                    context,
+                                    "Could not start local sign-in listener. Please try again.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@launch
+                            }
                             val encodedClient = java.net.URLEncoder.encode(effectiveId, "UTF-8")
-                            val encodedRedirect = java.net.URLEncoder.encode("omnitrack://auth/mdblist", "UTF-8")
+                            val encodedRedirect = java.net.URLEncoder.encode(
+                                com.omnitrack.app.data.sync.MdblistLoopbackOAuth.MDBLIST_LOOPBACK_REDIRECT_URI,
+                                "UTF-8"
+                            )
                             val encodedScope = java.net.URLEncoder.encode("read write", "UTF-8")
                             val url = "https://mdblist.com/oauth/authorize/?client_id=$encodedClient&redirect_uri=$encodedRedirect&response_type=code&scope=$encodedScope&code_challenge=$challenge&code_challenge_method=S256&state=$state"
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

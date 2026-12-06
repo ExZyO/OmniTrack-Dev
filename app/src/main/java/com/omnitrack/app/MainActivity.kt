@@ -280,6 +280,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (service.isBlank()) return
+        if (service == "mdblist-done") return
         val tokenManager = app.trackerTokenManager
         val normalizedService = when (service) {
             "myanimelist" -> "mal"
