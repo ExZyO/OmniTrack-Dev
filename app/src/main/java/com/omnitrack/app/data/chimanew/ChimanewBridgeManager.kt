@@ -346,9 +346,11 @@ object ChimanewBridgeManager {
                 .firstOrNull { it.chimanewMangaId > 0L }
                 ?.chimanewMangaId
 
+            val maxChimanewTotal = copies.maxOfOrNull { it.totalChapters }?.takeIf { it > 0 }?.toDouble()
             // Never overwrite OmniTrack personalNotes, userRating, or custom artwork!
             val updated = live.copy(
                 currentProgress = nextProgress,
+                totalProgress = live.totalProgress?.takeIf { it > 0.0 } ?: maxChimanewTotal,
                 status = nextStatus,
                 chimanewMangaId = live.chimanewMangaId ?: defaultChimanewId,
                 startedAtMs = live.startedAtMs ?: if (nextProgress > 0.0) System.currentTimeMillis() else null,

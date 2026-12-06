@@ -2136,6 +2136,16 @@ fun HomeDashboardView(
             ) {
                 homeViewModel.buildSwipeQueue(allMedia)
             }
+            val homePrefManager = remember(context) {
+                (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+            }
+            val homeQueueScope = rememberCoroutineScope()
+            val homeQueuePromptCats by homePrefManager.promptCategoriesInQueue.collectAsState(
+                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptCategoriesInQueue
+            )
+            val homeQueuePromptGrps by homePrefManager.promptGroupInQueue.collectAsState(
+                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptGroupInQueue
+            )
             SwipeDiscoveryQueueSheet(
                 queueItems = homeQueue,
                 onAddPlanToWatch = { picked ->
@@ -2147,6 +2157,14 @@ fun HomeDashboardView(
                 },
                 onUndoSkip = { restored ->
                     homeViewModel.unskipSwipeQueueItem(restored)
+                },
+                promptCategoriesInQueue = homeQueuePromptCats,
+                promptGroupInQueue = homeQueuePromptGrps,
+                onTogglePromptCategoriesInQueue = { enabled ->
+                    homeQueueScope.launch { homePrefManager.setPromptCategoriesInQueue(enabled) }
+                },
+                onTogglePromptGroupInQueue = { enabled ->
+                    homeQueueScope.launch { homePrefManager.setPromptGroupInQueue(enabled) }
                 },
                 onUndoAdd = { undone ->
                     homeViewModel.undoAddSwipeQueueItem(undone)

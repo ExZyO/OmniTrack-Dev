@@ -1387,7 +1387,20 @@ class TrackerSyncEngine(
         }
     }
 
-    private suspend fun mdblistGetPaginated(path: String, apiKey: String, maxPages: Int = 25): List<JsonObject> {
+    private val mdblistReadCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<JsonObject>>>()
+
+    private fun invalidateMdblistReadCaches() {
+        mdblistReadCache.clear()
+    }
+
+    private suspend fun mdblistGetPaginated(path: String, apiKey: String, maxPages: Int = 25, forceRefresh: Boolean = false): List<JsonObject> {
+        val cacheKey = "${path}_${apiKey.trim().hashCode()}"
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            mdblistReadCache[cacheKey]?.let { (ts, cachedPages) ->
+                if (now - ts < 60_000L) return cachedPages
+            }
+        }
         val pages = mutableListOf<JsonObject>()
         var nextCursor: String? = null
         var nextOffset: Int? = null
@@ -1400,11 +1413,23 @@ class TrackerSyncEngine(
                 queryParts += "offset=$nextOffset"
             }
             val fullPath = if (path.contains('?')) "$path&${queryParts.joinToString("&")}" else "$path?${queryParts.joinToString("&")}"
-            if (!visited.add(fullPath)) return pages
-            val body = mdblistGet(fullPath, apiKey) ?: return pages
-            val obj = runCatching { json.parseToJsonElement(body).asSafeObj() }.getOrNull() ?: return pages
+            if (!visited.add(fullPath)) {
+                if (pages.isNotEmpty()) mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
+                return pages
+            }
+            val body = mdblistGet(fullPath, apiKey) ?: run {
+                if (pages.isNotEmpty()) mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
+                return pages
+            }
+            val obj = runCatching { json.parseToJsonElement(body).asSafeObj() }.getOrNull() ?: run {
+                if (pages.isNotEmpty()) mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
+                return pages
+            }
             pages.add(obj)
-            val pagination = obj["pagination"]?.asSafeObj() ?: return pages
+            val pagination = obj["pagination"]?.asSafeObj() ?: run {
+                mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
+                return pages
+            }
             val cursor = pagination["next_cursor"].asSafeStr()?.takeIf { it.isNotBlank() }
             if (cursor != null) {
                 nextCursor = cursor
@@ -1421,10 +1446,14 @@ class TrackerSyncEngine(
                 hasMore == true -> (offset ?: (pageIdx * limit)) + limit
                 else -> null
             }
-            if (computedNext == null) return pages
+            if (computedNext == null) {
+                mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
+                return pages
+            }
             nextOffset = computedNext
             nextCursor = null
         }
+        if (pages.isNotEmpty()) mdblistReadCache[cacheKey] = System.currentTimeMillis() to pages
         return pages
     }
 
@@ -1477,11 +1506,17 @@ class TrackerSyncEngine(
         }.toString()
         val endpoint = if (snapped == null) "/sync/ratings/remove" else "/sync/ratings"
         val (ok, _, body) = mdblistPost(endpoint, buildPayload(snapped), apiKey)
-        if (ok && !mdblistHasWriteFailure(body)) return@withContext true
+        if (ok && !mdblistHasWriteFailure(body)) {
+            invalidateMdblistReadCaches()
+            return@withContext true
+        }
         if (snapped != null && snapped % 1.0 != 0.0) {
             val fallbackInt = kotlin.math.round(snapped).coerceIn(1.0, 10.0)
             val (ok2, _, body2) = mdblistPost(endpoint, buildPayload(fallbackInt), apiKey)
-            return@withContext ok2 && !mdblistHasWriteFailure(body2)
+            if (ok2 && !mdblistHasWriteFailure(body2)) {
+                invalidateMdblistReadCaches()
+                return@withContext true
+            }
         }
         false
     }
@@ -1558,6 +1593,7 @@ class TrackerSyncEngine(
                 mdblistPost("/sync/ratings", ratingJson(fallbackInt), cleanKey)
             }
         }
+        invalidateMdblistReadCaches()
         return TrackerSyncOutcome("MDBLIST", true, lastCode, "Synced to MDBList")
     }
 

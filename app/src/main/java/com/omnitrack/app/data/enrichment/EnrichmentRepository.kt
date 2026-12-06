@@ -3473,38 +3473,47 @@ class EnrichmentRepository(
         return false
     }
 
-    private suspend fun fetchMangaUpdatesInfo(title: String, preferNovel: Boolean = false): MangaUpdatesSeriesInfo? = withContext(Dispatchers.IO) {
+    private suspend fun fetchMangaUpdatesInfo(
+        title: String,
+        preferNovel: Boolean = false,
+        directSeriesId: String? = null
+    ): MangaUpdatesSeriesInfo? = withContext(Dispatchers.IO) {
         val cleanQuery = stripNovelEditionSuffix(title)
-        if (cleanQuery.isBlank()) return@withContext null
+        val directNumericId = directSeriesId?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            raw.toLongOrNull(10) ?: raw.toLongOrNull(36)
+        }?.takeIf { it > 0L }
+        if (directNumericId == null && cleanQuery.isBlank()) return@withContext null
         try {
-            val payload = buildJsonObject {
-                put("search", cleanQuery)
-                put("perpage", if (preferNovel) 8 else 5)
-            }.toString()
-            val req = Request.Builder()
-                .url("https://api.mangaupdates.com/v1/series/search")
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .header("User-Agent", "OmniTrack/1.0")
-                .build()
-            val seriesId = client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val body = resp.body?.string() ?: return@withContext null
-                val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray.orEmpty()
-                val filtered = if (preferNovel) {
-                    results.filter {
-                        it.jsonObject["record"]?.jsonObject?.get("type").cleanString().equals("Novel", ignoreCase = true)
-                    }.ifEmpty { results }
-                } else {
-                    results
+            val seriesId = directNumericId ?: run {
+                val payload = buildJsonObject {
+                    put("search", cleanQuery)
+                    put("perpage", if (preferNovel) 8 else 5)
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://api.mangaupdates.com/v1/series/search")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .header("User-Agent", "OmniTrack/1.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@run null
+                    val body = resp.body?.string() ?: return@run null
+                    val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray.orEmpty()
+                    val filtered = if (preferNovel) {
+                        results.filter {
+                            it.jsonObject["record"]?.jsonObject?.get("type").cleanString().equals("Novel", ignoreCase = true)
+                        }.ifEmpty { results }
+                    } else {
+                        results
+                    }
+                    val exact = filtered.firstOrNull { node ->
+                        val t = node.jsonObject["record"]?.jsonObject?.get("title").cleanString() ?: return@firstOrNull false
+                        stripNovelEditionSuffix(t).equals(cleanQuery, ignoreCase = true)
+                    } ?: filtered.firstOrNull { node ->
+                        val t = node.jsonObject["record"]?.jsonObject?.get("title").cleanString() ?: return@firstOrNull false
+                        isNovelTitleMatch(cleanQuery, listOf(t))
+                    } ?: filtered.firstOrNull()
+                    exact?.jsonObject?.get("record")?.jsonObject?.get("series_id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                 }
-                val exact = filtered.firstOrNull { node ->
-                    val t = node.jsonObject["record"]?.jsonObject?.get("title").cleanString() ?: return@firstOrNull false
-                    stripNovelEditionSuffix(t).equals(cleanQuery, ignoreCase = true)
-                } ?: filtered.firstOrNull { node ->
-                    val t = node.jsonObject["record"]?.jsonObject?.get("title").cleanString() ?: return@firstOrNull false
-                    isNovelTitleMatch(cleanQuery, listOf(t))
-                } ?: filtered.firstOrNull()
-                exact?.jsonObject?.get("record")?.jsonObject?.get("series_id")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
             } ?: return@withContext null
 
             val detReq = Request.Builder()
@@ -3767,15 +3776,24 @@ class EnrichmentRepository(
         englishTitle: String? = null,
         romajiTitle: String? = null,
         nativeTitle: String? = null,
-        currentProgressFloor: Int = 0
+        currentProgressFloor: Int = 0,
+        mangaUpdatesId: String? = null,
+        aliases: List<String> = emptyList()
     ): MangaSeriesContent = withContext(Dispatchers.IO) {
         val hasLatinChars = { s: String? -> !s.isNullOrBlank() && s.any { it in 'a'..'z' || it in 'A'..'Z' } }
-        val primarySearchTitle = listOf(englishTitle, romajiTitle, title, nativeTitle)
-            .firstOrNull { hasLatinChars(it) }?.trim()
-            ?: title.trim()
-        val cacheKey = "${anilistId ?: malId ?: mangadexId ?: primarySearchTitle.lowercase()}"
+        val candidateTitles = (listOf(englishTitle, romajiTitle, title) + aliases + listOf(nativeTitle))
+            .mapNotNull { it?.trim()?.takeIf { s -> s.isNotBlank() } }
+            .distinctBy { it.lowercase() }
+        val primarySearchTitle = candidateTitles.firstOrNull { hasLatinChars(it) } ?: title.trim()
+        val fallbackAliases = candidateTitles
+            .filter { !it.equals(primarySearchTitle, ignoreCase = true) && !it.equals(title.trim(), ignoreCase = true) }
+            .sortedByDescending { if (hasLatinChars(it)) 1 else 0 }
+            .take(2)
+        val cacheKey = "${anilistId ?: malId ?: mangadexId ?: mangaUpdatesId ?: primarySearchTitle.lowercase()}"
         mangaSeriesContentCache[cacheKey]?.let { cached ->
-            if ((cached.totalChapters ?: 0) >= currentProgressFloor) return@withContext cached
+            if (cached.seasons.isNotEmpty() && (cached.totalChapters ?: 0) > 0 && (cached.totalChapters ?: 0) >= currentProgressFloor) {
+                return@withContext cached
+            }
         }
 
         NetworkPacer.coalesce("manga_vols_chaps_$cacheKey") {
@@ -3785,14 +3803,30 @@ class EnrichmentRepository(
             var comickLastCh: Int? = null
             coroutineScope {
                 val mdDef = async {
-                    resolveMangaDexManga(primarySearchTitle, anilistId, malId, mangadexId)
-                        ?: if (!primarySearchTitle.equals(title, ignoreCase = true)) {
-                            resolveMangaDexManga(title, anilistId, malId, mangadexId)
-                        } else null
+                    var found = resolveMangaDexManga(primarySearchTitle, anilistId, malId, mangadexId)
+                    if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
+                        found = resolveMangaDexManga(title, anilistId, malId, mangadexId)
+                    }
+                    if (found == null) {
+                        for (alias in fallbackAliases) {
+                            found = resolveMangaDexManga(alias, anilistId, malId, mangadexId)
+                            if (found != null) break
+                        }
+                    }
+                    found
                 }
                 val muDef = async {
-                    fetchMangaUpdatesInfo(primarySearchTitle)
-                        ?: if (!primarySearchTitle.equals(title, ignoreCase = true)) fetchMangaUpdatesInfo(title) else null
+                    var found = fetchMangaUpdatesInfo(primarySearchTitle, directSeriesId = mangaUpdatesId)
+                    if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
+                        found = fetchMangaUpdatesInfo(title)
+                    }
+                    if (found == null) {
+                        for (alias in fallbackAliases) {
+                            found = fetchMangaUpdatesInfo(alias)
+                            if (found != null) break
+                        }
+                    }
+                    found
                 }
                 val kitsuDef = async { fetchKitsuMangaChapters(primarySearchTitle, limit = 20) }
                 val comickDef = async {

@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.detail.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,14 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -45,6 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,14 +55,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.search.SearchResultItem
@@ -96,7 +103,7 @@ fun DetailLocalEpubSection(
     var movingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var moveTargets by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
     var isExpanded by remember(epubs.firstOrNull()?.mediaId) { mutableStateOf(false) }
-    var isReorderMode by remember { mutableStateOf(false) }
+    var showReorderSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -169,14 +176,14 @@ fun DetailLocalEpubSection(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isReorderMode) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
-                            .clickable { isReorderMode = !isReorderMode }
+                            .background(if (showReorderSheet) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                            .clickable { showReorderSheet = true }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SwapVert,
                             contentDescription = "Reorder EPUBs",
-                            tint = if (isReorderMode) AccentGold else TextPrimary,
+                            tint = if (showReorderSheet) AccentGold else TextPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -287,84 +294,43 @@ fun DetailLocalEpubSection(
                         }
                     }
 
-                    if (isReorderMode) {
-                        IconButton(
-                            onClick = {
-                                if (idx > 0) {
-                                    val mutable = epubs.map { it.uri }.toMutableList()
-                                    val moved = mutable.removeAt(idx)
-                                    mutable.add(idx - 1, moved)
-                                    onReorderEpubs(mutable)
-                                }
-                            },
-                            enabled = idx > 0,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowUpward,
-                                contentDescription = "Move up",
-                                tint = if (idx > 0) TextPrimary else TextMuted.copy(alpha = 0.35f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (idx < epubs.lastIndex) {
-                                    val mutable = epubs.map { it.uri }.toMutableList()
-                                    val moved = mutable.removeAt(idx)
-                                    mutable.add(idx + 1, moved)
-                                    onReorderEpubs(mutable)
-                                }
-                            },
-                            enabled = idx < epubs.lastIndex,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowDownward,
-                                contentDescription = "Move down",
-                                tint = if (idx < epubs.lastIndex) TextPrimary else TextMuted.copy(alpha = 0.35f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = { editingEpub = epub },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit volume",
-                                tint = TextMuted,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
+                    IconButton(
+                        onClick = { editingEpub = epub },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit volume",
+                            tint = TextMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
 
-                        IconButton(
-                            onClick = { onToggleEpubRead(idx, epub, !isCompleted) },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = if (isCompleted) "Mark unread" else "Mark read",
-                                tint = if (isCompleted) AccentJade else TextMuted.copy(alpha = 0.55f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    IconButton(
+                        onClick = { onToggleEpubRead(idx, epub, !isCompleted) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = if (isCompleted) "Mark unread" else "Mark read",
+                            tint = if (isCompleted) AccentJade else TextMuted.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
 
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable { onOpenEpub(epub) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Open",
-                                color = TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onOpenEpub(epub) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Open",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }
@@ -373,6 +339,152 @@ fun DetailLocalEpubSection(
             }
         }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+        }
+    }
+
+    if (showReorderSheet && epubs.size > 1) {
+        val reorderSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val haptic = LocalHapticFeedback.current
+        val workingList = remember(epubs) { mutableStateListOf<LocalEpubFileEntity>().apply { addAll(epubs) } }
+        val listState = rememberLazyListState()
+        val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+            val fromIdx = workingList.indexOfFirst { it.uri == from.key }
+            val toIdx = workingList.indexOfFirst { it.uri == to.key }
+            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                workingList.apply { add(toIdx, removeAt(fromIdx)) }
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = {
+                onReorderEpubs(workingList.map { it.uri })
+                showReorderSheet = false
+            },
+            sheetState = reorderSheetState,
+            containerColor = AmoledBlack
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Reorder Local EPUBs",
+                            color = TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Hold and drag the handle on the right to reorder",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            onReorderEpubs(workingList.map { it.uri })
+                            showReorderSheet = false
+                        }
+                    ) {
+                        Text("Done", color = AccentGold, fontWeight = FontWeight.Bold)
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    itemsIndexed(
+                        items = workingList,
+                        key = { _, epub -> epub.uri }
+                    ) { idx, epub ->
+                        val label = epub.volumeLabel?.takeIf { it.isNotBlank() }
+                            ?: epub.volumeNumber?.let { "Vol. $it" }
+                            ?: epub.displayTitle
+                        ReorderableItem(reorderableState, key = epub.uri) { isDragging ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isDragging) 10f else 1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isDragging) Color(0xFF1E1E22) else Color.White.copy(alpha = 0.04f))
+                                    .border(
+                                        width = if (isDragging) 1.dp else 0.5.dp,
+                                        color = if (isDragging) AccentGold.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isDragging || idx == 0) AccentGold.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        color = if (isDragging || idx == 0) AccentGold else TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = epub.fileName,
+                                        color = TextMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .draggableHandle(
+                                            onDragStarted = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragStopped = {
+                                                onReorderEpubs(workingList.map { it.uri })
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = "Drag to reorder",
+                                        tint = if (isDragging) AccentGold else TextSecondary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

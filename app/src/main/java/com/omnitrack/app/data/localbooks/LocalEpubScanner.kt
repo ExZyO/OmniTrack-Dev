@@ -19,16 +19,24 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class EpubScanResult(
     val totalEpubs: Int,
@@ -38,7 +46,90 @@ data class EpubScanResult(
     val detectedMoonFolderUri: String? = null
 )
 
+data class LocalEpubScanState(
+    val isScanning: Boolean = false,
+    val statusText: String? = null,
+    val activeFolderId: String? = null
+)
+
 object LocalEpubScanner {
+
+    private const val STREAM_FALLBACK_MAX_BYTES = 64L * 1024L * 1024L
+    private const val PER_EPUB_TIMEOUT_MS = 12_000L
+
+    private val scannerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _scanState = MutableStateFlow(LocalEpubScanState())
+    val scanState: StateFlow<LocalEpubScanState> = _scanState.asStateFlow()
+
+    fun startScanFoldersInBackground(
+        context: Context,
+        folders: List<LocalEpubFolderConfig>,
+        settings: LocalBooksSettings,
+        repository: MediaRepository,
+        prefManager: com.omnitrack.app.data.preferences.PreferenceManager
+    ) {
+        if (folders.isEmpty() || _scanState.value.isScanning) return
+        val appCtx = context.applicationContext
+        _scanState.value = LocalEpubScanState(
+            isScanning = true,
+            statusText = "Scanning ${folders.first().displayName}...",
+            activeFolderId = folders.first().id
+        )
+        scannerScope.launch {
+            var totalEpubsAll = 0
+            var totalCreatedAll = 0
+            var totalLinkedAll = 0
+            var anySucceeded = false
+            try {
+                for (folder in folders) {
+                    _scanState.value = LocalEpubScanState(
+                        isScanning = true,
+                        statusText = "Scanning ${folder.displayName}...",
+                        activeFolderId = folder.id
+                    )
+                    val result = runCatching {
+                        scanFolder(
+                            context = appCtx,
+                            folder = folder,
+                            settings = settings,
+                            repository = repository,
+                            onProgress = { msg ->
+                                _scanState.value = _scanState.value.copy(statusText = msg)
+                            }
+                        )
+                    }.getOrNull()
+                    if (result != null) {
+                        anySucceeded = true
+                        totalEpubsAll += result.totalEpubs
+                        totalCreatedAll += result.createdEntries
+                        totalLinkedAll += result.linkedEntries
+                        prefManager.updateLocalBooksSettings { cur ->
+                            cur.copy(
+                                folders = cur.folders.map { f ->
+                                    if (f.id == folder.id) f.copy(
+                                        lastScannedMs = System.currentTimeMillis(),
+                                        epubCount = result.totalEpubs
+                                    ) else f
+                                },
+                                moonSyncFolderUri = cur.moonSyncFolderUri ?: result.detectedMoonFolderUri,
+                                moonSyncFolderName = cur.moonSyncFolderName
+                                    ?: result.detectedMoonFolderUri?.let { "${folder.displayName} / .Moon+" }
+                            )
+                        }
+                    }
+                }
+                val finalSummary = when {
+                    !anySucceeded -> "Could not read folder"
+                    folders.size == 1 -> "Found $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)"
+                    else -> "Rescanned ${folders.size} folders · $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)"
+                }
+                _scanState.value = LocalEpubScanState(isScanning = false, statusText = finalSummary, activeFolderId = null)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _scanState.value = LocalEpubScanState(isScanning = false, statusText = "Scan interrupted", activeFolderId = null)
+            }
+        }
+    }
 
     private data class DiscoveredDoc(
         val documentId: String,
@@ -192,10 +283,13 @@ object LocalEpubScanner {
                     } else {
                         parseGate.withPermit {
                             val idx = processedCounter.incrementAndGet()
-                            if (idx % 10 == 0 || idx == 1) {
-                                onProgress("Reading EPUB $idx / ${effectiveDiscovered.size}...")
+                            val totalCount = effectiveDiscovered.size
+                            if (idx == 1 || idx % 5 == 0 || idx >= totalCount - 15) {
+                                onProgress("Reading EPUB $idx / $totalCount...")
                             }
-                            val parsed = parseEpubFromUri(context, doc.uri, doc.displayName, coverDir)
+                            val parsed = withTimeoutOrNull(PER_EPUB_TIMEOUT_MS) {
+                                parseEpubFromUri(context, doc.uri, doc.displayName, coverDir, doc.sizeBytes)
+                            } ?: parseFilenameHeuristics(doc.displayName)
                             newlyParsedCounter.incrementAndGet()
                             LocalEpubFileEntity(
                                 uri = uriStr,
@@ -363,7 +457,8 @@ object LocalEpubScanner {
         context: Context,
         uri: Uri,
         fileName: String,
-        coverDir: File
+        coverDir: File,
+        fileSizeBytes: Long = 0L
     ): ParsedEpubMeta {
         val fallback = parseFilenameHeuristics(fileName)
         var opfTitle: String? = null
@@ -375,45 +470,127 @@ object LocalEpubScanner {
         var parsedChapterCount: Int? = null
 
         runCatching {
-            // Pass 1: find OPF path from container.xml, read OPF XML, and capture TOC XML for accurate chapter counts
+            // Fast O(1) path: open via ParcelFileDescriptor + ZipFile (reads central directory only — instant even on 1GB+ EPUBs!)
             var opfPath: String? = null
             var opfXml: String? = null
             var ncxXml: String? = null
             var navXhtml: String? = null
-            context.contentResolver.openInputStream(uri)?.use { raw ->
-                ZipInputStream(raw.buffered()).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val name = entry.name
-                        val lower = name.lowercase()
-                        if (name.equals("META-INF/container.xml", ignoreCase = true)) {
-                            val containerXml = readZipEntryText(zis, maxBytes = 64 * 1024)
+            var usedRandomAccessZip = false
+            var coverBytesFromZipFile: ByteArray? = null
+
+            val zipFileAttempt = runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    val fdFile = File("/proc/self/fd/${pfd.fd}")
+                    if (!fdFile.exists()) return@runCatching false
+                    ZipFile(fdFile).use { zf ->
+                        usedRandomAccessZip = true
+                        val containerEntry = zf.getEntry("META-INF/container.xml")
+                            ?: zf.entries().asSequence().firstOrNull { it.name.equals("META-INF/container.xml", ignoreCase = true) }
+                        if (containerEntry != null) {
+                            val containerXml = zf.getInputStream(containerEntry).use { readZipEntryText(it, maxBytes = 64 * 1024) }
                             opfPath = Regex("""full-path\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                                 .find(containerXml)?.groupValues?.getOrNull(1)
-                        } else if (lower.endsWith(".opf") && (opfPath == null || name.equals(opfPath, ignoreCase = true))) {
-                            opfPath = name
-                            opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
-                        } else if (ncxXml == null && lower.endsWith(".ncx")) {
-                            ncxXml = readZipEntryText(zis, maxBytes = 512 * 1024)
-                        } else if (navXhtml == null && (lower.endsWith("nav.xhtml") || lower.endsWith("toc.xhtml"))) {
-                            navXhtml = readZipEntryText(zis, maxBytes = 512 * 1024)
                         }
-                        if (opfXml != null && (ncxXml != null || navXhtml != null)) break
-                        entry = zis.nextEntry
+                        val allEntries = zf.entries().asSequence().toList()
+                        val opfEntry = (opfPath?.let { p -> zf.getEntry(p) ?: allEntries.firstOrNull { it.name.equals(p, ignoreCase = true) } })
+                            ?: allEntries.firstOrNull { it.name.endsWith(".opf", ignoreCase = true) }
+                        if (opfEntry != null) {
+                            opfPath = opfEntry.name
+                            opfXml = zf.getInputStream(opfEntry).use { readZipEntryText(it, maxBytes = 256 * 1024) }
+                        }
+                        val ncxEntry = allEntries.firstOrNull { it.name.endsWith(".ncx", ignoreCase = true) }
+                        if (ncxEntry != null) {
+                            ncxXml = zf.getInputStream(ncxEntry).use { readZipEntryText(it, maxBytes = 512 * 1024) }
+                        }
+                        if (ncxXml == null) {
+                            val navEntry = allEntries.firstOrNull {
+                                val l = it.name.lowercase()
+                                l.endsWith("nav.xhtml") || l.endsWith("toc.xhtml")
+                            }
+                            if (navEntry != null) {
+                                navXhtml = zf.getInputStream(navEntry).use { readZipEntryText(it, maxBytes = 512 * 1024) }
+                            }
+                        }
+                        // Extract cover directly from the same ZipFile handle in O(1)
+                        val xmlForCover = opfXml
+                        var zipCoverHref: String? = null
+                        if (!xmlForCover.isNullOrBlank()) {
+                            val coverMetaId = Regex("""name\s*=\s*["']cover["'][^>]*content\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                                .find(xmlForCover)?.groupValues?.getOrNull(1)
+                                ?: Regex("""content\s*=\s*["']([^"']+)["'][^>]*name\s*=\s*["']cover["']""", RegexOption.IGNORE_CASE)
+                                    .find(xmlForCover)?.groupValues?.getOrNull(1)
+                            val items = Regex("""<item\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(xmlForCover).map { it.value }.toList()
+                            val coverItemTag = items.firstOrNull { tag ->
+                                tag.contains("cover-image", ignoreCase = true) ||
+                                    (coverMetaId != null && Regex("""id\s*=\s*["']${Regex.escape(coverMetaId)}["']""", RegexOption.IGNORE_CASE).containsMatchIn(tag))
+                            } ?: items.firstOrNull { tag ->
+                                tag.contains("image/", ignoreCase = true) && tag.contains("cover", ignoreCase = true)
+                            }
+                            zipCoverHref = coverItemTag?.let { tag ->
+                                Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.getOrNull(1)
+                            }
+                        }
+                        val opfDir = opfPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+                        val resolvedCoverEntry = zipCoverHref?.let { href ->
+                            val clean = Uri.decode(href).removePrefix("./")
+                            if (opfDir != null && !clean.startsWith(opfDir)) "$opfDir/$clean" else clean
+                        }
+                        val coverZipEntry = when {
+                            resolvedCoverEntry != null -> zf.getEntry(resolvedCoverEntry)
+                                ?: allEntries.firstOrNull {
+                                    it.name.equals(resolvedCoverEntry, ignoreCase = true) ||
+                                        it.name.endsWith("/" + resolvedCoverEntry.substringAfterLast('/'), ignoreCase = true)
+                                }
+                            else -> allEntries.firstOrNull {
+                                !it.isDirectory && it.name.contains("cover", ignoreCase = true) &&
+                                    (it.name.endsWith(".jpg", true) || it.name.endsWith(".jpeg", true) || it.name.endsWith(".png", true) || it.name.endsWith(".webp", true))
+                            }
+                        }
+                        if (coverZipEntry != null && !coverZipEntry.isDirectory) {
+                            coverBytesFromZipFile = zf.getInputStream(coverZipEntry).use { readZipEntryBytes(it, maxBytes = 6 * 1024 * 1024) }
+                        }
+                        true
                     }
-                }
-            }
+                } ?: false
+            }.getOrDefault(false)
 
-            if (opfXml == null && opfPath != null) {
+            // Sequential ZipInputStream fallback ONLY when random-access ZipFile failed AND file is <= 64 MB
+            if (!zipFileAttempt && !usedRandomAccessZip && (fileSizeBytes <= 0L || fileSizeBytes <= STREAM_FALLBACK_MAX_BYTES)) {
                 context.contentResolver.openInputStream(uri)?.use { raw ->
                     ZipInputStream(raw.buffered()).use { zis ->
                         var entry = zis.nextEntry
                         while (entry != null) {
-                            if (entry.name.equals(opfPath, ignoreCase = true)) {
+                            val name = entry.name
+                            val lower = name.lowercase()
+                            if (name.equals("META-INF/container.xml", ignoreCase = true)) {
+                                val containerXml = readZipEntryText(zis, maxBytes = 64 * 1024)
+                                opfPath = Regex("""full-path\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                                    .find(containerXml)?.groupValues?.getOrNull(1)
+                            } else if (lower.endsWith(".opf") && (opfPath == null || name.equals(opfPath, ignoreCase = true))) {
+                                opfPath = name
                                 opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
-                                break
+                            } else if (ncxXml == null && lower.endsWith(".ncx")) {
+                                ncxXml = readZipEntryText(zis, maxBytes = 512 * 1024)
+                            } else if (navXhtml == null && (lower.endsWith("nav.xhtml") || lower.endsWith("toc.xhtml"))) {
+                                navXhtml = readZipEntryText(zis, maxBytes = 512 * 1024)
                             }
+                            if (opfXml != null && (ncxXml != null || navXhtml != null)) break
                             entry = zis.nextEntry
+                        }
+                    }
+                }
+
+                if (opfXml == null && opfPath != null) {
+                    context.contentResolver.openInputStream(uri)?.use { raw ->
+                        ZipInputStream(raw.buffered()).use { zis ->
+                            var entry = zis.nextEntry
+                            while (entry != null) {
+                                if (entry.name.equals(opfPath, ignoreCase = true)) {
+                                    opfXml = readZipEntryText(zis, maxBytes = 256 * 1024)
+                                    break
+                                }
+                                entry = zis.nextEntry
+                            }
                         }
                     }
                 }
@@ -489,31 +666,35 @@ object LocalEpubScanner {
                 }
             }
 
-            // Pass 2: extract cover image bytes and save scaled JPEG to covers/epub/
-            val opfDir = opfPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
-            val resolvedCoverEntry = coverHref?.let { href ->
-                val clean = Uri.decode(href).removePrefix("./")
-                if (opfDir != null && !clean.startsWith(opfDir)) "$opfDir/$clean" else clean
-            }
-            context.contentResolver.openInputStream(uri)?.use { raw ->
-                ZipInputStream(raw.buffered()).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val n = entry.name
-                        val isMatch = when {
-                            resolvedCoverEntry != null -> n.equals(resolvedCoverEntry, ignoreCase = true) ||
-                                n.endsWith("/" + resolvedCoverEntry.substringAfterLast('/'), ignoreCase = true)
-                            else -> (n.contains("cover", ignoreCase = true) &&
-                                (n.endsWith(".jpg", true) || n.endsWith(".jpeg", true) || n.endsWith(".png", true) || n.endsWith(".webp", true)))
-                        }
-                        if (isMatch && !entry.isDirectory) {
-                            val bytes = readZipEntryBytes(zis, maxBytes = 6 * 1024 * 1024)
-                            if (bytes.isNotEmpty()) {
-                                coverPath = saveScaledCover(bytes, uri.toString(), coverDir)
+            // Pass 2: save cover from ZipFile bytes if available, else stream fallback only for <= 64 MB files
+            if (coverBytesFromZipFile != null && coverBytesFromZipFile!!.isNotEmpty()) {
+                coverPath = saveScaledCover(coverBytesFromZipFile!!, uri.toString(), coverDir)
+            } else if (!usedRandomAccessZip && (fileSizeBytes <= 0L || fileSizeBytes <= STREAM_FALLBACK_MAX_BYTES)) {
+                val opfDir = opfPath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() }
+                val resolvedCoverEntry = coverHref?.let { href ->
+                    val clean = Uri.decode(href).removePrefix("./")
+                    if (opfDir != null && !clean.startsWith(opfDir)) "$opfDir/$clean" else clean
+                }
+                context.contentResolver.openInputStream(uri)?.use { raw ->
+                    ZipInputStream(raw.buffered()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            val n = entry.name
+                            val isMatch = when {
+                                resolvedCoverEntry != null -> n.equals(resolvedCoverEntry, ignoreCase = true) ||
+                                    n.endsWith("/" + resolvedCoverEntry.substringAfterLast('/'), ignoreCase = true)
+                                else -> (n.contains("cover", ignoreCase = true) &&
+                                    (n.endsWith(".jpg", true) || n.endsWith(".jpeg", true) || n.endsWith(".png", true) || n.endsWith(".webp", true)))
                             }
-                            break
+                            if (isMatch && !entry.isDirectory) {
+                                val bytes = readZipEntryBytes(zis, maxBytes = 6 * 1024 * 1024)
+                                if (bytes.isNotEmpty()) {
+                                    coverPath = saveScaledCover(bytes, uri.toString(), coverDir)
+                                }
+                                break
+                            }
+                            entry = zis.nextEntry
                         }
-                        entry = zis.nextEntry
                     }
                 }
             }
@@ -704,10 +885,10 @@ object LocalEpubScanner {
             .takeIf { it.isNotBlank() }
     }
 
-    private fun readZipEntryText(zis: ZipInputStream, maxBytes: Int): String =
+    private fun readZipEntryText(zis: java.io.InputStream, maxBytes: Int): String =
         readZipEntryBytes(zis, maxBytes).toString(Charsets.UTF_8)
 
-    private fun readZipEntryBytes(zis: ZipInputStream, maxBytes: Int): ByteArray {
+    private fun readZipEntryBytes(zis: java.io.InputStream, maxBytes: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0

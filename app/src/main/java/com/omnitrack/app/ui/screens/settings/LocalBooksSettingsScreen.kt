@@ -79,9 +79,11 @@ fun LocalBooksSettingsScreen(
     val scope = rememberCoroutineScope()
 
     val settings by prefManager.localBooksSettings.collectAsState(initial = LocalBooksSettings())
-    var isScanning by remember { mutableStateOf(false) }
+    val scanState by LocalEpubScanner.scanState.collectAsState()
+    val isScanning = scanState.isScanning
     var isSyncingMoon by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf<String?>(null) }
+    var localStatusText by remember { mutableStateOf<String?>(null) }
+    val statusText = if (scanState.isScanning) scanState.statusText else (localStatusText ?: scanState.statusText)
     var moonShelfCount by remember { mutableStateOf(MoonReaderSyncParser.loadMoonShelfBooks(context).size) }
 
     fun extractFolderLabel(uri: Uri): String {
@@ -91,39 +93,14 @@ fun LocalBooksSettingsScreen(
     }
 
     fun scanSingleFolder(folder: LocalEpubFolderConfig, currentSettings: LocalBooksSettings) {
-        if (isScanning) return
-        isScanning = true
-        statusText = "Scanning ${folder.displayName}..."
-        scope.launch {
-            val result = runCatching {
-                LocalEpubScanner.scanFolder(
-                    context = context,
-                    folder = folder,
-                    settings = currentSettings,
-                    repository = repository,
-                    onProgress = { statusText = it }
-                )
-            }.getOrNull()
-            if (result != null) {
-                prefManager.updateLocalBooksSettings { cur ->
-                    cur.copy(
-                        folders = cur.folders.map { f ->
-                            if (f.id == folder.id) f.copy(
-                                lastScannedMs = System.currentTimeMillis(),
-                                epubCount = result.totalEpubs
-                            ) else f
-                        },
-                        moonSyncFolderUri = cur.moonSyncFolderUri ?: result.detectedMoonFolderUri,
-                        moonSyncFolderName = cur.moonSyncFolderName
-                            ?: result.detectedMoonFolderUri?.let { "${folder.displayName} / .Moon+" }
-                    )
-                }
-                statusText = "Found ${result.totalEpubs} EPUBs (${result.createdEntries} added, ${result.linkedEntries} linked)"
-            } else {
-                statusText = "Could not read folder"
-            }
-            isScanning = false
-        }
+        localStatusText = null
+        LocalEpubScanner.startScanFoldersInBackground(
+            context = context,
+            folders = listOf(folder),
+            settings = currentSettings,
+            repository = repository,
+            prefManager = prefManager
+        )
     }
 
     val addFolderLauncher = rememberLauncherForActivityResult(
@@ -164,14 +141,14 @@ fun LocalBooksSettingsScreen(
                 cur.copy(moonSyncFolderUri = uri.toString(), moonSyncFolderName = label)
             }
             isSyncingMoon = true
-            statusText = "Syncing Moon+ Reader Pro progress..."
+            localStatusText = "Syncing Moon+ Reader Pro progress..."
             val res = runCatching {
                 MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository)
             }.getOrNull()
             if (res != null) {
                 moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                 prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                statusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
+                localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
             }
             isSyncingMoon = false
         }
@@ -183,17 +160,17 @@ fun LocalBooksSettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             isSyncingMoon = true
-            statusText = "Reading .mrpro backup..."
+            localStatusText = "Reading .mrpro backup..."
             val res = runCatching {
                 MoonReaderSyncParser.syncFromMrproFile(context, uri, repository)
             }.getOrNull()
             if (res != null) {
                 moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                 prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                statusText = "Imported backup: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
-                Toast.makeText(context, statusText, Toast.LENGTH_SHORT).show()
+                localStatusText = "Imported backup: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
+                Toast.makeText(context, localStatusText, Toast.LENGTH_SHORT).show()
             } else {
-                statusText = "Could not read .mrpro backup"
+                localStatusText = "Could not read .mrpro backup"
             }
             isSyncingMoon = false
         }
@@ -231,29 +208,14 @@ fun LocalBooksSettingsScreen(
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color.White.copy(alpha = 0.08f))
                         .clickable(enabled = !isScanning) {
-                            scope.launch {
-                                isScanning = true
-                                for (f in settings.folders) {
-                                    statusText = "Scanning ${f.displayName}..."
-                                    val res = runCatching {
-                                        LocalEpubScanner.scanFolder(context, f, settings, repository) { statusText = it }
-                                    }.getOrNull()
-                                    if (res != null) {
-                                        prefManager.updateLocalBooksSettings { cur ->
-                                            cur.copy(
-                                                folders = cur.folders.map { item ->
-                                                    if (item.id == f.id) item.copy(
-                                                        lastScannedMs = System.currentTimeMillis(),
-                                                        epubCount = res.totalEpubs
-                                                    ) else item
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                statusText = "All folders rescanned"
-                                isScanning = false
-                            }
+                            localStatusText = null
+                            LocalEpubScanner.startScanFoldersInBackground(
+                                context = context,
+                                folders = settings.folders,
+                                settings = settings,
+                                repository = repository,
+                                prefManager = prefManager
+                            )
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
@@ -343,7 +305,7 @@ fun LocalBooksSettingsScreen(
                                     prefManager.updateLocalBooksSettings { cur ->
                                         cur.copy(folders = cur.folders.filterNot { it.id == folder.id })
                                     }
-                                    statusText = "Removed ${folder.displayName}"
+                                    localStatusText = "Removed ${folder.displayName}"
                                 }
                             },
                             modifier = Modifier.size(32.dp)
@@ -528,7 +490,7 @@ fun LocalBooksSettingsScreen(
                             .clickable(enabled = !isSyncingMoon) {
                                 scope.launch {
                                     isSyncingMoon = true
-                                    statusText = "Syncing Moon+ Reader Pro..."
+                                    localStatusText = "Syncing Moon+ Reader Pro..."
                                     val res = runCatching {
                                         MoonReaderSyncParser.syncFromMoonFolder(
                                             context,
@@ -539,7 +501,7 @@ fun LocalBooksSettingsScreen(
                                     if (res != null) {
                                         moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                                         prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                                        statusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
+                                        localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
                                     }
                                     isSyncingMoon = false
                                 }
@@ -636,7 +598,7 @@ fun LocalBooksSettingsScreen(
                     enabled = moonShelfCount > 0 || filterByMoonShelf,
                     onCheckedChange = { on ->
                         scope.launch { prefManager.setLocalEpubFilterByMoonShelf(on) }
-                        statusText = "Tap Rescan above to apply the Moon+ Reader filter"
+                        localStatusText = "Tap Rescan above to apply the Moon+ Reader filter"
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = AmoledBlack,

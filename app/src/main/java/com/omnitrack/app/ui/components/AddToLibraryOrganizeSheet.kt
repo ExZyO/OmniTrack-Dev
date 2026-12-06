@@ -175,6 +175,57 @@ fun AddToLibraryOrganizeSheet(
                 }
             }
 
+            if (isFromDiscoveryQueue && (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onTogglePromptCategoriesInQueue != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (promptCategoriesInQueue) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+                                .border(
+                                    width = 0.6.dp,
+                                    color = if (promptCategoriesInQueue) AccentGold.copy(alpha = 0.5f) else GlassBorder,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { onTogglePromptCategoriesInQueue(!promptCategoriesInQueue) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Queue Categories: ${if (promptCategoriesInQueue) "ON" else "OFF"}",
+                                color = if (promptCategoriesInQueue) AccentGold else TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (onTogglePromptGroupInQueue != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (promptGroupInQueue) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+                                .border(
+                                    width = 0.6.dp,
+                                    color = if (promptGroupInQueue) AccentGold.copy(alpha = 0.5f) else GlassBorder,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { onTogglePromptGroupInQueue(!promptGroupInQueue) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Queue Groups: ${if (promptGroupInQueue) "ON" else "OFF"}",
+                                color = if (promptGroupInQueue) AccentGold else TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = showSearch) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -352,66 +403,6 @@ fun AddToLibraryOrganizeSheet(
                                     }
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            if (isFromDiscoveryQueue && (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DarkSurfaceElevated)
-                        .border(0.6.dp, GlassBorder, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "DISCOVERY QUEUE PROMPTS",
-                        color = TextSecondary,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                    if (onTogglePromptCategoriesInQueue != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onTogglePromptCategoriesInQueue(!promptCategoriesInQueue) },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Ask for Categories in Queue",
-                                color = TextPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            androidx.compose.material3.Switch(
-                                checked = promptCategoriesInQueue,
-                                onCheckedChange = onTogglePromptCategoriesInQueue
-                            )
-                        }
-                    }
-                    if (onTogglePromptGroupInQueue != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onTogglePromptGroupInQueue(!promptGroupInQueue) },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Ask for Groups in Queue",
-                                color = TextPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            androidx.compose.material3.Switch(
-                                checked = promptGroupInQueue,
-                                onCheckedChange = onTogglePromptGroupInQueue
-                            )
                         }
                     }
                 }

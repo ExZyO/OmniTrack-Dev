@@ -2064,6 +2064,12 @@ fun DiscoverView(
             ) {
                 homeViewModel.buildSwipeQueue(allMedia)
             }
+            val queuePromptCats by prefManager.promptCategoriesInQueue.collectAsState(
+                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptCategoriesInQueue
+            )
+            val queuePromptGrps by prefManager.promptGroupInQueue.collectAsState(
+                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptGroupInQueue
+            )
             SwipeDiscoveryQueueSheet(
                 queueItems = queue,
                 onAddPlanToWatch = { picked ->
@@ -2078,6 +2084,14 @@ fun DiscoverView(
                 },
                 onUndoAdd = { undone ->
                     homeViewModel.undoAddSwipeQueueItem(undone)
+                },
+                promptCategoriesInQueue = queuePromptCats,
+                promptGroupInQueue = queuePromptGrps,
+                onTogglePromptCategoriesInQueue = { enabled ->
+                    scope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
+                },
+                onTogglePromptGroupInQueue = { enabled ->
+                    scope.launch { prefManager.setPromptGroupInQueue(enabled) }
                 },
                 onOpenDetails = { picked ->
                     val inLib = findLibraryMatch(allMedia, picked)

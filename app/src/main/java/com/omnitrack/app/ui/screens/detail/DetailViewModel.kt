@@ -4191,6 +4191,10 @@ class DetailViewModel(
         seriesFetchJob?.cancel()
         seriesFetchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
+                val mangaAliases = (item.searchAliases?.split("|").orEmpty() + _synonyms.value)
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
                 val content = enrichmentRepository.fetchMangaVolumesAndChapters(
                     title = item.title,
                     anilistId = item.anilistId,
@@ -4201,7 +4205,9 @@ class DetailViewModel(
                     englishTitle = _englishTitle.value,
                     romajiTitle = _romajiTitle.value,
                     nativeTitle = item.nativeTitle,
-                    currentProgressFloor = item.currentProgress.toInt()
+                    currentProgressFloor = item.currentProgress.toInt(),
+                    mangaUpdatesId = item.mangaUpdatesId,
+                    aliases = mangaAliases
                 )
                 val isStillCurrent = if (item.id > 0) _mediaId.value == item.id else (_previewItem.value?.id == item.id || _previewItem.value?.title == item.title)
                 if (!isStillCurrent) return@launch

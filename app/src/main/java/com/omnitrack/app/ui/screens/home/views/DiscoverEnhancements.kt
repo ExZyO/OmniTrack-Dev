@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -877,7 +878,11 @@ fun SwipeDiscoveryQueueSheet(
     onOpenDetails: (SearchResultItem) -> Unit,
     onDismiss: () -> Unit,
     onUndoSkip: ((SearchResultItem) -> Unit)? = null,
-    onUndoAdd: ((SearchResultItem) -> Unit)? = null
+    onUndoAdd: ((SearchResultItem) -> Unit)? = null,
+    promptCategoriesInQueue: Boolean = true,
+    promptGroupInQueue: Boolean = true,
+    onTogglePromptCategoriesInQueue: ((Boolean) -> Unit)? = null,
+    onTogglePromptGroupInQueue: ((Boolean) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -885,6 +890,7 @@ fun SwipeDiscoveryQueueSheet(
     val thresholdPx = with(density) { 105.dp.toPx() }
     val exitOffsetPx = with(density) { 460.dp.toPx() }
     val historyStack = remember { mutableStateListOf<Pair<SearchResultItem, Boolean>>() }
+    var showQueueOptions by remember { mutableStateOf(false) }
 
     val currentItem = queueItems.firstOrNull()
     val nextItem = queueItems.getOrNull(1)
@@ -925,8 +931,81 @@ fun SwipeDiscoveryQueueSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null) {
+                        IconButton(onClick = { showQueueOptions = !showQueueOptions }) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Queue Options",
+                                tint = if (showQueueOptions) AccentGold else TextMuted
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                    }
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showQueueOptions && (onTogglePromptCategoriesInQueue != null || onTogglePromptGroupInQueue != null)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(0.7.dp, GlassBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "QUEUE ADD PROMPTS",
+                        color = AccentGold,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    if (onTogglePromptCategoriesInQueue != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePromptCategoriesInQueue(!promptCategoriesInQueue) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Ask for Categories when adding",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            androidx.compose.material3.Switch(
+                                checked = promptCategoriesInQueue,
+                                onCheckedChange = onTogglePromptCategoriesInQueue
+                            )
+                        }
+                    }
+                    if (onTogglePromptGroupInQueue != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTogglePromptGroupInQueue(!promptGroupInQueue) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Ask for Groups when adding",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            androidx.compose.material3.Switch(
+                                checked = promptGroupInQueue,
+                                onCheckedChange = onTogglePromptGroupInQueue
+                            )
+                        }
+                    }
                 }
             }
 

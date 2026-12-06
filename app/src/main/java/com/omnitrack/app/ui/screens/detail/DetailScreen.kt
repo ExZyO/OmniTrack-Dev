@@ -2521,7 +2521,7 @@ fun DetailScreen(
                         .graphicsLayer {
                             alpha = headerProgress
                             translationY = lerp((-20).dp, 0.dp, headerProgress).toPx()
-                            shadowElevation = 4.dp.toPx()
+                            shadowElevation = if (useCinematicHeaderBackdrop) 0f else 4.dp.toPx()
                             shape = RectangleShape
                         }
                 ) {
@@ -2659,13 +2659,6 @@ fun DetailScreen(
                                 Spacer(modifier = Modifier.size(40.dp))
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(0.5.dp)
-                                .background(Color.White.copy(alpha = 0.08f))
-                        )
                     }
                 }
             }
