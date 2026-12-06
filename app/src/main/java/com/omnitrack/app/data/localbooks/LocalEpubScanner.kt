@@ -132,20 +132,42 @@ object LocalEpubScanner {
             runCatching { it.localEpubFilterByMoonShelf.first() }.getOrDefault(false)
         } ?: false
         val moonShelfKeys = if (filterByMoonShelf) MoonReaderSyncParser.loadMoonShelfBooks(context) else emptySet()
+        val existingRows = repository.getLocalEpubsForFolderOnce(folder.id).associateBy { it.uri }
         val effectiveDiscovered = if (filterByMoonShelf && moonShelfKeys.isNotEmpty()) {
             discovered.filter { doc ->
-                val norm = MoonReaderSyncParser.normalizeMoonBookKey(doc.displayName)
-                norm in moonShelfKeys
+                val normFile = MoonReaderSyncParser.normalizeMoonBookKey(doc.displayName)
+                if (normFile in moonShelfKeys) return@filter true
+                val cachedTitle = existingRows[doc.uri.toString()]?.displayTitle
+                cachedTitle != null && MoonReaderSyncParser.normalizeMoonBookKey(cachedTitle) in moonShelfKeys
             }
         } else {
             discovered
         }
 
-        val existingRows = repository.getLocalEpubsForFolderOnce(folder.id).associateBy { it.uri }
         val discoveredUris = effectiveDiscovered.map { it.uri.toString() }.toSet()
         val staleUris = existingRows.keys.filter { it !in discoveredUris }
         if (staleUris.isNotEmpty()) {
+            val staleMediaIds = staleUris.mapNotNull { existingRows[it]?.mediaId }.distinct()
             repository.deleteLocalEpubsByUris(staleUris)
+            if (filterByMoonShelf && moonShelfKeys.isNotEmpty() && staleMediaIds.isNotEmpty()) {
+                for (mId in staleMediaIds) {
+                    val remaining = repository.getLocalEpubsForMediaOnce(mId)
+                    if (remaining.isEmpty()) {
+                        val item = repository.getMediaByIdOnce(mId) ?: continue
+                        val isPureUntouchedLocal = item.anilistId == null &&
+                            item.malId == null &&
+                            item.tmdbId == null &&
+                            item.imdbId == null &&
+                            item.hardcoverId == null &&
+                            item.openLibraryId == null &&
+                            item.currentProgress <= 0.0 &&
+                            item.personalNotes.isNullOrBlank()
+                        if (isPureUntouchedLocal) {
+                            repository.deleteMedia(item)
+                        }
+                    }
+                }
+            }
         }
 
         val newlyParsedCounter = AtomicInteger(0)

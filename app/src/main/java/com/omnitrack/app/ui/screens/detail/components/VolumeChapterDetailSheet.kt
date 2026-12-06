@@ -131,6 +131,8 @@ fun VolumeChapterDetailSheet(
         customLabel: String?
     ) -> Unit,
     onDismiss: () -> Unit,
+    connectedEpisodeRatingTrackers: List<String> = emptyList(),
+    onSyncEpisodeRatingNow: ((seasonNumber: Int, episodeNumber: Int, rating: Float?, onResult: (String) -> Unit) -> Unit)? = null,
     presentationSettings: PresentationSettings? = null,
     backdropBitmap: ImageBitmap? = null,
     backdropTargetUrl: String? = null
@@ -749,6 +751,53 @@ fun VolumeChapterDetailSheet(
                         )
                     }
                 )
+
+                if (!isMangaMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (connectedEpisodeRatingTrackers.isNotEmpty()) {
+                                "Auto-syncs to ${connectedEpisodeRatingTrackers.joinToString(" · ")}"
+                            } else {
+                                "Connect Trakt or MDBList in Tracker Accounts to sync episode ratings"
+                            },
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.62f),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (connectedEpisodeRatingTrackers.isNotEmpty() && onSyncEpisodeRatingNow != null && personalRating != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSyncEpisodeRatingNow(
+                                            ep.seasonNumber,
+                                            ep.episodeNumber,
+                                            personalRating
+                                        ) { msg ->
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "Sync Now",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AccentGold
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // 5. Custom Chapter / Arc Label + Personal Notes / Quotes
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

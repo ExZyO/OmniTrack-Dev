@@ -2366,6 +2366,7 @@ class DetailViewModel(
                 val current = repository.getMediaByIdOnce(targetMediaId)
                 if (current != null && (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)) {
                     trackerSyncEngine?.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, userRating)
+                    trackerSyncEngine?.pushEpisodeRatingToTrakt(current, seasonNumber, episodeNumber, userRating)
                 }
             } else if (activePreview != null) {
                 val key = previewMetaKey(activePreview)
@@ -2385,6 +2386,50 @@ class DetailViewModel(
                 previewMetaCache[key] = existing
                 _previewEpisodeMeta.value = existing
             }
+        }
+    }
+
+    fun syncSingleEpisodeRatingNow(
+        seasonNumber: Int,
+        episodeNumber: Int,
+        rating: Float?,
+        onResult: (String) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetId = _mediaId.value
+            val current = if (targetId > 0L) repository.getMediaByIdOnce(targetId) else _previewItem.value
+            if (current == null) {
+                withContext(Dispatchers.Main) { onResult("Could not load entry") }
+                return@launch
+            }
+            val engine = trackerSyncEngine
+            if (engine == null) {
+                withContext(Dispatchers.Main) { onResult("Sync engine unavailable") }
+                return@launch
+            }
+            val succeeded = mutableListOf<String>()
+            val failed = mutableListOf<String>()
+            val traktRes = engine.pushEpisodeRatingToTrakt(current, seasonNumber, episodeNumber, rating)
+            if (traktRes.success) {
+                succeeded.add("Trakt")
+            } else if (!traktRes.message.contains("not signed in", ignoreCase = true) &&
+                !traktRes.message.contains("not applicable", ignoreCase = true)
+            ) {
+                failed.add("Trakt: ${traktRes.message}")
+            }
+            val mdbEnabled = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
+                com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank()
+            if (mdbEnabled) {
+                val mdbRes = engine.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, rating)
+                if (mdbRes.success) succeeded.add("MDBList")
+                else failed.add("MDBList: ${mdbRes.message}")
+            }
+            val msg = when {
+                succeeded.isNotEmpty() -> "Synced episode rating to ${succeeded.joinToString(" · ")}"
+                failed.isNotEmpty() -> failed.first()
+                else -> "Connect Trakt or MDBList in Tracker Accounts first"
+            }
+            withContext(Dispatchers.Main) { onResult(msg) }
         }
     }
 
@@ -4252,6 +4297,83 @@ class DetailViewModel(
                     if (item.id > 0L) {
                         SeriesContentMemoryCache.putSeasons(item, null, content.seasons, item.anilistId)
                         SeriesContentMemoryCache.putEpisodesBySeason(item, null, content.episodesBySeason, item.anilistId)
+                    }
+                } else if (isStillCurrentItem()) {
+                    val localEpubs = if (item.id > 0L) repository.getLocalEpubsForMediaOnce(item.id) else emptyList()
+                    if (localEpubs.size > 1) {
+                        val synthVols = localEpubs.mapIndexed { idx, epub ->
+                            val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
+                            MediaEpisode(
+                                id = 1_000_000L + idx,
+                                episodeNumber = volNum,
+                                seasonNumber = 1,
+                                title = epub.volumeLabel?.takeIf { it.isNotBlank() } ?: epub.displayTitle,
+                                stillUrl = epub.coverPath
+                            )
+                        }
+                        val synthSeason = MediaSeason(
+                            seasonNumber = 1,
+                            name = "Volumes",
+                            episodeCount = synthVols.size,
+                            posterUrl = localEpubs.firstNotNullOfOrNull { it.coverPath }
+                        )
+                        _novelDetailMeta.update { it.copy(resolvedMode = true) }
+                        _isMangaSeasonGrouped.value = false
+                        _realSeasons.value = listOf(synthSeason)
+                        _episodesBySeason.value = mapOf(1 to synthVols)
+                        _selectedSeasonNumber.value = 1
+                        _realEpisodes.value = synthVols
+                    } else {
+                        val totalCh = (item.totalProgress?.toInt()?.takeIf { it > 0 }
+                            ?: localEpubs.firstOrNull()?.chapterCount?.takeIf { it > 0 }
+                            ?: 0).coerceAtMost(5000)
+                        if (totalCh > 0) {
+                            val synthSeasons = mutableListOf<MediaSeason>()
+                            val synthBySeason = LinkedHashMap<Int, List<MediaEpisode>>()
+                            if (totalCh > 100) {
+                                var start = 1
+                                var sNum = 1
+                                while (start <= totalCh) {
+                                    val end = minOf(start + 99, totalCh)
+                                    val eps = (start..end).map { ch ->
+                                        MediaEpisode(
+                                            id = ch.toLong(),
+                                            episodeNumber = ch,
+                                            seasonNumber = sNum,
+                                            title = "Chapter $ch"
+                                        )
+                                    }
+                                    synthSeasons.add(MediaSeason(seasonNumber = sNum, name = "Ch. $start–$end", episodeCount = eps.size))
+                                    synthBySeason[sNum] = eps
+                                    start = end + 1
+                                    sNum++
+                                }
+                            } else {
+                                val eps = (1..totalCh).map { ch ->
+                                    MediaEpisode(
+                                        id = ch.toLong(),
+                                        episodeNumber = ch,
+                                        seasonNumber = 1,
+                                        title = "Chapter $ch"
+                                    )
+                                }
+                                synthSeasons.add(MediaSeason(seasonNumber = 1, name = "Chapters", episodeCount = eps.size))
+                                synthBySeason[1] = eps
+                            }
+                            val currentProg = item.currentProgress.toInt()
+                            val targetSeason = if (currentProg > 0) {
+                                synthBySeason.entries.firstOrNull { (_, eps) -> eps.any { it.episodeNumber >= currentProg } }?.key
+                                    ?: synthSeasons.first().seasonNumber
+                            } else {
+                                synthSeasons.first().seasonNumber
+                            }
+                            _novelDetailMeta.update { it.copy(resolvedMode = false) }
+                            _isMangaSeasonGrouped.value = false
+                            _realSeasons.value = synthSeasons
+                            _episodesBySeason.value = synthBySeason
+                            _selectedSeasonNumber.value = targetSeason
+                            _realEpisodes.value = synthBySeason[targetSeason].orEmpty()
+                        }
                     }
                 }
 

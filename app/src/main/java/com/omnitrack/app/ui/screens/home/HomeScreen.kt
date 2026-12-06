@@ -2536,7 +2536,7 @@ private fun HomeTabContent(
         homeListState = homeListState,
         posterStyle = posterStyle,
         isInitialLoading = isInitialLoading,
-        isRefreshing = isLoadingTrending || isLoadingCalendar,
+        isRefreshing = false,
         onRefresh = {
             viewModel.loadHomeTrending(force = true)
             viewModel.loadReleaseCalendar(force = true)

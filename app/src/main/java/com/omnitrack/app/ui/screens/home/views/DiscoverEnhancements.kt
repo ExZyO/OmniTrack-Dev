@@ -1114,72 +1114,92 @@ fun SwipeDiscoveryQueueSheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = { triggerSwipe(-1) },
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(0.8.dp, GlassBorder),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.85f)
                                 .height(44.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Skip", color = TextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.Close, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Skip",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (onUndoSkip != null || onUndoAdd != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (!isCommitting && historyStack.isNotEmpty()) {
-                                        val (lastItem, wasAdded) = historyStack.removeAt(historyStack.lastIndex)
-                                        if (wasAdded) {
-                                            onUndoAdd?.invoke(lastItem) ?: onUndoSkip?.invoke(lastItem)
-                                        } else {
-                                            onUndoSkip?.invoke(lastItem)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(
+                                        0.8.dp,
+                                        if (historyStack.isNotEmpty()) GlassBorder else Color.White.copy(alpha = 0.04f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable(enabled = historyStack.isNotEmpty()) {
+                                        if (!isCommitting && historyStack.isNotEmpty()) {
+                                            val (lastItem, wasAdded) = historyStack.removeAt(historyStack.lastIndex)
+                                            if (wasAdded) {
+                                                onUndoAdd?.invoke(lastItem) ?: onUndoSkip?.invoke(lastItem)
+                                            } else {
+                                                onUndoSkip?.invoke(lastItem)
+                                            }
                                         }
-                                    }
-                                },
-                                enabled = historyStack.isNotEmpty(),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    if (historyStack.isNotEmpty()) GlassBorder else Color.White.copy(alpha = 0.04f)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier.height(44.dp)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Undo,
                                     contentDescription = "Undo",
                                     tint = if (historyStack.isNotEmpty()) TextPrimary else TextMuted.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                onDismiss()
-                                onOpenDetails(currentItem)
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(0.8.dp, GlassBorder),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.height(44.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.8.dp, GlassBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenDetails(currentItem)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Info, contentDescription = "Details", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Info, contentDescription = "Details", tint = TextPrimary, modifier = Modifier.size(17.dp))
                         }
                         Button(
                             onClick = { triggerSwipe(1) },
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentColor),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1.3f)
                                 .height(44.dp)
                         ) {
-                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Plan to Watch", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Plan to Watch",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

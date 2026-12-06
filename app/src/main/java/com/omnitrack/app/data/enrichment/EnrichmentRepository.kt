@@ -193,13 +193,23 @@ class EnrichmentRepository(
         tmdbApiKey: String? = null
     ): String? = withContext(Dispatchers.IO) {
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-        val isStaleTvdbLogo = item.clearartUrl?.contains("thetvdb.com") == true && !item.clearartUrl.contains("tmdb.org")
-        if (!item.clearartUrl.isNullOrBlank() && (!isStaleTvdbLogo || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
-            putCachedClearart(item, item.clearartUrl)
-            return@withContext item.clearartUrl
+        val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
+        val hasImdb = !item.imdbId.isNullOrBlank() && item.imdbId.startsWith("tt", ignoreCase = true)
+        val shouldPreferMetahub = isShowOrMovie && hasImdb && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+        val existingClearart = item.clearartUrl?.takeIf { it.isNotBlank() }
+        val isUpgradableTmdbLogo = shouldPreferMetahub &&
+            item.artworkRole == "DEFAULT" &&
+            existingClearart?.contains("image.tmdb.org", ignoreCase = true) == true
+        val isStaleTvdbLogo = existingClearart?.contains("thetvdb.com") == true && !existingClearart.contains("tmdb.org")
+        if (!existingClearart.isNullOrBlank() && !isUpgradableTmdbLogo && (!isStaleTvdbLogo || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
+            putCachedClearart(item, existingClearart)
+            return@withContext existingClearart
         }
         val cached = getCachedClearart(item)
-        if (!cached.isNullOrBlank() && (!cached.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
+        val isUpgradableCachedTmdb = shouldPreferMetahub &&
+            item.artworkRole == "DEFAULT" &&
+            cached?.contains("image.tmdb.org", ignoreCase = true) == true
+        if (!cached.isNullOrBlank() && !isUpgradableCachedTmdb && (!cached.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
             return@withContext cached
         }
 
@@ -229,7 +239,13 @@ class EnrichmentRepository(
         }
 
         var clearart: String? = null
-        if (effectiveTmdbId != null) {
+        if (shouldPreferMetahub) {
+            clearart = fetchMetahubClearart(item.imdbId!!)
+            if (clearart.isNullOrBlank() && isUpgradableTmdbLogo) {
+                clearart = existingClearart
+            }
+        }
+        if (clearart.isNullOrBlank() && effectiveTmdbId != null) {
             if (!effectiveTmdbKey.isNullOrBlank()) {
                 clearart = fetchTmdbClearart(effectiveTmdbId, isMovie, effectiveTmdbKey)
             }
@@ -237,8 +253,8 @@ class EnrichmentRepository(
                 clearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
             }
         }
-        if (clearart.isNullOrBlank() && !item.imdbId.isNullOrBlank() && item.imdbId.startsWith("tt", ignoreCase = true)) {
-            clearart = fetchMetahubClearart(item.imdbId)
+        if (clearart.isNullOrBlank() && !shouldPreferMetahub && hasImdb) {
+            clearart = fetchMetahubClearart(item.imdbId!!)
         }
         if (clearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0) {
             clearart = fetchAniZipClearlogo(item.anilistId, effectiveTmdbKey)
@@ -330,9 +346,20 @@ class EnrichmentRepository(
         if (tmdbImages?.second != null) {
             tmdbBackdropUrl = tmdbImages.second
         }
-        if (clearart.isNullOrBlank() || force) {
+        val imdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+        val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
+        val isUpgradeableTmdbLogo = isShowOrMovie &&
+            pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
+            imdb != null &&
+            clearart?.contains("image.tmdb.org") == true &&
+            item.artworkRole == "DEFAULT"
+        if (clearart.isNullOrBlank() || force || isUpgradeableTmdbLogo) {
             var newClearart: String? = null
-            if (effectiveTmdbId != null) {
+            // 1:1 Nuvio Mobile / Cinemeta priority: Metahub first for IMDb-backed Shows & Movies
+            if (isShowOrMovie && imdb != null && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) {
+                newClearart = fetchMetahubClearart(imdb)
+            }
+            if (newClearart.isNullOrBlank() && effectiveTmdbId != null && !isUpgradeableTmdbLogo) {
                 if (!effectiveTmdbKey.isNullOrBlank()) {
                     newClearart = tmdbImages?.first
                 }
@@ -340,11 +367,10 @@ class EnrichmentRepository(
                     newClearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
                 }
             }
-            val imdb = item.imdbId
-            if (newClearart.isNullOrBlank() && !imdb.isNullOrBlank() && imdb.startsWith("tt", ignoreCase = true)) {
+            if (newClearart.isNullOrBlank() && imdb != null && !isShowOrMovie) {
                 newClearart = fetchMetahubClearart(imdb)
             }
-            if (newClearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0) {
+            if (newClearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0 && !isUpgradeableTmdbLogo) {
                 newClearart = fetchAniZipClearlogo(item.anilistId)
             }
             if (!newClearart.isNullOrBlank()) {

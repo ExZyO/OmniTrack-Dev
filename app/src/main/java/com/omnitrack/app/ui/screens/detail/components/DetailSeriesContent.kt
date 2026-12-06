@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
@@ -229,7 +230,9 @@ fun LazyListScope.detailSeriesItems(
     onOpenManageSeasons: (() -> Unit)? = null,
     linkedSeasonEntities: Map<Int, com.omnitrack.app.data.db.entity.MediaItemEntity> = emptyMap(),
     currentMediaId: Long = -1L,
-    onJumpToVerticalEpisodeOffset: ((Int) -> Unit)? = null
+    onJumpToVerticalEpisodeOffset: ((Int) -> Unit)? = null,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     if (seasons.isEmpty() && episodes.isEmpty() && episodesBySeason.isEmpty()) {
         return
@@ -761,6 +764,8 @@ fun LazyListScope.detailSeriesItems(
                 onToggleWatched = handleEpisodeClick,
                 onOpenDetail = onOpenEpisodeDetail,
                 onLongPress = { seriesState.activeActionSheetEpisode = it },
+                localEpubByVolumeNumber = localEpubByVolumeNumber,
+                onOpenLocalEpub = onOpenLocalEpub,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
             )
         }
@@ -785,7 +790,9 @@ fun LazyListScope.detailSeriesItems(
                         useProgressAsWatchedTruth = useProgressAsWatchedTruth,
                         currentTotalProgress = currentTotalProgress,
                         isMangaMode = isMangaMode,
-                        isLightNovelVolumeMode = isLightNovelVolumeMode
+                        isLightNovelVolumeMode = isLightNovelVolumeMode,
+                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        onOpenLocalEpub = onOpenLocalEpub
                     )
                 }
             }
@@ -815,7 +822,9 @@ fun LazyListScope.detailSeriesItems(
                             onLongPress = { seriesState.activeActionSheetEpisode = episode },
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
-                            isLightNovelVolumeMode = isLightNovelVolumeMode
+                            isLightNovelVolumeMode = isLightNovelVolumeMode,
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            onOpenLocalEpub = onOpenLocalEpub
                         )
                     }
                 }
@@ -843,7 +852,9 @@ fun LazyListScope.detailSeriesItems(
                             onLongPress = { seriesState.activeActionSheetEpisode = episode },
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
-                            isLightNovelVolumeMode = isLightNovelVolumeMode
+                            isLightNovelVolumeMode = isLightNovelVolumeMode,
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            onOpenLocalEpub = onOpenLocalEpub
                         )
                     }
                 }
@@ -868,7 +879,9 @@ fun LazyListScope.detailSeriesItems(
                             onLongPress = { seriesState.activeActionSheetEpisode = episode },
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
-                            isLightNovelVolumeMode = isLightNovelVolumeMode
+                            isLightNovelVolumeMode = isLightNovelVolumeMode,
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            onOpenLocalEpub = onOpenLocalEpub
                         )
                         if (idx < filteredSeasonEpisodes.lastIndex) {
                             androidx.compose.material3.HorizontalDivider(
@@ -1325,7 +1338,9 @@ private fun EpisodeHorizontalRow(
     useProgressAsWatchedTruth: Boolean = false,
     currentTotalProgress: Int? = null,
     isMangaMode: Boolean = false,
-    isLightNovelVolumeMode: Boolean = false
+    isLightNovelVolumeMode: Boolean = false,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     val cardWidth = if (isLightNovelVolumeMode) {
         (146.dp * scale).coerceAtLeast(124.dp)
@@ -1411,9 +1426,34 @@ private fun EpisodeHorizontalRow(
                 },
                 meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                 isMangaMode = isMangaMode,
-                isLightNovelVolumeMode = isLightNovelVolumeMode
+                isLightNovelVolumeMode = isLightNovelVolumeMode,
+                matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                onOpenLocalEpub = onOpenLocalEpub
             )
         }
+    }
+}
+
+@Composable
+private fun VolumeOpenEpubBadge(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.74f))
+            .border(1.dp, AccentGold.copy(alpha = 0.72f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+            contentDescription = "Open EPUB",
+            tint = AccentGold,
+            modifier = Modifier.size(14.dp)
+        )
     }
 }
 
@@ -1427,6 +1467,8 @@ private fun LightNovelVolumePosterRow(
     onToggleWatched: (MediaEpisode) -> Unit,
     onOpenDetail: (MediaEpisode) -> Unit,
     onLongPress: (MediaEpisode) -> Unit,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -1491,7 +1533,15 @@ private fun LightNovelVolumePosterRow(
                                 )
                             )
                     )
-                    if (meta?.isBookmarked == true || !meta?.userNote.isNullOrBlank() || meta?.userRating != null) {
+                    val matchedEpub = localEpubByVolumeNumber[vol.episodeNumber]
+                    if (matchedEpub != null && onOpenLocalEpub != null) {
+                        VolumeOpenEpubBadge(
+                            onClick = { onOpenLocalEpub(matchedEpub) },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                        )
+                    } else if (meta?.isBookmarked == true || !meta?.userNote.isNullOrBlank() || meta?.userRating != null) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -1684,7 +1734,9 @@ private fun EpisodeHorizontalCard(
     onLongPress: () -> Unit,
     meta: EpisodeProgressEntity? = null,
     isMangaMode: Boolean = false,
-    isLightNovelVolumeMode: Boolean = false
+    isLightNovelVolumeMode: Boolean = false,
+    matchedLocalEpub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity? = null,
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     val cardShape = RoundedCornerShape(12.dp)
 
@@ -1723,13 +1775,21 @@ private fun EpisodeHorizontalCard(
         )
 
         // Always-Visible Watched Badge Circle on Top Right
-        NuvioAnimatedWatchedBadge(
-            isWatched = isWatched,
-            onClick = onToggleWatched,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 8.dp)
-        )
+                .padding(top = 8.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (matchedLocalEpub != null && onOpenLocalEpub != null) {
+                VolumeOpenEpubBadge(onClick = { onOpenLocalEpub(matchedLocalEpub) })
+            }
+            NuvioAnimatedWatchedBadge(
+                isWatched = isWatched,
+                onClick = onToggleWatched
+            )
+        }
 
         // Bookmark / Note / Filler Top-Start Indicators
         if (episode.isFiller || episode.isRecap || meta?.isBookmarked == true || !meta?.userNote.isNullOrBlank()) {
@@ -1899,7 +1959,9 @@ private fun EpisodeTextOnlyChecklistRow(
     onLongPress: () -> Unit,
     meta: EpisodeProgressEntity? = null,
     isMangaMode: Boolean = false,
-    isLightNovelVolumeMode: Boolean = false
+    isLightNovelVolumeMode: Boolean = false,
+    matchedLocalEpub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity? = null,
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     val numberPrefix = when {
         episode.isExtra -> episode.displayNumber ?: "Extra"
@@ -1983,6 +2045,9 @@ private fun EpisodeTextOnlyChecklistRow(
             }
         }
 
+        if (matchedLocalEpub != null && onOpenLocalEpub != null) {
+            VolumeOpenEpubBadge(onClick = { onOpenLocalEpub(matchedLocalEpub) })
+        }
         if (meta?.isBookmarked == true) {
             Icon(
                 imageVector = Icons.Default.Star,
@@ -2015,7 +2080,9 @@ private fun EpisodeListCardItem(
     onLongPress: () -> Unit,
     meta: EpisodeProgressEntity? = null,
     isMangaMode: Boolean = false,
-    isLightNovelVolumeMode: Boolean = false
+    isLightNovelVolumeMode: Boolean = false,
+    matchedLocalEpub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity? = null,
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     val cardShape = RoundedCornerShape(8.dp)
 
@@ -2126,6 +2193,9 @@ private fun EpisodeListCardItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (matchedLocalEpub != null && onOpenLocalEpub != null) {
+                        VolumeOpenEpubBadge(onClick = { onOpenLocalEpub(matchedLocalEpub) })
+                    }
                     if (meta?.isBookmarked == true) {
                         Icon(
                             imageVector = Icons.Default.Star,
@@ -2227,7 +2297,9 @@ private fun EpisodeVerticalCardItem(
     onLongPress: () -> Unit,
     meta: EpisodeProgressEntity? = null,
     isMangaMode: Boolean = false,
-    isLightNovelVolumeMode: Boolean = false
+    isLightNovelVolumeMode: Boolean = false,
+    matchedLocalEpub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity? = null,
+    onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null
 ) {
     val cardShape = RoundedCornerShape(16.dp)
 
@@ -2265,14 +2337,22 @@ private fun EpisodeVerticalCardItem(
                 )
         )
 
-        // Always-Visible Top-Right Watched Circle
-        NuvioAnimatedWatchedBadge(
-            isWatched = isWatched,
-            onClick = onToggleWatched,
+        // Always-Visible Top-Right Watched Circle (+ Open EPUB badge when linked)
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 8.dp)
-        )
+                .padding(top = 8.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (matchedLocalEpub != null && onOpenLocalEpub != null) {
+                VolumeOpenEpubBadge(onClick = { onOpenLocalEpub(matchedLocalEpub) })
+            }
+            NuvioAnimatedWatchedBadge(
+                isWatched = isWatched,
+                onClick = onToggleWatched
+            )
+        }
 
         // Bookmark / Note / Filler Top-Start Indicators
         if (episode.isFiller || episode.isRecap || meta?.isBookmarked == true || !meta?.userNote.isNullOrBlank()) {

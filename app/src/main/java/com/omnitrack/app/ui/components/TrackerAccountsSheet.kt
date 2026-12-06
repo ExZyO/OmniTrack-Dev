@@ -1305,11 +1305,21 @@ private fun TrackerAccountDetailView(
                     TrackerServiceId.HARDCOVER -> "https://hardcover.app/account/api"
                     else -> ""
                 }
+                if (service == TrackerServiceId.MDBLIST && mdblistApiKey.isNotBlank()) {
+                    Button(
+                        onClick = { onSaveManualToken(mdblistApiKey) },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Text("Enable MDBList Tracker (Use Saved Key)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 DetailTextInputRow(
-                    label = "${service.title} Personal Token",
+                    label = if (service == TrackerServiceId.MDBLIST) "MDBList API Key" else "${service.title} Personal Token",
                     value = manualTokenInput,
                     onValueChange = { manualTokenInput = it },
-                    placeholder = "Paste personal API token",
+                    placeholder = if (service == TrackerServiceId.MDBLIST) "Paste MDBList API key" else "Paste personal API token",
                     isMasked = !showTokenText,
                     onToggleMask = { showTokenText = !showTokenText }
                 )

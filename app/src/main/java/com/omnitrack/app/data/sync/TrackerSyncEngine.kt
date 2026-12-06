@@ -949,6 +949,85 @@ class TrackerSyncEngine(
     }
 
     /**
+     * Pushes or removes a single per-episode rating on Trakt (`POST /sync/ratings` or `sync/ratings/remove`).
+     */
+    suspend fun pushEpisodeRatingToTrakt(
+        item: MediaItemEntity,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        rating: Float?
+    ): TrackerSyncOutcome = withContext(Dispatchers.IO) {
+        if (item.mediaType == MediaType.MOVIE || seasonNumber < 0 || episodeNumber <= 0) {
+            return@withContext TrackerSyncOutcome("TRAKT", false, null, "Episode rating not applicable")
+        }
+        val tokens = tokenManager.tokens.firstOrNull() ?: TrackerTokens()
+        var token = tokens.traktToken?.trim().orEmpty()
+        if (token.isBlank()) return@withContext TrackerSyncOutcome("TRAKT", false, null, "Trakt not signed in")
+        if (item.tmdbId == null && item.traktId == null && item.imdbId.isNullOrBlank()) {
+            return@withContext TrackerSyncOutcome("TRAKT", false, null, "Trakt/TMDb/IMDb ID not bound")
+        }
+        NetworkPacer.withGeneralPacing {
+            try {
+                val idObj = buildJsonObject {
+                    item.traktId?.let { put("trakt", it.toInt()) }
+                    item.tmdbId?.let { put("tmdb", it.toInt()) }
+                    item.imdbId?.takeIf { it.isNotBlank() }?.let { put("imdb", it) }
+                }
+                val isAdding = rating != null && rating > 0f
+                val endpoint = if (isAdding) "sync/ratings" else "sync/ratings/remove"
+                val payload = buildJsonObject {
+                    put("shows", buildJsonArray {
+                        add(buildJsonObject {
+                            put("ids", idObj)
+                            put("seasons", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("number", seasonNumber)
+                                    put("episodes", buildJsonArray {
+                                        add(buildJsonObject {
+                                            put("number", episodeNumber)
+                                            if (isAdding) {
+                                                put("rating", rating!!.roundToInt().coerceIn(1, 10))
+                                            }
+                                        })
+                                    })
+                                })
+                            })
+                        })
+                    })
+                }
+                fun executePost(accessToken: String): Int {
+                    val req = Request.Builder()
+                        .url("https://api.trakt.tv/$endpoint")
+                        .header("Authorization", "Bearer $accessToken")
+                        .header("trakt-api-version", "2")
+                        .header("trakt-api-key", TrackerAccountVerifier.TRAKT_CLIENT_ID)
+                        .header("User-Agent", "OmniTrack/1.0 (Android)")
+                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    return client.newCall(req).execute().use { it.code }
+                }
+                var code = executePost(token)
+                if ((code == 401 || code == 403) && !tokens.traktRefreshToken.isNullOrBlank()) {
+                    val refreshed = TrackerAccountVerifier.refreshTraktToken(tokens.traktRefreshToken)
+                    if (refreshed != null && refreshed.accessToken.isNotBlank()) {
+                        tokenManager.saveTraktTokens(refreshed.accessToken, refreshed.refreshToken ?: tokens.traktRefreshToken)
+                        token = refreshed.accessToken
+                        code = executePost(token)
+                    }
+                }
+                if (code in 200..299) {
+                    TrackerSyncOutcome("TRAKT", true, code, "Trakt S${seasonNumber}E${episodeNumber} rating synced")
+                } else {
+                    TrackerSyncOutcome("TRAKT", false, code, "Trakt HTTP $code")
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                TrackerSyncOutcome("TRAKT", false, null, "Trakt episode rating error: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
      * Targeted fast sync when returning from Nuvio: refreshes Trakt watched episodes / movie history,
      * Trakt active playback (`GET /sync/playback`), and SIMKL status for a single entry.
      * Returns a short status string if local progress changed, or null if nothing changed.
@@ -3042,6 +3121,40 @@ class TrackerSyncEngine(
                 repository.upsertSeasonMeta(existingShow.id, seasonNum, r, notesMap[seasonNum])
             }
 
+            // Pull Trakt per-episode ratings and merge into EpisodeProgressEntity (preserving local notes)
+            val episodeMetaCache = HashMap<Long, Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>>()
+            fetchTraktArr("sync/ratings/episodes")?.forEach { elem ->
+                val obj = elem.asSafeObj() ?: return@forEach
+                val r = obj["rating"]?.asSafeInt()?.takeIf { it > 0 }?.toFloat() ?: return@forEach
+                val epObj = obj["episode"].asSafeObj() ?: return@forEach
+                val sNum = epObj["season"].asSafeInt() ?: return@forEach
+                val eNum = epObj["number"].asSafeInt() ?: return@forEach
+                val showIds = obj["show"].asSafeObj()?.get("ids").asSafeObj() ?: return@forEach
+                val trId = showIds["trakt"].asSafeLong()
+                val tmId = showIds["tmdb"].asSafeLong()
+                val imId = showIds["imdb"].asSafeStr()?.trim()?.lowercase()
+                val existingShow = (trId?.let { showsByTrakt[it] })
+                    ?: (tmId?.let { showsByTmdb[it] })
+                    ?: (imId?.let { showsByImdb[it] })
+                    ?: return@forEach
+                val existingEps = episodeMetaCache.getOrPut(existingShow.id) {
+                    repository.getAllEpisodeProgressOnce(existingShow.id)
+                        .associateBy { it.seasonNumber to it.episodeNumber }
+                }
+                val prev = existingEps[sNum to eNum]
+                if (prev?.userRating != r) {
+                    repository.updateEpisodeMetadata(
+                        mediaId = existingShow.id,
+                        seasonNumber = sNum,
+                        episodeNumber = eNum,
+                        userRating = r,
+                        userNote = prev?.userNote,
+                        isBookmarked = prev?.isBookmarked ?: false,
+                        customLabel = prev?.customLabel
+                    )
+                }
+            }
+
             // Pull Trakt active playback (Continue Watching from Nuvio / Trakt scrobbling)
             fetchTraktArr("sync/playback")?.forEach { elem ->
                 val obj = elem.asSafeObj() ?: return@forEach
@@ -4423,6 +4536,17 @@ class TrackerSyncEngine(
         item: MediaItemEntity
     ): Pair<MediaItemEntity?, TrackerSyncOutcome> = withContext(Dispatchers.IO) {
         val key = trackerKey.uppercase()
+        if (key == "MDBLIST") {
+            val apiKey = PreferenceManager.cachedMdblistApiKey.trim()
+            if (!PreferenceManager.cachedMdblistTrackerEnabled || apiKey.isBlank()) {
+                return@withContext null to TrackerSyncOutcome("MDBLIST", false, null, "MDBList tracker not enabled")
+            }
+            val isMovieLike = item.mediaType == MediaType.MOVIE ||
+                (item.mediaType == MediaType.ANIME && (item.totalProgress ?: 0.0) == 1.0)
+            val msg = syncSingleItemFromMdblist(item, apiKey, isMovieLike)
+            val refreshed = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
+            return@withContext refreshed to TrackerSyncOutcome("MDBLIST", true, 200, msg ?: "Synced latest state from MDBList")
+        }
         val snap = fetchMatchedTrackerSnapshot(key, item)
             ?: return@withContext null to TrackerSyncOutcome(key, false, null, "Could not fetch $key entry")
         val nextSnaps = TrackerMetadataCodec.decodeMatchedSnapshots(item.matchedTrackerMetaJson).toMutableMap()

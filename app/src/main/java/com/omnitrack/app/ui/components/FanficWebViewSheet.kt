@@ -201,16 +201,21 @@ fun FanficWebViewSheet(
         val detectedSite = resolveActiveSite(currentUrl)
         val urlCookie = cm.getCookie(currentUrl)
         val baseCookie = detectedSite.baseUrl.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
-        val combined = if (detectedSite == FanficSite.WATTPAD) {
-            mergeCookieStrings(
+        val combined = when (detectedSite) {
+            FanficSite.WATTPAD -> mergeCookieStrings(
                 urlCookie,
                 baseCookie,
                 cm.getCookie("https://wattpad.com"),
                 cm.getCookie("https://www.wattpad.com"),
                 cm.getCookie("https://api.wattpad.com")
             )
-        } else {
-            mergeCookieStrings(urlCookie, baseCookie)
+            FanficSite.ASIANFANFICS -> mergeCookieStrings(
+                urlCookie,
+                baseCookie,
+                cm.getCookie("https://asianfanfics.com"),
+                cm.getCookie("https://www.asianfanfics.com")
+            )
+            else -> mergeCookieStrings(urlCookie, baseCookie)
         }
 
         if (combined.isBlank()) {

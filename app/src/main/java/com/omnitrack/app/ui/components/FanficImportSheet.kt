@@ -130,6 +130,7 @@ fun FanficImportSheet(
     val connectedSites by app.trackerTokenManager.fanficConnectedSites.collectAsState(initial = emptySet())
     var ao3Username by remember { mutableStateOf("") }
     var wattpadUsername by remember { mutableStateOf("") }
+    var affUsername by remember { mutableStateOf("") }
     var bulkImportStatus by remember { mutableStateOf<String?>(null) }
     var isBulkImporting by remember { mutableStateOf(false) }
 
@@ -145,6 +146,10 @@ fun FanficImportSheet(
         val savedWp = app.trackerTokenManager.getWattpadUsername()
         if (!savedWp.isNullOrBlank()) {
             wattpadUsername = savedWp
+        }
+        val savedAff = app.trackerTokenManager.getAffUsername()
+        if (!savedAff.isNullOrBlank()) {
+            affUsername = savedAff
         }
     }
 
@@ -167,6 +172,9 @@ fun FanficImportSheet(
                 }
                 is FanficFetchResult.RequiresWebView -> {
                     webViewPrompt = res
+                    if (res.site == FanficSite.ASIANFANFICS) {
+                        webViewTarget = Triple(res.site, res.url, res.reason)
+                    }
                 }
                 is FanficFetchResult.Error -> {
                     errorMessage = res.message
@@ -221,7 +229,7 @@ fun FanficImportSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "AO3 • FF.net • Wattpad • SpaceBattles • SV • QQ",
+                            text = "AO3 • FF.net • Wattpad • Asianfanfics • SB • SV • QQ",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -268,7 +276,7 @@ fun FanficImportSheet(
                             onValueChange = { urlInput = it },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Story or Thread URL") },
-                            placeholder = { Text("https://www.wattpad.com/story/... or ao3 / ffn / sb") },
+                            placeholder = { Text("https://www.asianfanfics.com/story/view/... or ao3 / wp / ffn") },
                             singleLine = true,
                             trailingIcon = {
                                 Row {
@@ -609,6 +617,7 @@ fun FanficImportSheet(
                         listOf(
                             FanficSite.AO3,
                             FanficSite.WATTPAD,
+                            FanficSite.ASIANFANFICS,
                             FanficSite.FFN,
                             FanficSite.SB,
                             FanficSite.SV,
@@ -650,6 +659,7 @@ fun FanficImportSheet(
                                                 isConnected -> "Session saved (Encrypted)"
                                                 site == FanficSite.FFN -> "No login needed (Public) • Optional Cloudflare session"
                                                 site == FanficSite.WATTPAD -> "Optional login for Private Library & logged-in reading"
+                                                site == FanficSite.ASIANFANFICS -> "Optional login for mature, subscriber-only & account imports"
                                                 else -> "Not signed in"
                                             },
                                             color = if (isConnected) AccentJade else TextSecondary,
@@ -908,6 +918,95 @@ fun FanficImportSheet(
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(FanficSite.WATTPAD.accentHex), contentColor = Color.White)
                                 ) {
                                     Text("Private Library", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+
+                        // Asianfanfics Bookmarks, Subscriptions & Favorites import card
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DarkSurfaceCard)
+                                .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Asianfanfics Bookmarks & Subscriptions", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Sign in to Asianfanfics above for Bookmarks & Subscriptions, or enter a username for profile Favorites.",
+                                color = TextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                            OutlinedTextField(
+                                value = affUsername,
+                                onValueChange = { affUsername = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text("Asianfanfics Username (optional)") },
+                                placeholder = { Text("username") },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = AccentGold,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                )
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("bookmarks" to "Bookmarks", "subscriptions" to "Subscriptions", "favorites" to "Favorites").forEach { (mode, label) ->
+                                    val canRun = !isBulkImporting && (
+                                        FanficSite.ASIANFANFICS.code in connectedSites ||
+                                            (mode == "favorites" && affUsername.isNotBlank())
+                                        )
+                                    Button(
+                                        enabled = canRun,
+                                        onClick = {
+                                            scope.launch {
+                                                isBulkImporting = true
+                                                val cleanU = affUsername.trim().removePrefix("@")
+                                                if (cleanU.isNotBlank()) app.trackerTokenManager.saveAffUsername(cleanU)
+                                                bulkImportStatus = "Fetching Asianfanfics $mode..."
+                                                val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.ASIANFANFICS)
+                                                val res = FanficSiteEngine.fetchAsianfanficsAccountWorks(
+                                                    username = cleanU,
+                                                    mode = mode,
+                                                    cookie = cookie,
+                                                    maxPages = 3,
+                                                    onProgress = { status ->
+                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                                            bulkImportStatus = status
+                                                        }
+                                                    }
+                                                )
+                                                res.onSuccess { works ->
+                                                    var added = 0
+                                                    var updated = 0
+                                                    works.forEach { w ->
+                                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                            work = w,
+                                                            initialStatus = if (mode == "subscriptions") TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                                                            targetMediaType = MediaType.FANFICTION,
+                                                            forceTargetMediaType = true
+                                                        )
+                                                        if (created) added++ else updated++
+                                                    }
+                                                    bulkImportStatus = "Asianfanfics $mode: imported $added new, updated $updated existing stories."
+                                                }.onFailure { err ->
+                                                    bulkImportStatus = err.message ?: "Failed to fetch Asianfanfics $mode"
+                                                }
+                                                isBulkImporting = false
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
+                                    ) {
+                                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }

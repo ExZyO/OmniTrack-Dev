@@ -292,6 +292,26 @@ object ExternalAppLauncher {
         return false
     }
 
+    private fun resolveRealStoragePath(uri: Uri): String? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            return uri.path?.takeIf { it.isNotBlank() }
+        }
+        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        if (uri.authority != "com.android.externalstorage.documents") return null
+        val docId = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
+            ?: uri.path?.substringAfter("/document/", "")?.takeIf { it.isNotBlank() }?.let { Uri.decode(it) }
+            ?: return null
+        if (!docId.contains(':')) return null
+        val volume = docId.substringBefore(':')
+        val relPath = docId.substringAfter(':').trimStart('/')
+        if (relPath.isBlank()) return null
+        return if (volume.equals("primary", ignoreCase = true)) {
+            "/sdcard/$relPath"
+        } else {
+            "/storage/$volume/$relPath"
+        }
+    }
+
     fun launchEpubUri(
         context: Context,
         uriString: String,
@@ -300,10 +320,19 @@ object ExternalAppLauncher {
     ): Boolean {
         val moonPkg = if (preferMoonReader) findInstalledMoonReaderPackage(context) else null
         val uri = Uri.parse(uriString)
+        val realStoragePath = if (moonPkg != null) resolveRealStoragePath(uri) else null
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/epub+zip")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (moonPkg != null) setPackage(moonPkg)
+            if (moonPkg != null) {
+                setPackage(moonPkg)
+                if (!realStoragePath.isNullOrBlank()) {
+                    // Opens the exact shelf book in Moon+ Reader without copying to attachments
+                    // or triggering the "Save book?" prompt on close.
+                    putExtra("bookFile", realStoragePath)
+                    putExtra("fromWidget", true)
+                }
+            }
         }
         val launched = runCatching {
             context.startActivity(viewIntent)

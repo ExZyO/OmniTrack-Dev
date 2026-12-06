@@ -62,6 +62,14 @@ enum class FanficSite(
         loginUrl = "https://www.wattpad.com/login",
         accentHex = 0xFFFF500AL
     ),
+    ASIANFANFICS(
+        code = "ASIANFANFICS",
+        displayName = "Asianfanfics",
+        shortBadge = "AFF",
+        baseUrl = "https://www.asianfanfics.com",
+        loginUrl = "https://www.asianfanfics.com/account/login",
+        accentHex = 0xFFE91E63L
+    ),
     OTHER(
         code = "OTHER",
         displayName = "Web Fanfiction",
@@ -79,6 +87,7 @@ enum class FanficSite(
             "SV", "SUFFICIENTVELOCITY", "SUFFICIENT VELOCITY" -> SV
             "QQ", "QUESTIONABLEQUESTING", "QUESTIONABLE QUESTING" -> QQ
             "WATTPAD", "WP" -> WATTPAD
+            "ASIANFANFICS", "AFF", "ASIAN FANFICS" -> ASIANFANFICS
             else -> OTHER
         }
 
@@ -91,6 +100,7 @@ enum class FanficSite(
                 "sufficientvelocity.com" in u -> SV
                 "questionablequesting.com" in u -> QQ
                 "wattpad.com" in u -> WATTPAD
+                "asianfanfics.com" in u -> ASIANFANFICS
                 else -> OTHER
             }
         }
@@ -114,9 +124,9 @@ enum class FanficRating(
             val r = raw.orEmpty().trim().uppercase()
             return when {
                 r == "G" || r.startsWith("GENERAL") || r == "K" || r == "K+" -> GENERAL
-                r == "T" || r.startsWith("TEEN") -> TEEN
-                r == "M" || r.startsWith("MATURE") || r.contains("NSFW") -> MATURE
-                r == "E" || r.startsWith("EXPLICIT") || r == "MA" -> EXPLICIT
+                r == "T" || r.startsWith("TEEN") || r == "PG" || r == "PG-13" || r == "PG13" -> TEEN
+                r == "M" || r.startsWith("MATURE") || r == "R" || r.contains("NSFW") -> MATURE
+                r == "E" || r.startsWith("EXPLICIT") || r == "MA" || r == "NC-17" || r == "NC17" -> EXPLICIT
                 else -> NOT_RATED
             }
         }
@@ -271,6 +281,15 @@ fun canonicalizeFanficUrl(rawUrl: String): Triple<FanficSite, String, String?> {
                 val cleanUrl = withScheme.substringBefore("?").substringBefore("#")
                 Triple(FanficSite.WATTPAD, cleanUrl, partId?.let { "wp_part:$it" })
             }
+        }
+        FanficSite.ASIANFANFICS -> {
+            val storyId = Regex("""/story/view/(\d+)""").find(withScheme)?.groupValues?.getOrNull(1)
+            val canonical = if (storyId != null) {
+                "https://www.asianfanfics.com/story/view/$storyId"
+            } else {
+                withScheme.substringBefore("#")
+            }
+            Triple(FanficSite.ASIANFANFICS, canonical, storyId?.let { "aff:$it" })
         }
         FanficSite.OTHER -> Triple(FanficSite.OTHER, withScheme, null)
     }

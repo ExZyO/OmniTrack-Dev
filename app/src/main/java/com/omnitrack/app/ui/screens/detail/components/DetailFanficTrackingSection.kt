@@ -1048,7 +1048,7 @@ fun DetailFanficTrackingSection(
                                         if (isChapterMultiSelect) {
                                             selectedChapterIds = if (isChapSelected) selectedChapterIds - ch.id else selectedChapterIds + ch.id
                                         } else if (!chUrl.isNullOrBlank()) {
-                                            if (chSite == FanficSite.WATTPAD) {
+                                            if (chSite == FanficSite.WATTPAD || chSite == FanficSite.ASIANFANFICS) {
                                                 onOpenChapterInWebView(chUrl, chSite, ch)
                                             } else {
                                                 onOpenExternalUrl(chUrl)

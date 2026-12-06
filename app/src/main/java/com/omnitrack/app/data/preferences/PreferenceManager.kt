@@ -145,10 +145,12 @@ object DiscoverShelfCatalog {
         DiscoverShelfDef("NOVEL:trending_ln", MediaType.NOVEL, "trending_ln", "Trending Light Novels"),
         DiscoverShelfDef("NOVEL:top_rated_ln", MediaType.NOVEL, "top_rated_ln", "Top Rated Light Novels"),
 
-        // Fanfiction (AO3 + Wattpad live shelves)
+        // Fanfiction (AO3 + Wattpad + Asianfanfics live shelves)
         DiscoverShelfDef("ALL:fanfic_trending", MediaType.ALL, "fanfic_trending", "Popular Fanfiction (AO3)"),
         DiscoverShelfDef("FANFICTION:ao3_kudos", MediaType.FANFICTION, "ao3_kudos", "Most Kudosed on AO3"),
         DiscoverShelfDef("FANFICTION:wattpad_fanfic", MediaType.FANFICTION, "wattpad_fanfic", "Popular on Wattpad"),
+        DiscoverShelfDef("FANFICTION:aff_trending", MediaType.FANFICTION, "aff_trending", "Popular on Asianfanfics"),
+        DiscoverShelfDef("FANFICTION:aff_updated", MediaType.FANFICTION, "aff_updated", "Recently Updated on Asianfanfics"),
         DiscoverShelfDef("FANFICTION:ao3_updated", MediaType.FANFICTION, "ao3_updated", "Recently Updated on AO3"),
         DiscoverShelfDef("FANFICTION:ao3_complete", MediaType.FANFICTION, "ao3_complete", "Top Completed Works (20k+)"),
         DiscoverShelfDef("FANFICTION:ao3_crossovers", MediaType.FANFICTION, "ao3_crossovers", "Popular Crossovers"),

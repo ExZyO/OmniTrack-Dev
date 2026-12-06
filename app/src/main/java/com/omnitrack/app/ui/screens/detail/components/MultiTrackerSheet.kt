@@ -169,6 +169,8 @@ fun MultiTrackerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val tokens by tokenManager.tokens.collectAsState(initial = TrackerTokens())
+    val mdblistApiKey by app.preferenceManager.mdblistApiKey.collectAsState(initial = "")
+    val mdblistTrackerEnabled by app.preferenceManager.mdblistTrackerEnabled.collectAsState(initial = false)
     var localItem by remember(item.id, item.lastUpdated, item.matchedTrackerMetaJson) { mutableStateOf(item) }
     LaunchedEffect(item) { localItem = item }
 
@@ -193,21 +195,21 @@ fun MultiTrackerSheet(
         val isAnimeMovie = localItem.mediaType == MediaType.MOVIE &&
             (localItem.anilistId != null || localItem.malId != null || localItem.synopsis?.contains("anime", true) == true)
         when {
-            isAnimeMovie -> listOf("ANILIST", "MAL", "SIMKL", "BANGUMI", "TRAKT", "TMDB")
-            localItem.mediaType == MediaType.ANIME -> listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT", "TMDB")
+            isAnimeMovie -> listOf("ANILIST", "MAL", "SIMKL", "BANGUMI", "TRAKT", "MDBLIST", "TMDB")
+            localItem.mediaType == MediaType.ANIME -> listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT", "MDBLIST", "TMDB")
             localItem.mediaType == MediaType.MANGA -> listOf("ANILIST", "MAL", "BANGUMI", "COMICK")
             localItem.mediaType == MediaType.NOVEL -> listOf("ANILIST", "MAL", "BANGUMI", "HARDCOVER", "COMICK")
             localItem.mediaType == MediaType.BOOK -> listOf("HARDCOVER")
             localItem.mediaType == MediaType.COMIC -> listOf("HARDCOVER")
-            localItem.mediaType == MediaType.SHOW || localItem.mediaType == MediaType.MOVIE -> listOf("TRAKT", "SIMKL", "TMDB")
+            localItem.mediaType == MediaType.SHOW || localItem.mediaType == MediaType.MOVIE -> listOf("TRAKT", "SIMKL", "MDBLIST", "TMDB")
             localItem.mediaType == MediaType.GAME -> listOf("STEAM", "IGDB")
             localItem.mediaType == MediaType.VISUAL_NOVEL -> listOf("VNDB", "BANGUMI")
-            else -> listOf("ANILIST", "MAL", "SIMKL", "TRAKT", "TMDB")
+            else -> listOf("ANILIST", "MAL", "SIMKL", "TRAKT", "MDBLIST", "TMDB")
         }
     }
 
     val allOrderedKeys = remember(primaryKeys) {
-        val everything = listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT", "TMDB", "HARDCOVER", "VNDB", "COMICK", "STEAM", "IGDB")
+        val everything = listOf("ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT", "MDBLIST", "TMDB", "HARDCOVER", "VNDB", "COMICK", "STEAM", "IGDB")
         (primaryKeys + everything).distinct()
     }
 
@@ -287,6 +289,28 @@ fun MultiTrackerSheet(
                 "https://trakt.tv/search/trakt/$id?id_type=$t"
             },
             onUpdateBoundId = { id -> src.copy(traktId = id?.toLongOrNull()) }
+        )
+        "MDBLIST" -> TrackerDef(
+            key = "MDBLIST",
+            name = "MDBList",
+            boundId = src.imdbId?.takeIf { it.isNotBlank() } ?: src.tmdbId?.toString(),
+            scoreFormat = "10-Point Int",
+            noteCap = 0,
+            supportsStatusLock = false,
+            supportsPush = true,
+            isSignedIn = mdblistTrackerEnabled && mdblistApiKey.isNotBlank(),
+            browserUrlTemplate = { id ->
+                val seg = if (src.mediaType == MediaType.MOVIE) "movie" else "show"
+                "https://mdblist.com/$seg/$id"
+            },
+            onUpdateBoundId = { id ->
+                val clean = id?.trim()
+                when {
+                    clean.isNullOrBlank() -> src
+                    clean.startsWith("tt", ignoreCase = true) -> src.copy(imdbId = clean)
+                    else -> src.copy(tmdbId = clean.toLongOrNull() ?: src.tmdbId)
+                }
+            }
         )
         "TMDB" -> TrackerDef(
             key = "TMDB",

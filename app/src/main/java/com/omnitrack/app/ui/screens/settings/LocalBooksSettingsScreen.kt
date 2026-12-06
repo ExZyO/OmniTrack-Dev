@@ -82,6 +82,7 @@ fun LocalBooksSettingsScreen(
     var isScanning by remember { mutableStateOf(false) }
     var isSyncingMoon by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var moonShelfCount by remember { mutableStateOf(MoonReaderSyncParser.loadMoonShelfBooks(context).size) }
 
     fun extractFolderLabel(uri: Uri): String {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
@@ -168,8 +169,9 @@ fun LocalBooksSettingsScreen(
                 MoonReaderSyncParser.syncFromMoonFolder(context, uri.toString(), repository)
             }.getOrNull()
             if (res != null) {
+                moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                 prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                statusText = "Synced ${res.matchedBooks} books (${res.updatedEntries} updated)"
+                statusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
             }
             isSyncingMoon = false
         }
@@ -186,8 +188,9 @@ fun LocalBooksSettingsScreen(
                 MoonReaderSyncParser.syncFromMrproFile(context, uri, repository)
             }.getOrNull()
             if (res != null) {
+                moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                 prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                statusText = "Imported backup: ${res.matchedBooks} matched, ${res.updatedEntries} updated"
+                statusText = "Imported backup: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
                 Toast.makeText(context, statusText, Toast.LENGTH_SHORT).show()
             } else {
                 statusText = "Could not read .mrpro backup"
@@ -534,8 +537,9 @@ fun LocalBooksSettingsScreen(
                                         )
                                     }.getOrNull()
                                     if (res != null) {
+                                        moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
                                         prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                                        statusText = "Synced ${res.matchedBooks} books (${res.updatedEntries} updated)"
+                                        statusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
                                     }
                                     isSyncingMoon = false
                                 }
@@ -601,9 +605,6 @@ fun LocalBooksSettingsScreen(
             )
 
             val filterByMoonShelf by prefManager.localEpubFilterByMoonShelf.collectAsState(initial = false)
-            val moonShelfCount = remember(settings.moonLastSyncedMs) {
-                MoonReaderSyncParser.loadMoonShelfBooks(context).size
-            }
 
             // Only Include Books in Moon+ Reader Shelf
             Row(
@@ -635,6 +636,7 @@ fun LocalBooksSettingsScreen(
                     enabled = moonShelfCount > 0 || filterByMoonShelf,
                     onCheckedChange = { on ->
                         scope.launch { prefManager.setLocalEpubFilterByMoonShelf(on) }
+                        statusText = "Tap Rescan above to apply the Moon+ Reader filter"
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = AmoledBlack,

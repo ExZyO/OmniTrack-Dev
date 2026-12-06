@@ -799,14 +799,22 @@ class HomeViewModel(
             MediaType.GAME -> homeSearchRepository.fetchDiscoverGamesShelves(def.shelfKey, page)
             MediaType.VISUAL_NOVEL -> homeSearchRepository.fetchDiscoverVisualNovelsShelves(def.shelfKey, page)
             MediaType.FANFICTION -> {
-                if (def.shelfKey.startsWith("wattpad_")) {
-                    val wpCookie = com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
-                        .getFanficCookie(com.omnitrack.app.data.model.FanficSite.WATTPAD)
-                    com.omnitrack.app.data.fanfic.FanficSiteEngine.fetchWattpadDiscoverShelf(def.shelfKey, page, wpCookie)
-                } else {
-                    val ao3Cookie = com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
-                        .getFanficCookie(com.omnitrack.app.data.model.FanficSite.AO3)
-                    com.omnitrack.app.data.fanfic.FanficSiteEngine.fetchAo3DiscoverShelf(def.shelfKey, page, ao3Cookie)
+                when {
+                    def.shelfKey.startsWith("wattpad_") -> {
+                        val wpCookie = com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
+                            .getFanficCookie(com.omnitrack.app.data.model.FanficSite.WATTPAD)
+                        com.omnitrack.app.data.fanfic.FanficSiteEngine.fetchWattpadDiscoverShelf(def.shelfKey, page, wpCookie)
+                    }
+                    def.shelfKey.startsWith("aff_") -> {
+                        val affCookie = com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
+                            .getFanficCookie(com.omnitrack.app.data.model.FanficSite.ASIANFANFICS)
+                        com.omnitrack.app.data.fanfic.FanficSiteEngine.fetchAsianfanficsDiscoverShelf(def.shelfKey, page, affCookie)
+                    }
+                    else -> {
+                        val ao3Cookie = com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
+                            .getFanficCookie(com.omnitrack.app.data.model.FanficSite.AO3)
+                        com.omnitrack.app.data.fanfic.FanficSiteEngine.fetchAo3DiscoverShelf(def.shelfKey, page, ao3Cookie)
+                    }
                 }
             }
         }

@@ -386,6 +386,14 @@ fun DetailScreen(
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
     )
+    val localEpubByVolumeNumber = remember(uiState.localEpubs) {
+        buildMap<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> {
+            uiState.localEpubs.forEachIndexed { idx, epub ->
+                val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
+                putIfAbsent(volNum, epub)
+            }
+        }
+    }
     var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
     var chimanewDuplicateCopies by remember {
         mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
@@ -1762,6 +1770,15 @@ fun DetailScreen(
                                                 )
                                             }
                                         }
+                                    },
+                                    localEpubByVolumeNumber = localEpubByVolumeNumber,
+                                    onOpenLocalEpub = { epub ->
+                                        com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
+                                            context = context,
+                                            uriString = epub.uri,
+                                            preferMoonReader = localBooksSettings.preferMoonReader,
+                                            mediaId = item.id
+                                        )
                                     }
                                 )
                             }
@@ -3645,6 +3662,24 @@ fun DetailScreen(
                         } else {
                             "Season ${topSheet.seasonNumber}"
                         }
+                    val appInstance = context.applicationContext as? com.omnitrack.app.OmniTrackApplication
+                    val epTrackerTokens by remember(appInstance) {
+                        appInstance?.trackerTokenManager?.tokens ?: kotlinx.coroutines.flow.flowOf(com.omnitrack.app.data.sync.TrackerTokens())
+                    }.collectAsState(initial = com.omnitrack.app.data.sync.TrackerTokens())
+                    val epMdblistKey by remember(appInstance) {
+                        appInstance?.preferenceManager?.mdblistApiKey ?: kotlinx.coroutines.flow.flowOf("")
+                    }.collectAsState(initial = "")
+                    val epMdblistEnabled by remember(appInstance) {
+                        appInstance?.preferenceManager?.mdblistTrackerEnabled ?: kotlinx.coroutines.flow.flowOf(false)
+                    }.collectAsState(initial = false)
+                    val connectedEpTrackers = remember(epTrackerTokens.traktToken, epMdblistKey, epMdblistEnabled, item.mediaType) {
+                        if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) {
+                            buildList {
+                                if (!epTrackerTokens.traktToken.isNullOrBlank()) add("Trakt")
+                                if (epMdblistEnabled && epMdblistKey.isNotBlank()) add("MDBList")
+                            }
+                        } else emptyList()
+                    }
                     VolumeChapterDetailSheet(
                         episodes = seasonEpisodesForSheet,
                         initialSeasonNumber = topSheet.seasonNumber,
@@ -3666,6 +3701,10 @@ fun DetailScreen(
                             viewModel.updateEpisodeMetadata(sNum, eNum, rating, note, bookmarked, label)
                         },
                         onDismiss = { stepBackOneLevel() },
+                        connectedEpisodeRatingTrackers = connectedEpTrackers,
+                        onSyncEpisodeRatingNow = { sNum, eNum, rating, cb ->
+                            viewModel.syncSingleEpisodeRatingNow(sNum, eNum, rating, cb)
+                        },
                         presentationSettings = presentationSettings,
                         backdropBitmap = backdropBitmap,
                         backdropTargetUrl = effectiveBanner
@@ -4397,130 +4436,17 @@ private fun DetailHeroHeaderSection(
     onAddToLibrary: () -> Unit = {}
 ) {
     val isCinemaShowcase = bannerSizing == BannerSizing.CINEMA_SHOWCASE
-    if (backdropTargetUrl != null) {
-        val heroContext = LocalContext.current
-        val hasManualFraming = kotlin.math.abs(item.bannerFocalX) > 0.01f ||
-            kotlin.math.abs(item.bannerFocalY) > 0.01f ||
-            kotlin.math.abs(item.bannerZoom - 1f) > 0.01f
-        val focusState = rememberBackdropFocusState(cacheKey = backdropTargetUrl, enabled = !hasManualFraming)
-        val bannerRequest = remember(backdropTargetUrl, heroContext) {
-            ImageRequest.Builder(heroContext)
-                .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
-                .crossfade(false)
-                .build()
+    val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+    val effectiveClearartUrl = heroClearLogoUrl?.takeIf { it.isNotBlank() }
+        ?: item.clearartUrl?.takeIf { it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) }
+        ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(item)?.takeIf {
+            !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
         }
-        val effectiveBannerAlignment = if (hasManualFraming) {
-            BiasAlignment(item.bannerFocalX.coerceIn(-1f, 1f), item.bannerFocalY.coerceIn(-1f, 1f))
-        } else {
-            focusState.focusedAlignment(Alignment.Center)
-        }
-        if (isCinemaShowcase) {
-            Box(
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 14.dp)
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .graphicsLayer {
-                        if (animateOnScroll) {
-                            val sPx = scrollOffsetPx()
-                            val stretch = stretchPx()
-                            translationY = sPx * 0.16f + stretch * 0.25f
-                            alpha = (1f - sPx / (size.height.coerceAtLeast(1f) * 1.15f)).coerceIn(0.15f, 1f)
-                        }
-                    }
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
-            ) {
-                AsyncImage(
-                    model = bannerRequest,
-                    contentDescription = item.title,
-                    alignment = effectiveBannerAlignment,
-                    onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
-                    onError = { focusState.onImageFailed() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val fx = item.bannerFocalX.coerceIn(-1f, 1f)
-                            val fy = item.bannerFocalY.coerceIn(-1f, 1f)
-                            val effZoom = item.bannerZoom.coerceIn(1f, 2.5f)
-                            val stretchZoom = if (animateOnScroll) {
-                                1f + stretchPx().coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
-                            } else 1f
-                            val totalZoom = effZoom * stretchZoom
-                            scaleX = totalZoom
-                            scaleY = totalZoom
-                            translationX = -fx * size.width * (effZoom - 1f) * 0.5f
-                            translationY = -fy * size.height * (effZoom - 1f) * 0.5f
-                            if (!hasManualFraming) alpha = focusState.revealAlpha
-                        }
-                        .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
-                    contentScale = ContentScale.Crop
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (animateOnScroll) Modifier.heroStretchHeight(350.dp, stretchPx)
-                        else Modifier.height(350.dp)
-                    )
-                    .clipToBounds()
-                    .featherArtwork(startYRatio = 0.50f)
-            ) {
-                AsyncImage(
-                    model = bannerRequest,
-                    contentDescription = item.title,
-                    alignment = effectiveBannerAlignment,
-                    onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
-                    onError = { focusState.onImageFailed() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val fx = item.bannerFocalX.coerceIn(-1f, 1f)
-                            val fy = item.bannerFocalY.coerceIn(-1f, 1f)
-                            val effZoom = item.bannerZoom.coerceIn(1f, 2.5f)
-                            val focusAlpha = if (hasManualFraming) 1f else focusState.revealAlpha
-                            if (animateOnScroll) {
-                                val sPx = scrollOffsetPx()
-                                val stretch = stretchPx().coerceAtLeast(0f)
-                                val stretchZoom = 1f + stretch / size.height.coerceAtLeast(1f)
-                                val scrollScale = heroScrollBackdropScale(sPx)
-                                val totalZoom = effZoom * stretchZoom * scrollScale
-                                if (stretch > 0f) {
-                                    transformOrigin = TransformOrigin(0.5f, 0f)
-                                }
-                                scaleX = totalZoom
-                                scaleY = totalZoom
-                                translationX = -fx * size.width * (effZoom - 1f) * 0.5f
-                                translationY = -fy * size.height * (effZoom - 1f) * 0.5f + sPx * 0.48f
-                                alpha = heroScrollBackdropAlpha(sPx, size.height) * focusAlpha
-                            } else {
-                                scaleX = effZoom
-                                scaleY = effZoom
-                                translationX = -fx * size.width * (effZoom - 1f) * 0.5f
-                                translationY = -fy * size.height * (effZoom - 1f) * 0.5f
-                                alpha = focusAlpha
-                            }
-                        }
-                        .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
-                    contentScale = ContentScale.Crop
-                )
-            }
-        }
-    } else {
-        Spacer(modifier = Modifier.height(72.dp))
-    }
+    var clearartFailed by remember(effectiveClearartUrl) { mutableStateOf(false) }
+    val hasClearart = !effectiveClearartUrl.isNullOrBlank() && !clearartFailed
+    val titleContext = LocalContext.current
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .let { mod -> if (isCinemaShowcase) mod else mod.offset(y = (-8).dp) },
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    val renderHeroTitleBlock: @Composable () -> Unit = {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -4529,16 +4455,6 @@ private fun DetailHeroHeaderSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-                val effectiveClearartUrl = heroClearLogoUrl?.takeIf { it.isNotBlank() }
-                    ?: item.clearartUrl?.takeIf { it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) }
-                    ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(item)?.takeIf {
-                        !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
-                    }
-                var clearartFailed by remember(effectiveClearartUrl) { mutableStateOf(false) }
-                val hasClearart = !effectiveClearartUrl.isNullOrBlank() && !clearartFailed
-                val context = LocalContext.current
-
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4550,7 +4466,7 @@ private fun DetailHeroHeaderSection(
                 ) {
                     if (hasClearart) {
                         val logoRequest = remember(effectiveClearartUrl) {
-                            ImageRequest.Builder(context)
+                            ImageRequest.Builder(titleContext)
                                 .data(effectiveClearartUrl)
                                 .crossfade(false)
                                 .build()
@@ -4559,7 +4475,7 @@ private fun DetailHeroHeaderSection(
                             model = logoRequest,
                             contentDescription = item.title,
                             modifier = Modifier
-                                .fillMaxWidth(0.68f)
+                                .fillMaxWidth(0.66f)
                                 .widthIn(max = 320.dp)
                                 .height(80.dp)
                                 .padding(bottom = 4.dp),
@@ -4672,6 +4588,171 @@ private fun DetailHeroHeaderSection(
                     )
                 }
             }
+        }
+    }
+
+    val overlayTitleOnHero = backdropTargetUrl != null && !isCinemaShowcase
+    if (backdropTargetUrl != null) {
+        val heroContext = LocalContext.current
+        val hasManualFraming = kotlin.math.abs(item.bannerFocalX) > 0.01f ||
+            kotlin.math.abs(item.bannerFocalY) > 0.01f ||
+            kotlin.math.abs(item.bannerZoom - 1f) > 0.01f
+        val focusState = rememberBackdropFocusState(cacheKey = backdropTargetUrl, enabled = !hasManualFraming)
+        val bannerRequest = remember(backdropTargetUrl, heroContext) {
+            ImageRequest.Builder(heroContext)
+                .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
+                .crossfade(false)
+                .build()
+        }
+        val effectiveBannerAlignment = if (hasManualFraming) {
+            BiasAlignment(item.bannerFocalX.coerceIn(-1f, 1f), item.bannerFocalY.coerceIn(-1f, 1f))
+        } else {
+            focusState.focusedAlignment(Alignment.Center)
+        }
+        if (isCinemaShowcase) {
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 14.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .graphicsLayer {
+                        if (animateOnScroll) {
+                            val sPx = scrollOffsetPx()
+                            val stretch = stretchPx()
+                            translationY = sPx * 0.16f + stretch * 0.25f
+                            alpha = (1f - sPx / (size.height.coerceAtLeast(1f) * 1.15f)).coerceIn(0.15f, 1f)
+                        }
+                    }
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            ) {
+                AsyncImage(
+                    model = bannerRequest,
+                    contentDescription = item.title,
+                    alignment = effectiveBannerAlignment,
+                    onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
+                    onError = { focusState.onImageFailed() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val fx = item.bannerFocalX.coerceIn(-1f, 1f)
+                            val fy = item.bannerFocalY.coerceIn(-1f, 1f)
+                            val effZoom = item.bannerZoom.coerceIn(1f, 2.5f)
+                            val stretchZoom = if (animateOnScroll) {
+                                1f + stretchPx().coerceAtLeast(0f) / size.height.coerceAtLeast(1f)
+                            } else 1f
+                            val totalZoom = effZoom * stretchZoom
+                            scaleX = totalZoom
+                            scaleY = totalZoom
+                            translationX = -fx * size.width * (effZoom - 1f) * 0.5f
+                            translationY = -fy * size.height * (effZoom - 1f) * 0.5f
+                            if (!hasManualFraming) alpha = focusState.revealAlpha
+                        }
+                        .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val heroHeight = (maxWidth * 1.18f).coerceIn(430.dp, 540.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (animateOnScroll) Modifier.heroStretchHeight(heroHeight, stretchPx)
+                            else Modifier.height(heroHeight)
+                        )
+                        .clipToBounds(),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    AsyncImage(
+                        model = bannerRequest,
+                        contentDescription = item.title,
+                        alignment = effectiveBannerAlignment,
+                        onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
+                        onError = { focusState.onImageFailed() },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val fx = item.bannerFocalX.coerceIn(-1f, 1f)
+                                val fy = item.bannerFocalY.coerceIn(-1f, 1f)
+                                val effZoom = item.bannerZoom.coerceIn(1f, 2.5f) * 1.08f
+                                val focusAlpha = if (hasManualFraming) 1f else focusState.revealAlpha
+                                if (animateOnScroll) {
+                                    val sPx = scrollOffsetPx()
+                                    val stretch = stretchPx().coerceAtLeast(0f)
+                                    val stretchZoom = 1f + stretch / size.height.coerceAtLeast(1f)
+                                    val scrollScale = heroScrollBackdropScale(sPx)
+                                    val totalZoom = effZoom * stretchZoom * scrollScale
+                                    if (stretch > 0f) {
+                                        transformOrigin = TransformOrigin(0.5f, 0f)
+                                    }
+                                    scaleX = totalZoom
+                                    scaleY = totalZoom
+                                    translationX = -fx * size.width * (effZoom - 1f) * 0.5f
+                                    translationY = -fy * size.height * (effZoom - 1f) * 0.5f + sPx * 0.50f
+                                    alpha = heroScrollBackdropAlpha(sPx, size.height) * focusAlpha
+                                } else {
+                                    scaleX = effZoom
+                                    scaleY = effZoom
+                                    translationX = -fx * size.width * (effZoom - 1f) * 0.5f
+                                    translationY = -fy * size.height * (effZoom - 1f) * 0.5f
+                                    alpha = focusAlpha
+                                }
+                            }
+                            .then(if (bannerBlurDp > 0) Modifier.blur(bannerBlurDp.dp) else Modifier),
+                        contentScale = ContentScale.Crop
+                    )
+                    // 1:1 Nuvio Mobile 7-stop cinematic bottom gradient scrim
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Transparent,
+                                        0.16f to AmoledBlack.copy(alpha = 0.04f),
+                                        0.32f to AmoledBlack.copy(alpha = 0.14f),
+                                        0.50f to AmoledBlack.copy(alpha = 0.34f),
+                                        0.68f to AmoledBlack.copy(alpha = 0.62f),
+                                        0.84f to AmoledBlack.copy(alpha = 0.84f),
+                                        1.00f to AmoledBlack
+                                    )
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        renderHeroTitleBlock()
+                    }
+                }
+            }
+        }
+    } else {
+        Spacer(
+            modifier = Modifier
+                .statusBarsPadding()
+                .height(72.dp)
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = if (overlayTitleOnHero) 6.dp else 0.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (!overlayTitleOnHero) {
+            renderHeroTitleBlock()
         }
 
         if (item.mediaType != MediaType.BOOK && item.mediaType != MediaType.COMIC && item.mediaType != MediaType.FANFICTION) {

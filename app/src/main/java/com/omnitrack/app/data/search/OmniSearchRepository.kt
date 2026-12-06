@@ -306,6 +306,16 @@ class OmniSearchRepository(
                             targetMediaType = MediaType.FANFICTION
                         )
                     })
+                    deferreds.add(launchProvider {
+                        val affCookie = runCatching {
+                            com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
+                                .getFanficCookie(com.omnitrack.app.data.model.FanficSite.ASIANFANFICS)
+                        }.getOrNull()
+                        com.omnitrack.app.data.fanfic.FanficSiteEngine.searchAsianfanfics(
+                            query = trimmed,
+                            cookie = affCookie
+                        )
+                    })
                 }
             }
 

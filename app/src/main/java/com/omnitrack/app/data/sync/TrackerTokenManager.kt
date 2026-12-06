@@ -91,8 +91,10 @@ class TrackerTokenManager(private val context: Context) {
         val FANFIC_COOKIE_QQ = stringPreferencesKey("fanfic_cookie_qq")
         val FANFIC_COOKIE_FFN = stringPreferencesKey("fanfic_cookie_ffn")
         val FANFIC_COOKIE_WATTPAD = stringPreferencesKey("fanfic_cookie_wattpad")
+        val FANFIC_COOKIE_ASIANFANFICS = stringPreferencesKey("fanfic_cookie_asianfanfics")
         val FANFIC_AO3_USERNAME = stringPreferencesKey("fanfic_ao3_username")
         val FANFIC_WATTPAD_USERNAME = stringPreferencesKey("fanfic_wattpad_username")
+        val FANFIC_AFF_USERNAME = stringPreferencesKey("fanfic_aff_username")
     }
 
     val tokens: Flow<TrackerTokens> = context.dataStore.data
@@ -257,6 +259,7 @@ class TrackerTokenManager(private val context: Context) {
         FanficSite.QQ -> Keys.FANFIC_COOKIE_QQ
         FanficSite.FFN -> Keys.FANFIC_COOKIE_FFN
         FanficSite.WATTPAD -> Keys.FANFIC_COOKIE_WATTPAD
+        FanficSite.ASIANFANFICS -> Keys.FANFIC_COOKIE_ASIANFANFICS
         FanficSite.OTHER -> null
     }
 
@@ -270,6 +273,7 @@ class TrackerTokenManager(private val context: Context) {
                 if (!prefs[Keys.FANFIC_COOKIE_QQ].isNullOrBlank()) add(FanficSite.QQ.code)
                 if (!prefs[Keys.FANFIC_COOKIE_FFN].isNullOrBlank()) add(FanficSite.FFN.code)
                 if (!prefs[Keys.FANFIC_COOKIE_WATTPAD].isNullOrBlank()) add(FanficSite.WATTPAD.code)
+                if (!prefs[Keys.FANFIC_COOKIE_ASIANFANFICS].isNullOrBlank()) add(FanficSite.ASIANFANFICS.code)
             }
         }
         .flowOn(Dispatchers.IO)
@@ -305,6 +309,17 @@ class TrackerTokenManager(private val context: Context) {
 
     suspend fun getWattpadUsername(): String? =
         context.dataStore.data.firstOrNull()?.get(Keys.FANFIC_WATTPAD_USERNAME)
+
+    suspend fun saveAffUsername(username: String?) {
+        val clean = username?.trim()?.removePrefix("@").orEmpty()
+        context.dataStore.edit { prefs ->
+            if (clean.isBlank()) prefs.remove(Keys.FANFIC_AFF_USERNAME)
+            else prefs[Keys.FANFIC_AFF_USERNAME] = clean
+        }
+    }
+
+    suspend fun getAffUsername(): String? =
+        context.dataStore.data.firstOrNull()?.get(Keys.FANFIC_AFF_USERNAME)
 
     /**
      * One-time transparent upgrade: re-encrypts any legacy v1 token entries under the

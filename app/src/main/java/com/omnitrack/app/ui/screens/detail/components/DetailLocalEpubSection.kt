@@ -95,7 +95,7 @@ fun DetailLocalEpubSection(
     var editingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var movingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var moveTargets by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
-    var isExpanded by remember(epubs.size > 4) { mutableStateOf(epubs.size <= 4) }
+    var isExpanded by remember(epubs.firstOrNull()?.mediaId) { mutableStateOf(epubs.size <= 4) }
     var isReorderMode by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -141,7 +141,7 @@ fun DetailLocalEpubSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = epubs.size > 4) { isExpanded = !isExpanded }
+                .clickable { isExpanded = !isExpanded }
                 .padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -157,14 +157,12 @@ fun DetailLocalEpubSection(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.9.sp
                 )
-                if (epubs.size > 4) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (isExpanded) "Collapse" else "Expand",
-                        tint = TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (epubs.size > 1 && isExpanded) {
@@ -216,7 +214,7 @@ fun DetailLocalEpubSection(
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-        if (!isExpanded && epubs.size > 4) {
+        if (!isExpanded) {
             val nextEpub = epubs.firstOrNull { ep ->
                 val v = ep.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (epubs.indexOf(ep) + 1)
                 v !in watchedVolumes && (ep.moonProgressPercent ?: 0f) < 95f
@@ -234,7 +232,7 @@ fun DetailLocalEpubSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Next: $nextLabel",
+                        text = if (epubs.size > 1) "Next: $nextLabel" else nextLabel,
                         color = TextPrimary,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -242,7 +240,7 @@ fun DetailLocalEpubSection(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Tap to view all ${epubs.size} volumes",
+                        text = if (epubs.size > 1) "Tap to view all ${epubs.size} volumes" else "Tap to expand local EPUB options",
                         color = TextMuted,
                         fontSize = 11.5.sp
                     )
