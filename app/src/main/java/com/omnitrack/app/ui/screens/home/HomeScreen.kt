@@ -209,6 +209,7 @@ fun HomeScreen(
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
+    onNavigateToChimanewBridge: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenAboutLicenses: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1717,6 +1718,7 @@ fun HomeScreen(
                         onNavigateToDetailsPageLayout = onNavigateToDetailsPageLayout,
                         onNavigateToManageCategories = onNavigateToManageCategories,
                         onNavigateToLocalBooks = onNavigateToLocalBooks,
+                        onNavigateToChimanewBridge = onNavigateToChimanewBridge,
                         onOpenHomeCustomizer = { showHomeCustomizerSheet = true },
                         onOpenDiscoverCustomizer = { showDiscoverCustomizerSheet = true },
                         onOpenFanficSites = {

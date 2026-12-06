@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.home.views
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,9 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -34,11 +36,14 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -75,6 +80,14 @@ import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
+private enum class SettingsSection(val title: String) {
+    APPEARANCE("Appearance & Layout"),
+    LIBRARY_TRACKING("Library & Tracking"),
+    BACKUP_DATA("Backup & Data"),
+    ADVANCED("Advanced"),
+    ABOUT("About & Updates")
+}
+
 private data class SettingRowEntry(
     val icon: ImageVector,
     val title: String,
@@ -94,6 +107,7 @@ fun SettingsView(
     onNavigateToDetailsPageLayout: () -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
+    onNavigateToChimanewBridge: () -> Unit = {},
     onOpenHomeCustomizer: () -> Unit = {},
     onOpenDiscoverCustomizer: () -> Unit = {},
     onOpenFanficSites: () -> Unit = {},
@@ -130,6 +144,11 @@ fun SettingsView(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
+
+    BackHandler(enabled = activeSection != null) {
+        activeSection = null
+    }
     var showApiConfigSheet by remember { mutableStateOf(false) }
     var showBackupRestoreSheet by remember { mutableStateOf(false) }
     var showTrackerAccountsSheet by remember { mutableStateOf(false) }
@@ -137,51 +156,6 @@ fun SettingsView(
     var showEpisodeLayoutSheet by remember { mutableStateOf(false) }
     var showPerformanceSheet by remember { mutableStateOf(false) }
     var showReleaseAlertsSheet by remember { mutableStateOf(false) }
-
-    val accountRows = listOf(
-        SettingRowEntry(
-            icon = Icons.Default.CloudSync,
-            title = "Tracker Accounts",
-            keywords = "anilist mal trakt simkl bangumi vndb steam hardcover sync import login",
-            trailingText = if (connectedCount > 0) "$connectedCount linked" else null,
-            accentIcon = connectedCount > 0,
-            onClick = { showTrackerAccountsSheet = true }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Public,
-            title = "Fanfiction Sites & Import",
-            keywords = "fanfic ao3 ffn fanfiction spacebattles sufficient velocity qq cookies bookmarks",
-            trailingText = if (fanficConnectedSites.isNotEmpty()) "${fanficConnectedSites.size} sites" else null,
-            accentIcon = fanficConnectedSites.isNotEmpty(),
-            onClick = onOpenFanficSites
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Key,
-            title = "API Keys & Integrations",
-            keywords = "api key tmdb igdb gemini steamgriddb omdb mdblist klipy gif secret comic vine metron",
-            onClick = { showApiConfigSheet = true }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Archive,
-            title = "Backup, Restore & Repair",
-            keywords = "backup restore export import json csv xml artwork repair health check",
-            onClick = { showBackupRestoreSheet = true }
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.AutoStories,
-            title = "Local Books & External Readers",
-            keywords = "local epub books novels folders moon reader pro sync mrpro offline",
-            onClick = onNavigateToLocalBooks
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.NotificationsActive,
-            title = "Release Alerts (Discord / Telegram)",
-            keywords = "release alerts notifications discord webhook telegram bot episode drop",
-            trailingText = if (alertSettings.enabled) "Active" else null,
-            accentIcon = alertSettings.enabled,
-            onClick = { showReleaseAlertsSheet = true }
-        )
-    )
 
     val appearanceRows = listOf(
         SettingRowEntry(
@@ -208,7 +182,7 @@ fun SettingsView(
         SettingRowEntry(
             icon = Icons.Default.ViewCarousel,
             title = "Details Page Layout",
-            keywords = "details layout sections reorder drag",
+            keywords = "details layout sections reorder drag quick launch button",
             onClick = onNavigateToDetailsPageLayout
         ),
         SettingRowEntry(
@@ -220,14 +194,8 @@ fun SettingsView(
         SettingRowEntry(
             icon = Icons.Default.Image,
             title = "Artwork Priority",
-            keywords = "artwork priority cover banner provider anilist tmdb openlibrary",
+            keywords = "artwork priority cover banner provider anilist tmdb openlibrary local epub",
             onClick = onNavigateToArtworkPriority
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.Folder,
-            title = "Categories & Media Types",
-            keywords = "categories media types hide disable reorder games anime comics fanfiction folders tabs library chimanew order visibility",
-            onClick = onNavigateToManageCategories
         ),
         SettingRowEntry(
             icon = Icons.Default.ViewCarousel,
@@ -237,7 +205,67 @@ fun SettingsView(
         )
     )
 
-    val systemRows = listOf(
+    val libraryTrackingRows = listOf(
+        SettingRowEntry(
+            icon = Icons.Default.CloudSync,
+            title = "Tracker Accounts",
+            keywords = "anilist mal trakt simkl bangumi vndb steam hardcover sync import login",
+            trailingText = if (connectedCount > 0) "$connectedCount linked" else null,
+            accentIcon = connectedCount > 0,
+            onClick = { showTrackerAccountsSheet = true }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Folder,
+            title = "Categories & Media Types",
+            keywords = "categories media types hide disable reorder games anime comics fanfiction folders tabs library order visibility",
+            onClick = onNavigateToManageCategories
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Public,
+            title = "Fanfiction Sites & Import",
+            keywords = "fanfic ao3 ffn fanfiction spacebattles sufficient velocity qq cookies bookmarks",
+            trailingText = if (fanficConnectedSites.isNotEmpty()) "${fanficConnectedSites.size} sites" else null,
+            accentIcon = fanficConnectedSites.isNotEmpty(),
+            onClick = onOpenFanficSites
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.NotificationsActive,
+            title = "Release Alerts (Discord / Telegram)",
+            keywords = "release alerts notifications discord webhook telegram bot episode drop",
+            trailingText = if (alertSettings.enabled) "Active" else null,
+            accentIcon = alertSettings.enabled,
+            onClick = { showReleaseAlertsSheet = true }
+        )
+    )
+
+    val backupDataRows = listOf(
+        SettingRowEntry(
+            icon = Icons.Default.Archive,
+            title = "Backup, Restore & Repair",
+            keywords = "backup restore export import json csv xml artwork repair health check",
+            onClick = { showBackupRestoreSheet = true }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Key,
+            title = "API Keys & Integrations",
+            keywords = "api key tmdb igdb gemini steamgriddb omdb mdblist klipy gif secret comic vine metron",
+            onClick = { showApiConfigSheet = true }
+        )
+    )
+
+    val advancedRows = listOf(
+        SettingRowEntry(
+            icon = Icons.Default.AutoStories,
+            title = "Local Books & External Readers",
+            keywords = "local epub books novels folders moon reader pro sync mrpro offline",
+            onClick = onNavigateToLocalBooks
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.SyncAlt,
+            title = "Chimanew Live Bridge",
+            keywords = "chimanew bridge manga chapters categories tachibk backup sync duplicate",
+            onClick = onNavigateToChimanewBridge
+        ),
         SettingRowEntry(
             icon = Icons.Default.Speed,
             title = "Performance & Smoothness",
@@ -247,18 +275,21 @@ fun SettingsView(
             onClick = { showPerformanceSheet = true }
         ),
         SettingRowEntry(
+            icon = Icons.Default.BugReport,
+            title = "Diagnostics & Live Logcat",
+            keywords = "diagnostics logs logcat debug crash cache",
+            onClick = onOpenDiagnostics
+        )
+    )
+
+    val aboutRows = listOf(
+        SettingRowEntry(
             icon = Icons.Default.SystemUpdate,
             title = "Check for Updates",
             keywords = "update version release github apk actions build",
             trailingText = "v${BuildConfig.VERSION_NAME}",
             accentIcon = true,
             onClick = onCheckUpdate
-        ),
-        SettingRowEntry(
-            icon = Icons.Default.BugReport,
-            title = "Diagnostics & Live Logcat",
-            keywords = "diagnostics logs logcat debug crash cache",
-            onClick = onOpenDiagnostics
         ),
         SettingRowEntry(
             icon = Icons.Default.AutoAwesome,
@@ -270,20 +301,58 @@ fun SettingsView(
             icon = Icons.Default.Info,
             title = "About OmniTrack & Licenses",
             keywords = "about schema version database library count license gpl credits tmdb dantotsu privacy",
-            trailingText = "v27",
+            trailingText = "v30",
             onClick = onOpenAboutLicenses
         )
     )
 
-    val q = searchQuery.trim()
-    val filteredGroups = remember(q, accountRows, appearanceRows, systemRows) {
-        val raw = listOf(
-            "ACCOUNTS & SYNC" to accountRows,
-            "APPEARANCE & LAYOUT" to appearanceRows,
-            "SYSTEM & UPDATES" to systemRows
+    val topLevelRows = listOf(
+        SettingRowEntry(
+            icon = Icons.Default.Palette,
+            title = SettingsSection.APPEARANCE.title,
+            keywords = "appearance layout home discover visual colors details poster artwork",
+            trailingText = presentationSettings.detailsPagePresentation.displayName,
+            onClick = { activeSection = SettingsSection.APPEARANCE }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.CloudSync,
+            title = SettingsSection.LIBRARY_TRACKING.title,
+            keywords = "library tracking accounts categories fanfiction release alerts",
+            trailingText = if (connectedCount > 0) "$connectedCount linked" else null,
+            accentIcon = connectedCount > 0,
+            onClick = { activeSection = SettingsSection.LIBRARY_TRACKING }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Archive,
+            title = SettingsSection.BACKUP_DATA.title,
+            keywords = "backup restore repair api keys integrations",
+            onClick = { activeSection = SettingsSection.BACKUP_DATA }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Tune,
+            title = SettingsSection.ADVANCED.title,
+            keywords = "advanced local books epub moon reader chimanew bridge performance diagnostics",
+            onClick = { activeSection = SettingsSection.ADVANCED }
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.Info,
+            title = SettingsSection.ABOUT.title,
+            keywords = "about updates version guide licenses",
+            trailingText = "v${BuildConfig.VERSION_NAME}",
+            onClick = { activeSection = SettingsSection.ABOUT }
         )
-        if (q.isEmpty()) raw
-        else raw.mapNotNull { (header, rows) ->
+    )
+
+    val q = searchQuery.trim()
+    val searchGroups = remember(q, appearanceRows, libraryTrackingRows, backupDataRows, advancedRows, aboutRows) {
+        if (q.isEmpty()) emptyList()
+        else listOf(
+            "APPEARANCE & LAYOUT" to appearanceRows,
+            "LIBRARY & TRACKING" to libraryTrackingRows,
+            "BACKUP & DATA" to backupDataRows,
+            "ADVANCED" to advancedRows,
+            "ABOUT & UPDATES" to aboutRows
+        ).mapNotNull { (header, rows) ->
             val matched = rows.filter { row ->
                 row.title.contains(q, ignoreCase = true) ||
                     row.keywords.contains(q, ignoreCase = true)
@@ -302,23 +371,51 @@ fun SettingsView(
             .padding(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header
-        Column(modifier = Modifier.padding(top = 14.dp)) {
-            Text(
-                text = "Settings",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                letterSpacing = (-0.5).sp
-            )
-            Text(
-                text = "${allMedia.size} tracked \u00B7 $connectedCount connected",
-                fontSize = 12.sp,
-                color = TextSecondary
-            )
+        // Header (switches cleanly when inside a section subpage)
+        if (activeSection != null && q.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = { activeSection = null },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
+                Text(
+                    text = activeSection!!.title,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    letterSpacing = (-0.3).sp
+                )
+            }
+        } else {
+            Column(modifier = Modifier.padding(top = 14.dp)) {
+                Text(
+                    text = "Settings",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    letterSpacing = (-0.5).sp
+                )
+                Text(
+                    text = "${allMedia.size} tracked \u00B7 $connectedCount connected",
+                    fontSize = 12.sp,
+                    color = TextSecondary
+                )
+            }
         }
 
-        // Clean Flat Search Bar (Option A)
+        // Clean Flat Search Bar (searches across ALL nested settings)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -363,27 +460,46 @@ fun SettingsView(
             }
         }
 
-        // Frameless Option A Hairline Groups
-        if (filteredGroups.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No matching settings for \"$searchQuery\"",
-                    fontSize = 14.sp,
-                    color = TextSecondary
-                )
+        // Body: Search results OR Active Subpage OR Top-Level Categories
+        if (q.isNotEmpty()) {
+            if (searchGroups.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No matching settings for \"$searchQuery\"",
+                        fontSize = 14.sp,
+                        color = TextSecondary
+                    )
+                }
+            } else {
+                searchGroups.forEach { (sectionTitle, rows) ->
+                    SettingsHairlineGroup(
+                        title = sectionTitle,
+                        rows = rows
+                    )
+                }
             }
+        } else if (activeSection != null) {
+            val sectionRows = when (activeSection!!) {
+                SettingsSection.APPEARANCE -> appearanceRows
+                SettingsSection.LIBRARY_TRACKING -> libraryTrackingRows
+                SettingsSection.BACKUP_DATA -> backupDataRows
+                SettingsSection.ADVANCED -> advancedRows
+                SettingsSection.ABOUT -> aboutRows
+            }
+            SettingsHairlineGroup(
+                title = activeSection!!.title.uppercase(),
+                rows = sectionRows
+            )
         } else {
-            filteredGroups.forEach { (sectionTitle, rows) ->
-                SettingsHairlineGroup(
-                    title = sectionTitle,
-                    rows = rows
-                )
-            }
+            SettingsHairlineGroup(
+                title = "SECTIONS",
+                rows = topLevelRows
+            )
         }
     }
 

@@ -38,6 +38,7 @@ import com.omnitrack.app.ui.screens.home.views.ReleaseCalendarScreen
 import com.omnitrack.app.ui.screens.onboarding.OnboardingScreen
 import com.omnitrack.app.ui.screens.settings.AboutLicensesScreen
 import com.omnitrack.app.ui.screens.settings.ArtworkPriorityScreen
+import com.omnitrack.app.ui.screens.settings.ChimanewBridgeSettingsScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ManageCategoriesScreen
@@ -57,6 +58,7 @@ object Routes {
     const val DETAILS_PAGE_LAYOUT = "settings/details_page_layout"
     const val MANAGE_CATEGORIES = "settings/manage_categories"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
+    const val CHIMANEW_BRIDGE = "settings/chimanew_bridge"
     const val ONBOARDING = "onboarding"
     const val ABOUT_LICENSES = "about_licenses"
 
@@ -138,6 +140,9 @@ fun OmniTrackNavigation(
                 },
                 onNavigateToLocalBooks = {
                     navigateDebounced(Routes.LOCAL_BOOKS_SETTINGS)
+                },
+                onNavigateToChimanewBridge = {
+                    navigateDebounced(Routes.CHIMANEW_BRIDGE)
                 },
                 onOpenOnboarding = {
                     navigateDebounced(Routes.ONBOARDING)
@@ -435,6 +440,30 @@ fun OmniTrackNavigation(
             }
         ) {
             LocalBooksSettingsScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Routes.CHIMANEW_BRIDGE,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            ChimanewBridgeSettingsScreen(
                 onBack = { navController.popBackStack() }
             )
         }

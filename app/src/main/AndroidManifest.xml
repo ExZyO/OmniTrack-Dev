@@ -84,6 +84,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Chimanew Live Bridge Broadcast Receiver -->
+        <receiver
+            android:name=".data.chimanew.ChimanewBridgeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.omnitrack.app.ACTION_CHIMANEW_PROGRESS_UPDATE" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

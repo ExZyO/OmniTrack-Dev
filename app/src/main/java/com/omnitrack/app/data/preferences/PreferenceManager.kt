@@ -311,6 +311,15 @@ data class LocalBooksSettings(
     val preferMoonReader: Boolean = true
 )
 
+@Serializable
+data class ChimanewBridgeSettings(
+    val instantChapterSync: Boolean = true,
+    val syncMangaCategoriesOnly: Boolean = true,
+    val keepHighestAcrossDuplicates: Boolean = true,
+    val lastSyncedMs: Long = 0L,
+    val lastSyncSummary: String = ""
+)
+
 enum class BannerSizing(val displayName: String, val description: String) {
     CINEMA_SHOWCASE("Cinema Showcase Card", "Widescreen 16:9 + Ambient Aura"),
     FULL_BLEED("Full-Bleed Hero", "Edge-to-edge tall showcase")
@@ -851,6 +860,7 @@ class PreferenceManager(private val context: Context) {
         val LIB_FILTER_GROUPS_ONLY = booleanPreferencesKey("lib_filter_groups_only")
         val LIB_FILTER_LOCAL_EPUBS_ONLY = booleanPreferencesKey("lib_filter_local_epubs_only")
         val LOCAL_BOOKS_SETTINGS_JSON = stringPreferencesKey("local_books_settings_json")
+        val CHIMANEW_BRIDGE_SETTINGS_JSON = stringPreferencesKey("chimanew_bridge_settings_json")
         val LIB_GROUP_CARD_STYLE = stringPreferencesKey("lib_group_card_style")
         val LIB_SHOW_GROUP_MEDIUM_LABELS = booleanPreferencesKey("lib_show_group_medium_labels")
         val LIB_OPENED_GROUP_GRID_VIEW = booleanPreferencesKey("lib_opened_group_grid_view")
@@ -2460,6 +2470,29 @@ class PreferenceManager(private val context: Context) {
             else runCatching { codec.decodeFromString<LocalBooksSettings>(raw) }.getOrDefault(LocalBooksSettings())
             val next = transform(current)
             prefs[PreferencesKeys.LOCAL_BOOKS_SETTINGS_JSON] = codec.encodeToString(LocalBooksSettings.serializer(), next)
+        }
+    }
+
+    val chimanewBridgeSettings: Flow<ChimanewBridgeSettings> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.CHIMANEW_BRIDGE_SETTINGS_JSON].orEmpty()
+            if (raw.isBlank()) ChimanewBridgeSettings()
+            else runCatching {
+                kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+                    .decodeFromString<ChimanewBridgeSettings>(raw)
+            }.getOrDefault(ChimanewBridgeSettings())
+        }
+        .distinctUntilChanged()
+
+    suspend fun updateChimanewBridgeSettings(transform: (ChimanewBridgeSettings) -> ChimanewBridgeSettings) {
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+        context.dataStore.edit { prefs ->
+            val raw = prefs[PreferencesKeys.CHIMANEW_BRIDGE_SETTINGS_JSON].orEmpty()
+            val current = if (raw.isBlank()) ChimanewBridgeSettings()
+            else runCatching { codec.decodeFromString<ChimanewBridgeSettings>(raw) }.getOrDefault(ChimanewBridgeSettings())
+            val next = transform(current)
+            prefs[PreferencesKeys.CHIMANEW_BRIDGE_SETTINGS_JSON] = codec.encodeToString(ChimanewBridgeSettings.serializer(), next)
         }
     }
 

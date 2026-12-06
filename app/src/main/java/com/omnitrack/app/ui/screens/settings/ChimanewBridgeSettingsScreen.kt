@@ -1,0 +1,444 @@
+package com.omnitrack.app.ui.screens.settings
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+import com.omnitrack.app.data.chimanew.UntrackedChimanewEntry
+import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.launcher.ExternalAppLauncher
+import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.data.model.TrackingStatus
+import com.omnitrack.app.data.preferences.ChimanewBridgeSettings
+import com.omnitrack.app.ui.screens.detail.components.UntrackedChimanewSheet
+import com.omnitrack.app.ui.theme.AccentGold
+import com.omnitrack.app.ui.theme.AccentJade
+import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.TextMuted
+import com.omnitrack.app.ui.theme.TextPrimary
+import com.omnitrack.app.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun ChimanewBridgeSettingsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as OmniTrackApplication }
+    val prefManager = app.preferenceManager
+    val repository = app.repository
+    val scope = rememberCoroutineScope()
+
+    val settings by prefManager.chimanewBridgeSettings.collectAsState(initial = ChimanewBridgeSettings())
+    val isInstalled = remember(context) { ExternalAppLauncher.findInstalledChimanewPackage(context) != null }
+    var isSyncing by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var untrackedEntries by remember { mutableStateOf(ChimanewBridgeManager.loadUntrackedEntries(context)) }
+    var showUntrackedSheet by remember { mutableStateOf(false) }
+
+    val importTachibkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isSyncing = true
+            statusMessage = "Importing .tachibk backup..."
+            val res = ChimanewBridgeManager.importTachibkBackup(context, uri, repository, prefManager)
+            res.fold(
+                onSuccess = { report ->
+                    untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
+                    statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                    Toast.makeText(context, statusMessage, Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { err ->
+                    statusMessage = err.message ?: "Import failed"
+                }
+            )
+            isSyncing = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AmoledBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text(
+                text = "Chimanew Live Bridge",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(enabled = !isSyncing) {
+                        scope.launch {
+                            isSyncing = true
+                            statusMessage = "Syncing with Chimanew..."
+                            val res = ChimanewBridgeManager.syncFromInstalledChimanew(context, repository, prefManager)
+                            res.fold(
+                                onSuccess = { report ->
+                                    untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
+                                    statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                                },
+                                onFailure = { err ->
+                                    statusMessage = err.message ?: "Could not sync"
+                                }
+                            )
+                            isSyncing = false
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                } else {
+                    Text("Sync Now", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 32.dp)
+        ) {
+            statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    color = AccentGold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            // Connection Status
+            Text(
+                text = "CONNECTION",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isInstalled) AccentJade else TextMuted)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isInstalled) "Chimanew Installed" else "Chimanew Not Detected",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (settings.lastSyncSummary.isNotBlank()) {
+                        Text(
+                            text = settings.lastSyncSummary,
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (isInstalled) "Active" else "Offline",
+                    color = if (isInstalled) AccentJade else TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+            // Sync Options
+            Text(
+                text = "SYNC OPTIONS",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+            )
+
+            BridgeToggleRow(
+                title = "Instant Chapter Sync",
+                checked = settings.instantChapterSync,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(instantChapterSync = on) } }
+                }
+            )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            BridgeToggleRow(
+                title = "Sync Manga Categories Only",
+                checked = settings.syncMangaCategoriesOnly,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(syncMangaCategoriesOnly = on) } }
+                }
+            )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            BridgeToggleRow(
+                title = "Keep Highest Chapter Across Duplicates",
+                checked = settings.keepHighestAcrossDuplicates,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(keepHighestAcrossDuplicates = on) } }
+                }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+            // Untracked Entries Review (shown whenever unmatched Chimanew entries exist)
+            if (untrackedEntries.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showUntrackedSheet = true }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Untracked Chimanew Manga",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${untrackedEntries.size} waiting to link or track offline",
+                            color = AccentGold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text("Review", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            // Cross-device backup import
+            Text(
+                text = "CROSS-DEVICE BACKUP",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isSyncing) {
+                        importTachibkLauncher.launch(arrayOf("*/*"))
+                    }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Import Chimanew Backup (.tachibk)",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Pick from device or Google Drive",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text("Import", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
+    if (showUntrackedSheet && untrackedEntries.isNotEmpty()) {
+        UntrackedChimanewSheet(
+            entries = untrackedEntries,
+            onLinkMatch = { entry, match ->
+                scope.launch(Dispatchers.IO) {
+                    val entity = match.toMediaItemEntity().copy(
+                        currentProgress = entry.highestChapterRead,
+                        status = if (entry.highestChapterRead > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                        chimanewMangaId = entry.chimanewMangaId.takeIf { it > 0L },
+                        lastUpdated = System.currentTimeMillis()
+                    )
+                    repository.insertMedia(entity)
+                    ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
+                    val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
+                    withContext(Dispatchers.Main) {
+                        untrackedEntries = remaining
+                        if (remaining.isEmpty()) showUntrackedSheet = false
+                        Toast.makeText(context, "Linked ${match.title}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onTrackOffline = { entry ->
+                scope.launch(Dispatchers.IO) {
+                    repository.insertMedia(
+                        MediaItemEntity(
+                            title = entry.title,
+                            coverUrl = entry.coverUrl.orEmpty(),
+                            mediaType = MediaType.MANGA,
+                            status = if (entry.highestChapterRead > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                            currentProgress = entry.highestChapterRead,
+                            totalProgress = entry.totalChapters.takeIf { it > 0 }?.toDouble(),
+                            platform = entry.sourceName,
+                            chimanewMangaId = entry.chimanewMangaId.takeIf { it > 0L },
+                            lastUpdated = System.currentTimeMillis()
+                        )
+                    )
+                    ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
+                    val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
+                    withContext(Dispatchers.Main) {
+                        untrackedEntries = remaining
+                        if (remaining.isEmpty()) showUntrackedSheet = false
+                    }
+                }
+            },
+            onSkip = { entry ->
+                ChimanewBridgeManager.removeUntrackedEntry(context, entry.title, entry.chimanewMangaId)
+                val remaining = ChimanewBridgeManager.loadUntrackedEntries(context)
+                untrackedEntries = remaining
+                if (remaining.isEmpty()) showUntrackedSheet = false
+            },
+            onDismiss = { showUntrackedSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun BridgeToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+}

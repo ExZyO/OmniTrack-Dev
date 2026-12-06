@@ -6813,6 +6813,22 @@ class DetailViewModel(
         }
     }
 
+    fun rememberChimanewMangaId(chimanewMangaId: Long) {
+        if (chimanewMangaId <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            val live = repository.getMediaByIdOnce(currentId) ?: return@launch
+            if (live.chimanewMangaId != chimanewMangaId) {
+                val updated = live.copy(
+                    chimanewMangaId = chimanewMangaId,
+                    lastUpdated = System.currentTimeMillis()
+                )
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+            }
+        }
+    }
+
     fun linkCrossMediumEdition(targetItem: MediaItemEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch

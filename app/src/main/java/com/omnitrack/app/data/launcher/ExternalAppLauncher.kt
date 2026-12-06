@@ -155,18 +155,11 @@ object ExternalAppLauncher {
     }
 
     fun launchInChimanew(context: Context, item: MediaItemEntity): Boolean {
-        val pkg = findInstalledChimanewPackage(context) ?: return false
         val mangaId = item.chimanewMangaId
         if (mangaId != null && mangaId > 0L) {
-            val directIntent = Intent("app.chimanew.SHORTCUT_MANGA").apply {
-                setPackage(pkg)
-                putExtra("manga_id", mangaId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
-                return true
-            }
+            if (launchChimanewMangaId(context, mangaId, item.title)) return true
         }
+        val pkg = findInstalledChimanewPackage(context) ?: return false
         val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
             setPackage(pkg)
             putExtra(SearchManager.QUERY, item.title)
@@ -182,6 +175,31 @@ object ExternalAppLauncher {
             context.startActivity(fallback)
             true
         }.getOrDefault(false)
+    }
+
+    fun launchChimanewMangaId(context: Context, mangaId: Long, fallbackTitle: String = ""): Boolean {
+        val pkg = findInstalledChimanewPackage(context) ?: return false
+        if (mangaId > 0L) {
+            val directIntent = Intent("eu.kanade.tachiyomi.SHOW_MANGA").apply {
+                setPackage(pkg)
+                putExtra("manga", mangaId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        if (fallbackTitle.isNotBlank()) {
+            val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage(pkg)
+                putExtra(SearchManager.QUERY, fallbackTitle)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(searchIntent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
     }
 
     fun launchInMoonReader(

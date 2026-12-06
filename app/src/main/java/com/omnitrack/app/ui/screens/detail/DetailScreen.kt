@@ -384,6 +384,9 @@ fun DetailScreen(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
     )
     var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
+    var chimanewDuplicateCopies by remember {
+        mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
+    }
     val manualEpubPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -1356,6 +1359,14 @@ fun DetailScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .clickable {
+                                            if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW && item.chimanewMangaId == null) {
+                                                val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                                    .getDuplicateCopiesForMedia(context, item.id)
+                                                if (copies.size > 1) {
+                                                    chimanewDuplicateCopies = copies
+                                                    return@clickable
+                                                }
+                                            }
                                             val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
                                                     launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
                                                 bestLocalEpub != null
@@ -3217,6 +3228,28 @@ fun DetailScreen(
             }
 
             // Chimanew-Style Multi-Tracker Sheet
+            if (chimanewDuplicateCopies.isNotEmpty()) {
+                com.omnitrack.app.ui.screens.detail.components.ChimanewSourcePickerSheet(
+                    mangaTitle = item.title,
+                    copies = chimanewDuplicateCopies,
+                    onPickCopy = { copy, rememberChoice ->
+                        chimanewDuplicateCopies = emptyList()
+                        if (rememberChoice && copy.chimanewMangaId > 0L) {
+                            viewModel.rememberChimanewMangaId(copy.chimanewMangaId)
+                        }
+                        val ok = ExternalAppLauncher.launchChimanewMangaId(
+                            context = context,
+                            mangaId = copy.chimanewMangaId,
+                            fallbackTitle = copy.title.ifBlank { item.title }
+                        )
+                        if (!ok) {
+                            Toast.makeText(context, "Could not open Chimanew", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { chimanewDuplicateCopies = emptyList() }
+                )
+            }
+
             if (showLinkOnlineMetadataSheet) {
                 com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
                     initialQuery = item.title,
