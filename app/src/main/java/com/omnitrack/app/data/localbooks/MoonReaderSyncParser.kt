@@ -239,7 +239,7 @@ object MoonReaderSyncParser {
             return@withContext MoonSyncResult(
                 matchedBooks = 0,
                 updatedEntries = 0,
-                summary = "Could not read folder (${lastError ?: "cloud/permission error"}). Try re-linking or importing your .mrpro / cloud.backup file directly.",
+                sourceSummary = "Could not read folder (${lastError ?: "cloud/permission error"}). Try re-linking or importing your .mrpro / cloud.backup file directly.",
                 shelfBooksFound = 0
             )
         }

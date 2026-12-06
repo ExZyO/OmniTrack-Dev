@@ -3442,14 +3442,14 @@ fun DetailScreen(
                             )
                         }
                         if (currentlyLinked != null && currentlyLinked.volumeNumber == targetVol) {
-                            OutlinedButton(
+                            androidx.compose.material3.OutlinedButton(
                                 onClick = {
                                     viewModel.assignLocalEpubToVolume(currentlyLinked.uri, null)
                                     linkEpubTargetVolume = null
                                     Toast.makeText(context, "Unlinked EPUB from Volume $targetVol", Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, GlassBorder),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Unlink from Volume $targetVol", color = TextPrimary, fontSize = 13.sp)

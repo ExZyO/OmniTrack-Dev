@@ -7041,8 +7041,8 @@ class DetailViewModel(
 
             _englishTitle.value = null
             _romajiTitle.value = null
-            _bookDetailMeta.value = com.omnitrack.app.ui.screens.detail.BookDetailMeta()
-            _novelDetailMeta.value = com.omnitrack.app.ui.screens.detail.NovelDetailMeta()
+            _bookDetailMeta.value = BookDetailMeta()
+            _novelDetailMeta.value = NovelDetailMeta()
             _tags.value = emptyList()
             _companies.value = emptyList()
             _reviews.value = emptyList()
@@ -7085,7 +7085,7 @@ class DetailViewModel(
                     target.copy(
                         volumeNumber = volumeNumber,
                         volumeLabel = target.volumeLabel?.takeIf { it.isNotBlank() } ?: "Vol. $volumeNumber",
-                        volumeSortKey = volumeNumber.toDouble()
+                        volumeSortKey = volumeNumber.toFloat()
                     )
                 )
             } else {
@@ -7131,7 +7131,7 @@ class DetailViewModel(
                 parsed.copy(
                     volumeNumber = volumeNumber,
                     volumeLabel = "Vol. $volumeNumber",
-                    volumeSortKey = volumeNumber.toDouble()
+                    volumeSortKey = volumeNumber.toFloat()
                 )
             )
             repository.upsertLocalEpubs(toUpsert)
