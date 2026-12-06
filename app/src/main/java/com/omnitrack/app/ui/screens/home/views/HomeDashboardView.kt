@@ -269,13 +269,6 @@ fun HomeDashboardView(
     val homeAddonRails by remember(homeViewModel) {
         homeViewModel?.addonRails ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
-    val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory) {
-        homeAddonRails.filter { rail ->
-            rail.showOnHome &&
-                rail.items.isNotEmpty() &&
-                (selectedCategory == MediaType.ALL || rail.mediaType == selectedCategory)
-        }
-    }
     val showHeroTitleLogos by remember(heroPrefManager) {
         heroPrefManager?.showHeroTitleLogos ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedShowHeroTitleLogos)
     }.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
@@ -310,6 +303,13 @@ fun HomeDashboardView(
     var selectedCategory by remember { mutableStateOf(heroSettings.defaultCategory) }
     LaunchedEffect(heroSettings.defaultCategory) {
         selectedCategory = heroSettings.defaultCategory
+    }
+    val visibleHomeAddonRails = remember(homeAddonRails, selectedCategory) {
+        homeAddonRails.filter { rail ->
+            rail.showOnHome &&
+                rail.items.isNotEmpty() &&
+                (selectedCategory == MediaType.ALL || rail.mediaType == selectedCategory)
+        }
     }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
     var actionSheetItem by remember { mutableStateOf<MediaCardSummary?>(null) }

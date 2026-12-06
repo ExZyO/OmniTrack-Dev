@@ -3148,9 +3148,9 @@ class PreferenceManager(private val context: Context) {
     suspend fun loadLastHeroSnapshot(): Pair<String, String> {
         val prefs = context.dataStore.data
             .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
-            .firstOrNull()
-        val banner = prefs?.get(PreferencesKeys.LAST_HERO_BANNER_URL).orEmpty()
-        val logo = prefs?.get(PreferencesKeys.LAST_HERO_LOGO_URL).orEmpty()
+            .first()
+        val banner = prefs[PreferencesKeys.LAST_HERO_BANNER_URL].orEmpty()
+        val logo = prefs[PreferencesKeys.LAST_HERO_LOGO_URL].orEmpty()
         if (banner.isNotBlank()) cachedLastHeroBannerUrl = banner
         if (logo.isNotBlank()) cachedLastHeroLogoUrl = logo
         return banner to logo

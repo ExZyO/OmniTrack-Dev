@@ -95,6 +95,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -6766,11 +6767,11 @@ class DetailViewModel(
         if (trimmed.length < 2) return@withContext emptyList()
         val searchRepo = com.omnitrack.app.data.search.OmniSearchRepository()
         when (scope.uppercase()) {
-            "BOOK" -> runCatching { searchRepo.search(trimmed, MediaType.BOOK) }.getOrDefault(emptyList())
-            "LN", "WN" -> runCatching { searchRepo.search(trimmed, MediaType.NOVEL) }.getOrDefault(emptyList())
+            "BOOK" -> runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.BOOK) }.getOrDefault(emptyList())
+            "LN", "WN" -> runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.NOVEL) }.getOrDefault(emptyList())
             else -> coroutineScope {
-                val novelsDef = async { runCatching { searchRepo.search(trimmed, MediaType.NOVEL) }.getOrDefault(emptyList()) }
-                val booksDef = async { runCatching { searchRepo.search(trimmed, MediaType.BOOK) }.getOrDefault(emptyList()) }
+                val novelsDef = async { runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.NOVEL) }.getOrDefault(emptyList()) }
+                val booksDef = async { runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.BOOK) }.getOrDefault(emptyList()) }
                 (novelsDef.await() + booksDef.await())
                     .distinctBy { "${it.mediaType.name}_${it.title.trim().lowercase()}_${it.sourceProvider}" }
             }
@@ -6786,7 +6787,7 @@ class DetailViewModel(
             val live = repository.getMediaByIdOnce(current.id) ?: current
             val prefs = preferenceManager
                 ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
-            val useArtPriority = prefs?.localBooksSettings?.first()?.useArtworkPriorityForLocalBooks ?: true
+            val useArtPriority = prefs?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks ?: true
             val resolvedCover = if (useArtPriority && result.coverUrl.isNotBlank()) {
                 result.coverUrl
             } else {

@@ -212,7 +212,7 @@ fun UntrackedChimanewSheet(
         scope.launch {
             isSearching = true
             matches = withContext(Dispatchers.IO) {
-                runCatching { OmniSearchRepository().search(q.trim(), MediaType.MANGA) }.getOrDefault(emptyList())
+                runCatching { OmniSearchRepository().searchAll(query = q.trim(), filter = MediaType.MANGA) }.getOrDefault(emptyList())
             }
             isSearching = false
         }

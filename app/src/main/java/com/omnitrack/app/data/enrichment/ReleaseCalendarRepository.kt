@@ -1039,7 +1039,7 @@ class ReleaseCalendarRepository(
      * library novels within [today - 1 day .. today + daysAhead].
      */
     suspend fun fetchLibraryNovelVolumeReleases(
-        library: List<com.omnitrack.app.data.model.MediaItemEntity>,
+        library: List<com.omnitrack.app.data.db.entity.MediaItemEntity>,
         daysAhead: Int = 30,
         force: Boolean = false
     ): List<CalendarReleaseItem> = withContext(Dispatchers.IO) {

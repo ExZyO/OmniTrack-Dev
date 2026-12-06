@@ -1944,7 +1944,7 @@ fun DiscoverView(
                                             if (inLib != null) {
                                                 onItemClick(inLib.id)
                                             } else {
-                                                com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
+                                                com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder.previewItem =
                                                     item.toMediaItemEntity()
                                                 onItemClick(-1L)
                                             }

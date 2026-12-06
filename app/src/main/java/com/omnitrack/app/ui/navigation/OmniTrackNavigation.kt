@@ -309,7 +309,7 @@ fun OmniTrackNavigation(
                     navigateDebounced(Routes.detail(localId))
                 },
                 onPreviewRelease = { rel ->
-                    com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
+                    com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder.previewItem =
                         com.omnitrack.app.data.search.SearchResultItem(
                             title = rel.title,
                             coverUrl = rel.coverUrl,

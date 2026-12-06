@@ -262,7 +262,7 @@ object LocalEpubScanner {
                 // Optional Auto-Link Online Metadata (OFF by default)
                 if (searchRepo != null && entryTitle.length >= 2) {
                     runCatching {
-                        val results = searchRepo.search(entryTitle, targetMediaType)
+                        val results = searchRepo.searchAll(query = entryTitle, filter = targetMediaType)
                         val best = results.firstOrNull {
                             normalizeMatchKey(it.title) == normalizedGroupKey ||
                                 normalizeMatchKey(it.title).contains(normalizedGroupKey) ||

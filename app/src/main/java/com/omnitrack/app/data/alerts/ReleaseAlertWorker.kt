@@ -11,7 +11,7 @@ import androidx.work.WorkerParameters
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.enrichment.ReleaseCalendarRepository
-import com.omnitrack.app.data.model.MediaItemEntity
+import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import java.time.Instant
