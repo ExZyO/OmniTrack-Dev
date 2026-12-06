@@ -579,9 +579,70 @@ fun ArtworkPriorityScreen(
                         )
                     }
                 }
+
+                // Option 3: Clear Title Logos Cache (Clearart)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurfaceElevated)
+                        .border(0.8.dp, GlassBorder, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isResettingCache) {
+                            coroutineScope.launch {
+                                isResettingCache = true
+                                try {
+                                    val clearedCount = clearTitleLogosCache(context)
+                                    Toast.makeText(
+                                        context,
+                                        "Cleared $clearedCount cached title logos. Fresh logos will load automatically.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    showCacheResetSheet = false
+                                } finally {
+                                    isResettingCache = false
+                                }
+                            }
+                        }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CleaningServices,
+                        contentDescription = null,
+                        tint = AccentGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Clear Title Logos Cache",
+                            color = TextPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Clears cached clearart title logos across your library and Home hero so updated logos fetch fresh.",
+                            color = TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+suspend fun clearTitleLogosCache(context: android.content.Context): Int = withContext(Dispatchers.IO) {
+    val app = context.applicationContext as OmniTrackApplication
+    val loader = SingletonImageLoader.get(context)
+    withContext(Dispatchers.Main) {
+        loader.memoryCache?.clear()
+    }
+    runCatching { loader.diskCache?.clear() }
+    EnrichmentRepository.clearMemoryCaches()
+    runCatching { com.omnitrack.app.ui.screens.detail.DetailAuxMemoryCache.cache.clear() }
+    runCatching { app.preferenceManager.clearHeroClearLogos() }
+    runCatching { app.database.mediaDao().clearAllNonCustomClearart() }.getOrDefault(0)
 }
 
 @Composable

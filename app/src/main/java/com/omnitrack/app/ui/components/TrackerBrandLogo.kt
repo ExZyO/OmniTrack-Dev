@@ -35,6 +35,7 @@ fun trackerBrandDrawableRes(serviceKey: String): Int? = when (serviceKey.trim().
     "comick", "ck", "cm" -> R.drawable.brand_comick
     "trakt", "tr" -> R.drawable.rating_trakt
     "simkl", "sk" -> R.drawable.ic_tracker_simkl
+    "mdblist", "mdb", "md" -> R.drawable.brand_mdblist
     "tmdb", "tm" -> R.drawable.rating_tmdb
     "steam", "st" -> R.drawable.brand_steam
     "steamgriddb", "sgdb" -> R.drawable.brand_steamgriddb

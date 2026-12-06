@@ -947,6 +947,7 @@ class PreferenceManager(private val context: Context) {
         val CUSTOM_MAL_CLIENT_ID = stringPreferencesKey("custom_mal_client_id")
         val CUSTOM_SIMKL_CLIENT_ID = stringPreferencesKey("custom_simkl_client_id")
         val CUSTOM_SIMKL_CLIENT_SECRET = stringPreferencesKey("custom_simkl_client_secret")
+        val CUSTOM_MDBLIST_CLIENT_ID = stringPreferencesKey("custom_mdblist_client_id")
 
         val POSTER_WIDTH_DP = intPreferencesKey("poster_card_width_dp")
         val POSTER_CORNER_RADIUS_DP = intPreferencesKey("poster_card_corner_radius_dp")
@@ -3210,6 +3211,32 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    suspend fun clearHeroClearLogos() {
+        cachedHeroClearLogos = emptyMap()
+        cachedLastHeroLogoUrl = ""
+        context.dataStore.edit { prefs ->
+            prefs.remove(PreferencesKeys.HERO_CLEAR_LOGO_CACHE)
+            prefs.remove(PreferencesKeys.LAST_HERO_LOGO_URL)
+        }
+    }
+
+    val customMdblistClientId: Flow<String> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val v = prefs[PreferencesKeys.CUSTOM_MDBLIST_CLIENT_ID].orEmpty()
+            cachedCustomMdblistClientId = v
+            v
+        }
+
+    suspend fun updateCustomMdblistClientId(clientId: String) {
+        val clean = clientId.trim()
+        cachedCustomMdblistClientId = clean
+        context.dataStore.edit { prefs ->
+            if (clean.isBlank()) prefs.remove(PreferencesKeys.CUSTOM_MDBLIST_CLIENT_ID)
+            else prefs[PreferencesKeys.CUSTOM_MDBLIST_CLIENT_ID] = clean
+        }
+    }
+
     suspend fun loadLastHeroSnapshot(): Pair<String, String> {
         val prefs = context.dataStore.data
             .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
@@ -3327,6 +3354,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedMdblistApiKey: String = ""
+
+        @Volatile
+        var cachedMdblistAccessToken: String = ""
+
+        @Volatile
+        var cachedCustomMdblistClientId: String = ""
 
         @Volatile
         var cachedOmdbApiKey: String = ""

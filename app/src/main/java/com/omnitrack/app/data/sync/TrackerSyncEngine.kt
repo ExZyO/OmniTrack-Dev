@@ -356,8 +356,7 @@ class TrackerSyncEngine(
                     if (item.malId != null && !tokens.malToken.isNullOrBlank()) add("MAL")
                     if (!tokens.traktToken.isNullOrBlank() && (item.traktId != null || (item.tmdbId != null && (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW)))) add("TRAKT")
                     if (!tokens.simklToken.isNullOrBlank() && (item.simklId != null || item.tmdbId != null || item.malId != null)) add("SIMKL")
-                    if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
-                        com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.isNotBlank() &&
+                    if (isMdblistSyncReady(tokens) &&
                         (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
                         (!item.imdbId.isNullOrBlank() || item.tmdbId != null)
                     ) add("MDBLIST")
@@ -452,7 +451,7 @@ class TrackerSyncEngine(
         "MAL" -> pushMal(item, tokens.malToken, progressOverride)
         "TRAKT" -> pushTrakt(item, tokens.traktToken)
         "SIMKL" -> pushSimkl(item, tokens.simklToken)
-        "MDBLIST" -> pushMdblist(item, com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey)
+        "MDBLIST" -> pushMdblist(item, resolveMdblistAuth(tokens).orEmpty())
         "BANGUMI" -> pushBangumi(item, tokens.bangumiToken, progressOverride)
         "VNDB" -> pushVndb(item, tokens.vndbToken)
         "TMDB" -> pushTmdb(item, tokens.tmdbToken, tokens.tmdbSessionId)
@@ -1316,12 +1315,11 @@ class TrackerSyncEngine(
         }
 
         // 3. MDBList Return Sync (watched, half-watched playback, and per-episode user ratings)
-        val mdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
-        if (com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
-            mdbKey.isNotBlank() &&
+        val mdbAuth = resolveMdblistAuth(tokens)
+        if (!mdbAuth.isNullOrBlank() &&
             (!item.imdbId.isNullOrBlank() || item.tmdbId != null)
         ) {
-            val mdbMsg = syncSingleItemFromMdblist(item, mdbKey, isMovieLike)
+            val mdbMsg = syncSingleItemFromMdblist(item, mdbAuth, isMovieLike)
             if (changedMessage == null && !mdbMsg.isNullOrBlank()) {
                 changedMessage = mdbMsg
             }
@@ -1370,18 +1368,50 @@ class TrackerSyncEngine(
         return notFoundCount > 0 || errCount > 0
     }
 
-    private suspend fun mdblistGet(path: String, apiKey: String): String? = NetworkPacer.withGeneralPacing {
-        try {
-            val sep = if (path.contains('?')) "&" else "?"
-            val encoded = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val req = Request.Builder()
-                .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+    private fun resolveMdblistAuth(tokens: TrackerTokens? = null): String? {
+        val oauth = tokens?.mdblistToken?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistAccessToken.trim().takeIf { it.isNotBlank() }
+        if (oauth != null) return "bearer:$oauth"
+        if (!com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) return null
+        return com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim().takeIf { it.isNotBlank() }
+    }
+
+    private fun isMdblistSyncReady(tokens: TrackerTokens? = null): Boolean =
+        !resolveMdblistAuth(tokens).isNullOrBlank()
+
+    private suspend fun mdblistGet(path: String, auth: String): String? = NetworkPacer.withGeneralPacing {
+        suspend fun executeOnce(activeAuth: String): Pair<Int, String?> {
+            val isBearer = activeAuth.startsWith("bearer:")
+            val builder = Request.Builder()
+                .header("Accept", "application/json")
                 .header("User-Agent", "OmniTrack/1.0 (Android)")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+            val req = if (isBearer) {
+                builder
+                    .url("https://api.mdblist.com$path")
+                    .header("Authorization", "Bearer ${activeAuth.removePrefix("bearer:")}")
+                    .get()
+                    .build()
+            } else {
+                val sep = if (path.contains('?')) "&" else "?"
+                val encoded = java.net.URLEncoder.encode(activeAuth.trim(), "UTF-8")
+                builder
+                    .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+                    .get()
+                    .build()
             }
+            return client.newCall(req).execute().use { resp ->
+                resp.code to if (resp.isSuccessful) resp.body?.string() else null
+            }
+        }
+        try {
+            val (code, body) = executeOnce(auth)
+            if (code == 401 && auth.startsWith("bearer:")) {
+                val refreshed = TrackerAccountVerifier.refreshAccessToken("MDBLIST", tokenManager)
+                if (!refreshed.isNullOrBlank()) {
+                    return@withGeneralPacing executeOnce("bearer:$refreshed").second
+                }
+            }
+            body
         } catch (_: Exception) {
             null
         }
@@ -1457,19 +1487,40 @@ class TrackerSyncEngine(
         return pages
     }
 
-    private suspend fun mdblistPost(path: String, payload: String, apiKey: String): Triple<Boolean, Int?, String?> = NetworkPacer.withGeneralPacing {
-        try {
-            val sep = if (path.contains('?')) "&" else "?"
-            val encoded = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val req = Request.Builder()
-                .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+    private suspend fun mdblistPost(path: String, payload: String, auth: String): Triple<Boolean, Int?, String?> = NetworkPacer.withGeneralPacing {
+        fun executeOnce(activeAuth: String): Triple<Boolean, Int?, String?> {
+            val isBearer = activeAuth.startsWith("bearer:")
+            val builder = Request.Builder()
+                .header("Accept", "application/json")
                 .header("User-Agent", "OmniTrack/1.0 (Android)")
                 .header("Content-Type", "application/json")
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
+            val req = if (isBearer) {
+                builder
+                    .url("https://api.mdblist.com$path")
+                    .header("Authorization", "Bearer ${activeAuth.removePrefix("bearer:")}")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+            } else {
+                val sep = if (path.contains('?')) "&" else "?"
+                val encoded = java.net.URLEncoder.encode(activeAuth.trim(), "UTF-8")
+                builder
+                    .url("https://api.mdblist.com$path${sep}apikey=$encoded")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+            }
+            return client.newCall(req).execute().use { resp ->
                 Triple(resp.isSuccessful, resp.code, resp.body?.string())
             }
+        }
+        try {
+            val first = executeOnce(auth)
+            if (first.second == 401 && auth.startsWith("bearer:")) {
+                val refreshed = TrackerAccountVerifier.refreshAccessToken("MDBLIST", tokenManager)
+                if (!refreshed.isNullOrBlank()) {
+                    return@withGeneralPacing executeOnce("bearer:$refreshed")
+                }
+            }
+            first
         } catch (_: Exception) {
             Triple(false, null, null)
         }
@@ -1481,9 +1532,7 @@ class TrackerSyncEngine(
         episodeNumber: Int,
         rating: Float?
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) return@withContext false
-        val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
-        if (apiKey.isBlank()) return@withContext false
+        val apiKey = resolveMdblistAuth() ?: return@withContext false
         val ids = mdblistIdsObject(item) ?: return@withContext false
         val snapped = rating?.takeIf { it > 0f }?.let { snapMdblistRating(it) }
         fun buildPayload(value: Double?): String = buildJsonObject {
@@ -1784,10 +1833,8 @@ class TrackerSyncEngine(
     }
 
     suspend fun importMdblistLibrary(onStatus: (String) -> Unit): TrackerImportResult = withContext(Dispatchers.IO) {
-        val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey.trim()
-        if (apiKey.isBlank() || !com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled) {
-            return@withContext TrackerImportResult(0, 0, 0, "MDBList tracker not enabled")
-        }
+        val apiKey = resolveMdblistAuth()
+            ?: return@withContext TrackerImportResult(0, 0, 0, "MDBList account or API key not connected")
         onStatus("Pulling MDBList watched history & ratings...")
         var updated = 0
         val allLocal = repository.getAllMedia().firstOrNull().orEmpty()

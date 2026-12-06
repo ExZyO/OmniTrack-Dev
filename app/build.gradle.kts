@@ -50,6 +50,7 @@ android {
         val envBangumiClientId = readSecretProp("BANGUMI_CLIENT_ID")
         val envBangumiClientSecret = readSecretProp("BANGUMI_CLIENT_SECRET")
         val envComickClientId = readSecretProp("COMICK_CLIENT_ID")
+        val envMdblistClientId = readSecretProp("MDBLIST_CLIENT_ID")
 
         buildConfigField("String", "GITHUB_REPO", "\"ExZyO/OmniTrack-Dev\"")
         buildConfigField("String", "APP_DISPLAY_NAME", "\"OmniTrack+\"")
@@ -62,6 +63,7 @@ android {
         buildConfigField("String", "BANGUMI_CLIENT_ID", "\"${escapeBuildConfig(envBangumiClientId)}\"")
         buildConfigField("String", "BANGUMI_CLIENT_SECRET", "\"${escapeBuildConfig(envBangumiClientSecret)}\"")
         buildConfigField("String", "COMICK_CLIENT_ID", "\"${escapeBuildConfig(envComickClientId)}\"")
+        buildConfigField("String", "MDBLIST_CLIENT_ID", "\"${escapeBuildConfig(envMdblistClientId)}\"")
 
         manifestPlaceholders["appName"] = "OmniTrack+"
 

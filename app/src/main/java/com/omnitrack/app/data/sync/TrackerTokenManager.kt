@@ -49,7 +49,9 @@ data class TrackerTokens(
     val tmdbSessionId: String? = null,
     val tmdbAccountId: String? = null,
     val igdbToken: String? = null,
-    val hardcoverToken: String? = null
+    val hardcoverToken: String? = null,
+    val mdblistToken: String? = null,
+    val mdblistRefreshToken: String? = null
 )
 
 /**
@@ -81,6 +83,8 @@ class TrackerTokenManager(private val context: Context) {
         val TMDB_PENDING_REQUEST_TOKEN = stringPreferencesKey("tmdb_pending_req_token")
         val IGDB_TOKEN = stringPreferencesKey("token_igdb")
         val HARDCOVER_TOKEN = stringPreferencesKey("token_hardcover")
+        val MDBLIST_TOKEN = stringPreferencesKey("token_mdblist")
+        val MDBLIST_REFRESH_TOKEN = stringPreferencesKey("token_mdblist_refresh")
         val COMICK_VERIFIER = stringPreferencesKey("pkce_comick_verifier")
         val MAL_VERIFIER = stringPreferencesKey("pkce_mal_verifier")
         val TRAKT_VERIFIER = stringPreferencesKey("pkce_trakt_verifier")
@@ -119,7 +123,9 @@ class TrackerTokenManager(private val context: Context) {
                 tmdbSessionId = prefs[Keys.TMDB_SESSION_ID]?.let { decrypt(it) },
                 tmdbAccountId = prefs[Keys.TMDB_ACCOUNT_ID]?.let { decrypt(it) },
                 igdbToken = prefs[Keys.IGDB_TOKEN]?.let { decrypt(it) },
-                hardcoverToken = prefs[Keys.HARDCOVER_TOKEN]?.let { decrypt(it) }
+                hardcoverToken = prefs[Keys.HARDCOVER_TOKEN]?.let { decrypt(it) },
+                mdblistToken = prefs[Keys.MDBLIST_TOKEN]?.let { decrypt(it) },
+                mdblistRefreshToken = prefs[Keys.MDBLIST_REFRESH_TOKEN]?.let { decrypt(it) }
             )
         }
         .flowOn(Dispatchers.IO)
@@ -225,12 +231,23 @@ class TrackerTokenManager(private val context: Context) {
         saveToken(Keys.HARDCOVER_TOKEN, token)
     }
 
+    suspend fun saveMdblistTokens(accessToken: String?, refreshToken: String?) {
+        com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistAccessToken = accessToken?.trim().orEmpty()
+        saveToken(Keys.MDBLIST_TOKEN, accessToken)
+        if (accessToken.isNullOrBlank()) {
+            saveToken(Keys.MDBLIST_REFRESH_TOKEN, null)
+        } else if (!refreshToken.isNullOrBlank()) {
+            saveToken(Keys.MDBLIST_REFRESH_TOKEN, refreshToken)
+        }
+    }
+
     suspend fun clearTrackerToken(serviceKey: String) {
         when (serviceKey.uppercase()) {
             "ANILIST" -> saveAnilistToken(null)
             "MAL" -> saveMalTokens(null, null)
             "TRAKT" -> saveTraktTokens(null, null)
             "SIMKL" -> saveSimklTokens(null, null)
+            "MDBLIST" -> saveMdblistTokens(null, null)
             "BANGUMI" -> saveBangumiTokens(null, null)
             "COMICK" -> saveComickTokens(null, null)
             "VNDB" -> saveVndbToken(null)

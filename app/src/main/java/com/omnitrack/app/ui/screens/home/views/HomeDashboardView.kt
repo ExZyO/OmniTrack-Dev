@@ -2136,8 +2136,9 @@ fun HomeDashboardView(
             ) {
                 homeViewModel.buildSwipeQueue(allMedia)
             }
-            val homePrefManager = remember(context) {
-                (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+            val homeQueueContext = androidx.compose.ui.platform.LocalContext.current
+            val homePrefManager = remember(homeQueueContext) {
+                (homeQueueContext.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
             }
             val homeQueueScope = rememberCoroutineScope()
             val homeQueuePromptCats by homePrefManager.promptCategoriesInQueue.collectAsState(

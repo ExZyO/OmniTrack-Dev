@@ -7,11 +7,16 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,9 +93,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeSettings by app.preferenceManager.themeSettings.collectAsState(initial = PreferenceManager.cachedThemeSettings)
             val perfSettings by app.preferenceManager.performanceSettings.collectAsState(initial = PreferenceManager.cachedPerformanceSettings)
+            val activeSyncTasks by com.omnitrack.app.data.sync.GlobalSyncStatusManager.activeTasks.collectAsState()
+            val hasSyncBanner = activeSyncTasks.isNotEmpty()
             val resolvedStart by startDestinationState
             LaunchedEffect(themeSettings) {
                 OmniThemeState.apply(themeSettings)
+            }
+            LaunchedEffect(hasSyncBanner) {
+                val darkNav = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                val statusStyle = if (hasSyncBanner) {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = statusStyle, navigationBarStyle = darkNav)
             }
             OmniTrackTheme {
                 CompositionLocalProvider(LocalPerformanceSettings provides perfSettings) {
@@ -103,11 +119,23 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         val navController = rememberNavController()
-                        OmniTrackNavigation(
-                            navController = navController,
-                            repository = app.repository,
-                            startDestination = startDest
-                        )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            com.omnitrack.app.ui.components.GlobalSyncBanner(activeTasks = activeSyncTasks)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (hasSyncBanner) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                        else Modifier
+                                    )
+                            ) {
+                                OmniTrackNavigation(
+                                    navController = navController,
+                                    repository = app.repository,
+                                    startDestination = startDest
+                                )
+                            }
+                        }
                     }
                 }
             }

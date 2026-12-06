@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Explore
@@ -80,6 +81,7 @@ import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 private enum class SettingsSection(val title: String) {
     APPEARANCE("Appearance & Layout"),
@@ -144,9 +146,12 @@ fun SettingsView(
             tokens.tmdbToken,
             tokens.igdbToken,
             tokens.hardcoverToken,
-            if (mdblistTrackerEnabled && mdblistApiKey.isNotBlank()) mdblistApiKey else null
+            tokens.mdblistToken ?: if (mdblistTrackerEnabled && mdblistApiKey.isNotBlank()) mdblistApiKey else null
         ).count { !it.isNullOrBlank() }
     }
+
+    val settingsScope = androidx.compose.runtime.rememberCoroutineScope()
+    var isClearingTitleLogos by remember { mutableStateOf(false) }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showApiConfigSheet by remember { mutableStateOf(false) }
@@ -196,6 +201,29 @@ fun SettingsView(
             title = "Artwork Priority",
             keywords = "artwork priority cover banner provider anilist tmdb openlibrary local epub",
             onClick = onNavigateToArtworkPriority
+        ),
+        SettingRowEntry(
+            icon = Icons.Default.CleaningServices,
+            title = "Clear Title Logos Cache",
+            keywords = "clear art logo title cache clearart clearlogo refresh artwork hero",
+            trailingText = if (isClearingTitleLogos) "Clearing..." else null,
+            onClick = {
+                if (!isClearingTitleLogos) {
+                    isClearingTitleLogos = true
+                    settingsScope.launch {
+                        try {
+                            val cleared = com.omnitrack.app.ui.screens.settings.clearTitleLogosCache(context)
+                            android.widget.Toast.makeText(
+                                context,
+                                "Cleared $cleared cached title logos. Fresh logos will load automatically.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            isClearingTitleLogos = false
+                        }
+                    }
+                }
+            }
         ),
         SettingRowEntry(
             icon = Icons.Default.ViewCarousel,

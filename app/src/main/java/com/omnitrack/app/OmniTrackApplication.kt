@@ -72,6 +72,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.customMalClientId.collect { TrackerAccountVerifier.customMalClientId = it } }
             launch { preferenceManager.customSimklClientId.collect { TrackerAccountVerifier.customSimklClientId = it } }
             launch { preferenceManager.customSimklClientSecret.collect { TrackerAccountVerifier.customSimklClientSecret = it } }
+            launch { preferenceManager.customMdblistClientId.collect { TrackerAccountVerifier.customMdblistClientId = it } }
             launch { preferenceManager.preferredTitleLanguage.collect { } }
             launch { preferenceManager.categoryAssignments.collect { } }
             launch { preferenceManager.promptCategoriesOnAdd.collect { } }
@@ -111,7 +112,12 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                     )
                 }
             }
-            launch { trackerTokenManager.tokens.collect { TrackerTokenManager.cachedHardcoverToken = it.hardcoverToken.orEmpty() } }
+            launch {
+                trackerTokenManager.tokens.collect { tok ->
+                    TrackerTokenManager.cachedHardcoverToken = tok.hardcoverToken.orEmpty()
+                    PreferenceManager.cachedMdblistAccessToken = tok.mdblistToken.orEmpty()
+                }
+            }
             launch {
                 preferenceManager.themeSettings.collect { themeCfg ->
                     withContext(Dispatchers.Main.immediate) {

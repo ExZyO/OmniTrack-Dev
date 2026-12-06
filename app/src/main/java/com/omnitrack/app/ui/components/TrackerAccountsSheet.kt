@@ -135,6 +135,7 @@ fun TrackerAccountsSheet(
     val customTraktClientId by app.preferenceManager.customTraktClientId.collectAsState(initial = "")
     val customTraktClientSecret by app.preferenceManager.customTraktClientSecret.collectAsState(initial = "")
     val customMalClientId by app.preferenceManager.customMalClientId.collectAsState(initial = "")
+    val customMdblistClientId by app.preferenceManager.customMdblistClientId.collectAsState(initial = "")
 
     var selectedService by remember { mutableStateOf<TrackerServiceId?>(null) }
     var isSyncingAll by remember { mutableStateOf(false) }
@@ -151,6 +152,11 @@ fun TrackerAccountsSheet(
     var showTraktDeviceDialog by remember { mutableStateOf(false) }
     var traktDeviceInfo by remember { mutableStateOf<TrackerAccountVerifier.TraktDeviceCode?>(null) }
     var isPollingTrakt by remember { mutableStateOf(false) }
+
+    // MDBList Device Code State
+    var showMdblistDeviceDialog by remember { mutableStateOf(false) }
+    var mdblistDeviceInfo by remember { mutableStateOf<TrackerAccountVerifier.MdblistDeviceCode?>(null) }
+    var isPollingMdblist by remember { mutableStateOf(false) }
 
     // Verification username cache for connected services
     var verifiedNames by remember { mutableStateOf<Map<TrackerServiceId, VerificationState>>(emptyMap()) }
@@ -594,6 +600,41 @@ fun TrackerAccountsSheet(
                             }
                         }
                     },
+                    customMdblistClientId = customMdblistClientId,
+                    onSaveCustomMdblistClientId = { newId ->
+                        scope.launch {
+                            app.preferenceManager.updateCustomMdblistClientId(newId)
+                        }
+                    },
+                    onMdblistOAuthSignIn = { overrideClientId ->
+                        scope.launch {
+                            val effectiveId = overrideClientId.trim().ifBlank {
+                                customMdblistClientId.trim().ifBlank { TrackerAccountVerifier.MDBLIST_CLIENT_ID }
+                            }
+                            if (effectiveId.isBlank()) {
+                                Toast.makeText(
+                                    context,
+                                    "Enter an MDBList OAuth Client ID first, or use your Personal API Key below.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@launch
+                            }
+                            if (overrideClientId.trim().isNotBlank() && overrideClientId.trim() != customMdblistClientId.trim()) {
+                                app.preferenceManager.updateCustomMdblistClientId(overrideClientId.trim())
+                            }
+                            val codeInfo = TrackerAccountVerifier.requestMdblistDeviceCode(effectiveId)
+                            if (codeInfo != null) {
+                                mdblistDeviceInfo = codeInfo
+                                showMdblistDeviceDialog = true
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Could not start MDBList sign-in. Check your Client ID or use your API Key below.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
                     onSaveManualToken = { tokenInput ->
                         scope.launch {
                             val clean = tokenInput.trim()
@@ -629,17 +670,29 @@ fun TrackerAccountsSheet(
                     },
                     onImportLibrary = {
                         com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary start: ${activeService.name}")
+                        val syncTaskId = "tracker_import_${activeService.name}"
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+                            id = syncTaskId,
+                            label = "Syncing ${activeService.title}"
+                        )
                         try {
+                            val onStatusUpdate: (String) -> Unit = { msg ->
+                                com.omnitrack.app.data.sync.GlobalSyncStatusManager.update(
+                                    id = syncTaskId,
+                                    label = "Syncing ${activeService.title}",
+                                    detail = msg
+                                )
+                            }
                             val res = when (activeService) {
-                                TrackerServiceId.ANILIST -> syncEngine.importAniListLibrary {}
-                                TrackerServiceId.MAL -> syncEngine.importMalLibrary {}
-                                TrackerServiceId.TRAKT -> syncEngine.importTraktLibrary {}
-                                TrackerServiceId.SIMKL -> syncEngine.importSimklLibrary {}
-                                TrackerServiceId.BANGUMI -> syncEngine.importBangumiLibrary {}
-                                TrackerServiceId.VNDB -> syncEngine.importVndbLibrary {}
-                                TrackerServiceId.HARDCOVER -> syncEngine.importHardcoverLibraryDetailed {}
-                                TrackerServiceId.STEAM -> syncEngine.importSteamLibraryDetailed {}
-                                TrackerServiceId.MDBLIST -> syncEngine.importMdblistLibrary {}
+                                TrackerServiceId.ANILIST -> syncEngine.importAniListLibrary(onStatusUpdate)
+                                TrackerServiceId.MAL -> syncEngine.importMalLibrary(onStatusUpdate)
+                                TrackerServiceId.TRAKT -> syncEngine.importTraktLibrary(onStatusUpdate)
+                                TrackerServiceId.SIMKL -> syncEngine.importSimklLibrary(onStatusUpdate)
+                                TrackerServiceId.BANGUMI -> syncEngine.importBangumiLibrary(onStatusUpdate)
+                                TrackerServiceId.VNDB -> syncEngine.importVndbLibrary(onStatusUpdate)
+                                TrackerServiceId.HARDCOVER -> syncEngine.importHardcoverLibraryDetailed(onStatusUpdate)
+                                TrackerServiceId.STEAM -> syncEngine.importSteamLibraryDetailed(onStatusUpdate)
+                                TrackerServiceId.MDBLIST -> syncEngine.importMdblistLibrary(onStatusUpdate)
                                 TrackerServiceId.COMICK, TrackerServiceId.TMDB -> null
                             }
                             com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary finish: ${activeService.name} result=$res")
@@ -649,9 +702,16 @@ fun TrackerAccountsSheet(
                         } catch (e: Exception) {
                             com.omnitrack.app.util.AppLogger.e("TrackerSync", "ImportLibrary error: ${activeService.name}: ${e.message}", e)
                             throw e
+                        } finally {
+                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish(syncTaskId)
                         }
                     },
                     onSyncNow = {
+                        val syncTaskId = "tracker_push_${activeService.name}"
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+                            id = syncTaskId,
+                            label = "Syncing ${activeService.title}"
+                        )
                         try {
                             val verify = TrackerAccountVerifier.verifyWithAutoRefresh(
                                 serviceKey = activeService.name,
@@ -684,11 +744,14 @@ fun TrackerAccountsSheet(
                             com.omnitrack.app.util.AppLogger.e("TrackerSync", "SyncNow ${activeService.name} error: ${e.message}", e)
                             Toast.makeText(context, err, Toast.LENGTH_LONG).show()
                             err
+                        } finally {
+                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish(syncTaskId)
                         }
                     },
                     onDisconnect = {
                         scope.launch {
                             if (activeService == TrackerServiceId.MDBLIST) {
+                                tokenManager.saveMdblistTokens(null, null)
                                 app.preferenceManager.setMdblistTrackerEnabled(false)
                             } else {
                                 tokenManager.clearTrackerToken(activeService.name)
@@ -796,6 +859,46 @@ fun TrackerAccountsSheet(
         )
     }
 
+    // MDBList Device Code Dialog
+    if (showMdblistDeviceDialog && mdblistDeviceInfo != null) {
+        val info = mdblistDeviceInfo!!
+        LaunchedEffect(info) {
+            isPollingMdblist = true
+            while (isPollingMdblist) {
+                delay(info.intervalSeconds * 1000L)
+                val tokenPair = TrackerAccountVerifier.pollMdblistDeviceToken(
+                    deviceCode = info.deviceCode,
+                    customClientId = customMdblistClientId
+                )
+                if (tokenPair != null) {
+                    tokenManager.saveMdblistTokens(tokenPair.accessToken, tokenPair.refreshToken)
+                    app.preferenceManager.setMdblistTrackerEnabled(true)
+                    Toast.makeText(context, "MDBList account connected", Toast.LENGTH_LONG).show()
+                    isPollingMdblist = false
+                    showMdblistDeviceDialog = false
+                    break
+                }
+            }
+        }
+
+        PinAuthorizeDialog(
+            title = "Sign in to MDBList",
+            instruction = "Approve this code in your MDBList account:",
+            codeText = info.userCode,
+            verifyUrl = info.verificationUriComplete,
+            onCopy = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("MDBList Code", info.userCode))
+                Toast.makeText(context, "Code copied", Toast.LENGTH_SHORT).show()
+            },
+            onOpenUrl = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.verificationUriComplete))) },
+            onDismiss = {
+                isPollingMdblist = false
+                showMdblistDeviceDialog = false
+            }
+        )
+    }
+
     if (showApiKeyConfigSheet) {
         ApiKeyConfigSheet(
             preferenceManager = app.preferenceManager,
@@ -822,7 +925,7 @@ private fun isServiceConnected(
     TrackerServiceId.COMICK -> !tokens.comickToken.isNullOrBlank()
     TrackerServiceId.TRAKT -> !tokens.traktToken.isNullOrBlank()
     TrackerServiceId.SIMKL -> !tokens.simklToken.isNullOrBlank()
-    TrackerServiceId.MDBLIST -> mdblistTrackerEnabled && mdblistApiKey.isNotBlank()
+    TrackerServiceId.MDBLIST -> !tokens.mdblistToken.isNullOrBlank() || (mdblistTrackerEnabled && mdblistApiKey.isNotBlank())
     TrackerServiceId.TMDB -> !tokens.tmdbToken.isNullOrBlank()
     TrackerServiceId.STEAM -> !tokens.steamApiKey.isNullOrBlank() && !tokens.steamId64.isNullOrBlank()
     TrackerServiceId.VNDB -> !tokens.vndbToken.isNullOrBlank()
@@ -902,6 +1005,9 @@ private fun TrackerAccountDetailView(
     onRefreshCheck: () -> Unit,
     onLaunchOAuth: () -> Unit,
     onTraktDeviceCode: () -> Unit,
+    customMdblistClientId: String = "",
+    onSaveCustomMdblistClientId: (String) -> Unit = {},
+    onMdblistOAuthSignIn: (String) -> Unit = {},
     onSaveManualToken: (String) -> Unit,
     onSaveSteam: (String, String) -> Unit,
     onImportLibrary: suspend () -> TrackerImportResult?,
@@ -1305,21 +1411,46 @@ private fun TrackerAccountDetailView(
                     TrackerServiceId.HARDCOVER -> "https://hardcover.app/account/api"
                     else -> ""
                 }
+                if (service == TrackerServiceId.MDBLIST) {
+                    var mdblistClientIdInput by remember(customMdblistClientId) { mutableStateOf(customMdblistClientId) }
+                    var showClientIdField by remember { mutableStateOf(TrackerAccountVerifier.MDBLIST_CLIENT_ID.isBlank()) }
+
+                    Button(
+                        onClick = { onMdblistOAuthSignIn(mdblistClientIdInput) },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Sign in with MDBList Account", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = if (showClientIdField) "Optional OAuth Client ID (if not bundled) or use your Personal API Key below:"
+                        else "Connect directly with your MDBList account, or paste a personal API key below.",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                    if (showClientIdField) {
+                        DetailTextInputRow(
+                            label = "MDBList OAuth Client ID (Optional)",
+                            value = mdblistClientIdInput,
+                            onValueChange = {
+                                mdblistClientIdInput = it
+                                onSaveCustomMdblistClientId(it)
+                            },
+                            placeholder = "Paste MDBList OAuth Client ID",
+                            isMasked = false,
+                            onToggleMask = null
+                        )
+                    }
+                }
                 DetailTextInputRow(
-                    label = if (service == TrackerServiceId.MDBLIST) "MDBList API Key" else "${service.title} Personal Token",
+                    label = if (service == TrackerServiceId.MDBLIST) "Personal API Key (Optional)" else "${service.title} Personal Token",
                     value = manualTokenInput,
                     onValueChange = { manualTokenInput = it },
                     placeholder = if (service == TrackerServiceId.MDBLIST) "Paste MDBList API key" else "Paste personal API token",
                     isMasked = !showTokenText,
                     onToggleMask = { showTokenText = !showTokenText }
                 )
-                if (service == TrackerServiceId.MDBLIST) {
-                    Text(
-                        text = "One MDBList API key powers both Critic Ratings and full Watch/Rating Sync.",
-                        fontSize = 11.5.sp,
-                        color = TextSecondary
-                    )
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

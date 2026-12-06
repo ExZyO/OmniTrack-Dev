@@ -123,8 +123,13 @@ object ChimanewBridgeManager {
         repository: MediaRepository,
         preferenceManager: PreferenceManager
     ): Result<ChimanewSyncReport> = withContext(Dispatchers.IO) {
-        val pkg = ExternalAppLauncher.findInstalledChimanewPackage(context)
-            ?: return@withContext Result.failure(IllegalStateException("Chimanew is not installed on this device"))
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "chimanew_sync",
+            label = "Syncing Chimanew library"
+        )
+        try {
+            val pkg = ExternalAppLauncher.findInstalledChimanewPackage(context)
+                ?: return@withContext Result.failure(IllegalStateException("Chimanew is not installed on this device"))
 
         val providerUri = Uri.parse("content://$pkg.omnitrack.bridge/library")
         val parsed = mutableListOf<ParsedChimanewManga>()
@@ -187,9 +192,12 @@ object ChimanewBridgeManager {
             )
         }
 
-        val settings = preferenceManager.chimanewBridgeSettings.first()
-        val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, "Live Bridge")
-        Result.success(report)
+            val settings = preferenceManager.chimanewBridgeSettings.first()
+            val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, "Live Bridge")
+            Result.success(report)
+        } finally {
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("chimanew_sync")
+        }
     }
 
     /**
@@ -201,25 +209,33 @@ object ChimanewBridgeManager {
         repository: MediaRepository,
         preferenceManager: PreferenceManager
     ): Result<ChimanewSyncReport> = withContext(Dispatchers.IO) {
-        val rawBytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val all = input.readBytes()
-                if (all.size >= 2 && all[0] == 0x1f.toByte() && all[1] == 0x8b.toByte()) {
-                    GZIPInputStream(ByteArrayInputStream(all)).use { it.readBytes() }
-                } else {
-                    all
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "chimanew_sync",
+            label = "Importing Chimanew backup"
+        )
+        try {
+            val rawBytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val all = input.readBytes()
+                    if (all.size >= 2 && all[0] == 0x1f.toByte() && all[1] == 0x8b.toByte()) {
+                        GZIPInputStream(ByteArrayInputStream(all)).use { it.readBytes() }
+                    } else {
+                        all
+                    }
                 }
+            }.getOrNull() ?: return@withContext Result.failure(IllegalStateException("Could not read .tachibk file"))
+
+            val parsed = runCatching { decodeTachibkProtobuf(rawBytes) }.getOrDefault(emptyList())
+            if (parsed.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("No favorite manga found in backup"))
             }
-        }.getOrNull() ?: return@withContext Result.failure(IllegalStateException("Could not read .tachibk file"))
 
-        val parsed = runCatching { decodeTachibkProtobuf(rawBytes) }.getOrDefault(emptyList())
-        if (parsed.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException("No favorite manga found in backup"))
+            val settings = preferenceManager.chimanewBridgeSettings.first()
+            val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, ".tachibk backup")
+            Result.success(report)
+        } finally {
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("chimanew_sync")
         }
-
-        val settings = preferenceManager.chimanewBridgeSettings.first()
-        val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, ".tachibk backup")
-        Result.success(report)
     }
 
     /**

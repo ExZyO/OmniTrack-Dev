@@ -106,14 +106,19 @@ object MoonReaderSyncParser {
         folderUriString: String,
         repository: MediaRepository
     ): MoonSyncResult = withContext(Dispatchers.IO) {
-        val treeUri = Uri.parse(folderUriString)
-        val rootDocId = runCatching {
-            if (DocumentsContract.isDocumentUri(context, treeUri)) {
-                DocumentsContract.getDocumentId(treeUri)
-            } else {
-                DocumentsContract.getTreeDocumentId(treeUri)
-            }
-        }.getOrNull() ?: return@withContext MoonSyncResult(0, 0, "Invalid Moon+ folder", 0)
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "moon_reader_sync",
+            label = "Syncing Moon+ Reader Pro"
+        )
+        try {
+            val treeUri = Uri.parse(folderUriString)
+            val rootDocId = runCatching {
+                if (DocumentsContract.isDocumentUri(context, treeUri)) {
+                    DocumentsContract.getDocumentId(treeUri)
+                } else {
+                    DocumentsContract.getTreeDocumentId(treeUri)
+                }
+            }.getOrNull() ?: return@withContext MoonSyncResult(0, 0, "Invalid Moon+ folder", 0)
 
         val records = mutableListOf<MoonProgressRecord>()
         val allShelfKeys = LinkedHashSet<String>()
@@ -248,12 +253,15 @@ object MoonReaderSyncParser {
             saveMoonShelfBooks(context, allShelfKeys, replace = true)
         }
 
-        applyRecordsToLibrary(
-            records = records,
-            repository = repository,
-            sourceSummary = sourcesUsed.distinct().joinToString(" + ").ifBlank { ".Moon+" },
-            shelfBooksFound = allShelfKeys.size
-        )
+            applyRecordsToLibrary(
+                records = records,
+                repository = repository,
+                sourceSummary = sourcesUsed.distinct().joinToString(" + ").ifBlank { ".Moon+" },
+                shelfBooksFound = allShelfKeys.size
+            )
+        } finally {
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("moon_reader_sync")
+        }
     }
 
     /**
@@ -265,16 +273,24 @@ object MoonReaderSyncParser {
         mrproUri: Uri,
         repository: MediaRepository
     ): MoonSyncResult = withContext(Dispatchers.IO) {
-        val (records, shelfKeys) = parseMrproZip(context, mrproUri, System.currentTimeMillis())
-        if (shelfKeys.isNotEmpty()) {
-            saveMoonShelfBooks(context, shelfKeys, replace = true)
-        }
-        applyRecordsToLibrary(
-            records = records,
-            repository = repository,
-            sourceSummary = ".mrpro backup",
-            shelfBooksFound = shelfKeys.size
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "moon_reader_sync",
+            label = "Importing Moon+ backup"
         )
+        try {
+            val (records, shelfKeys) = parseMrproZip(context, mrproUri, System.currentTimeMillis())
+            if (shelfKeys.isNotEmpty()) {
+                saveMoonShelfBooks(context, shelfKeys, replace = true)
+            }
+            applyRecordsToLibrary(
+                records = records,
+                repository = repository,
+                sourceSummary = ".mrpro backup",
+                shelfBooksFound = shelfKeys.size
+            )
+        } finally {
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("moon_reader_sync")
+        }
     }
 
     private fun parseBooksSyncFile(

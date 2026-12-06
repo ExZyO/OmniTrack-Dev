@@ -1,0 +1,123 @@
+package com.omnitrack.app.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.sync.GlobalSyncTask
+import kotlin.math.roundToInt
+
+private val WhiteSyncBannerBg = Color(0xFFF6F7F9)
+private val WhiteSyncBannerFg = Color(0xFF121418)
+private val WhiteSyncBannerTrack = Color(0x1F121418)
+
+@Composable
+fun GlobalSyncBanner(
+    activeTasks: List<GlobalSyncTask>,
+    modifier: Modifier = Modifier
+) {
+    val activeTask = activeTasks.lastOrNull()
+    val density = LocalDensity.current
+
+    AnimatedVisibility(
+        visible = activeTask != null,
+        enter = expandVertically(),
+        exit = shrinkVertically(),
+        modifier = modifier
+    ) {
+        val task = activeTask ?: return@AnimatedVisibility
+        val pctSuffix = task.progress?.let { " (${(it.coerceIn(0f, 1f) * 100f).roundToInt()}%)" }.orEmpty()
+        val extraCount = if (activeTasks.size > 1) " +${activeTasks.size - 1}" else ""
+        val displayLine = buildString {
+            append(task.label)
+            if (pctSuffix.isNotEmpty() && !task.label.contains("%")) append(pctSuffix)
+            if (!task.detail.isNullOrBlank() && task.detail != task.label) {
+                append(" · ")
+                append(task.detail)
+            }
+            if (extraCount.isNotEmpty()) append(extraCount)
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(WhiteSyncBannerBg)
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                var textHeight by remember { mutableStateOf(14.dp) }
+                CircularProgressIndicator(
+                    modifier = Modifier.requiredSize(textHeight.coerceIn(12.dp, 18.dp)),
+                    color = WhiteSyncBannerFg,
+                    strokeWidth = (textHeight / 8f).coerceAtLeast(1.8.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = displayLine,
+                    color = WhiteSyncBannerFg,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = {
+                        with(density) {
+                            textHeight = it.size.height.toDp()
+                        }
+                    }
+                )
+            }
+            val progressVal = task.progress
+            if (progressVal != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(WhiteSyncBannerTrack)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressVal.coerceIn(0f, 1f))
+                            .height(2.dp)
+                            .background(WhiteSyncBannerFg)
+                    )
+                }
+            }
+        }
+    }
+}

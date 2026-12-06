@@ -75,6 +75,11 @@ object LocalEpubScanner {
             statusText = "Scanning ${folders.first().displayName}...",
             activeFolderId = folders.first().id
         )
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "local_epub_scan",
+            label = "Scanning local books",
+            detail = folders.first().displayName
+        )
         scannerScope.launch {
             var totalEpubsAll = 0
             var totalCreatedAll = 0
@@ -87,6 +92,11 @@ object LocalEpubScanner {
                         statusText = "Scanning ${folder.displayName}...",
                         activeFolderId = folder.id
                     )
+                    com.omnitrack.app.data.sync.GlobalSyncStatusManager.update(
+                        id = "local_epub_scan",
+                        label = "Scanning local books",
+                        detail = folder.displayName
+                    )
                     val result = runCatching {
                         scanFolder(
                             context = appCtx,
@@ -95,6 +105,18 @@ object LocalEpubScanner {
                             repository = repository,
                             onProgress = { msg ->
                                 _scanState.value = _scanState.value.copy(statusText = msg)
+                                val fracMatch = Regex("\\((\\d+)/(\\d+)\\)").find(msg)
+                                val pct = fracMatch?.let { m ->
+                                    val cur = m.groupValues[1].toFloatOrNull() ?: 0f
+                                    val tot = m.groupValues[2].toFloatOrNull() ?: 0f
+                                    if (tot > 0f) (cur / tot).coerceIn(0f, 1f) else null
+                                }
+                                com.omnitrack.app.data.sync.GlobalSyncStatusManager.update(
+                                    id = "local_epub_scan",
+                                    label = "Scanning local books",
+                                    detail = msg,
+                                    progress = pct
+                                )
                             }
                         )
                     }.getOrNull()
@@ -127,6 +149,8 @@ object LocalEpubScanner {
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 _scanState.value = LocalEpubScanState(isScanning = false, statusText = "Scan interrupted", activeFolderId = null)
+            } finally {
+                com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish("local_epub_scan")
             }
         }
     }

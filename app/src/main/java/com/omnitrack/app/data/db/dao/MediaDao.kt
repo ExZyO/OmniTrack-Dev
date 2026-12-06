@@ -129,6 +129,9 @@ interface MediaDao {
     @Query("UPDATE media_items SET clearartUrl = :clearart, communityScore = :score, imdbScore = :imdb, rtScore = :rt, metacriticScore = :meta, traktScore = :trakt, audienceScore = :audience WHERE id = :id")
     suspend fun updateEnrichment(id: Long, clearart: String?, score: Float?, imdb: Float?, rt: Int?, meta: Int?, trakt: Int? = null, audience: Int? = null)
 
+    @Query("UPDATE media_items SET clearartUrl = NULL WHERE isCustomEntry = 0 AND clearartUrl IS NOT NULL")
+    suspend fun clearAllNonCustomClearart(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMedia(item: MediaItemEntity): Long
 

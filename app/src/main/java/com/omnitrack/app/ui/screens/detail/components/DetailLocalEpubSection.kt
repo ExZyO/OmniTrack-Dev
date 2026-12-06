@@ -82,6 +82,7 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailLocalEpubSection(
     epubs: List<LocalEpubFileEntity>,
@@ -251,7 +252,7 @@ fun DetailLocalEpubSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !isReorderMode) { onOpenEpub(epub) }
+                    .clickable { onOpenEpub(epub) }
                     .padding(vertical = 11.dp)
             ) {
                 Row(

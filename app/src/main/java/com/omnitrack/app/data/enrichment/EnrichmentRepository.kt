@@ -193,26 +193,25 @@ class EnrichmentRepository(
         tmdbApiKey: String? = null
     ): String? = withContext(Dispatchers.IO) {
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-        val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
         val initialImdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
-        val shouldPreferMetahub = isShowOrMovie && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedTmdbApiKey.trim()
+        val canQueryTmdb = effectiveTmdbKey.isNotBlank() && (item.tmdbId != null || item.mediaType == MediaType.ANIME)
         val existingClearart = item.clearartUrl?.takeIf { it.isNotBlank() }
-        val isUpgradableTmdbLogo = shouldPreferMetahub &&
-            existingClearart?.contains("image.tmdb.org", ignoreCase = true) == true
+        val isUpgradableMetahubLogo = canQueryTmdb &&
+            existingClearart?.contains("images.metahub.space", ignoreCase = true) == true
         val isStaleTvdbLogo = existingClearart?.contains("thetvdb.com") == true && !existingClearart.contains("tmdb.org")
-        if (!existingClearart.isNullOrBlank() && !isUpgradableTmdbLogo && (!isStaleTvdbLogo || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
+        if (!existingClearart.isNullOrBlank() && !isUpgradableMetahubLogo && (!isStaleTvdbLogo || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
             putCachedClearart(item, existingClearart)
             return@withContext existingClearart
         }
         val cached = getCachedClearart(item)
-        val isUpgradableCachedTmdb = shouldPreferMetahub &&
-            cached?.contains("image.tmdb.org", ignoreCase = true) == true
-        if (!cached.isNullOrBlank() && !isUpgradableCachedTmdb && (!cached.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
+        val isUpgradableCachedMetahub = canQueryTmdb &&
+            cached?.contains("images.metahub.space", ignoreCase = true) == true
+        if (!cached.isNullOrBlank() && !isUpgradableCachedMetahub && (!cached.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)) {
             return@withContext cached
         }
 
-        val effectiveTmdbKey = tmdbApiKey?.trim()?.takeIf { it.isNotBlank() }
-            ?: PreferenceManager.cachedTmdbApiKey.trim()
         var effectiveTmdbId = item.tmdbId
         var isMovie = item.mediaType == MediaType.MOVIE
 
@@ -236,27 +235,27 @@ class EnrichmentRepository(
             if (azMap != null && azMap.isMovie) isMovie = true
         }
 
-        val effectiveImdb = initialImdb ?: if (shouldPreferMetahub && effectiveTmdbId != null && !effectiveTmdbKey.isNullOrBlank()) {
-            fetchTmdbImdbId(effectiveTmdbId, isMovie, effectiveTmdbKey)?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
-        } else null
-
+        // 1:1 Nuvio Mobile priority: TMDB /images first (overwrites Metahub/Cinemeta when available),
+        // then Fanart (movies), then Metahub fallback, then AniZip (anime).
         var clearart: String? = null
-        if (shouldPreferMetahub && effectiveImdb != null) {
-            clearart = fetchMetahubClearart(effectiveImdb)
-            if (clearart.isNullOrBlank() && isUpgradableTmdbLogo) {
-                clearart = existingClearart
-            }
-        }
-        if (clearart.isNullOrBlank() && effectiveTmdbId != null) {
-            if (!effectiveTmdbKey.isNullOrBlank()) {
+        if (effectiveTmdbId != null) {
+            if (effectiveTmdbKey.isNotBlank()) {
                 clearart = fetchTmdbClearart(effectiveTmdbId, isMovie, effectiveTmdbKey)
             }
             if (clearart.isNullOrBlank() && !fanartApiKey.isNullOrBlank() && isMovie) {
                 clearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
             }
         }
-        if (clearart.isNullOrBlank() && !shouldPreferMetahub && effectiveImdb != null) {
-            clearart = fetchMetahubClearart(effectiveImdb)
+        if (clearart.isNullOrBlank() && isUpgradableMetahubLogo) {
+            clearart = existingClearart
+        }
+        if (clearart.isNullOrBlank()) {
+            val effectiveImdb = initialImdb ?: if (effectiveTmdbId != null && effectiveTmdbKey.isNotBlank()) {
+                fetchTmdbImdbId(effectiveTmdbId, isMovie, effectiveTmdbKey)?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            } else null
+            if (effectiveImdb != null) {
+                clearart = fetchMetahubClearart(effectiveImdb)
+            }
         }
         if (clearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0) {
             clearart = fetchAniZipClearlogo(item.anilistId, effectiveTmdbKey)
@@ -333,8 +332,12 @@ class EnrichmentRepository(
         if (isStaleTvdbLogo) {
             clearart = null
         }
-        val shouldQueryTmdbImages = effectiveTmdbId != null && !effectiveTmdbKey.isNullOrBlank() && (
-            clearart.isNullOrBlank() || (
+        val isUpgradableMetahubLogo = !clearart.isNullOrBlank() &&
+            clearart.contains("images.metahub.space", ignoreCase = true) &&
+            effectiveTmdbId != null &&
+            effectiveTmdbKey.isNotBlank()
+        val shouldQueryTmdbImages = effectiveTmdbId != null && effectiveTmdbKey.isNotBlank() && (
+            clearart.isNullOrBlank() || force || isUpgradableMetahubLogo || (
                 item.mediaType in setOf(MediaType.ANIME, MediaType.SHOW, MediaType.MOVIE) &&
                     item.customBannerPath.isNullOrBlank() &&
                     item.artworkRole == "DEFAULT"
@@ -354,30 +357,22 @@ class EnrichmentRepository(
         }
         val imdb = item.imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
             ?: resolvedImdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
-        val isShowOrMovie = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE
-        val isUpgradeableTmdbLogo = isShowOrMovie &&
-            pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE &&
-            imdb != null &&
-            clearart?.contains("image.tmdb.org", ignoreCase = true) == true
-        if (clearart.isNullOrBlank() || force || isUpgradeableTmdbLogo) {
+        if (clearart.isNullOrBlank() || force || isUpgradableMetahubLogo) {
             var newClearart: String? = null
-            // 1:1 Nuvio Mobile / Cinemeta priority: Metahub first for IMDb-backed Shows & Movies
-            if (isShowOrMovie && imdb != null && pref != com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) {
-                newClearart = fetchMetahubClearart(imdb)
-            }
-            if (newClearart.isNullOrBlank() && effectiveTmdbId != null && !isUpgradeableTmdbLogo) {
-                if (!effectiveTmdbKey.isNullOrBlank()) {
-                    newClearart = tmdbImages?.first
+            // 1:1 Nuvio Mobile priority: TMDB /images first (replaces stale Metahub logos), then Fanart, then Metahub fallback.
+            if (effectiveTmdbId != null) {
+                if (effectiveTmdbKey.isNotBlank()) {
+                    newClearart = tmdbImages?.first ?: fetchTmdbClearart(effectiveTmdbId, isMovie, effectiveTmdbKey)
                 }
                 if (newClearart.isNullOrBlank() && !fanartApiKey.isNullOrBlank() && isMovie) {
                     newClearart = fetchFanartClearart(effectiveTmdbId, true, fanartApiKey)
                 }
             }
-            if (newClearart.isNullOrBlank() && imdb != null && !isShowOrMovie) {
+            if (newClearart.isNullOrBlank() && imdb != null && !isUpgradableMetahubLogo) {
                 newClearart = fetchMetahubClearart(imdb)
             }
-            if (newClearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0 && !isUpgradeableTmdbLogo) {
-                newClearart = fetchAniZipClearlogo(item.anilistId)
+            if (newClearart.isNullOrBlank() && item.anilistId != null && item.anilistId > 0 && !isUpgradableMetahubLogo) {
+                newClearart = fetchAniZipClearlogo(item.anilistId, effectiveTmdbKey)
             }
             if (!newClearart.isNullOrBlank()) {
                 clearart = newClearart
@@ -400,8 +395,9 @@ class EnrichmentRepository(
         val hasStaleScores = imdbScore == 6.7f || (imdbScore != null && rtScore != null && traktScore == null)
         val needsRatings = imdbScore == null || rtScore == null || metacriticScore == null || traktScore == null || audienceScore == null || hasStaleScores
 
-        if (!mdblistApiKey.isNullOrBlank() && needsRatings && (resolvedImdbId != null || effectiveTmdbId != null || item.title.isNotBlank())) {
-            val mdbRatings = fetchMdbListRatings(resolvedImdbId, effectiveTmdbId, isMovie, item.title, mdblistApiKey, item.nativeTitle)
+        val hasMdbAuth = !mdblistApiKey.isNullOrBlank() || PreferenceManager.cachedMdblistAccessToken.isNotBlank()
+        if (hasMdbAuth && needsRatings && (resolvedImdbId != null || effectiveTmdbId != null || item.title.isNotBlank())) {
+            val mdbRatings = fetchMdbListRatings(resolvedImdbId, effectiveTmdbId, isMovie, item.title, mdblistApiKey.orEmpty(), item.nativeTitle)
             if (mdbRatings != null) {
                 if (mdbRatings.imdbScore != null) imdbScore = mdbRatings.imdbScore
                 if (mdbRatings.rtScore != null) rtScore = mdbRatings.rtScore
@@ -593,38 +589,46 @@ class EnrichmentRepository(
 
                     val logos = root["logos"]?.jsonArray
                     val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-                    fun pickBestTmdbLogo(candidates: List<kotlinx.serialization.json.JsonElement>): kotlinx.serialization.json.JsonElement? {
-                        // 1:1 Nuvio Mobile parity: preserve TMDB's curated native logo ordering
-                        // (prefer non-SVG PNG logos first, without overriding TMDB's top-ranked logo by raw vote_count).
-                        val valid = candidates.mapNotNull { el ->
-                            val obj = el.jsonObject
-                            val path = obj["file_path"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()
-                            if (path.isNullOrBlank()) return@mapNotNull null
-                            el to path
+                    data class TmdbLogoCandidate(
+                        val path: String,
+                        val iso6391: String?,
+                        val iso31661: String?,
+                        val isSvg: Boolean
+                    )
+                    val logoCandidates = logos?.mapNotNull { el ->
+                        val obj = el.jsonObject
+                        val path = obj["file_path"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()
+                        if (path.isNullOrBlank()) return@mapNotNull null
+                        val iso6391 = obj["iso_639_1"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                        val iso31661 = obj["iso_3166_1"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                        TmdbLogoCandidate(
+                            path = path,
+                            iso6391 = iso6391,
+                            iso31661 = iso31661,
+                            isSvg = path.endsWith(".svg", ignoreCase = true)
+                        )
+                    }.orEmpty()
+                    // 1:1 Nuvio Mobile selectBestLocalizedImagePath ordering (stable sort preserves TMDB's native order)
+                    val logoPath = when (pref) {
+                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> {
+                            logoCandidates.sortedWith(
+                                compareByDescending<TmdbLogoCandidate> { it.iso6391 == "ja" && it.iso31661 == null }
+                                    .thenByDescending { it.iso6391 == "ja" }
+                                    .thenByDescending { it.iso6391 == "en" && it.iso31661 == null }
+                                    .thenByDescending { it.iso6391 == "en" }
+                                    .thenByDescending { it.iso6391 == null }
+                                    .thenByDescending { !it.isSvg }
+                            ).firstOrNull()?.path
                         }
-                        return valid.firstOrNull { (_, p) -> !p.endsWith(".svg", ignoreCase = true) }?.first
-                            ?: valid.firstOrNull()?.first
+                        else -> {
+                            logoCandidates.sortedWith(
+                                compareByDescending<TmdbLogoCandidate> { it.iso6391 == "en" && it.iso31661 == null }
+                                    .thenByDescending { it.iso6391 == "en" }
+                                    .thenByDescending { it.iso6391 == null }
+                                    .thenByDescending { !it.isSvg }
+                            ).firstOrNull()?.path
+                        }
                     }
-                    val bestLogo = if (logos != null) {
-                        val jaLogos = logos.filter { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "ja" }
-                        val enLogos = logos.filter { it.jsonObject["iso_639_1"]?.takeUnless { n -> n is JsonNull }?.jsonPrimitive?.contentOrNull == "en" }
-                        val neutralLogos = logos.filter { it.jsonObject["iso_639_1"] == null || it.jsonObject["iso_639_1"] is JsonNull }
-                        when (pref) {
-                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> {
-                                pickBestTmdbLogo(jaLogos)
-                                    ?: pickBestTmdbLogo(enLogos)
-                                    ?: pickBestTmdbLogo(neutralLogos)
-                                    ?: pickBestTmdbLogo(logos)
-                            }
-                            else -> {
-                                pickBestTmdbLogo(enLogos)
-                                    ?: pickBestTmdbLogo(neutralLogos)
-                                    ?: pickBestTmdbLogo(jaLogos)
-                                    ?: pickBestTmdbLogo(logos)
-                            }
-                        }
-                    } else null
-                    val logoPath = bestLogo?.jsonObject?.get("file_path")?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.trim()
                     val logoUrl = if (!logoPath.isNullOrBlank()) "https://image.tmdb.org/t/p/w500$logoPath" else null
 
                     val backdrops = root["backdrops"]?.jsonArray
@@ -814,7 +818,22 @@ class EnrichmentRepository(
         nativeTitle: String? = null
     ): MdbRatings? = NetworkPacer.withGeneralPacing {
         try {
+            val cleanKey = apiKey.trim()
+            val bearerToken = if (cleanKey.isBlank()) PreferenceManager.cachedMdblistAccessToken.trim().takeIf { it.isNotBlank() } else null
+            if (cleanKey.isBlank() && bearerToken == null) return@withGeneralPacing null
             val mediaType = if (isMovie) "movie" else "show"
+            if (bearerToken != null) {
+                val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
+                if (cleanImdb != null) {
+                    val res = parseMdbListUrl("https://api.mdblist.com/imdb/$mediaType/$cleanImdb/", bearerToken = bearerToken)
+                    if (res != null) return@withGeneralPacing res
+                }
+                if (tmdbId != null) {
+                    val res = parseMdbListUrl("https://api.mdblist.com/tmdb/$mediaType/$tmdbId/", bearerToken = bearerToken)
+                    if (res != null) return@withGeneralPacing res
+                }
+                return@withGeneralPacing null
+            }
             val queryParam = if (!imdbId.isNullOrBlank()) {
                 "i=$imdbId&m=$mediaType"
             } else if (tmdbId != null) {
@@ -822,16 +841,16 @@ class EnrichmentRepository(
             } else {
                 "s=${URLEncoder.encode(title, "UTF-8")}&m=$mediaType"
             }
-            var res = parseMdbListUrl("https://mdblist.com/api/?apikey=$apiKey&$queryParam")
+            var res = parseMdbListUrl("https://mdblist.com/api/?apikey=$cleanKey&$queryParam")
             if (res == null && tmdbId != null) {
                 // Try without &m= constraint in case type was mismatched
-                res = parseMdbListUrl("https://mdblist.com/api/?apikey=$apiKey&tm=$tmdbId")
+                res = parseMdbListUrl("https://mdblist.com/api/?apikey=$cleanKey&tm=$tmdbId")
             }
             if (res == null) {
                 // Fallback to title search without media type constraint
-                res = parseMdbListUrl("https://mdblist.com/api/?apikey=$apiKey&s=${URLEncoder.encode(title, "UTF-8")}")
+                res = parseMdbListUrl("https://mdblist.com/api/?apikey=$cleanKey&s=${URLEncoder.encode(title, "UTF-8")}")
                 if (res == null && !nativeTitle.isNullOrBlank()) {
-                    res = parseMdbListUrl("https://mdblist.com/api/?apikey=$apiKey&s=${URLEncoder.encode(nativeTitle, "UTF-8")}")
+                    res = parseMdbListUrl("https://mdblist.com/api/?apikey=$cleanKey&s=${URLEncoder.encode(nativeTitle, "UTF-8")}")
                 }
             }
             res
@@ -840,8 +859,13 @@ class EnrichmentRepository(
         }
     }
 
-    private fun parseMdbListUrl(url: String): MdbRatings? {
-        val request = Request.Builder().url(url).get().build()
+    private fun parseMdbListUrl(url: String, bearerToken: String? = null): MdbRatings? {
+        val reqBuilder = Request.Builder().url(url).get()
+        if (!bearerToken.isNullOrBlank()) {
+            reqBuilder.header("Authorization", "Bearer $bearerToken")
+            reqBuilder.header("Accept", "application/json")
+        }
+        val request = reqBuilder.build()
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string() ?: return null

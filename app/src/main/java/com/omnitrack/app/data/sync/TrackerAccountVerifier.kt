@@ -55,6 +55,8 @@ object TrackerAccountVerifier {
     var customSimklClientId: String? = null
     @Volatile
     var customSimklClientSecret: String? = null
+    @Volatile
+    var customMdblistClientId: String? = null
 
     // Default Fallback Public Client IDs (non-secret public OAuth identifiers)
     private const val DEFAULT_ANILIST_CLIENT_ID = "50688"
@@ -92,6 +94,82 @@ object TrackerAccountVerifier {
     val ANILIST_CLIENT_ID: String
         get() = BuildConfig.ANILIST_CLIENT_ID.takeIf { it.isNotBlank() }
             ?: DEFAULT_ANILIST_CLIENT_ID
+
+    val MDBLIST_CLIENT_ID: String
+        get() = customMdblistClientId?.trim()?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.MDBLIST_CLIENT_ID.trim()
+
+    data class MdblistDeviceCode(
+        val deviceCode: String,
+        val userCode: String,
+        val verificationUri: String,
+        val verificationUriComplete: String,
+        val intervalSeconds: Int
+    )
+
+    suspend fun requestMdblistDeviceCode(customClientId: String? = null): MdblistDeviceCode? = withContext(Dispatchers.IO) {
+        try {
+            val clientId = customClientId?.trim()?.takeIf { it.isNotBlank() } ?: MDBLIST_CLIENT_ID
+            if (clientId.isBlank()) return@withContext null
+            val form = FormBody.Builder()
+                .add("client_id", clientId)
+                .add("scope", "write")
+                .build()
+            val req = Request.Builder()
+                .url("https://api.mdblist.com/oauth/device-authorization/")
+                .header("Accept", "application/json")
+                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                .post(form)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    AppLogger.w("TrackerVerify", "service=MDBLIST op=device_code http=${resp.code}")
+                    return@withContext null
+                }
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val deviceCode = obj["device_code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
+                val userCode = obj["user_code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
+                val uri = obj["verification_uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "https://mdblist.com/oauth/device/"
+                val complete = obj["verification_uri_complete"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: "$uri?user_code=${java.net.URLEncoder.encode(userCode, "UTF-8")}"
+                val interval = obj["interval"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(2, 60) ?: 5
+                MdblistDeviceCode(deviceCode, userCode, uri, complete, interval)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            AppLogger.e("TrackerVerify", "service=MDBLIST op=device_code err=${e.message}", e)
+            null
+        }
+    }
+
+    suspend fun pollMdblistDeviceToken(deviceCode: String, customClientId: String? = null): OAuthTokenPair? = withContext(Dispatchers.IO) {
+        try {
+            val clientId = customClientId?.trim()?.takeIf { it.isNotBlank() } ?: MDBLIST_CLIENT_ID
+            if (clientId.isBlank() || deviceCode.isBlank()) return@withContext null
+            val form = FormBody.Builder()
+                .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+                .add("device_code", deviceCode)
+                .add("client_id", clientId)
+                .add("scope", "write")
+                .build()
+            val req = Request.Builder()
+                .url("https://api.mdblist.com/oauth/token/")
+                .header("Accept", "application/json")
+                .header("User-Agent", "OmniTrack/1.0 (Android)")
+                .post(form)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
+                val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                OAuthTokenPair(access, refresh)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
+    }
 
     val TRAKT_CLIENT_ID: String
         get() = customTraktClientId?.takeIf { it.isNotBlank() }
@@ -817,6 +895,34 @@ object TrackerAccountVerifier {
             val tokens = tokenManager.tokens.firstOrNull() ?: return@withLock null
             try {
                 when (key) {
+                    "MDBLIST" -> {
+                        val rt = tokens.mdblistRefreshToken?.trim().orEmpty()
+                        val clientId = MDBLIST_CLIENT_ID
+                        if (rt.isBlank() || clientId.isBlank()) return@withLock null
+                        val form = FormBody.Builder()
+                            .add("grant_type", "refresh_token")
+                            .add("refresh_token", rt)
+                            .add("client_id", clientId)
+                            .build()
+                        val req = Request.Builder()
+                            .url("https://api.mdblist.com/oauth/token/")
+                            .header("Accept", "application/json")
+                            .header("User-Agent", "OmniTrack/1.0 (Android)")
+                            .post(form)
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) {
+                                AppLogger.w("TrackerVerify", "service=MDBLIST op=refresh http=${resp.code}")
+                                return@withLock null
+                            }
+                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                                ?: return@withLock null
+                            val nextRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: rt
+                            tokenManager.saveMdblistTokens(access, nextRefresh)
+                            access
+                        }
+                    }
                     "MAL" -> {
                         val rt = tokens.malRefreshToken?.trim().orEmpty()
                         if (rt.isBlank()) return@withLock null
@@ -1001,9 +1107,16 @@ object TrackerAccountVerifier {
             "VNDB" -> tok.vndbToken?.takeIf { it.isNotBlank() }?.let { verifyVndb(it) } ?: VerificationState.Idle
             "HARDCOVER" -> tok.hardcoverToken?.takeIf { it.isNotBlank() }?.let { verifyHardcover(it) } ?: VerificationState.Idle
             "TMDB" -> tok.tmdbToken?.takeIf { it.isNotBlank() }?.let { verifyTmdb(it, tok.tmdbSessionId) } ?: VerificationState.Idle
-            "MDBLIST" -> com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey
-                .takeIf { it.isNotBlank() && com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled }
-                ?.let { verifyMdblist(it) } ?: VerificationState.Idle
+            "MDBLIST" -> {
+                val oauthTok = tok.mdblistToken?.trim()?.takeIf { it.isNotBlank() }
+                val apiKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistApiKey
+                    .takeIf { it.isNotBlank() && com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled }
+                when {
+                    oauthTok != null -> verifyMdblist(apiKey = "", accessToken = oauthTok)
+                    apiKey != null -> verifyMdblist(apiKey = apiKey, accessToken = null)
+                    else -> VerificationState.Idle
+                }
+            }
             "STEAM" -> if (!tok.steamApiKey.isNullOrBlank() && !tok.steamId64.isNullOrBlank()) {
                 verifySteam(tok.steamApiKey, tok.steamId64)
             } else VerificationState.Idle
@@ -1017,23 +1130,34 @@ object TrackerAccountVerifier {
                 val nextTokens = tokenManager.tokens.firstOrNull() ?: return initial
                 return runVerify(nextTokens)
             }
-            if (key in setOf("ANILIST", "MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK")) {
+            if (key in setOf("ANILIST", "MAL", "TRAKT", "SIMKL", "BANGUMI", "COMICK", "MDBLIST")) {
                 return VerificationState.Failed("Session expired — tap Reconnect")
             }
         }
         return initial
     }
 
-    suspend fun verifyMdblist(apiKey: String): VerificationState = withContext(Dispatchers.IO) {
-        val clean = apiKey.trim()
-        if (clean.isBlank()) return@withContext VerificationState.Idle
+    suspend fun verifyMdblist(apiKey: String = "", accessToken: String? = null): VerificationState = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken?.trim().orEmpty()
+        val cleanKey = apiKey.trim()
+        if (cleanToken.isBlank() && cleanKey.isBlank()) return@withContext VerificationState.Idle
         try {
-            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
-            val request = Request.Builder()
-                .url("https://api.mdblist.com/user?apikey=$encoded")
+            val reqBuilder = Request.Builder()
+                .header("Accept", "application/json")
                 .header("User-Agent", "OmniTrack/1.0 (Android)")
-                .get()
-                .build()
+            val request = if (cleanToken.isNotBlank()) {
+                reqBuilder
+                    .url("https://api.mdblist.com/user")
+                    .header("Authorization", "Bearer $cleanToken")
+                    .get()
+                    .build()
+            } else {
+                val encoded = java.net.URLEncoder.encode(cleanKey, "UTF-8")
+                reqBuilder
+                    .url("https://api.mdblist.com/user?apikey=$encoded")
+                    .get()
+                    .build()
+            }
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext VerificationState.Failed("HTTP ${response.code}")
