@@ -1825,7 +1825,7 @@ fun DetailScreen(
                                             }
                                         }
                                     },
-                                    localEpubByVolumeNumber = localEpubByVolumeNumber,
+                                    localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                                     onOpenLocalEpub = { epub ->
                                         com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
                                             context = context,
@@ -1834,7 +1834,7 @@ fun DetailScreen(
                                             mediaId = item.id
                                         )
                                     },
-                                    onLinkLocalEpubToVolume = if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK) {
+                                    onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
                                         { volNum -> linkEpubTargetVolume = volNum }
                                     } else null
                                 )
@@ -3900,7 +3900,7 @@ fun DetailScreen(
                         onShareCommentToTrakt = { sNum, eNum, comment, spoiler, cb ->
                             viewModel.shareEpisodeCommentToTrakt(sNum, eNum, comment, spoiler, cb)
                         },
-                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                         onOpenLocalEpub = { epub ->
                             com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
                                 context = context,
@@ -3909,7 +3909,7 @@ fun DetailScreen(
                                 mediaId = item.id
                             )
                         },
-                        onLinkLocalEpubToVolume = if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK) {
+                        onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
                             { volNum -> linkEpubTargetVolume = volNum }
                         } else null,
                         presentationSettings = presentationSettings,

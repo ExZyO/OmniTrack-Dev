@@ -599,7 +599,27 @@ object MoonReaderSyncParser {
                 while (c.moveToNext()) tables.add(c.getString(0))
             }
 
-            // 1. Explicit Moon+ `books` table: every book currently on the user's shelf + custom groups/categories
+            // Log non-sensitive table/column schema only (zero user data/paths/tokens)
+            val schemaSummary = tables.mapNotNull { tbl ->
+                runCatching {
+                    val cols = mutableListOf<String>()
+                    db.rawQuery("PRAGMA table_info(\"$tbl\")", null).use { ci ->
+                        val nIdx = ci.getColumnIndex("name")
+                        while (ci.moveToNext()) {
+                            if (nIdx >= 0) cols.add(ci.getString(nIdx))
+                        }
+                    }
+                    "$tbl(${cols.joinToString(",")})"
+                }.getOrNull()
+            }
+            com.omnitrack.app.util.AppLogger.i(
+                "MoonReader",
+                "mrbooks.db schema: ${schemaSummary.joinToString(" | ")}"
+            )
+
+            val ignoredShelves = setOf("", "null", "none", "unclassified", "default", "0", "all", "all books")
+
+            // 1. Explicit Moon+ `books` table: every book currently on the user's shelf + custom groups
             if (tables.any { it.equals("books", ignoreCase = true) }) {
                 runCatching {
                     val bookCols = mutableListOf<String>()
@@ -609,26 +629,41 @@ object MoonReaderSyncParser {
                             if (nIdx >= 0) bookCols.add(ci.getString(nIdx))
                         }
                     }
-                    com.omnitrack.app.util.AppLogger.i(
-                        "MoonReader",
-                        "mrbooks.db tables=${tables.joinToString(",")} booksCols=${bookCols.joinToString(",")}"
-                    )
                     // Strictly read ONLY explicit user-created Moon+ group/bookshelf columns.
                     // Never read `category` or `tag`/`tags` — those contain raw embedded EPUB metadata/subject tags.
                     val shelfColNames = bookCols.filter { col ->
                         val lower = col.lowercase()
-                        lower == "groupname" || lower == "groupbooks" || lower == "bookshelf" ||
+                        lower == "groupname" || lower == "bookshelf" ||
                             lower == "shelf" || lower == "shelves" || lower == "customshelf"
                     }
-                    val ignoredShelves = setOf("", "null", "none", "unclassified", "default", "0", "all", "all books")
+                    val colDistinctCounts = HashMap<String, MutableSet<String>>()
+                    val inspectCols = bookCols.filter { col ->
+                        val l = col.lowercase()
+                        l !in setOf("_id", "book", "filename", "lowerfilename", "author", "description", "thumbfile", "coverfile", "addtime", "lastchapter", "lastposition")
+                    }
                     db.rawQuery("SELECT * FROM books", null).use { c ->
                         val bookIdx = c.getColumnIndex("book")
                         val fileIdx = c.getColumnIndex("filename")
                         val lowerIdx = c.getColumnIndex("lowerFilename")
+                        val groupNameIdx = c.getColumnIndex("groupName").takeIf { it >= 0 }
+                            ?: c.getColumnIndex("groupname").takeIf { it >= 0 }
+                            ?: -1
+                        val groupBooksIdx = c.getColumnIndex("groupBooks").takeIf { it >= 0 }
+                            ?: c.getColumnIndex("groupbooks").takeIf { it >= 0 }
+                            ?: -1
                         val shelfColIndices = shelfColNames.mapNotNull { name ->
                             c.getColumnIndex(name).takeIf { it >= 0 }
                         }
+                        val inspectColIndices = inspectCols.mapNotNull { name ->
+                            c.getColumnIndex(name).takeIf { it >= 0 }?.let { name to it }
+                        }
                         while (c.moveToNext()) {
+                            for ((colName, cIdx) in inspectColIndices) {
+                                val v = runCatching { c.getString(cIdx) }.getOrNull()?.trim().orEmpty()
+                                if (v.isNotEmpty() && v != "0" && v != "null") {
+                                    colDistinctCounts.getOrPut(colName) { HashSet() }.add(v.take(64))
+                                }
+                            }
                             val rawTitle = if (bookIdx >= 0) c.getString(bookIdx).orEmpty().trim() else ""
                             val rawFile = if (fileIdx >= 0) c.getString(fileIdx).orEmpty().trim() else ""
                             val rawLower = if (lowerIdx >= 0) c.getString(lowerIdx).orEmpty().trim() else ""
@@ -637,6 +672,24 @@ object MoonReaderSyncParser {
                             val titleKey = rawTitle.takeIf { it.isNotBlank() }?.let { normalizeMoonBookKey(it) }?.takeIf { it.isNotBlank() }
                             if (fileKey != null) shelfKeys.add(fileKey)
                             if (titleKey != null) shelfKeys.add(titleKey)
+
+                            // Handle Moon+ virtual group container rows: groupName + delimited groupBooks list
+                            if (groupNameIdx >= 0 && groupBooksIdx >= 0) {
+                                val gName = c.getString(groupNameIdx).orEmpty().trim()
+                                val gBooksRaw = c.getString(groupBooksIdx).orEmpty().trim()
+                                if (gName.length >= 2 && gName.lowercase() !in ignoredShelves && gBooksRaw.isNotBlank()) {
+                                    gBooksRaw.split('\n', '|', ';', ',').forEach { rawMember ->
+                                        val cleanMember = rawMember.trim()
+                                            .substringAfterLast('/')
+                                            .substringAfterLast('\\')
+                                            .trim()
+                                        val memberKey = normalizeMoonBookKey(cleanMember)
+                                        if (memberKey.isNotBlank()) {
+                                            bookShelvesByKey.getOrPut(memberKey) { LinkedHashSet() }.add(gName)
+                                        }
+                                    }
+                                }
+                            }
 
                             if (shelfColIndices.isNotEmpty() && (fileKey != null || titleKey != null)) {
                                 val parsedShelves = LinkedHashSet<String>()
@@ -653,6 +706,48 @@ object MoonReaderSyncParser {
                                 if (parsedShelves.isNotEmpty()) {
                                     if (fileKey != null) bookShelvesByKey.getOrPut(fileKey) { LinkedHashSet() }.addAll(parsedShelves)
                                     if (titleKey != null) bookShelvesByKey.getOrPut(titleKey) { LinkedHashSet() }.addAll(parsedShelves)
+                                }
+                            }
+                        }
+                    }
+                    val countSummary = colDistinctCounts.entries
+                        .sortedBy { it.key }
+                        .joinToString(", ") { "${it.key}(distinct=${it.value.size})" }
+                    com.omnitrack.app.util.AppLogger.i(
+                        "MoonReader",
+                        "books non-empty col stats: $countSummary | mappedBookShelves=${bookShelvesByKey.size}"
+                    )
+                }
+            }
+
+            // 1b. Check any dedicated group/shelf/folder tables in mrbooks.db
+            for (tbl in tables) {
+                val tl = tbl.lowercase()
+                if (tl == "books" || tl == "statistics" || tl == "notes" || tl == "android_metadata" || tl == "sqlite_sequence") continue
+                if (tl.contains("group") || tl.contains("shelf") || tl.contains("folder") || tl.contains("collection")) {
+                    runCatching {
+                        db.rawQuery("SELECT * FROM \"$tbl\"", null).use { c ->
+                            val names = c.columnNames
+                            val groupCol = names.indexOfFirst {
+                                val l = it.lowercase()
+                                l.contains("group") || l.contains("shelf") || l == "name" || l == "title"
+                            }
+                            val bookCol = names.indexOfFirst {
+                                val l = it.lowercase()
+                                l.contains("file") || l.contains("book") || l.contains("path")
+                            }
+                            if (groupCol >= 0 && bookCol >= 0 && groupCol != bookCol) {
+                                while (c.moveToNext()) {
+                                    val gName = c.getString(groupCol).orEmpty().trim()
+                                    val bRaw = c.getString(bookCol).orEmpty().trim()
+                                    if (gName.length >= 2 && gName.lowercase() !in ignoredShelves && bRaw.isNotBlank()) {
+                                        bRaw.split('\n', '|', ';', ',').forEach { part ->
+                                            val k = normalizeMoonBookKey(part.substringAfterLast('/').substringAfterLast('\\'))
+                                            if (k.isNotBlank()) {
+                                                bookShelvesByKey.getOrPut(k) { LinkedHashSet() }.add(gName)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -866,9 +866,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
+                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
                         )
                     }
                 }
@@ -897,9 +897,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
+                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
                         )
                     }
                 }
@@ -925,9 +925,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
+                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
+                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
                         )
                         if (idx < filteredSeasonEpisodes.lastIndex) {
                             androidx.compose.material3.HorizontalDivider(
@@ -1483,9 +1483,9 @@ private fun EpisodeHorizontalRow(
                 meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                 isMangaMode = isMangaMode,
                 isLightNovelVolumeMode = isLightNovelVolumeMode,
-                matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
+                matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
                 onOpenLocalEpub = onOpenLocalEpub,
-                onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
+                onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
             )
         }
     }

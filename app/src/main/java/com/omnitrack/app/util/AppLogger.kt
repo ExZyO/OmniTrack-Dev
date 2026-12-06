@@ -139,19 +139,20 @@ object AppLogger {
     }
 
     private fun log(level: LogLevel, tag: String, message: String, tr: Throwable?) {
-        if (!BuildConfig.DEBUG && !_isLoggingEnabled.value && tag != "FATAL_CRASH") return
+        val loggingEnabled = _isLoggingEnabled.value
+        if (level == LogLevel.DEBUG && !BuildConfig.DEBUG && !loggingEnabled) return
 
         val safeMessage = sanitize(message)
 
-        // Mirror to Logcat for ADB / Wireless Debugging
-        when (level) {
-            LogLevel.DEBUG -> Log.d("OmniTrack-$tag", safeMessage, tr)
-            LogLevel.INFO -> Log.i("OmniTrack-$tag", safeMessage, tr)
-            LogLevel.WARN -> Log.w("OmniTrack-$tag", safeMessage, tr)
-            LogLevel.ERROR -> Log.e("OmniTrack-$tag", safeMessage, tr)
+        // Mirror to Logcat in debug builds, when user enabled logging, or for errors
+        if (BuildConfig.DEBUG || loggingEnabled || level == LogLevel.ERROR || tag == "FATAL_CRASH") {
+            when (level) {
+                LogLevel.DEBUG -> Log.d("OmniTrack-$tag", safeMessage, tr)
+                LogLevel.INFO -> Log.i("OmniTrack-$tag", safeMessage, tr)
+                LogLevel.WARN -> Log.w("OmniTrack-$tag", safeMessage, tr)
+                LogLevel.ERROR -> Log.e("OmniTrack-$tag", safeMessage, tr)
+            }
         }
-
-        if (!_isLoggingEnabled.value) return
 
         val stackTrace = tr?.let {
             val sw = StringWriter()
@@ -167,15 +168,20 @@ object AppLogger {
             stackTrace = stackTrace
         )
 
-        // Append to in-memory reactive flow
-        val current = _logs.value.toMutableList()
-        if (current.size >= MAX_IN_MEMORY_LOGS) {
-            current.removeAt(0)
+        // Always keep INFO/WARN/ERROR events in the lightweight in-memory ring buffer
+        // so exported Diagnostics always include app events even in release builds.
+        synchronized(this) {
+            val current = _logs.value.toMutableList()
+            if (current.size >= MAX_IN_MEMORY_LOGS) {
+                current.removeAt(0)
+            }
+            current.add(entry)
+            _logs.value = current
         }
-        current.add(entry)
-        _logs.value = current
 
-        // Append to persistent disk log file
+        if (!loggingEnabled && tag != "FATAL_CRASH") return
+
+        // Append to persistent disk log file only when user enabled disk logging
         try {
             logFile?.appendText(entry.toFormattedString() + "\n")
         } catch (_: Exception) {
