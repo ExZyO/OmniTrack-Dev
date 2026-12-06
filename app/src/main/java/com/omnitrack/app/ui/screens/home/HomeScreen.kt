@@ -2186,6 +2186,27 @@ fun HomeScreen(
                     isLibraryMultiSelect = false
                     selectedLibraryIds = emptySet()
                 },
+                onUnlinkOnlineMetadata = if (uiState.allMediaSummaries.any {
+                        it.id in selectedLibraryIds &&
+                            (it.mediaType == MediaType.NOVEL ||
+                                it.mediaType == MediaType.BOOK ||
+                                it.platform.equals("Local EPUB", ignoreCase = true))
+                    }
+                ) {
+                    {
+                        val ids = selectedLibraryIds
+                        viewModel.batchUnlinkOnlineMetadata(ids) { count ->
+                            val msg = if (count > 0) {
+                                "Unlinked online metadata from $count ${if (count == 1) "entry" else "entries"}"
+                            } else {
+                                "No selected entries had linked online metadata"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                        isLibraryMultiSelect = false
+                        selectedLibraryIds = emptySet()
+                    }
+                } else null,
                 onDeleteSelected = {
                     if (selectedLibraryIds.isNotEmpty()) {
                         showBatchDeleteConfirm = true

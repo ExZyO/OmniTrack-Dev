@@ -190,9 +190,15 @@ fun CustomEntryEditorSheet(
     }
     var formatSubtype by remember(existingItem?.id) {
         mutableStateOf(
-            existingItem?.bookFormat?.takeIf { it.isNotBlank() }
-                ?: existingItem?.comicFormat?.takeIf { it.isNotBlank() }
-                ?: existingItem?.platform.orEmpty()
+            when (
+                val raw = existingItem?.bookFormat?.takeIf { it.isNotBlank() }
+                    ?: existingItem?.comicFormat?.takeIf { it.isNotBlank() }
+                    ?: existingItem?.platform.orEmpty()
+            ) {
+                "WEB_NOVEL" -> "Webnovel"
+                "LIGHT_NOVEL" -> "Light Novel"
+                else -> raw
+            }
         )
     }
     var selectedStatus by remember(existingItem?.id) {

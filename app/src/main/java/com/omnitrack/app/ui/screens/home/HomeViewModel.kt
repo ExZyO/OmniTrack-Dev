@@ -1138,6 +1138,19 @@ class HomeViewModel(
         }
     }
 
+    fun batchUnlinkOnlineMetadata(ids: Collection<Long>, onDone: (Int) -> Unit = {}) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = runCatching {
+                com.omnitrack.app.data.localbooks.LocalEpubScanner.unlinkOnlineMetadataForLocalEpubs(
+                    repository = repository,
+                    targetMediaIds = ids.toSet()
+                )
+            }.getOrDefault(0)
+            onDone(count)
+        }
+    }
+
     fun createCategory(name: String, onCreated: (Long) -> Unit = {}) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return

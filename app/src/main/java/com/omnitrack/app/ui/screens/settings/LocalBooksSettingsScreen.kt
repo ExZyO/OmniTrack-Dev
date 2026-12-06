@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -450,6 +452,86 @@ fun LocalBooksSettingsScreen(
                         checkedThumbColor = AmoledBlack,
                         checkedTrackColor = AccentGold
                     )
+                )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            var showUnlinkAllConfirm by remember { mutableStateOf(false) }
+            var isUnlinkingAll by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isUnlinkingAll) { showUnlinkAllConfirm = true }
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Unlink All Online Metadata",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Reset local EPUBs back to embedded titles & covers (keeps files and progress)",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+                if (isUnlinkingAll) {
+                    CircularProgressIndicator(
+                        color = AccentGold,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (showUnlinkAllConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showUnlinkAllConfirm = false },
+                    containerColor = AmoledBlack,
+                    title = {
+                        Text("Unlink All Online Metadata?", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    },
+                    text = {
+                        Text(
+                            "This will unlink online metadata from all local EPUB entries and restore their local titles and covers. Your EPUB files and reading progress will not be deleted.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showUnlinkAllConfirm = false
+                                scope.launch {
+                                    isUnlinkingAll = true
+                                    val count = runCatching {
+                                        LocalEpubScanner.unlinkOnlineMetadataForLocalEpubs(repository, null)
+                                    }.getOrDefault(0)
+                                    isUnlinkingAll = false
+                                    localStatusText = if (count > 0) {
+                                        "Unlinked online metadata from $count local EPUB ${if (count == 1) "entry" else "entries"}"
+                                    } else {
+                                        "No local EPUB entries had linked online metadata"
+                                    }
+                                    Toast.makeText(context, localStatusText, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        ) {
+                            Text("Unlink All", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showUnlinkAllConfirm = false }) {
+                            Text("Cancel", color = TextMuted)
+                        }
+                    }
                 )
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)

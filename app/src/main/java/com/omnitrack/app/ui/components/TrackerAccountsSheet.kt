@@ -53,7 +53,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -600,27 +606,16 @@ fun TrackerAccountsSheet(
                             }
                         }
                     },
-                    customMdblistClientId = customMdblistClientId,
-                    onSaveCustomMdblistClientId = { newId ->
+                    onMdblistOAuthSignIn = {
                         scope.launch {
-                            app.preferenceManager.updateCustomMdblistClientId(newId)
-                        }
-                    },
-                    onMdblistOAuthSignIn = { overrideClientId ->
-                        scope.launch {
-                            val effectiveId = overrideClientId.trim().ifBlank {
-                                customMdblistClientId.trim().ifBlank { TrackerAccountVerifier.MDBLIST_CLIENT_ID }
-                            }
+                            val effectiveId = TrackerAccountVerifier.MDBLIST_CLIENT_ID.trim()
                             if (effectiveId.isBlank()) {
                                 Toast.makeText(
                                     context,
-                                    "Enter an MDBList OAuth Client ID first, or use your Personal API Key below.",
+                                    "MDBList account sign-in isn't configured in this build — use your Personal API Key below.",
                                     Toast.LENGTH_LONG
                                 ).show()
                                 return@launch
-                            }
-                            if (overrideClientId.trim().isNotBlank() && overrideClientId.trim() != customMdblistClientId.trim()) {
-                                app.preferenceManager.updateCustomMdblistClientId(overrideClientId.trim())
                             }
                             val codeInfo = TrackerAccountVerifier.requestMdblistDeviceCode(effectiveId)
                             if (codeInfo != null) {
@@ -629,7 +624,7 @@ fun TrackerAccountsSheet(
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "Could not start MDBList sign-in. Check your Client ID or use your API Key below.",
+                                    "Could not start MDBList sign-in. Please try again or use your API Key below.",
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -862,21 +857,61 @@ fun TrackerAccountsSheet(
     // MDBList Device Code Dialog
     if (showMdblistDeviceDialog && mdblistDeviceInfo != null) {
         val info = mdblistDeviceInfo!!
+        val resumeChannel = remember(info) { Channel<Unit>(Channel.CONFLATED) }
+        val lifecycleOwner = context as? LifecycleOwner
+        DisposableEffect(lifecycleOwner, info) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    resumeChannel.trySend(Unit)
+                }
+            }
+            lifecycleOwner?.lifecycle?.addObserver(observer)
+            onDispose {
+                lifecycleOwner?.lifecycle?.removeObserver(observer)
+            }
+        }
         LaunchedEffect(info) {
             isPollingMdblist = true
+            var intervalSec = info.intervalSeconds.coerceAtLeast(3)
             while (isPollingMdblist) {
-                delay(info.intervalSeconds * 1000L)
-                val tokenPair = TrackerAccountVerifier.pollMdblistDeviceToken(
+                withTimeoutOrNull(intervalSec * 1000L) {
+                    resumeChannel.receive()
+                }
+                if (!isPollingMdblist) break
+                when (val result = TrackerAccountVerifier.pollMdblistDeviceToken(
                     deviceCode = info.deviceCode,
-                    customClientId = customMdblistClientId
-                )
-                if (tokenPair != null) {
-                    tokenManager.saveMdblistTokens(tokenPair.accessToken, tokenPair.refreshToken)
-                    app.preferenceManager.setMdblistTrackerEnabled(true)
-                    Toast.makeText(context, "MDBList account connected", Toast.LENGTH_LONG).show()
-                    isPollingMdblist = false
-                    showMdblistDeviceDialog = false
-                    break
+                    customClientId = info.clientId
+                )) {
+                    is TrackerAccountVerifier.MdblistDevicePollResult.Authorized -> {
+                        tokenManager.saveMdblistTokens(result.tokens.accessToken, result.tokens.refreshToken)
+                        app.preferenceManager.setMdblistTrackerEnabled(true)
+                        Toast.makeText(context, "MDBList account connected", Toast.LENGTH_LONG).show()
+                        isPollingMdblist = false
+                        showMdblistDeviceDialog = false
+                        break
+                    }
+                    TrackerAccountVerifier.MdblistDevicePollResult.Pending -> Unit
+                    TrackerAccountVerifier.MdblistDevicePollResult.SlowDown -> {
+                        intervalSec = (intervalSec + 5).coerceAtMost(30)
+                    }
+                    TrackerAccountVerifier.MdblistDevicePollResult.Denied -> {
+                        Toast.makeText(context, "MDBList sign-in was declined", Toast.LENGTH_LONG).show()
+                        isPollingMdblist = false
+                        showMdblistDeviceDialog = false
+                        break
+                    }
+                    TrackerAccountVerifier.MdblistDevicePollResult.Expired -> {
+                        Toast.makeText(context, "MDBList sign-in code expired — please try again", Toast.LENGTH_LONG).show()
+                        isPollingMdblist = false
+                        showMdblistDeviceDialog = false
+                        break
+                    }
+                    is TrackerAccountVerifier.MdblistDevicePollResult.Error -> {
+                        Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                        isPollingMdblist = false
+                        showMdblistDeviceDialog = false
+                        break
+                    }
                 }
             }
         }
@@ -1005,9 +1040,7 @@ private fun TrackerAccountDetailView(
     onRefreshCheck: () -> Unit,
     onLaunchOAuth: () -> Unit,
     onTraktDeviceCode: () -> Unit,
-    customMdblistClientId: String = "",
-    onSaveCustomMdblistClientId: (String) -> Unit = {},
-    onMdblistOAuthSignIn: (String) -> Unit = {},
+    onMdblistOAuthSignIn: () -> Unit = {},
     onSaveManualToken: (String) -> Unit,
     onSaveSteam: (String, String) -> Unit,
     onImportLibrary: suspend () -> TrackerImportResult?,
@@ -1412,11 +1445,8 @@ private fun TrackerAccountDetailView(
                     else -> ""
                 }
                 if (service == TrackerServiceId.MDBLIST) {
-                    var mdblistClientIdInput by remember(customMdblistClientId) { mutableStateOf(customMdblistClientId) }
-                    var showClientIdField by remember { mutableStateOf(TrackerAccountVerifier.MDBLIST_CLIENT_ID.isBlank()) }
-
                     Button(
-                        onClick = { onMdblistOAuthSignIn(mdblistClientIdInput) },
+                        onClick = { onMdblistOAuthSignIn() },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -1424,24 +1454,10 @@ private fun TrackerAccountDetailView(
                         Text("Sign in with MDBList Account", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        text = if (showClientIdField) "Optional OAuth Client ID (if not bundled) or use your Personal API Key below:"
-                        else "Connect directly with your MDBList account, or paste a personal API key below.",
+                        text = "Connect directly with your MDBList account, or paste a personal API key below.",
                         fontSize = 11.5.sp,
                         color = TextSecondary
                     )
-                    if (showClientIdField) {
-                        DetailTextInputRow(
-                            label = "MDBList OAuth Client ID (Optional)",
-                            value = mdblistClientIdInput,
-                            onValueChange = {
-                                mdblistClientIdInput = it
-                                onSaveCustomMdblistClientId(it)
-                            },
-                            placeholder = "Paste MDBList OAuth Client ID",
-                            isMasked = false,
-                            onToggleMask = null
-                        )
-                    }
                 }
                 DetailTextInputRow(
                     label = if (service == TrackerServiceId.MDBLIST) "Personal API Key (Optional)" else "${service.title} Personal Token",

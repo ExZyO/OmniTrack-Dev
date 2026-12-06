@@ -631,7 +631,7 @@ fun LinkOnlineMetadataSheet(
     initialQuery: String,
     hasOnlineMetadata: Boolean = false,
     onUnlinkOnlineMetadata: (() -> Unit)? = null,
-    onSearch: suspend (String, String) -> List<SearchResultItem>,
+    onSearch: suspend (String, String, (List<SearchResultItem>) -> Unit) -> List<SearchResultItem>,
     onSelect: (SearchResultItem) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -643,14 +643,24 @@ fun LinkOnlineMetadataSheet(
     var allResults by remember { mutableStateOf<List<SearchResultItem>>(emptyList()) }
     var lastSearchedQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun runSearch(q: String) {
         val trimmed = q.trim()
         if (trimmed.length < 2) return
         lastSearchedQuery = trimmed
-        scope.launch {
+        searchJob?.cancel()
+        searchJob = scope.launch {
             isSearching = true
-            allResults = onSearch(trimmed, "ALL")
+            allResults = emptyList()
+            val finalResults = onSearch(trimmed, "ALL") { partial ->
+                if (partial.isNotEmpty()) {
+                    scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        allResults = partial
+                    }
+                }
+            }
+            allResults = finalResults
             isSearching = false
         }
     }

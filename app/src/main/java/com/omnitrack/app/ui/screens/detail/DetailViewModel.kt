@@ -6925,6 +6925,105 @@ class DetailViewModel(
         }
     }
 
+    private val autoSyncTimestamps = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
+    @Volatile
+    private var lastGlobalMoonAutoSyncMs: Long = 0L
+
+    /**
+     * Quietly checks for fresh updates when opening a library entry's Details page:
+     * - Manga/Novel: pulls latest read chapter & total chapters from Chimanew's live bridge and reloads chapters if newly populated
+     * - Novel/Book with local EPUBs: checks Moon+ Reader Pro progress (2-minute global cooldown)
+     * - Movie/Show/Anime/Manga: checks connected trackers (Trakt/MDBList/AniList/MAL/SIMKL)
+     * Throttled to once per 60 seconds per item to stay lightweight and quota-friendly.
+     */
+    fun autoSyncOnDetailsOpen(context: android.content.Context) {
+        val current = uiState.value.item?.takeIf { it.id > 0L && !uiState.value.isPreviewMode } ?: return
+        val now = System.currentTimeMillis()
+        val last = autoSyncTimestamps[current.id] ?: 0L
+        if (now - last < 60_000L) return
+        autoSyncTimestamps[current.id] = now
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                ?: return@launch
+            val live = repository.getMediaByIdOnce(current.id) ?: current
+
+            // 1. Chimanew Live Bridge check for Manga & Novels
+            if (live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) {
+                val chimanewChanged = runCatching {
+                    com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
+                        context = context,
+                        item = live,
+                        repository = repository,
+                        preferenceManager = prefs
+                    )
+                }.getOrDefault(false)
+                val refreshed = repository.getMediaByIdOnce(live.id) ?: live
+                val needsChapterReload = chimanewChanged ||
+                    (refreshed.mediaType == MediaType.MANGA &&
+                        (refreshed.totalProgress ?: 0.0) > 0.0 &&
+                        _realSeasons.value.isEmpty())
+                if (needsChapterReload) {
+                    latestRoomItemCache[refreshed.id] = refreshed
+                    activeSeriesFetchKey = null
+                    withContext(Dispatchers.Main) {
+                        if (refreshed.mediaType == MediaType.MANGA) {
+                            launchMangaSeriesFetch(refreshed)
+                        } else if (refreshed.mediaType == MediaType.NOVEL) {
+                            launchNovelSeriesFetch(refreshed)
+                        }
+                    }
+                }
+            }
+
+            // 2. Moon+ Reader Pro check for Novels/Books with local EPUBs (2-minute global cooldown)
+            if (live.mediaType == MediaType.NOVEL || live.mediaType == MediaType.BOOK) {
+                val localSettings = prefs.localBooksSettings.first()
+                val moonUri = localSettings.moonSyncFolderUri?.takeIf { it.isNotBlank() }
+                if (moonUri != null &&
+                    now - lastGlobalMoonAutoSyncMs >= 120_000L &&
+                    repository.getLocalEpubsForMediaOnce(live.id).isNotEmpty()
+                ) {
+                    lastGlobalMoonAutoSyncMs = now
+                    val res = runCatching {
+                        com.omnitrack.app.data.localbooks.MoonReaderSyncParser.syncFromMoonFolder(
+                            context = context,
+                            folderUriString = moonUri,
+                            repository = repository
+                        )
+                    }.getOrNull()
+                    if (res != null && res.matchedBooks > 0) {
+                        prefs.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                    }
+                }
+            }
+
+            // 3. Tracker check for Movies/Shows/Anime/Manga
+            if (live.mediaType == MediaType.MOVIE ||
+                live.mediaType == MediaType.SHOW ||
+                live.mediaType == MediaType.ANIME ||
+                live.mediaType == MediaType.MANGA
+            ) {
+                val latestBeforeTracker = repository.getMediaByIdOnce(live.id) ?: live
+                val trackerMsg = runCatching {
+                    trackerSyncEngine?.syncSingleItemFromNuvioReturn(latestBeforeTracker)
+                }.getOrNull()
+                if (!trackerMsg.isNullOrBlank() && latestBeforeTracker.mediaType == MediaType.MANGA) {
+                    val afterTracker = repository.getMediaByIdOnce(live.id) ?: latestBeforeTracker
+                    if ((afterTracker.totalProgress ?: 0.0) > 0.0 && _realSeasons.value.isEmpty()) {
+                        latestRoomItemCache[afterTracker.id] = afterTracker
+                        activeSeriesFetchKey = null
+                        withContext(Dispatchers.Main) {
+                            launchMangaSeriesFetch(afterTracker)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun syncReturnFromExternalPlayer(onSynced: (String) -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
             val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
@@ -6970,21 +7069,77 @@ class DetailViewModel(
 
     suspend fun searchOnlineMetadataForLocalEpub(
         query: String,
-        scope: String = "ALL"
+        scope: String = "ALL",
+        onPartialResults: ((List<com.omnitrack.app.data.search.SearchResultItem>) -> Unit)? = null
     ): List<com.omnitrack.app.data.search.SearchResultItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
         val searchRepo = com.omnitrack.app.data.search.OmniSearchRepository()
-        when (scope.uppercase()) {
-            "BOOK" -> runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.BOOK) }.getOrDefault(emptyList())
-            "LN", "WN" -> runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.NOVEL) }.getOrDefault(emptyList())
-            else -> coroutineScope {
-                val novelsDef = async { runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.NOVEL) }.getOrDefault(emptyList()) }
-                val booksDef = async { runCatching { searchRepo.searchAll(query = trimmed, filter = MediaType.BOOK) }.getOrDefault(emptyList()) }
-                (novelsDef.await() + booksDef.await())
-                    .distinctBy { "${it.mediaType.name}_${it.title.trim().lowercase()}_${it.sourceProvider}" }
+        val mergeLock = Any()
+        var latestNovels = emptyList<com.omnitrack.app.data.search.SearchResultItem>()
+        var latestBooks = emptyList<com.omnitrack.app.data.search.SearchResultItem>()
+        fun merged(): List<com.omnitrack.app.data.search.SearchResultItem> = synchronized(mergeLock) {
+            (latestNovels + latestBooks)
+                .distinctBy { "${it.mediaType.name}_${it.title.trim().lowercase()}_${it.sourceProvider}" }
+        }
+        val completed = withTimeoutOrNull(6_000L) {
+            when (scope.uppercase()) {
+                "BOOK" -> runCatching {
+                    searchRepo.searchAll(
+                        query = trimmed,
+                        filter = MediaType.BOOK,
+                        onPartialResults = { partial ->
+                            synchronized(mergeLock) { latestBooks = partial }
+                            onPartialResults?.invoke(merged())
+                        }
+                    )
+                }.getOrDefault(emptyList())
+                "LN", "WN" -> runCatching {
+                    searchRepo.searchAll(
+                        query = trimmed,
+                        filter = MediaType.NOVEL,
+                        onPartialResults = { partial ->
+                            synchronized(mergeLock) { latestNovels = partial }
+                            onPartialResults?.invoke(merged())
+                        }
+                    )
+                }.getOrDefault(emptyList())
+                else -> coroutineScope {
+                    val novelsDef = async {
+                        runCatching {
+                            searchRepo.searchAll(
+                                query = trimmed,
+                                filter = MediaType.NOVEL,
+                                onPartialResults = { partial ->
+                                    synchronized(mergeLock) { latestNovels = partial }
+                                    onPartialResults?.invoke(merged())
+                                }
+                            )
+                        }.getOrDefault(emptyList())
+                    }
+                    val booksDef = async {
+                        runCatching {
+                            searchRepo.searchAll(
+                                query = trimmed,
+                                filter = MediaType.BOOK,
+                                onPartialResults = { partial ->
+                                    synchronized(mergeLock) { latestBooks = partial }
+                                    onPartialResults?.invoke(merged())
+                                }
+                            )
+                        }.getOrDefault(emptyList())
+                    }
+                    val n = novelsDef.await()
+                    val b = booksDef.await()
+                    synchronized(mergeLock) {
+                        latestNovels = n
+                        latestBooks = b
+                    }
+                    merged()
+                }
             }
         }
+        completed ?: merged()
     }
 
     fun applyOnlineMetadataToLocalEntry(

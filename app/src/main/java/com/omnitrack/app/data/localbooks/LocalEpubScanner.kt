@@ -952,6 +952,80 @@ object LocalEpubScanner {
         return out.toByteArray()
     }
 
+    /**
+     * Unlinks online metadata (AniList/MAL/Hardcover/OpenLibrary/etc.) from local EPUB entries
+     * while preserving all linked EPUB files and reading progress.
+     * Pass [targetMediaIds] = null to unlink all local EPUB entries in the library.
+     */
+    suspend fun unlinkOnlineMetadataForLocalEpubs(
+        repository: MediaRepository,
+        targetMediaIds: Set<Long>? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val candidates = if (targetMediaIds != null) {
+            targetMediaIds.mapNotNull { repository.getMediaByIdOnce(it) }
+        } else {
+            repository.getAllMediaOnce().filter {
+                !it.localEpubUri.isNullOrBlank() ||
+                    it.mediaType == MediaType.BOOK ||
+                    it.mediaType == MediaType.NOVEL
+            }
+        }
+        var unlinkedCount = 0
+        for (item in candidates) {
+            val epubs = repository.getLocalEpubsForMediaOnce(item.id)
+            if (targetMediaIds == null && epubs.isEmpty() && item.localEpubUri.isNullOrBlank()) continue
+            val hasOnlineMeta = item.anilistId != null ||
+                item.malId != null ||
+                item.bangumiId != null ||
+                !item.hardcoverId.isNullOrBlank() ||
+                !item.openLibraryId.isNullOrBlank() ||
+                !item.mangaUpdatesId.isNullOrBlank() ||
+                item.tmdbId != null ||
+                !item.imdbId.isNullOrBlank() ||
+                !item.bannerUrl.isNullOrBlank() ||
+                !item.clearartUrl.isNullOrBlank() ||
+                item.communityScore != null
+            if (!hasOnlineMeta) continue
+
+            val primary = epubs.firstOrNull()
+            val localTitle = primary?.seriesTitle?.takeIf { it.isNotBlank() } ?: item.title
+            val localCover = epubs.firstNotNullOfOrNull { it.coverPath } ?: ""
+            val localAuthor = primary?.author?.takeIf { it.isNotBlank() } ?: item.bookAuthor
+            val localTotal = when {
+                epubs.size > 1 -> epubs.size.toDouble()
+                primary?.chapterCount != null && primary.chapterCount >= 15 -> primary.chapterCount.toDouble()
+                epubs.isNotEmpty() -> null
+                else -> item.totalProgress
+            }
+            val updated = item.copy(
+                title = localTitle,
+                nativeTitle = null,
+                synopsis = null,
+                coverUrl = localCover,
+                bannerUrl = null,
+                customCoverPath = null,
+                customBannerPath = null,
+                clearartUrl = null,
+                bookAuthor = localAuthor,
+                anilistId = null,
+                malId = null,
+                bangumiId = null,
+                hardcoverId = null,
+                openLibraryId = null,
+                mangaUpdatesId = null,
+                tmdbId = null,
+                imdbId = null,
+                communityScore = null,
+                totalProgress = localTotal,
+                platform = if (epubs.size == 1 && (primary?.chapterCount ?: 0) >= 15) "WEB_NOVEL" else "Local EPUB",
+                lastUpdated = System.currentTimeMillis()
+            )
+            repository.updateMedia(updated)
+            unlinkedCount++
+        }
+        unlinkedCount
+    }
+
     private fun saveScaledCover(bytes: ByteArray, key: String, coverDir: File): String? {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

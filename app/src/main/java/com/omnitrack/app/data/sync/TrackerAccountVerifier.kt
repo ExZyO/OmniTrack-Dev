@@ -104,13 +104,26 @@ object TrackerAccountVerifier {
         val userCode: String,
         val verificationUri: String,
         val verificationUriComplete: String,
-        val intervalSeconds: Int
+        val intervalSeconds: Int,
+        val clientId: String
     )
+
+    sealed class MdblistDevicePollResult {
+        data class Authorized(val tokens: OAuthTokenPair) : MdblistDevicePollResult()
+        data object Pending : MdblistDevicePollResult()
+        data object SlowDown : MdblistDevicePollResult()
+        data object Denied : MdblistDevicePollResult()
+        data object Expired : MdblistDevicePollResult()
+        data class Error(val message: String) : MdblistDevicePollResult()
+    }
 
     suspend fun requestMdblistDeviceCode(customClientId: String? = null): MdblistDeviceCode? = withContext(Dispatchers.IO) {
         try {
             val clientId = customClientId?.trim()?.takeIf { it.isNotBlank() } ?: MDBLIST_CLIENT_ID
-            if (clientId.isBlank()) return@withContext null
+            if (clientId.isBlank()) {
+                AppLogger.w("TrackerVerify", "service=MDBLIST op=device_code missing_client_id")
+                return@withContext null
+            }
             val form = FormBody.Builder()
                 .add("client_id", clientId)
                 .add("scope", "write")
@@ -122,18 +135,19 @@ object TrackerAccountVerifier {
                 .post(form)
                 .build()
             client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    AppLogger.w("TrackerVerify", "service=MDBLIST op=device_code http=${resp.code}")
+                    AppLogger.w("TrackerVerify", "service=MDBLIST op=device_code http=${resp.code} body=${raw.take(200)}")
                     return@withContext null
                 }
-                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val obj = json.parseToJsonElement(raw).jsonObject
                 val deviceCode = obj["device_code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
                 val userCode = obj["user_code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
                 val uri = obj["verification_uri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "https://mdblist.com/oauth/device/"
                 val complete = obj["verification_uri_complete"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     ?: "$uri?user_code=${java.net.URLEncoder.encode(userCode, "UTF-8")}"
                 val interval = obj["interval"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(2, 60) ?: 5
-                MdblistDeviceCode(deviceCode, userCode, uri, complete, interval)
+                MdblistDeviceCode(deviceCode, userCode, uri, complete, interval, clientId)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -142,10 +156,13 @@ object TrackerAccountVerifier {
         }
     }
 
-    suspend fun pollMdblistDeviceToken(deviceCode: String, customClientId: String? = null): OAuthTokenPair? = withContext(Dispatchers.IO) {
+    suspend fun pollMdblistDeviceToken(deviceCode: String, customClientId: String? = null): MdblistDevicePollResult = withContext(Dispatchers.IO) {
         try {
             val clientId = customClientId?.trim()?.takeIf { it.isNotBlank() } ?: MDBLIST_CLIENT_ID
-            if (clientId.isBlank() || deviceCode.isBlank()) return@withContext null
+            if (clientId.isBlank() || deviceCode.isBlank()) {
+                AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll missing_params clientIdBlank=${clientId.isBlank()}")
+                return@withContext MdblistDevicePollResult.Error("Missing MDBList Client ID")
+            }
             val form = FormBody.Builder()
                 .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
                 .add("device_code", deviceCode)
@@ -159,15 +176,44 @@ object TrackerAccountVerifier {
                 .post(form)
                 .build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                val access = obj["access_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@withContext null
-                val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                OAuthTokenPair(access, refresh)
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                if (resp.isSuccessful) {
+                    val access = obj?.get("access_token")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    if (access != null) {
+                        val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        AppLogger.i("TrackerVerify", "service=MDBLIST op=device_poll status=authorized hasRefresh=${refresh != null}")
+                        return@withContext MdblistDevicePollResult.Authorized(OAuthTokenPair(access, refresh))
+                    }
+                    AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll http=${resp.code} missing_access_token body=${raw.take(200)}")
+                    return@withContext MdblistDevicePollResult.Error("Invalid token response")
+                }
+                val errCode = obj?.get("error")?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val errDesc = obj?.get("error_description")?.jsonPrimitive?.contentOrNull
+                when (errCode) {
+                    "authorization_pending" -> MdblistDevicePollResult.Pending
+                    "slow_down" -> {
+                        AppLogger.i("TrackerVerify", "service=MDBLIST op=device_poll status=slow_down")
+                        MdblistDevicePollResult.SlowDown
+                    }
+                    "access_denied" -> {
+                        AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll status=access_denied")
+                        MdblistDevicePollResult.Denied
+                    }
+                    "expired_token" -> {
+                        AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll status=expired_token")
+                        MdblistDevicePollResult.Expired
+                    }
+                    else -> {
+                        AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll http=${resp.code} err=$errCode body=${raw.take(200)}")
+                        MdblistDevicePollResult.Error(errDesc?.takeIf { it.isNotBlank() } ?: "MDBList sign-in failed (HTTP ${resp.code})")
+                    }
+                }
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            null
+            AppLogger.w("TrackerVerify", "service=MDBLIST op=device_poll ex=${e.javaClass.simpleName} msg=${e.message}")
+            MdblistDevicePollResult.Pending
         }
     }
 

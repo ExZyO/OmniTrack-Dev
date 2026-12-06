@@ -115,22 +115,24 @@ object ChimanewBridgeManager {
         saveUntrackedEntries(context, filtered)
     }
 
-    /**
-     * Queries Chimanew's live on-device bridge ContentProvider if available.
-     */
-    suspend fun syncFromInstalledChimanew(
-        context: Context,
-        repository: MediaRepository,
-        preferenceManager: PreferenceManager
-    ): Result<ChimanewSyncReport> = withContext(Dispatchers.IO) {
-        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
-            id = "chimanew_sync",
-            label = "Syncing Chimanew library"
-        )
-        try {
-            val pkg = ExternalAppLauncher.findInstalledChimanewPackage(context)
-                ?: return@withContext Result.failure(IllegalStateException("Chimanew is not installed on this device"))
+    @Volatile
+    private var cachedLiveSnapshot: List<ParsedChimanewManga>? = null
 
+    @Volatile
+    private var cachedLiveSnapshotMs: Long = 0L
+
+    private fun queryInstalledChimanewLibrary(
+        context: Context,
+        forceRefresh: Boolean = false
+    ): List<ParsedChimanewManga>? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = cachedLiveSnapshot
+            if (cached != null && now - cachedLiveSnapshotMs < 30_000L) {
+                return cached
+            }
+        }
+        val pkg = ExternalAppLauncher.findInstalledChimanewPackage(context) ?: return null
         val providerUri = Uri.parse("content://$pkg.omnitrack.bridge/library")
         val parsed = mutableListOf<ParsedChimanewManga>()
         val queried = runCatching {
@@ -186,11 +188,91 @@ object ChimanewBridgeManager {
             } ?: false
         }.getOrDefault(false)
 
-        if (!queried) {
-            return@withContext Result.failure(
-                IllegalStateException("Live bridge provider not active in this Chimanew build — use Import .tachibk Backup below")
-            )
+        if (!queried) return null
+        cachedLiveSnapshot = parsed
+        cachedLiveSnapshotMs = now
+        return parsed
+    }
+
+    /**
+     * Lightweight single-item sync against Chimanew's live bridge ContentProvider (30s snapshot cache).
+     * Quietly pulls latest read chapter, total chapter count, and categories when opening a Details page.
+     */
+    suspend fun syncSingleItemFromInstalledChimanew(
+        context: Context,
+        item: MediaItemEntity,
+        repository: MediaRepository,
+        preferenceManager: PreferenceManager
+    ): Boolean = withContext(Dispatchers.IO) {
+        val snapshot = queryInstalledChimanewLibrary(context, forceRefresh = false) ?: return@withContext false
+        if (snapshot.isEmpty()) return@withContext false
+        val index = MangaLookupIndex(listOf(item))
+        val matches = snapshot.filter { index.match(it) != null }
+        if (matches.isEmpty()) return@withContext false
+
+        val bestRead = matches.maxOf { it.highestChapterRead }
+        val bestTotal = matches.maxOf { it.totalChapters }
+        val bestCopy = matches.maxByOrNull { it.highestChapterRead } ?: matches.first()
+        val nextProgress = maxOf(item.currentProgress, bestRead)
+        val nextTotal = when {
+            bestTotal > 0 -> maxOf(item.totalProgress ?: 0.0, bestTotal.toDouble())
+            else -> item.totalProgress
         }
+        val nextStatus = when {
+            nextTotal != null && nextTotal > 0.0 && nextProgress >= nextTotal -> TrackingStatus.COMPLETED
+            nextProgress > 0.0 && item.status == TrackingStatus.PLAN_TO_TRACK -> TrackingStatus.IN_PROGRESS
+            else -> item.status
+        }
+        val nextChimanewId = item.chimanewMangaId ?: bestCopy.chimanewMangaId.takeIf { it > 0L }
+        val nextSourceId = item.chimanewSourceId ?: bestCopy.sourceId.takeIf { it > 0L }
+        val changed = nextProgress != item.currentProgress ||
+            nextTotal != item.totalProgress ||
+            nextStatus != item.status ||
+            nextChimanewId != item.chimanewMangaId ||
+            nextSourceId != item.chimanewSourceId
+
+        if (changed) {
+            val updated = item.copy(
+                currentProgress = nextProgress,
+                totalProgress = nextTotal,
+                status = nextStatus,
+                chimanewMangaId = nextChimanewId,
+                chimanewSourceId = nextSourceId,
+                lastUpdated = System.currentTimeMillis()
+            )
+            repository.updateMedia(updated)
+        }
+
+        val settings = preferenceManager.chimanewBridgeSettings.first()
+        if (settings.syncCategories) {
+            val allCats = matches.flatMap { it.categories }.distinct()
+            if (allCats.isNotEmpty()) {
+                syncMangaCategories(item.id, allCats, repository, preferenceManager)
+            }
+        }
+        changed
+    }
+
+    /**
+     * Queries Chimanew's live on-device bridge ContentProvider if available.
+     */
+    suspend fun syncFromInstalledChimanew(
+        context: Context,
+        repository: MediaRepository,
+        preferenceManager: PreferenceManager
+    ): Result<ChimanewSyncReport> = withContext(Dispatchers.IO) {
+        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+            id = "chimanew_sync",
+            label = "Syncing Chimanew library"
+        )
+        try {
+            ExternalAppLauncher.findInstalledChimanewPackage(context)
+                ?: return@withContext Result.failure(IllegalStateException("Chimanew is not installed on this device"))
+
+            val parsed = queryInstalledChimanewLibrary(context, forceRefresh = true)
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Live bridge provider not active in this Chimanew build — use Import .tachibk Backup below")
+                )
 
             val settings = preferenceManager.chimanewBridgeSettings.first()
             val report = applyParsedLibrary(context, parsed, settings, repository, preferenceManager, "Live Bridge")

@@ -305,7 +305,7 @@ private sealed class DetailNavStep {
 private fun formatReadablePlatformBadge(raw: String?): String? {
     val clean = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
     return when (clean.uppercase()) {
-        "WEB_NOVEL" -> "Web Novel"
+        "WEB_NOVEL" -> "Webnovel"
         "LIGHT_NOVEL" -> "Light Novel"
         "TV_SHORT" -> "TV Short"
         "ONE_SHOT" -> "One Shot"
@@ -457,6 +457,12 @@ fun DetailScreen(
         }
         detailLifecycleOwner.lifecycle.addObserver(observer)
         onDispose { detailLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(item?.id, uiState.isPreviewMode) {
+        val activeId = item?.id ?: -1L
+        if (activeId > 0L && !uiState.isPreviewMode) {
+            viewModel.autoSyncOnDetailsOpen(context)
+        }
     }
     LaunchedEffect(item?.id, item?.tmdbId, item?.imdbId, item?.title, watchRegionPref) {
         item?.let { viewModel.loadWatchProvidersAndAwards(it, watchRegionPref) }
@@ -3478,7 +3484,9 @@ fun DetailScreen(
                             }
                         }
                     } else null,
-                    onSearch = { q, sc -> viewModel.searchOnlineMetadataForLocalEpub(q, sc) },
+                    onSearch = { q, sc, onPartial ->
+                        viewModel.searchOnlineMetadataForLocalEpub(q, sc, onPartial)
+                    },
                     onSelect = { selected ->
                         showLinkOnlineMetadataSheet = false
                         viewModel.applyOnlineMetadataToLocalEntry(selected) {

@@ -740,8 +740,9 @@ fun VolumeChapterDetailSheet(
                     }
                 }
 
-                if (isLightNovelVolumeMode && onLinkLocalEpubToVolume != null) {
+                if (onLinkLocalEpubToVolume != null || localEpubByVolumeNumber.isNotEmpty()) {
                     val matchedVolEpub = localEpubByVolumeNumber[ep.episodeNumber]
+                    val unitLabel = if (isLightNovelVolumeMode) "Vol." else "Ch."
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -759,7 +760,7 @@ fun VolumeChapterDetailSheet(
                                 color = AccentGold
                             )
                             Text(
-                                text = matchedVolEpub?.fileName ?: "No EPUB linked to Vol. ${ep.episodeNumber}",
+                                text = matchedVolEpub?.fileName ?: "No EPUB linked to $unitLabel ${ep.episodeNumber}",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.80f),
                                 maxLines = 1,
@@ -778,19 +779,21 @@ fun VolumeChapterDetailSheet(
                                     Text("Open", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AmoledBlack)
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .clickable { onLinkLocalEpubToVolume(ep.episodeNumber) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = if (matchedVolEpub != null) "Change" else "Link EPUB",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
+                            if (onLinkLocalEpubToVolume != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { onLinkLocalEpubToVolume(ep.episodeNumber) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = if (matchedVolEpub != null) "Change" else "Link EPUB",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }

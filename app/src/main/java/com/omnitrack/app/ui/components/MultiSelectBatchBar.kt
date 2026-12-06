@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -177,6 +178,7 @@ fun MultiSelectBottomActionDock(
     onRemoveFromGroup: (() -> Unit)? = null,
     onOpenDetails: (() -> Unit)? = null,
     onCustomizeArtwork: (() -> Unit)? = null,
+    onUnlinkOnlineMetadata: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
     isInline: Boolean = false,
     modifier: Modifier = Modifier
@@ -487,6 +489,19 @@ fun MultiSelectBottomActionDock(
                         onClick = {
                             showMoreSheet = false
                             onHideFromHistory()
+                        }
+                    )
+                }
+
+                if (onUnlinkOnlineMetadata != null) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                    SheetActionRow(
+                        icon = Icons.Default.LinkOff,
+                        label = "Unlink Online Metadata",
+                        tint = Color(0xFFFCA5A5),
+                        onClick = {
+                            showMoreSheet = false
+                            onUnlinkOnlineMetadata()
                         }
                     )
                 }

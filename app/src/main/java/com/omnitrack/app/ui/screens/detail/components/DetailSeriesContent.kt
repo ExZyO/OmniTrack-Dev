@@ -131,6 +131,8 @@ class DetailSeriesUiState(
     var activeFilter by mutableStateOf("ALL")
     var currentSeasonViewMode by mutableStateOf(initialSeasonViewMode)
     var currentLayoutMode by mutableStateOf(initialLayoutMode)
+    var horizontalJumpTick by mutableStateOf(0)
+    var horizontalJumpTargetIdx by mutableStateOf(0)
 }
 
 @Composable
@@ -234,7 +236,9 @@ fun LazyListScope.detailSeriesItems(
     onJumpToVerticalEpisodeOffset: ((Int) -> Unit)? = null,
     localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
     onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null,
-    onLinkLocalEpubToVolume: ((Int) -> Unit)? = null
+    onLinkLocalEpubToVolume: ((Int) -> Unit)? = null,
+    horizontalJumpTick: Int = 0,
+    horizontalJumpTargetIdx: Int = 0
 ) {
     if (seasons.isEmpty() && episodes.isEmpty() && episodesBySeason.isEmpty()) {
         return
@@ -575,23 +579,43 @@ fun LazyListScope.detailSeriesItems(
                         currentTotalProgress = currentTotalProgress,
                         isMangaMode = isMangaMode
                     )
-                    if (effectiveRenderMode != EpisodeLayoutMode.HORIZONTAL &&
-                        onJumpToVerticalEpisodeOffset != null &&
+                    val canJumpNext = when (effectiveRenderMode) {
+                        EpisodeLayoutMode.HORIZONTAL -> true
+                        else -> onJumpToVerticalEpisodeOffset != null
+                    }
+                    if (canJumpNext &&
                         resumeEpIdx > 0 &&
                         resumeEpIdx < filteredSeasonEpisodes.size &&
                         !filteredSeasonEpisodes[resumeEpIdx].isExtra
                     ) {
                         val nextEpNum = filteredSeasonEpisodes[resumeEpIdx].episodeNumber
+                        val nextLabel = when {
+                            isLightNovelVolumeMode -> "Next: Vol $nextEpNum"
+                            isMangaMode -> "Next: Ch $nextEpNum"
+                            else -> "Next: E$nextEpNum"
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
-                                .clickable { onJumpToVerticalEpisodeOffset(resumeEpIdx) }
+                                .clickable {
+                                    if (effectiveRenderMode == EpisodeLayoutMode.HORIZONTAL) {
+                                        seriesState.horizontalJumpTargetIdx = resumeEpIdx
+                                        seriesState.horizontalJumpTick++
+                                    } else {
+                                        val rowOffset = if (isLightNovelVolumeMode && effectiveRenderMode == EpisodeLayoutMode.POSTER_GRID) {
+                                            resumeEpIdx / 3
+                                        } else {
+                                            resumeEpIdx
+                                        }
+                                        onJumpToVerticalEpisodeOffset?.invoke(rowOffset)
+                                    }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isMangaMode) "Next: Ch $nextEpNum" else "Next: E$nextEpNum",
+                                text = nextLabel,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
@@ -796,7 +820,9 @@ fun LazyListScope.detailSeriesItems(
                         isLightNovelVolumeMode = isLightNovelVolumeMode,
                         localEpubByVolumeNumber = localEpubByVolumeNumber,
                         onOpenLocalEpub = onOpenLocalEpub,
-                        onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
+                        onLinkLocalEpubToVolume = onLinkLocalEpubToVolume,
+                        horizontalJumpTick = seriesState.horizontalJumpTick,
+                        horizontalJumpTargetIdx = seriesState.horizontalJumpTargetIdx
                     )
                 }
             }
@@ -827,9 +853,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
+                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
                         )
                     }
                 }
@@ -858,9 +884,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
+                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
                         )
                     }
                 }
@@ -886,9 +912,9 @@ fun LazyListScope.detailSeriesItems(
                             meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                             isMangaMode = isMangaMode,
                             isLightNovelVolumeMode = isLightNovelVolumeMode,
-                            matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                            matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
                             onOpenLocalEpub = onOpenLocalEpub,
-                            onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
+                            onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
                         )
                         if (idx < filteredSeasonEpisodes.lastIndex) {
                             androidx.compose.material3.HorizontalDivider(
@@ -1348,7 +1374,9 @@ private fun EpisodeHorizontalRow(
     isLightNovelVolumeMode: Boolean = false,
     localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyMap(),
     onOpenLocalEpub: ((com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> Unit)? = null,
-    onLinkLocalEpubToVolume: ((Int) -> Unit)? = null
+    onLinkLocalEpubToVolume: ((Int) -> Unit)? = null,
+    horizontalJumpTick: Int = 0,
+    horizontalJumpTargetIdx: Int = 0
 ) {
     val cardWidth = if (isLightNovelVolumeMode) {
         (146.dp * scale).coerceAtLeast(124.dp)
@@ -1400,6 +1428,13 @@ private fun EpisodeHorizontalRow(
         }
     }
 
+    LaunchedEffect(horizontalJumpTick) {
+        if (horizontalJumpTick > 0 && episodes.isNotEmpty()) {
+            val safeIdx = horizontalJumpTargetIdx.coerceIn(0, episodes.lastIndex)
+            listState.animateScrollToItem(safeIdx)
+        }
+    }
+
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
@@ -1435,9 +1470,9 @@ private fun EpisodeHorizontalRow(
                 meta = episodeMetaMap[episode.seasonNumber to episode.episodeNumber],
                 isMangaMode = isMangaMode,
                 isLightNovelVolumeMode = isLightNovelVolumeMode,
-                matchedLocalEpub = if (isLightNovelVolumeMode) localEpubByVolumeNumber[episode.episodeNumber] else null,
+                matchedLocalEpub = localEpubByVolumeNumber[episode.episodeNumber],
                 onOpenLocalEpub = onOpenLocalEpub,
-                onLinkLocalEpubToVolume = if (isLightNovelVolumeMode) onLinkLocalEpubToVolume else null
+                onLinkLocalEpubToVolume = onLinkLocalEpubToVolume
             )
         }
     }
