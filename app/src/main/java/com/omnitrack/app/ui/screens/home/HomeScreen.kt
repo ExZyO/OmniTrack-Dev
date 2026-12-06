@@ -1404,17 +1404,32 @@ fun HomeScreen(
                                                 null
                                             } else {
                                                 val orderedCoverMembers = (if (matchingMembersInTab.isNotEmpty() && !isAllTab) matchingMembersInTab else members)
-                                                val previewCovers = orderedCoverMembers.take(4).mapNotNull { m ->
-                                                    val s = summaryById[m.mediaId] ?: return@mapNotNull null
-                                                    (s.customCoverPath?.takeIf { it.isNotBlank() } ?: s.coverUrl).takeIf { it.isNotBlank() }
+                                                val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(4)
+                                                val previewItems = previewSummaries.map { s ->
+                                                    com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
+                                                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
+                                                        title = s.title,
+                                                        author = s.bookAuthor,
+                                                        mediaType = s.mediaType,
+                                                        isCustomEntry = s.isCustomEntry,
+                                                        localEpubUri = s.localEpubUri,
+                                                        platform = s.platform,
+                                                        fanficFandom = s.fanficPrimaryFandom,
+                                                        fanficSiteCode = s.fanficSourceSite,
+                                                        fanficRating = s.fanficRating,
+                                                        fanficWordCount = s.fanficWordCount,
+                                                        fanficIsCrossover = s.fanficIsCrossover
+                                                    )
                                                 }
+                                                val previewCovers = previewItems.mapNotNull { it.coverUrl }
                                                 val countForTab = if (isAllTab) members.size else matchingMembersInTab.size
                                                 LibraryGroupCardModel(
                                                     groupId = g.id,
                                                     name = g.name,
                                                     itemCount = countForTab,
                                                     previewCoverUrls = previewCovers,
-                                                    updatedAtMs = g.updatedAtMs
+                                                    updatedAtMs = g.updatedAtMs,
+                                                    previewItems = previewItems
                                                 )
                                             }
                                         }

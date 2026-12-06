@@ -315,11 +315,66 @@ fun EditorialTypographicCover(
     badgeLabel: String? = null,
     footerLabel: String? = null,
     compact: Boolean = false,
+    mini: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = remember(title, author) {
         val seed = (title.trim() + "|" + author.orEmpty().trim()).hashCode()
         FANFIC_PALETTES[abs(seed) % FANFIC_PALETTES.size]
+    }
+    if (mini) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.topColor, palette.bottomColor)
+                    )
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.accentColor.copy(alpha = 0.60f),
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+                    .border(
+                        width = 0.6.dp,
+                        color = palette.accentColor.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(4.dp)
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = title.ifBlank { "Untitled" },
+                    color = Color(0xFFF8FAFC),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
+                    lineHeight = 10.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        return
     }
     val topLabel = badgeLabel?.trim()?.takeIf { it.isNotBlank() } ?: "LOCAL BOOK"
     val bottomLabel = footerLabel?.trim()?.takeIf { it.isNotBlank() } ?: "OmniTrack"

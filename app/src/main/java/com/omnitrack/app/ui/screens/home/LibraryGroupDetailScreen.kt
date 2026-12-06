@@ -1233,12 +1233,7 @@ private fun GroupFullCoverListRow(
                 .clip(RoundedCornerShape(8.dp))
                 .background(DarkSurfaceCard)
         ) {
-            AsyncImage(
-                model = if (coverUrl.startsWith("http")) LosslessCoverMapper.toGridThumbnailUrl(coverUrl) else coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            GroupMemberThumbnail(item = item)
             if (isSelectionMode) {
                 Box(
                     modifier = Modifier
@@ -1454,7 +1449,6 @@ private fun GroupReorderList(
                         .padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val coverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
                     Box(
                         modifier = Modifier
                             .width(40.dp)
@@ -1462,12 +1456,7 @@ private fun GroupReorderList(
                             .clip(RoundedCornerShape(6.dp))
                             .background(DarkSurfaceCard)
                     ) {
-                        AsyncImage(
-                            model = if (coverUrl.startsWith("http")) LosslessCoverMapper.toGridThumbnailUrl(coverUrl) else coverUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        GroupMemberThumbnail(item = item)
                     }
 
                     Column(
@@ -1667,7 +1656,6 @@ private fun AddEntriesToGroupSheet(
             ) {
                 items(candidates, key = { it.id }) { item ->
                     val checked = item.id in selectedIds
-                    val coverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1685,12 +1673,7 @@ private fun AddEntriesToGroupSheet(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(DarkSurfaceCard)
                         ) {
-                            AsyncImage(
-                                model = if (coverUrl.startsWith("http")) LosslessCoverMapper.toGridThumbnailUrl(coverUrl) else coverUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            GroupMemberThumbnail(item = item)
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1751,5 +1734,54 @@ private fun AddEntriesToGroupSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GroupMemberThumbnail(
+    item: MediaCardSummary,
+    modifier: Modifier = Modifier
+) {
+    val preferred = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(item)
+    val model = remember(preferred) {
+        com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(preferred, preferGridThumbnail = true)
+    }
+    var failed by remember(model) { mutableStateOf(false) }
+
+    if (model != null && !failed) {
+        AsyncImage(
+            model = model,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            onError = { failed = true },
+            modifier = modifier.fillMaxSize()
+        )
+    } else if (item.mediaType == MediaType.FANFICTION) {
+        com.omnitrack.app.ui.components.FanficTypographicCover(
+            title = item.title,
+            author = item.bookAuthor,
+            fandom = item.fanficPrimaryFandom,
+            siteCode = item.fanficSourceSite,
+            rating = item.fanficRating,
+            wordCount = item.fanficWordCount,
+            isCrossover = item.fanficIsCrossover,
+            compact = true,
+            modifier = modifier.fillMaxSize()
+        )
+    } else {
+        com.omnitrack.app.ui.components.EditorialTypographicCover(
+            title = item.title,
+            author = item.bookAuthor,
+            badgeLabel = com.omnitrack.app.ui.components.resolveEditorialCoverBadge(
+                mediaType = item.mediaType,
+                isCustomEntry = item.isCustomEntry,
+                localEpubUri = item.localEpubUri,
+                platform = item.platform
+            ),
+            footerLabel = item.mediaType.displayName,
+            compact = true,
+            mini = true,
+            modifier = modifier.fillMaxSize()
+        )
     }
 }

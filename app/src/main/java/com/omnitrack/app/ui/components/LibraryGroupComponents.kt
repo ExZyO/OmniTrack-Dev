@@ -26,6 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.omnitrack.app.data.artwork.LosslessCoverMapper
+import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.LibraryGroupCardStyle
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -51,13 +56,83 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
 @Immutable
+data class LibraryGroupPreviewItem(
+    val coverUrl: String? = null,
+    val title: String,
+    val author: String? = null,
+    val mediaType: MediaType = MediaType.BOOK,
+    val isCustomEntry: Boolean = false,
+    val localEpubUri: String? = null,
+    val platform: String? = null,
+    val fanficFandom: String? = null,
+    val fanficSiteCode: String? = null,
+    val fanficRating: String? = null,
+    val fanficWordCount: Int? = null,
+    val fanficIsCrossover: Boolean = false
+)
+
+@Immutable
 data class LibraryGroupCardModel(
     val groupId: Long,
     val name: String,
     val itemCount: Int,
-    val previewCoverUrls: List<String>,
-    val updatedAtMs: Long
+    val previewCoverUrls: List<String> = emptyList(),
+    val updatedAtMs: Long,
+    val previewItems: List<LibraryGroupPreviewItem> = emptyList()
 )
+
+@Composable
+private fun GroupPreviewCoverTile(
+    item: LibraryGroupPreviewItem?,
+    fallbackUrl: String? = null,
+    mini: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rawCover = item?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackUrl?.takeIf { it.isNotBlank() }
+    val coilModel = remember(rawCover) {
+        ArtworkModelResolver.toCoilModel(rawCover, preferGridThumbnail = true)
+    }
+    var loadFailed by remember(coilModel) { mutableStateOf(false) }
+
+    if (coilModel != null && !loadFailed) {
+        AsyncImage(
+            model = coilModel,
+            contentDescription = item?.title,
+            contentScale = ContentScale.Crop,
+            onError = { loadFailed = true },
+            modifier = modifier.fillMaxSize()
+        )
+    } else if (item != null) {
+        if (item.mediaType == MediaType.FANFICTION) {
+            FanficTypographicCover(
+                title = item.title,
+                author = item.author,
+                fandom = item.fanficFandom,
+                siteCode = item.fanficSiteCode,
+                rating = item.fanficRating,
+                wordCount = item.fanficWordCount,
+                isCrossover = item.fanficIsCrossover,
+                compact = true,
+                modifier = modifier.fillMaxSize()
+            )
+        } else {
+            EditorialTypographicCover(
+                title = item.title,
+                author = item.author,
+                badgeLabel = resolveEditorialCoverBadge(
+                    mediaType = item.mediaType,
+                    isCustomEntry = item.isCustomEntry,
+                    localEpubUri = item.localEpubUri,
+                    platform = item.platform
+                ),
+                footerLabel = item.mediaType.displayName,
+                compact = true,
+                mini = mini,
+                modifier = modifier.fillMaxSize()
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -68,6 +143,7 @@ fun LibraryGroupGridCard(
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val items = group.previewItems.take(4)
     val covers = group.previewCoverUrls.take(4)
     Column(
         modifier = modifier
@@ -108,13 +184,13 @@ fun LibraryGroupGridCard(
                             .clip(RoundedCornerShape(10.dp))
                             .background(DarkSurfaceCard)
                     ) {
+                        val leadItem = items.firstOrNull()
                         val leadUrl = covers.firstOrNull()
-                        if (!leadUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = LosslessCoverMapper.toLosslessUrl(leadUrl),
-                                contentDescription = group.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                        if (leadItem != null || !leadUrl.isNullOrBlank()) {
+                            GroupPreviewCoverTile(
+                                item = leadItem,
+                                fallbackUrl = leadUrl,
+                                mini = false
                             )
                         } else {
                             Box(
@@ -159,15 +235,11 @@ fun LibraryGroupGridCard(
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(DarkSurfaceElevated)
                         ) {
-                            val c0 = covers.getOrNull(0)
-                            if (!c0.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = LosslessCoverMapper.toLosslessUrl(c0),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                            GroupPreviewCoverTile(
+                                item = items.getOrNull(0),
+                                fallbackUrl = covers.getOrNull(0),
+                                mini = true
+                            )
                         }
                         Column(
                             modifier = Modifier
@@ -182,15 +254,11 @@ fun LibraryGroupGridCard(
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(DarkSurfaceElevated)
                             ) {
-                                val c1 = covers.getOrNull(1) ?: covers.getOrNull(0)
-                                if (!c1.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = LosslessCoverMapper.toLosslessUrl(c1),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                                GroupPreviewCoverTile(
+                                    item = items.getOrNull(1) ?: items.getOrNull(0),
+                                    fallbackUrl = covers.getOrNull(1) ?: covers.getOrNull(0),
+                                    mini = true
+                                )
                             }
                             Box(
                                 modifier = Modifier
@@ -199,15 +267,11 @@ fun LibraryGroupGridCard(
                                     .clip(RoundedCornerShape(7.dp))
                                     .background(DarkSurfaceElevated)
                             ) {
-                                val c2 = covers.getOrNull(2) ?: covers.getOrNull(1)
-                                if (!c2.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = LosslessCoverMapper.toLosslessUrl(c2),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                                GroupPreviewCoverTile(
+                                    item = items.getOrNull(2) ?: items.getOrNull(1),
+                                    fallbackUrl = covers.getOrNull(2) ?: covers.getOrNull(1),
+                                    mini = true
+                                )
                             }
                         }
                     }
@@ -241,7 +305,7 @@ fun LibraryGroupGridCard(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 for (colIdx in 0..1) {
-                                    val url = covers.getOrNull(rowIdx * 2 + colIdx)
+                                    val idx = rowIdx * 2 + colIdx
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -249,14 +313,11 @@ fun LibraryGroupGridCard(
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(DarkSurfaceElevated)
                                     ) {
-                                        if (!url.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = LosslessCoverMapper.toLosslessUrl(url),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
+                                        GroupPreviewCoverTile(
+                                            item = items.getOrNull(idx),
+                                            fallbackUrl = covers.getOrNull(idx),
+                                            mini = true
+                                        )
                                     }
                                 }
                             }
@@ -295,6 +356,7 @@ fun LibraryGroupListRow(
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val items = group.previewItems.take(4)
     val covers = group.previewCoverUrls.take(4)
     Row(
         modifier = modifier
@@ -336,7 +398,7 @@ fun LibraryGroupListRow(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 for (c in 0..1) {
-                                    val u = covers.getOrNull(r * 2 + c)
+                                    val idx = r * 2 + c
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -344,14 +406,11 @@ fun LibraryGroupListRow(
                                             .clip(RoundedCornerShape(3.dp))
                                             .background(DarkSurfaceCard)
                                     ) {
-                                        if (!u.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = LosslessCoverMapper.toLosslessUrl(u),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
+                                        GroupPreviewCoverTile(
+                                            item = items.getOrNull(idx),
+                                            fallbackUrl = covers.getOrNull(idx),
+                                            mini = true
+                                        )
                                     }
                                 }
                             }
@@ -359,13 +418,13 @@ fun LibraryGroupListRow(
                     }
                 }
                 else -> {
-                    val lead = covers.firstOrNull()
-                    if (!lead.isNullOrBlank()) {
-                        AsyncImage(
-                            model = LosslessCoverMapper.toLosslessUrl(lead),
-                            contentDescription = group.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                    val leadItem = items.firstOrNull()
+                    val leadUrl = covers.firstOrNull()
+                    if (leadItem != null || !leadUrl.isNullOrBlank()) {
+                        GroupPreviewCoverTile(
+                            item = leadItem,
+                            fallbackUrl = leadUrl,
+                            mini = true
                         )
                     } else {
                         Box(

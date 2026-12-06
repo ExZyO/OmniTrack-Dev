@@ -120,7 +120,7 @@ fun DiscoverCustomizerSheet(
                 DiscoverShelfDef(
                     id = "addon_${addon.id}_${cat.type}_${cat.id}",
                     category = selectedShelfCategory,
-                    key = cat.id,
+                    shelfKey = cat.id,
                     title = "${cat.name} · ${addon.name}"
                 )
             }
