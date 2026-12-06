@@ -786,6 +786,7 @@ object MoonReaderSyncParser {
                             lower == "shelf" || lower == "shelves" || lower == "customshelf"
                     }
                     val colDistinctCounts = HashMap<String, MutableSet<String>>()
+                    var bak2RowsCount = 0
                     val inspectCols = bookCols.filter { col ->
                         val l = col.lowercase()
                         l !in setOf("_id", "book", "filename", "lowerfilename", "author", "description", "thumbfile", "coverfile", "addtime", "lastchapter", "lastposition")
@@ -809,7 +810,6 @@ object MoonReaderSyncParser {
                         val inspectColIndices = inspectCols.mapNotNull { name ->
                             c.getColumnIndex(name).takeIf { it >= 0 }?.let { name to it }
                         }
-                        var bak2RowsCount = 0
                         while (c.moveToNext()) {
                             for ((colName, cIdx) in inspectColIndices) {
                                 val v = runCatching { c.getString(cIdx) }.getOrNull()?.trim().orEmpty()

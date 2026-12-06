@@ -107,9 +107,9 @@ private fun GroupPreviewCoverTile(
             FanficTypographicCover(
                 title = item.title,
                 author = item.author,
-                fandom = item.fanficFandom,
-                siteCode = item.fanficSiteCode,
-                rating = item.fanficRating,
+                primaryFandom = item.fanficFandom,
+                sourceSite = item.fanficSiteCode,
+                ratingCode = item.fanficRating,
                 wordCount = item.fanficWordCount,
                 isCrossover = item.fanficIsCrossover,
                 compact = true,

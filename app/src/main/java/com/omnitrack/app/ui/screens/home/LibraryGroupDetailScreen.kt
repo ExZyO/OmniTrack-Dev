@@ -1760,9 +1760,9 @@ private fun GroupMemberThumbnail(
         com.omnitrack.app.ui.components.FanficTypographicCover(
             title = item.title,
             author = item.bookAuthor,
-            fandom = item.fanficPrimaryFandom,
-            siteCode = item.fanficSourceSite,
-            rating = item.fanficRating,
+            primaryFandom = item.fanficPrimaryFandom,
+            sourceSite = item.fanficSourceSite,
+            ratingCode = item.fanficRating,
             wordCount = item.fanficWordCount,
             isCrossover = item.fanficIsCrossover,
             compact = true,
