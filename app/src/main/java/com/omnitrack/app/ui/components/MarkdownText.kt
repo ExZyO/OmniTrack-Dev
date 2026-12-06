@@ -58,6 +58,20 @@ fun parseMarkdownToAnnotatedString(
                         append(content)
                     }
                 }
+                // Horizontal rule (---, ***, ___)
+                trimmed == "---" || trimmed == "***" || trimmed == "___" -> {
+                    // Blank separator instead of raw dashes
+                }
+                // Blockquote (> ...)
+                trimmed.startsWith(">") -> {
+                    val content = trimmed.removePrefix(">").trimStart()
+                    withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Bold)) {
+                        append("▎ ")
+                    }
+                    if (content.isNotEmpty()) {
+                        appendFormattedInline(content, TextSecondary, codeColor)
+                    }
+                }
                 // Bullet item (- or *)
                 trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                     val content = trimmed.substring(2).trim()
@@ -100,8 +114,8 @@ private fun AnnotatedString.Builder.appendFormattedInline(
     textColor: Color,
     codeColor: Color
 ) {
-    // Regex matching bold, code, and italic tokens
-    val regex = Regex("""(\*\*(.+?)\*\*|`([^`]+)`|\*([^*]+)\*)""")
+    // Regex matching bold+italic, bold, code, and italic tokens
+    val regex = Regex("""(\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|`([^`]+)`|\*([^*]+)\*)""")
     var lastIndex = 0
 
     for (match in regex.findAll(text)) {
@@ -114,6 +128,19 @@ private fun AnnotatedString.Builder.appendFormattedInline(
 
         val fullMatch = match.value
         when {
+            // Bold + Italic: ***text***
+            fullMatch.startsWith("***") && fullMatch.endsWith("***") && fullMatch.length > 6 -> {
+                val content = fullMatch.removeSurrounding("***")
+                withStyle(
+                    SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = FontStyle.Italic,
+                        color = textColor
+                    )
+                ) {
+                    append(content)
+                }
+            }
             // Bold: **text**
             fullMatch.startsWith("**") && fullMatch.endsWith("**") -> {
                 val boldContent = fullMatch.removeSurrounding("**")
