@@ -656,8 +656,8 @@ fun HomeScreen(
                         },
                         onAddFromQueue = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
-                                val askCat = promptCategoriesOnAdd && promptCategoriesInQueue
-                                val askGrp = promptGroupOnAdd && promptGroupInQueue
+                                val askCat = promptCategoriesInQueue
+                                val askGrp = promptGroupInQueue
                                 if (askCat || askGrp) {
                                     pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
@@ -1661,8 +1661,8 @@ fun HomeScreen(
                         },
                         onAddFromQueue = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
-                                val askCat = promptCategoriesOnAdd && promptCategoriesInQueue
-                                val askGrp = promptGroupOnAdd && promptGroupInQueue
+                                val askCat = promptCategoriesInQueue
+                                val askGrp = promptGroupInQueue
                                 if (askCat || askGrp) {
                                     pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
@@ -2360,8 +2360,8 @@ fun HomeScreen(
         }
 
         pendingOrganizeAdded?.let { (addedMediaId, addedTitle, isFromQueue) ->
-            val showCats = if (isFromQueue) (promptCategoriesOnAdd && promptCategoriesInQueue) else promptCategoriesOnAdd
-            val showGrps = if (isFromQueue) (promptGroupOnAdd && promptGroupInQueue) else promptGroupOnAdd
+            val showCats = if (isFromQueue) promptCategoriesInQueue else promptCategoriesOnAdd
+            val showGrps = if (isFromQueue) promptGroupInQueue else promptGroupOnAdd
             AddToLibraryOrganizeSheet(
                 entryTitle = addedTitle,
                 showCategoriesSection = showCats,

@@ -81,6 +81,10 @@ class MediaRepository(
         localEpubDao?.updateVolumeLabel(uri, label, sortKey)
     }
 
+    suspend fun updateLocalEpubMoonProgress(uri: String, percent: Float?) {
+        localEpubDao?.updateMoonProgressPercent(uri, percent)
+    }
+
     suspend fun updateLocalEpubSortOrders(orderedUris: List<String>) {
         orderedUris.forEachIndexed { idx, uri ->
             localEpubDao?.updateManualSortOrder(uri, idx)

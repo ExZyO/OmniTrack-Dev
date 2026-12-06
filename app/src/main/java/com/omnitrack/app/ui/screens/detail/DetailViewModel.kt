@@ -5557,6 +5557,9 @@ class DetailViewModel(
     ) {
         if (activeMediaId <= 0L || pairs.isEmpty()) return
         repository.setMultipleEpisodesWatched(activeMediaId, pairs, watched)
+        if (!watched && (activeItem.mediaType == MediaType.NOVEL || activeItem.mediaType == MediaType.BOOK)) {
+            syncLocalEpubsForVolumeReadChange(activeMediaId, pairs.map { it.second }.toSet(), markRead = false)
+        }
         refreshSiblingSeasonBridge()
 
         val sibMap = _siblingSeasonEntities.value
@@ -7255,17 +7258,45 @@ class DetailViewModel(
         }
     }
 
+    private suspend fun syncLocalEpubsForVolumeReadChange(
+        mediaId: Long,
+        volumeNumbers: Set<Int>,
+        markRead: Boolean
+    ) {
+        if (mediaId <= 0L || volumeNumbers.isEmpty() || markRead) return
+        val epubs = repository.getLocalEpubsForMediaOnce(mediaId)
+        epubs.forEachIndexed { idx, epub ->
+            val volNum = epub.volumeNumber?.takeIf { it in 1..999 } ?: (idx + 1)
+            if (volNum in volumeNumbers && (epub.moonProgressPercent ?: 0f) >= 95f) {
+                repository.updateLocalEpubMoonProgress(epub.uri, null)
+            }
+        }
+    }
+
     fun toggleLocalEpubReadState(volumeIndex: Int, epub: com.omnitrack.app.data.db.entity.LocalEpubFileEntity, markRead: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
-            val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (volumeIndex + 1)
-            repository.setEpisodeWatched(currentId, 1, volNum, markRead)
-            val watchedCount = repository.getAllEpisodeProgressOnce(currentId).count { it.isWatched }.toDouble()
+            val volNum = epub.volumeNumber?.takeIf { it in 1..999 } ?: (volumeIndex + 1)
+            val targetSeason = _episodesBySeason.value.entries
+                .firstOrNull { (_, eps) -> eps.any { it.episodeNumber == volNum } }?.key ?: 1
+            repository.setEpisodeWatched(currentId, targetSeason, volNum, markRead)
+            if (!markRead) {
+                repository.updateLocalEpubMoonProgress(epub.uri, null)
+            }
+            val watchedCount = repository.getAllEpisodeProgressOnce(currentId)
+                .filter { it.isWatched }
+                .map { it.episodeNumber }
+                .distinct()
+                .size
+                .toDouble()
             val live = repository.getMediaByIdOnce(currentId) ?: return@launch
             val epubCount = repository.getLocalEpubsForMediaOnce(currentId).size.toDouble()
             val total = live.totalProgress?.takeIf { it > 0.0 } ?: epubCount.takeIf { it > 0.0 }
             val nextStatus = when {
                 total != null && watchedCount >= total && watchedCount > 0.0 -> TrackingStatus.COMPLETED
+                !markRead && live.status == TrackingStatus.COMPLETED && (total == null || watchedCount < total) -> {
+                    if (watchedCount > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK
+                }
                 watchedCount > 0.0 && live.status == TrackingStatus.PLAN_TO_TRACK -> TrackingStatus.IN_PROGRESS
                 else -> live.status
             }

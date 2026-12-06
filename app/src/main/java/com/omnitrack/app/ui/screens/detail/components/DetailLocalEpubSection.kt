@@ -243,7 +243,8 @@ fun DetailLocalEpubSection(
                 ?: epub.volumeNumber?.let { "Vol. $it" }
                 ?: epub.displayTitle
             val subtitle = when {
-                pct != null && pct >= 95f -> "100% read \u00B7 Moon+ Reader Pro"
+                isCompleted && pct != null && pct >= 95f -> "100% read \u00B7 Moon+ Reader Pro"
+                isCompleted -> "Read \u00B7 ${epub.fileName.substringBeforeLast('.')}"
                 pct != null && pct >= 1f -> "${pct.roundToInt()}% read \u00B7 Moon+ Reader Pro"
                 epub.chapterCount != null && epub.chapterCount >= 15 -> "${epub.chapterCount} chapters \u00B7 ${epub.fileName.substringBeforeLast('.')}"
                 else -> epub.fileName.substringBeforeLast('.')

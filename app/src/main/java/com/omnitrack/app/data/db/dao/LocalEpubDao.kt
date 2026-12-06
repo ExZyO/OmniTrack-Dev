@@ -33,6 +33,9 @@ interface LocalEpubDao {
     @Query("UPDATE local_epub_files SET manualSortOrder = :order WHERE uri = :uri")
     suspend fun updateManualSortOrder(uri: String, order: Int)
 
+    @Query("UPDATE local_epub_files SET moonProgressPercent = :percent WHERE uri = :uri")
+    suspend fun updateMoonProgressPercent(uri: String, percent: Float?)
+
     @Query("UPDATE local_epub_files SET mediaId = :newMediaId, manualSortOrder = NULL WHERE uri = :uri")
     suspend fun reassignSingleUriMediaId(uri: String, newMediaId: Long)
 

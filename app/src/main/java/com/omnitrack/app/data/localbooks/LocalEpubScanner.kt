@@ -105,17 +105,27 @@ object LocalEpubScanner {
                             repository = repository,
                             onProgress = { msg ->
                                 _scanState.value = _scanState.value.copy(statusText = msg)
-                                val fracMatch = Regex("\\((\\d+)/(\\d+)\\)").find(msg)
-                                val pct = fracMatch?.let { m ->
+                                val fracMatch = Regex("(\\d+)\\s*/\\s*(\\d+)").find(msg)
+                                val rawRatio = fracMatch?.let { m ->
                                     val cur = m.groupValues[1].toFloatOrNull() ?: 0f
                                     val tot = m.groupValues[2].toFloatOrNull() ?: 0f
                                     if (tot > 0f) (cur / tot).coerceIn(0f, 1f) else null
+                                }
+                                val scaledPct = when {
+                                    msg.startsWith("Finalizing", ignoreCase = true) -> 0.99f
+                                    msg.startsWith("Saving", ignoreCase = true) ||
+                                        msg.startsWith("Matching", ignoreCase = true) ||
+                                        msg.startsWith("Organizing", ignoreCase = true) -> {
+                                        if (rawRatio != null) 0.75f + (rawRatio * 0.23f) else 0.76f
+                                    }
+                                    rawRatio != null -> rawRatio * 0.75f
+                                    else -> null
                                 }
                                 com.omnitrack.app.data.sync.GlobalSyncStatusManager.update(
                                     id = "local_epub_scan",
                                     label = "Scanning local books",
                                     detail = msg,
-                                    progress = pct
+                                    progress = scaledPct
                                 )
                             }
                         )
@@ -355,13 +365,35 @@ object LocalEpubScanner {
             scannedEntities.associate { it.uri to listOf(it) }
         }
 
+        onProgress("Organizing ${groups.size} book series...")
         val allLibrary = repository.getAllMediaOnce().toMutableList()
+        val mediaById = HashMap<Long, MediaItemEntity>(allLibrary.size * 2)
+        val novelBookByNormKey = HashMap<String, MediaItemEntity>(allLibrary.size * 2)
+        fun indexMedia(lib: MediaItemEntity) {
+            mediaById[lib.id] = lib
+            if (lib.mediaType == MediaType.NOVEL || lib.mediaType == MediaType.BOOK) {
+                normalizeMatchKey(lib.title).takeIf { it.isNotBlank() }?.let { novelBookByNormKey.putIfAbsent(it, lib) }
+                lib.nativeTitle?.let { normalizeMatchKey(it) }?.takeIf { it.isNotBlank() }?.let { novelBookByNormKey.putIfAbsent(it, lib) }
+                lib.searchAliases?.split("|")?.forEach { alias ->
+                    normalizeMatchKey(alias).takeIf { it.isNotBlank() }?.let { novelBookByNormKey.putIfAbsent(it, lib) }
+                }
+            }
+        }
+        allLibrary.forEach(::indexMedia)
+
         val searchRepo = if (settings.autoLinkOnlineMetadata) OmniSearchRepository() else null
         var linkedCount = 0
         var createdCount = 0
         val finalEntities = mutableListOf<LocalEpubFileEntity>()
+        val totalGroups = groups.size
+        var groupIdx = 0
 
         for ((_, groupFiles) in groups) {
+            groupIdx++
+            if (groupIdx == 1 || groupIdx % 10 == 0 || groupIdx >= totalGroups - 5) {
+                val verb = if (searchRepo != null) "Matching & saving books" else "Saving books"
+                onProgress("$verb ($groupIdx/$totalGroups)...")
+            }
             val primaryFile = groupFiles.first()
             val singleFileChapters = if (groupFiles.size == 1) primaryFile.chapterCount?.takeIf { it >= 15 } else null
             val isMultiVol = folder.combineSeries && (groupFiles.size > 1 || groupFiles.any { it.volumeNumber != null })
@@ -378,19 +410,11 @@ object LocalEpubScanner {
 
             // 1. Try matching by previously assigned mediaId (if still in Library)
             val prevMediaId = groupFiles.firstNotNullOfOrNull { it.mediaId }
-            var matchedItem = prevMediaId?.let { id -> allLibrary.firstOrNull { it.id == id } }
+            var matchedItem = prevMediaId?.let { mediaById[it] }
 
-            // 2. Otherwise match against existing Library Novel/Book by title / nativeTitle / searchAliases
+            // 2. Otherwise match against existing Library Novel/Book by indexed normalized title / nativeTitle / searchAliases
             if (matchedItem == null && normalizedGroupKey.isNotBlank()) {
-                matchedItem = allLibrary.firstOrNull { lib ->
-                    (lib.mediaType == MediaType.NOVEL || lib.mediaType == MediaType.BOOK) && (
-                        normalizeMatchKey(lib.title) == normalizedGroupKey ||
-                            (!lib.nativeTitle.isNullOrBlank() && normalizeMatchKey(lib.nativeTitle) == normalizedGroupKey) ||
-                            (!lib.searchAliases.isNullOrBlank() && lib.searchAliases.split("|").any {
-                                normalizeMatchKey(it) == normalizedGroupKey
-                            })
-                        )
-                }
+                matchedItem = novelBookByNormKey[normalizedGroupKey]
             }
 
             val bestOpenFile = groupFiles.firstOrNull { (it.moonProgressPercent ?: 0f) in 1f..94.9f }
@@ -411,8 +435,8 @@ object LocalEpubScanner {
                 )
                 if (updated != matchedItem) {
                     repository.updateMedia(updated)
-                    val idx = allLibrary.indexOfFirst { it.id == updated.id }
-                    if (idx >= 0) allLibrary[idx] = updated
+                    mediaById[updated.id] = updated
+                    if (normalizedGroupKey.isNotBlank()) novelBookByNormKey[normalizedGroupKey] = updated
                 }
                 matchedItem.id
             } else {
@@ -428,10 +452,12 @@ object LocalEpubScanner {
                     localEpubFolderId = folder.id
                 )
 
-                // Optional Auto-Link Online Metadata (OFF by default)
+                // Optional Auto-Link Online Metadata (OFF by default, strict 4s timeout per lookup)
                 if (searchRepo != null && entryTitle.length >= 2) {
                     runCatching {
-                        val results = searchRepo.searchAll(query = entryTitle, filter = targetMediaType)
+                        val results = withTimeoutOrNull(4_000L) {
+                            searchRepo.searchAll(query = entryTitle, filter = targetMediaType)
+                        }.orEmpty()
                         val best = results.firstOrNull {
                             normalizeMatchKey(it.title) == normalizedGroupKey ||
                                 normalizeMatchKey(it.title).contains(normalizedGroupKey) ||
@@ -458,7 +484,7 @@ object LocalEpubScanner {
 
                 val newId = repository.insertMedia(draft)
                 createdCount++
-                allLibrary.add(draft.copy(id = newId))
+                indexMedia(draft.copy(id = newId))
                 newId
             }
 
@@ -467,6 +493,7 @@ object LocalEpubScanner {
             }
         }
 
+        onProgress("Finalizing ${finalEntities.size} EPUB links...")
         repository.upsertLocalEpubs(finalEntities)
         EpubScanResult(
             totalEpubs = finalEntities.size,

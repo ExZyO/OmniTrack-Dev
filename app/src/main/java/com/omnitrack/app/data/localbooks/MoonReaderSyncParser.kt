@@ -786,8 +786,10 @@ object MoonReaderSyncParser {
             if (epubs.isEmpty()) continue
 
             val finishedVols = epubs.filter { (it.moonProgressPercent ?: 0f) >= 95f }
-            val completedPairs = finishedVols.mapNotNull { e ->
-                e.volumeNumber?.takeIf { it > 0 }?.let { 1 to it }
+            val completedPairs = epubs.mapIndexedNotNull { idx, e ->
+                if ((e.moonProgressPercent ?: 0f) < 95f) return@mapIndexedNotNull null
+                val volNum = e.volumeNumber?.takeIf { it in 1..999 } ?: (idx + 1)
+                1 to volNum
             }
             if (completedPairs.isNotEmpty()) {
                 repository.markEpisodesWatchedAdditive(mediaId, completedPairs)
