@@ -320,6 +320,35 @@ data class ChimanewBridgeSettings(
     val lastSyncSummary: String = ""
 )
 
+@Serializable
+data class CatalogAddonCatalogDef(
+    val type: String,
+    val id: String,
+    val name: String,
+    val supportsSearch: Boolean = false,
+    val isSearchOnly: Boolean = false
+)
+
+@Serializable
+data class InstalledCatalogAddon(
+    val id: String,
+    val name: String,
+    val manifestUrl: String,
+    val baseUrl: String,
+    val queryString: String = "",
+    val enabled: Boolean = true,
+    val showOnHome: Boolean = true,
+    val showInDiscover: Boolean = true,
+    val supportsMeta: Boolean = false,
+    val catalogs: List<CatalogAddonCatalogDef> = emptyList()
+)
+
+@Serializable
+data class CatalogAddonsSettings(
+    val addons: List<InstalledCatalogAddon> = emptyList(),
+    val useAddonsForDetailsMeta: Boolean = true
+)
+
 enum class BannerSizing(val displayName: String, val description: String) {
     CINEMA_SHOWCASE("Cinema Showcase Card", "Widescreen 16:9 + Ambient Aura"),
     FULL_BLEED("Full-Bleed Hero", "Edge-to-edge tall showcase")
@@ -861,6 +890,7 @@ class PreferenceManager(private val context: Context) {
         val LIB_FILTER_LOCAL_EPUBS_ONLY = booleanPreferencesKey("lib_filter_local_epubs_only")
         val LOCAL_BOOKS_SETTINGS_JSON = stringPreferencesKey("local_books_settings_json")
         val CHIMANEW_BRIDGE_SETTINGS_JSON = stringPreferencesKey("chimanew_bridge_settings_json")
+        val CATALOG_ADDONS_SETTINGS_JSON = stringPreferencesKey("catalog_addons_settings_json")
         val LIB_GROUP_CARD_STYLE = stringPreferencesKey("lib_group_card_style")
         val LIB_SHOW_GROUP_MEDIUM_LABELS = booleanPreferencesKey("lib_show_group_medium_labels")
         val LIB_OPENED_GROUP_GRID_VIEW = booleanPreferencesKey("lib_opened_group_grid_view")
@@ -2493,6 +2523,29 @@ class PreferenceManager(private val context: Context) {
             else runCatching { codec.decodeFromString<ChimanewBridgeSettings>(raw) }.getOrDefault(ChimanewBridgeSettings())
             val next = transform(current)
             prefs[PreferencesKeys.CHIMANEW_BRIDGE_SETTINGS_JSON] = codec.encodeToString(ChimanewBridgeSettings.serializer(), next)
+        }
+    }
+
+    val catalogAddonsSettings: Flow<CatalogAddonsSettings> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.CATALOG_ADDONS_SETTINGS_JSON].orEmpty()
+            if (raw.isBlank()) CatalogAddonsSettings()
+            else runCatching {
+                kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+                    .decodeFromString<CatalogAddonsSettings>(raw)
+            }.getOrDefault(CatalogAddonsSettings())
+        }
+        .distinctUntilChanged()
+
+    suspend fun updateCatalogAddonsSettings(transform: (CatalogAddonsSettings) -> CatalogAddonsSettings) {
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+        context.dataStore.edit { prefs ->
+            val raw = prefs[PreferencesKeys.CATALOG_ADDONS_SETTINGS_JSON].orEmpty()
+            val current = if (raw.isBlank()) CatalogAddonsSettings()
+            else runCatching { codec.decodeFromString<CatalogAddonsSettings>(raw) }.getOrDefault(CatalogAddonsSettings())
+            val next = transform(current)
+            prefs[PreferencesKeys.CATALOG_ADDONS_SETTINGS_JSON] = codec.encodeToString(CatalogAddonsSettings.serializer(), next)
         }
     }
 

@@ -903,6 +903,34 @@ class DetailViewModel(
 
         enrichmentFetchJob?.cancel()
         enrichmentFetchJob = viewModelScope.launch(Dispatchers.IO) {
+            // Optional Catalog Addon Metadata Enrichment (non-destructive, fills missing fields only)
+            runCatching {
+                val prefs = preferenceManager
+                    ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                val addonSettings = prefs?.catalogAddonsSettings?.first()
+                if (addonSettings != null && addonSettings.useAddonsForDetailsMeta && addonSettings.addons.any { it.enabled && it.supportsMeta }) {
+                    val addonMeta = com.omnitrack.app.data.addons.CatalogAddonRepository.fetchMetaDetails(addonSettings, item)
+                    if (addonMeta != null) {
+                        val live = if (item.id > 0L) repository.getMediaByIdOnce(item.id) ?: item else item
+                        val patched = live.copy(
+                            synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: addonMeta.synopsis,
+                            bannerUrl = live.bannerUrl?.takeIf { it.isNotBlank() } ?: addonMeta.bannerUrl,
+                            clearartUrl = live.clearartUrl?.takeIf { it.isNotBlank() } ?: addonMeta.clearartUrl,
+                            imdbId = live.imdbId?.takeIf { it.isNotBlank() } ?: addonMeta.imdbId,
+                            releaseYear = live.releaseYear?.takeIf { it.isNotBlank() } ?: addonMeta.releaseYear,
+                            communityScore = live.communityScore ?: addonMeta.communityScore
+                        )
+                        if (patched != live) {
+                            if (patched.id > 0L) {
+                                repository.updateMedia(patched)
+                                latestRoomItemCache[patched.id] = patched
+                            } else {
+                                updatePreviewEntity { patched }
+                            }
+                        }
+                    }
+                }
+            }
             fun isStillCurrentItem(): Boolean {
                 if (!isActive) return false
                 return if (item.id > 0L) {

@@ -109,6 +109,32 @@ class HomeViewModel(
 
     private val _categoryDiscoverShelves = MutableStateFlow<Map<HomeRowKey, List<SearchResultItem>>>(emptyMap())
     val categoryDiscoverShelves: StateFlow<Map<HomeRowKey, List<SearchResultItem>>> = _categoryDiscoverShelves.asStateFlow()
+
+    private val _addonRails = MutableStateFlow<List<com.omnitrack.app.data.addons.AddonCatalogRail>>(emptyList())
+    val addonRails: StateFlow<List<com.omnitrack.app.data.addons.AddonCatalogRail>> = _addonRails.asStateFlow()
+    private var lastAddonSettingsSignature: String = ""
+
+    fun loadCatalogAddonRails(
+        settings: com.omnitrack.app.data.preferences.CatalogAddonsSettings,
+        force: Boolean = false
+    ) {
+        val sig = settings.addons.filter { it.enabled }.joinToString("|") {
+            "${it.id}:${it.manifestUrl}:${it.showOnHome}:${it.showInDiscover}:${it.catalogs.size}"
+        }
+        if (sig.isBlank()) {
+            lastAddonSettingsSignature = ""
+            _addonRails.value = emptyList()
+            return
+        }
+        if (!force && sig == lastAddonSettingsSignature && _addonRails.value.isNotEmpty()) return
+        lastAddonSettingsSignature = sig
+        viewModelScope.launch {
+            val rails = runCatching {
+                com.omnitrack.app.data.addons.CatalogAddonRepository.fetchAllAddonRails(settings)
+            }.getOrDefault(emptyList())
+            _addonRails.value = rails
+        }
+    }
     private val loadingDiscoverShelves = java.util.Collections.synchronizedSet(mutableSetOf<HomeRowKey>())
     private val homeDiscoverPages = java.util.concurrent.ConcurrentHashMap<HomeRowKey, Int>()
 
@@ -612,7 +638,10 @@ class HomeViewModel(
         onAdded: (Long) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val entity = searchResult.toMediaItemEntity(status)
+            val enrichedSearch = runCatching {
+                com.omnitrack.app.data.addons.CatalogAddonRepository.enrichAddonItemForLibraryOrPreview(searchResult)
+            }.getOrDefault(searchResult)
+            val entity = enrichedSearch.toMediaItemEntity(status)
             val newId = repository.insertMedia(entity)
             if (newId > 0L) {
                 runCatching {

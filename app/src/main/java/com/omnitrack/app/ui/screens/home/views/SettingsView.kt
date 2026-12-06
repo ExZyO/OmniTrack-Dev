@@ -108,6 +108,7 @@ fun SettingsView(
     onNavigateToManageCategories: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
     onNavigateToChimanewBridge: () -> Unit = {},
+    onNavigateToCatalogAddons: () -> Unit = {},
     onOpenHomeCustomizer: () -> Unit = {},
     onOpenDiscoverCustomizer: () -> Unit = {},
     onOpenFanficSites: () -> Unit = {},
@@ -267,6 +268,12 @@ fun SettingsView(
             onClick = onNavigateToChimanewBridge
         ),
         SettingRowEntry(
+            icon = Icons.Default.Explore,
+            title = "Catalog Addons",
+            keywords = "addons catalog metadata aiometadata bingecat stremio manifest discover home",
+            onClick = onNavigateToCatalogAddons
+        ),
+        SettingRowEntry(
             icon = Icons.Default.Speed,
             title = "Performance & Smoothness",
             keywords = "performance mode lag fps blur gpu animation cache memory optimization smooth",
@@ -311,15 +318,12 @@ fun SettingsView(
             icon = Icons.Default.Palette,
             title = SettingsSection.APPEARANCE.title,
             keywords = "appearance layout home discover visual colors details poster artwork",
-            trailingText = presentationSettings.detailsPagePresentation.displayName,
             onClick = { activeSection = SettingsSection.APPEARANCE }
         ),
         SettingRowEntry(
             icon = Icons.Default.CloudSync,
             title = SettingsSection.LIBRARY_TRACKING.title,
             keywords = "library tracking accounts categories fanfiction release alerts",
-            trailingText = if (connectedCount > 0) "$connectedCount linked" else null,
-            accentIcon = connectedCount > 0,
             onClick = { activeSection = SettingsSection.LIBRARY_TRACKING }
         ),
         SettingRowEntry(
@@ -331,14 +335,13 @@ fun SettingsView(
         SettingRowEntry(
             icon = Icons.Default.Tune,
             title = SettingsSection.ADVANCED.title,
-            keywords = "advanced local books epub moon reader chimanew bridge performance diagnostics",
+            keywords = "advanced local books epub moon reader chimanew bridge performance diagnostics addons",
             onClick = { activeSection = SettingsSection.ADVANCED }
         ),
         SettingRowEntry(
             icon = Icons.Default.Info,
             title = SettingsSection.ABOUT.title,
             keywords = "about updates version guide licenses",
-            trailingText = "v${BuildConfig.VERSION_NAME}",
             onClick = { activeSection = SettingsSection.ABOUT }
         )
     )

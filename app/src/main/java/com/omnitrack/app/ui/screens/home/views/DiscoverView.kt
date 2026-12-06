@@ -205,6 +205,13 @@ fun DiscoverView(
     val aiResolutionBanner by bannerFlow.collectAsState()
     val storedUseAi by useAiFlow.collectAsState()
     val discoverShelves by shelvesFlow.collectAsState()
+    val addonRailsFlow = remember(homeViewModel) {
+        homeViewModel?.addonRails ?: MutableStateFlow<List<com.omnitrack.app.data.addons.AddonCatalogRail>>(emptyList())
+    }
+    val addonRails by addonRailsFlow.collectAsState()
+    val catalogAddonsSettings by prefManager.catalogAddonsSettings.collectAsState(
+        initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
+    )
     val useAiSearch = storedUseAi ?: aiSearchSetting
     val watchRegionPref by prefManager.watchProviderRegion.collectAsState(
         initial = PreferenceManager.cachedWatchProviderRegion
@@ -513,6 +520,25 @@ fun DiscoverView(
                         )
                     } else if (filterToRun != MediaType.ALL) {
                         results = results.filter { it.mediaType == filterToRun }
+                    }
+                    if (catalogAddonsSettings.addons.any { it.enabled }) {
+                        val addonHits = runCatching {
+                            com.omnitrack.app.data.addons.CatalogAddonRepository.searchEnabledAddons(
+                                settings = catalogAddonsSettings,
+                                query = queryToRun,
+                                mediaType = filterToRun
+                            )
+                        }.getOrDefault(emptyList())
+                        if (addonHits.isNotEmpty()) {
+                            val existingKeys = results.mapTo(HashSet()) {
+                                "${it.mediaType.name}_${it.imdbId ?: it.tmdbId ?: it.anilistId ?: it.title.trim().lowercase()}"
+                            }
+                            val extra = addonHits.filter { hit ->
+                                val k = "${hit.mediaType.name}_${hit.imdbId ?: hit.tmdbId ?: hit.anilistId ?: hit.title.trim().lowercase()}"
+                                existingKeys.add(k)
+                            }
+                            results = results + extra
+                        }
                     }
                     if (myGen == searchGenRef.get() && filterFlow.value == selectedFilter) {
                         resultsFlow.value = results
@@ -1858,6 +1884,75 @@ fun DiscoverView(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Catalog Addon Rails configured for Discover (AIOMetadata / BingeCat / custom manifests)
+                val visibleDiscoverAddonRails = addonRails.filter { rail ->
+                    rail.showInDiscover &&
+                        rail.items.isNotEmpty() &&
+                        (selectedFilter == MediaType.ALL || rail.mediaType == selectedFilter)
+                }
+                visibleDiscoverAddonRails.forEach { rail ->
+                    item(key = "discover_${rail.railId}") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = rail.title,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = rail.addonName,
+                                    fontSize = 11.5.sp,
+                                    color = TextSecondary.copy(alpha = 0.7f)
+                                )
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                lazyRowItemsIndexed(
+                                    items = rail.items,
+                                    key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
+                                ) { _, item ->
+                                    val inLib = findLibraryMatch(allMedia, item)
+                                    NuvioRailPosterCard(
+                                        title = item.title,
+                                        coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                                        fallbackCoverUrl = item.coverUrl,
+                                        healMediaId = inLib?.id,
+                                        subtitle = item.releaseYear ?: item.mediaType.displayName,
+                                        rating = item.communityScore,
+                                        inLibraryBadge = inLib != null,
+                                        onClick = {
+                                            if (inLib != null) {
+                                                onItemClick(inLib.id)
+                                            } else {
+                                                scope.launch {
+                                                    val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository
+                                                        .enrichAddonItemForLibraryOrPreview(item)
+                                                    com.omnitrack.app.data.model.EphemeralPreviewHolder.previewItem =
+                                                        bridged.toMediaItemEntity()
+                                                    onItemClick(-1L)
+                                                }
+                                            }
+                                        },
+                                        cardWidth = 114.dp
+                                    )
                                 }
                             }
                         }

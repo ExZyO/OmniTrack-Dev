@@ -210,6 +210,7 @@ fun HomeScreen(
     onNavigateToManageCategories: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
     onNavigateToChimanewBridge: () -> Unit = {},
+    onNavigateToCatalogAddons: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenAboutLicenses: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -219,6 +220,12 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val prefManager = remember(context) { (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager }
     val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
+    val catalogAddonsSettings by prefManager.catalogAddonsSettings.collectAsState(
+        initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
+    )
+    LaunchedEffect(catalogAddonsSettings) {
+        viewModel.loadCatalogAddonRails(catalogAddonsSettings)
+    }
     val customPosterPattern by prefManager.customPosterUrlPattern.collectAsState(initial = "")
     val mediaCategoryPrefs by prefManager.mediaCategoryPrefs.collectAsState(
         initial = PreferenceManager.cachedMediaCategoryPrefs
@@ -1719,6 +1726,7 @@ fun HomeScreen(
                         onNavigateToManageCategories = onNavigateToManageCategories,
                         onNavigateToLocalBooks = onNavigateToLocalBooks,
                         onNavigateToChimanewBridge = onNavigateToChimanewBridge,
+                        onNavigateToCatalogAddons = onNavigateToCatalogAddons,
                         onOpenHomeCustomizer = { showHomeCustomizerSheet = true },
                         onOpenDiscoverCustomizer = { showDiscoverCustomizerSheet = true },
                         onOpenFanficSites = {
