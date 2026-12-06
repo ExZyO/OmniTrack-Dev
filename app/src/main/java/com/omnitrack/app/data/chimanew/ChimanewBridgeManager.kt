@@ -93,10 +93,33 @@ object ChimanewBridgeManager {
         val trackerTitle: String
     )
 
+    @Volatile
+    private var cachedDuplicateMap: Map<String, List<ChimanewSourceCopy>>? = null
+
     fun getDuplicateCopiesForMedia(context: Context, mediaId: Long): List<ChimanewSourceCopy> {
         if (mediaId <= 0L) return emptyList()
         return loadDuplicateMap(context)[mediaId.toString()].orEmpty()
     }
+
+    fun peekCachedTotalChapters(item: MediaItemEntity): Int {
+        val snapshot = cachedLiveSnapshot ?: return 0
+        if (snapshot.isEmpty()) return 0
+        val index = MangaLookupIndex(listOf(item))
+        return snapshot
+            .asSequence()
+            .filter { index.match(it) != null }
+            .maxOfOrNull { it.totalChapters } ?: 0
+    }
+
+    suspend fun resolveMangaIdOffMainThread(context: Context, item: MediaItemEntity): Long? =
+        withContext(Dispatchers.IO) {
+            val snapshot = queryInstalledChimanewLibrary(context, forceRefresh = false) ?: return@withContext null
+            if (snapshot.isEmpty()) return@withContext null
+            val index = MangaLookupIndex(listOf(item))
+            val matches = snapshot.filter { index.match(it) != null }
+            matches.maxByOrNull { it.highestChapterRead }?.chimanewMangaId?.takeIf { it > 0L }
+                ?: matches.firstOrNull { it.chimanewMangaId > 0L }?.chimanewMangaId
+        }
 
     fun loadUntrackedEntries(context: Context): List<UntrackedChimanewEntry> {
         val file = File(context.filesDir, UNTRACKED_CACHE_FILE)
@@ -605,14 +628,21 @@ object ChimanewBridgeManager {
     }
 
     private fun loadDuplicateMap(context: Context): Map<String, List<ChimanewSourceCopy>> {
+        cachedDuplicateMap?.let { return it }
         val file = File(context.filesDir, DUPLICATES_CACHE_FILE)
-        if (!file.exists()) return emptyMap()
-        return runCatching {
+        if (!file.exists()) {
+            cachedDuplicateMap = emptyMap()
+            return emptyMap()
+        }
+        val decoded = runCatching {
             json.decodeFromString<Map<String, List<ChimanewSourceCopy>>>(file.readText())
         }.getOrDefault(emptyMap())
+        cachedDuplicateMap = decoded
+        return decoded
     }
 
     private fun saveDuplicateMap(context: Context, map: Map<String, List<ChimanewSourceCopy>>) {
+        cachedDuplicateMap = map
         runCatching {
             File(context.filesDir, DUPLICATES_CACHE_FILE).writeText(json.encodeToString(map))
         }

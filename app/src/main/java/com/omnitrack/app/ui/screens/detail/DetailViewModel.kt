@@ -4201,18 +4201,51 @@ class DetailViewModel(
     private fun launchMangaSeriesFetch(item: MediaItemEntity) {
         val seriesGen = activeTransitionGen
         seriesFetchJob?.cancel()
+        val cachedBridgeTotal = com.omnitrack.app.data.chimanew.ChimanewBridgeManager.peekCachedTotalChapters(item)
+        val instantTotal = maxOf(
+            item.totalProgress?.toInt() ?: 0,
+            item.currentProgress.toInt(),
+            cachedBridgeTotal
+        ).coerceIn(0, 2000)
+        if (instantTotal > 0 && _realEpisodes.value.size < instantTotal) {
+            val instantSeason = com.omnitrack.app.data.model.MediaSeason(
+                seasonNumber = 1,
+                name = "Chapters",
+                episodeCount = instantTotal,
+                posterUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
+            )
+            val instantEps = (1..instantTotal).map { ch ->
+                com.omnitrack.app.data.model.MediaEpisode(
+                    id = ch.toLong(),
+                    episodeNumber = ch,
+                    seasonNumber = 1,
+                    title = "Chapter $ch",
+                    overview = null,
+                    stillUrl = null,
+                    airDate = null,
+                    runtimeMinutes = null
+                )
+            }
+            _isMangaSeasonGrouped.value = false
+            _realSeasons.value = listOf(instantSeason)
+            _episodesBySeason.value = mapOf(1 to instantEps)
+            _selectedSeasonNumber.value = 1
+            _realEpisodes.value = instantEps
+            markTransitionSeriesReady(seriesGen)
+        }
         seriesFetchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val mangaAliases = (item.searchAliases?.split("|").orEmpty() + _synonyms.value)
                     .map { it.trim() }
                     .filter { it.isNotBlank() }
                     .distinct()
+                val effectiveKnownTotal = maxOf(item.totalProgress?.toInt() ?: 0, cachedBridgeTotal).takeIf { it > 0 }
                 val content = enrichmentRepository.fetchMangaVolumesAndChapters(
                     title = item.title,
                     anilistId = item.anilistId,
                     malId = item.malId,
                     mangadexId = item.mangadexId,
-                    knownTotalChapters = item.totalProgress?.toInt(),
+                    knownTotalChapters = effectiveKnownTotal,
                     fallbackCoverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl,
                     englishTitle = _englishTitle.value,
                     romajiTitle = _romajiTitle.value,
@@ -7090,9 +7123,12 @@ class DetailViewModel(
                 }.getOrDefault(false)
                 val refreshed = repository.getMediaByIdOnce(live.id) ?: live
                 val maxLoadedEp = _realEpisodes.value.maxOfOrNull { it.episodeNumber } ?: 0
-                val needsChapterReload = chimanewChanged ||
-                    (refreshed.mediaType == MediaType.MANGA &&
-                        (refreshed.totalProgress ?: 0.0) > maxLoadedEp.toDouble())
+                val prevTotal = live.totalProgress ?: 0.0
+                val newTotal = refreshed.totalProgress ?: 0.0
+                val fetchRunning = seriesFetchJob?.isActive == true
+                val needsChapterReload = (newTotal > prevTotal) ||
+                    (!fetchRunning && (chimanewChanged ||
+                        (refreshed.mediaType == MediaType.MANGA && newTotal > maxLoadedEp.toDouble())))
                 if (needsChapterReload) {
                     latestRoomItemCache[refreshed.id] = refreshed
                     enrichmentRepository.clearMangaSeriesCacheFor(refreshed)
@@ -7195,6 +7231,59 @@ class DetailViewModel(
                 prefs.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
                 withContext(Dispatchers.Main) {
                     onSynced("Synced reading progress from Moon+ Reader Pro")
+                }
+            }
+        }
+    }
+
+    fun syncReturnFromChimanew(context: android.content.Context, onSynced: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                ?: return@launch
+            val live = repository.getMediaByIdOnce(current.id) ?: current
+            var changed = runCatching {
+                com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
+                    context = context,
+                    item = live,
+                    repository = repository,
+                    preferenceManager = prefs,
+                    forceRefresh = true
+                )
+            }.getOrDefault(false)
+            if (!changed) {
+                kotlinx.coroutines.delay(1_500L)
+                val retryLive = repository.getMediaByIdOnce(current.id) ?: live
+                changed = runCatching {
+                    com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
+                        context = context,
+                        item = retryLive,
+                        repository = repository,
+                        preferenceManager = prefs,
+                        forceRefresh = true
+                    )
+                }.getOrDefault(false)
+            }
+            val refreshed = repository.getMediaByIdOnce(current.id) ?: live
+            val maxLoadedEp = _realEpisodes.value.maxOfOrNull { it.episodeNumber } ?: 0
+            if (changed || _realEpisodes.value.isEmpty() || (refreshed.totalProgress ?: 0.0) > maxLoadedEp.toDouble()) {
+                latestRoomItemCache[refreshed.id] = refreshed
+                enrichmentRepository.clearMangaSeriesCacheFor(refreshed)
+                enrichmentRepository.clearNovelSeriesCacheFor(refreshed)
+                SeriesContentMemoryCache.clearEpisodeCaches()
+                activeSeriesFetchKey = null
+                withContext(Dispatchers.Main) {
+                    if (refreshed.mediaType == MediaType.MANGA) {
+                        launchMangaSeriesFetch(refreshed)
+                    } else if (refreshed.mediaType == MediaType.NOVEL) {
+                        launchNovelSeriesFetch(refreshed)
+                    }
+                }
+            }
+            if (changed) {
+                withContext(Dispatchers.Main) {
+                    onSynced("Synced progress from Chimanew")
                 }
             }
         }

@@ -48,6 +48,9 @@ interface LocalEpubDao {
     @Query("DELETE FROM local_epub_files WHERE uri IN (:uris)")
     suspend fun deleteByUris(uris: List<String>)
 
+    @Query("DELETE FROM local_epub_files")
+    suspend fun deleteAll()
+
     @Query("UPDATE local_epub_files SET mediaId = :newMediaId WHERE mediaId = :oldMediaId")
     suspend fun reassignMediaId(oldMediaId: Long, newMediaId: Long)
 }

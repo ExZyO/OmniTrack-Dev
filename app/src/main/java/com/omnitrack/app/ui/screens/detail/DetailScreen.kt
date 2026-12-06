@@ -456,6 +456,13 @@ fun DetailScreen(
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
+                if (activeId > 0L && ExternalAppLauncher.consumePendingChimanewReturn(activeId)) {
+                    viewModel.syncReturnFromChimanew(context) { msg ->
+                        if (msg.isNotBlank()) {
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
         }
         detailLifecycleOwner.lifecycle.addObserver(observer)
@@ -1399,13 +1406,34 @@ fun DetailScreen(
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .combinedClickable(
                                             onClick = {
-                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW && item.chimanewMangaId == null) {
-                                                    val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
-                                                        .getDuplicateCopiesForMedia(context, item.id)
-                                                    if (copies.size > 1) {
-                                                        chimanewDuplicateCopies = copies
-                                                        return@combinedClickable
+                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
+                                                    coroutineScope.launch {
+                                                        if (item.chimanewMangaId == null) {
+                                                            val copies = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                                                    .getDuplicateCopiesForMedia(context, item.id)
+                                                            }
+                                                            if (copies.size > 1) {
+                                                                chimanewDuplicateCopies = copies
+                                                                return@launch
+                                                            }
+                                                        }
+                                                        val ok = ExternalAppLauncher.launchInChimanewAsync(
+                                                            context = context,
+                                                            item = item,
+                                                            onResolvedMangaId = { resolvedId ->
+                                                                viewModel.rememberChimanewMangaId(resolvedId)
+                                                            }
+                                                        )
+                                                        if (!ok) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Could not open ${launchAction.label}",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
                                                     }
+                                                    return@combinedClickable
                                                 }
                                                 val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
                                                         launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
@@ -3383,7 +3411,8 @@ fun DetailScreen(
                         val ok = ExternalAppLauncher.launchChimanewMangaId(
                             context = context,
                             mangaId = copy.chimanewMangaId,
-                            fallbackTitle = copy.title.ifBlank { item.title }
+                            fallbackTitle = copy.title.ifBlank { item.title },
+                            mediaId = item.id
                         )
                         if (!ok) {
                             Toast.makeText(context, "Could not open Chimanew", Toast.LENGTH_SHORT).show()

@@ -9,6 +9,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -84,7 +85,8 @@ data class OmniDatabaseDump(
     val fanficChapters: List<FanficChapterEntity> = emptyList(),
     val seasonMeta: List<SeasonMetaEntity> = emptyList(),
     val libraryGroups: List<LibraryGroupEntity> = emptyList(),
-    val libraryGroupItems: List<LibraryGroupItemEntity> = emptyList()
+    val libraryGroupItems: List<LibraryGroupItemEntity> = emptyList(),
+    val localEpubFiles: List<LocalEpubFileEntity> = emptyList()
 )
 
 @Serializable

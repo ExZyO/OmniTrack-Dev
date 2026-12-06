@@ -9,6 +9,8 @@ import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object ExternalAppLauncher {
 
@@ -48,6 +50,12 @@ object ExternalAppLauncher {
 
     @Volatile
     private var pendingReaderLaunchMs: Long = 0L
+
+    @Volatile
+    private var pendingChimanewMediaId: Long = -1L
+
+    @Volatile
+    private var pendingChimanewLaunchMs: Long = 0L
 
     private val installedCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
     private const val INSTALLED_CACHE_TTL_MS = 30_000L
@@ -164,11 +172,51 @@ object ExternalAppLauncher {
         return launched
     }
 
+    suspend fun launchInChimanewAsync(
+        context: Context,
+        item: MediaItemEntity,
+        onResolvedMangaId: (Long) -> Unit = {}
+    ): Boolean {
+        val existingId = item.chimanewMangaId?.takeIf { it > 0L }
+        val resolvedId = existingId ?: com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+            .resolveMangaIdOffMainThread(context, item)
+        if (existingId == null && resolvedId != null && resolvedId > 0L) {
+            onResolvedMangaId(resolvedId)
+        }
+        return withContext(Dispatchers.Main) {
+            if (resolvedId != null && resolvedId > 0L) {
+                if (launchChimanewMangaId(context, resolvedId, item.title, mediaId = item.id)) {
+                    return@withContext true
+                }
+            }
+            val pkg = findInstalledChimanewPackage(context) ?: return@withContext false
+            val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage(pkg)
+                putExtra(SearchManager.QUERY, item.title)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val launchedSearch = runCatching { context.startActivity(searchIntent); true }.getOrDefault(false)
+            if (launchedSearch) {
+                markPendingChimanewReturn(item.id)
+                return@withContext true
+            }
+            val launchedApp = runCatching {
+                val fallback = context.packageManager.getLaunchIntentForPackage(pkg)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: return@runCatching false
+                context.startActivity(fallback)
+                true
+            }.getOrDefault(false)
+            if (launchedApp) markPendingChimanewReturn(item.id)
+            launchedApp
+        }
+    }
+
     fun launchInChimanew(context: Context, item: MediaItemEntity): Boolean {
         val mangaId = item.chimanewMangaId?.takeIf { it > 0L }
             ?: resolveChimanewMangaIdFromBridge(context, item)
         if (mangaId != null && mangaId > 0L) {
-            if (launchChimanewMangaId(context, mangaId, item.title)) return true
+            if (launchChimanewMangaId(context, mangaId, item.title, mediaId = item.id)) return true
         }
         val pkg = findInstalledChimanewPackage(context) ?: return false
         val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
@@ -177,15 +225,18 @@ object ExternalAppLauncher {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (runCatching { context.startActivity(searchIntent); true }.getOrDefault(false)) {
+            markPendingChimanewReturn(item.id)
             return true
         }
-        return runCatching {
+        val launchedFallback = runCatching {
             val fallback = context.packageManager.getLaunchIntentForPackage(pkg)
                 ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ?: return false
             context.startActivity(fallback)
             true
         }.getOrDefault(false)
+        if (launchedFallback) markPendingChimanewReturn(item.id)
+        return launchedFallback
     }
 
     private fun resolveChimanewMangaIdFromBridge(context: Context, item: MediaItemEntity): Long? {
@@ -235,7 +286,12 @@ object ExternalAppLauncher {
     private fun normalizeSimpleTitle(raw: String): String =
         raw.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
-    fun launchChimanewMangaId(context: Context, mangaId: Long, fallbackTitle: String = ""): Boolean {
+    fun launchChimanewMangaId(
+        context: Context,
+        mangaId: Long,
+        fallbackTitle: String = "",
+        mediaId: Long = -1L
+    ): Boolean {
         val pkg = findInstalledChimanewPackage(context) ?: return false
         if (mangaId > 0L) {
             val launchComponent = context.packageManager.getLaunchIntentForPackage(pkg)?.component
@@ -253,6 +309,7 @@ object ExternalAppLauncher {
                 )
             }
             if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+                markPendingChimanewReturn(mediaId)
                 return true
             }
         }
@@ -263,6 +320,7 @@ object ExternalAppLauncher {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (runCatching { context.startActivity(searchIntent); true }.getOrDefault(false)) {
+                markPendingChimanewReturn(mediaId)
                 return true
             }
         }
@@ -384,6 +442,22 @@ object ExternalAppLauncher {
             pct < 95f && !volWatched
         }
         return nextUnread ?: epubs.first()
+    }
+
+    fun markPendingChimanewReturn(mediaId: Long) {
+        if (mediaId > 0L) {
+            pendingChimanewMediaId = mediaId
+            pendingChimanewLaunchMs = System.currentTimeMillis()
+        }
+    }
+
+    fun consumePendingChimanewReturn(mediaId: Long): Boolean {
+        if (mediaId <= 0L || pendingChimanewMediaId != mediaId) return false
+        val elapsedMs = System.currentTimeMillis() - pendingChimanewLaunchMs
+        if (elapsedMs < 1_500L) return false
+        pendingChimanewMediaId = -1L
+        pendingChimanewLaunchMs = 0L
+        return elapsedMs <= 4L * 60L * 60L * 1000L
     }
 
     fun consumePendingReaderReturn(mediaId: Long): Boolean {

@@ -108,6 +108,9 @@ object OmniBackupManager {
             val comicIssues = if (options.includeSubEntries) database.comicIssueDao().getAllIssuesOnce() else emptyList()
             val fanficChapters = if (options.includeSubEntries) database.fanficChapterDao().getAllChaptersOnce() else emptyList()
             val seasonMeta = if (options.includeSubEntries) database.seasonMetaDao().getAllOnce() else emptyList()
+            val localEpubFiles = if (options.includeLibrary || options.includeSubEntries) {
+                database.localEpubDao().getAllOnce()
+            } else emptyList()
 
             val includeDbDump = options.includeLibrary || options.includeSubEntries
             val dbDumpJson = if (includeDbDump) {
@@ -125,7 +128,8 @@ object OmniBackupManager {
                         fanficChapters = fanficChapters,
                         seasonMeta = seasonMeta,
                         libraryGroups = libraryGroups,
-                        libraryGroupItems = libraryGroupItems
+                        libraryGroupItems = libraryGroupItems,
+                        localEpubFiles = localEpubFiles
                     )
                 )
             } else null
@@ -188,6 +192,17 @@ object OmniBackupManager {
                 coverCache.customCoverDir.listFiles()?.filter { it.isFile }.orEmpty()
             } else emptyList()
 
+            val epubCoverDir = File(context.filesDir, "covers/epub")
+            val epubCoverFiles = if (options.includeCustomArtwork && epubCoverDir.exists()) {
+                epubCoverDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            } else emptyList()
+
+            val sidecarFilesToExport = if (options.includeSettings) {
+                listOf("chimanew_duplicates_cache.json", "moon_shelf_books.json")
+                    .map { File(context.filesDir, it) }
+                    .filter { it.exists() && it.isFile && it.length() > 0L }
+            } else emptyList()
+
             val cachedFiles = if (options.includeCachedCovers && coverCache.cacheDir.exists()) {
                 val allCacheFiles = coverCache.cacheDir.listFiles()?.filter { it.isFile }.orEmpty()
                 if (mediaItems.isNotEmpty()) {
@@ -203,7 +218,7 @@ object OmniBackupManager {
                 }
             } else emptyList()
 
-            val subEntriesCount = vnRoutes.size + gameEntries.size + bookEntries.size + bookQuotes.size + fanficChapters.size
+            val subEntriesCount = vnRoutes.size + gameEntries.size + bookEntries.size + bookQuotes.size + fanficChapters.size + localEpubFiles.size
             val manifest = OmniBackupManifest(
                 version = 2,
                 appVersion = BuildConfig.VERSION_NAME,
@@ -218,7 +233,7 @@ object OmniBackupManager {
                 subEntriesCount = subEntriesCount,
                 settingsCount = settingsEntries.size,
                 credentialsCount = rawCredentials.size,
-                customArtworkCount = customFiles.size,
+                customArtworkCount = customFiles.size + epubCoverFiles.size,
                 cachedArtworkCount = cachedFiles.size,
                 includedModules = options
             )
@@ -238,12 +253,23 @@ object OmniBackupManager {
                 if (tokensDumpJson != null) {
                     writeZipEntry(zipOut, "tracker_tokens.json", tokensDumpJson.toByteArray(StandardCharsets.UTF_8))
                 }
+                for (sidecar in sidecarFilesToExport) {
+                    zipOut.putNextEntry(ZipEntry("sidecars/${sidecar.name}"))
+                    FileInputStream(sidecar).use { it.copyTo(zipOut) }
+                    zipOut.closeEntry()
+                }
 
                 zipOut.setLevel(Deflater.BEST_SPEED)
 
                 for (coverFile in customFiles) {
                     zipOut.putNextEntry(ZipEntry("artwork/custom/${coverFile.name}"))
                     FileInputStream(coverFile).use { it.copyTo(zipOut) }
+                    zipOut.closeEntry()
+                }
+
+                for (epubCover in epubCoverFiles) {
+                    zipOut.putNextEntry(ZipEntry("artwork/epub/${epubCover.name}"))
+                    FileInputStream(epubCover).use { it.copyTo(zipOut) }
                     zipOut.closeEntry()
                 }
 
@@ -315,7 +341,7 @@ object OmniBackupManager {
                             prefsBytes = zipIn.readBytes()
                         name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
                             tokensBytes = zipIn.readBytes()
-                        name.startsWith("artwork/custom/") && !entry.isDirectory -> customCount++
+                        (name.startsWith("artwork/custom/") || name.startsWith("artwork/epub/")) && !entry.isDirectory -> customCount++
                         name.startsWith("artwork/cache/") && !entry.isDirectory -> cachedCount++
                     }
                     zipIn.closeEntry()
@@ -364,7 +390,7 @@ object OmniBackupManager {
             val episodeCount = dump?.episodeProgress?.size ?: manifest.episodeProgressCount
             val comicCount = dump?.comicIssues?.size ?: manifest.comicIssueCount
             val subCount = dump?.let {
-                it.vnRoutes.size + it.gameEntries.size + it.bookEntries.size + it.bookQuotes.size + it.fanficChapters.size
+                it.vnRoutes.size + it.gameEntries.size + it.bookEntries.size + it.bookQuotes.size + it.fanficChapters.size + it.localEpubFiles.size
             } ?: manifest.subEntriesCount
 
             val nonSensitivePrefCount = prefsDump?.let { p ->
@@ -444,7 +470,9 @@ object OmniBackupManager {
             var prefsBytes: ByteArray? = null
             var tokensBytes: ByteArray? = null
             val customArtworks = mutableMapOf<String, ByteArray>()
+            val epubCoverArtworks = mutableMapOf<String, ByteArray>()
             val cacheArtworks = mutableMapOf<String, ByteArray>()
+            val sidecarFiles = mutableMapOf<String, ByteArray>()
 
             ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
                 var entry: ZipEntry? = zipIn.nextEntry
@@ -465,10 +493,22 @@ object OmniBackupManager {
                                 customArtworks[fileName] = zipIn.readBytes()
                             }
                         }
+                        name.contains("artwork/epub/") && !entry.isDirectory -> {
+                            val fileName = File(name.substringAfter("artwork/epub/")).name
+                            if (fileName.isNotBlank()) {
+                                epubCoverArtworks[fileName] = zipIn.readBytes()
+                            }
+                        }
                         name.contains("artwork/cache/") && !entry.isDirectory -> {
                             val fileName = File(name.substringAfter("artwork/cache/")).name
                             if (fileName.isNotBlank()) {
                                 cacheArtworks[fileName] = zipIn.readBytes()
+                            }
+                        }
+                        name.contains("sidecars/") && !entry.isDirectory -> {
+                            val fileName = File(name.substringAfter("sidecars/")).name
+                            if (fileName.isNotBlank()) {
+                                sidecarFiles[fileName] = zipIn.readBytes()
                             }
                         }
                     }
@@ -570,16 +610,40 @@ object OmniBackupManager {
                             database.seasonMetaDao().upsertAll(dump.seasonMeta)
                         }
                     }
+
+                    if (options.includeLibrary || options.includeSubEntries) {
+                        if (options.includeLibrary || dump.localEpubFiles.isNotEmpty()) {
+                            database.localEpubDao().deleteAll()
+                            if (dump.localEpubFiles.isNotEmpty()) {
+                                database.localEpubDao().upsertAll(dump.localEpubFiles)
+                            }
+                        }
+                    }
                 }
             }
 
             var restoredArtworkCount = 0
             val customDir = coverCache.customCoverDir
+            val epubCoverDir = File(context.filesDir, "covers/epub")
             if (options.includeCustomArtwork && customArtworks.isNotEmpty()) {
                 if (!customDir.exists()) customDir.mkdirs()
                 for ((fileName, bytes) in customArtworks) {
                     File(customDir, fileName).writeBytes(bytes)
                     restoredArtworkCount++
+                }
+            }
+            if (options.includeCustomArtwork && epubCoverArtworks.isNotEmpty()) {
+                if (!epubCoverDir.exists()) epubCoverDir.mkdirs()
+                for ((fileName, bytes) in epubCoverArtworks) {
+                    File(epubCoverDir, fileName).writeBytes(bytes)
+                    restoredArtworkCount++
+                }
+            }
+            if (options.includeSettings && sidecarFiles.isNotEmpty()) {
+                for ((fileName, bytes) in sidecarFiles) {
+                    if (fileName == "chimanew_duplicates_cache.json" || fileName == "moon_shelf_books.json") {
+                        runCatching { File(context.filesDir, fileName).writeBytes(bytes) }
+                    }
                 }
             }
 
@@ -600,9 +664,13 @@ object OmniBackupManager {
                     }
                     val existing = File(stripped)
                     if (existing.exists() && existing.length() > 0L) return rawPath
-                    val candidate = File(customDir, existing.name)
-                    return if (candidate.exists() && candidate.length() > 0L) {
-                        candidate.absolutePath
+                    val customCandidate = File(customDir, existing.name)
+                    if (customCandidate.exists() && customCandidate.length() > 0L) {
+                        return customCandidate.absolutePath
+                    }
+                    val epubCandidate = File(epubCoverDir, existing.name)
+                    return if (epubCandidate.exists() && epubCandidate.length() > 0L) {
+                        epubCandidate.absolutePath
                     } else {
                         null
                     }
@@ -610,14 +678,34 @@ object OmniBackupManager {
                 for (mediaItem in database.mediaDao().getAllMediaOnce()) {
                     val nextCover = remapOrClearLocalArt(mediaItem.customCoverPath)
                     val nextBanner = remapOrClearLocalArt(mediaItem.customBannerPath)
-                    if (nextCover != mediaItem.customCoverPath || nextBanner != mediaItem.customBannerPath) {
+                    val nextMainCover = if (mediaItem.coverUrl.isNotBlank() &&
+                        !mediaItem.coverUrl.startsWith("http://", ignoreCase = true) &&
+                        !mediaItem.coverUrl.startsWith("https://", ignoreCase = true) &&
+                        !mediaItem.coverUrl.startsWith("content://", ignoreCase = true)
+                    ) {
+                        remapOrClearLocalArt(mediaItem.coverUrl).orEmpty()
+                    } else {
+                        mediaItem.coverUrl
+                    }
+                    if (nextCover != mediaItem.customCoverPath ||
+                        nextBanner != mediaItem.customBannerPath ||
+                        nextMainCover != mediaItem.coverUrl
+                    ) {
                         database.mediaDao().updateMedia(
                             mediaItem.copy(
+                                coverUrl = nextMainCover,
                                 customCoverPath = nextCover,
                                 customBannerPath = nextBanner
                             )
                         )
                     }
+                }
+                val remappedEpubs = database.localEpubDao().getAllOnce().mapNotNull { epub ->
+                    val nextPath = remapOrClearLocalArt(epub.coverPath)
+                    if (nextPath != epub.coverPath) epub.copy(coverPath = nextPath) else null
+                }
+                if (remappedEpubs.isNotEmpty()) {
+                    database.localEpubDao().upsertAll(remappedEpubs)
                 }
                 com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
@@ -657,7 +745,17 @@ object OmniBackupManager {
                     "poster_card_depth_continue_watching",
                     "poster_card_depth_episodes",
                     "poster_card_depth_cast",
-                    "poster_card_depth_trailers"
+                    "poster_card_depth_trailers",
+                    "mdblist_tracker_enabled",
+                    "calendar_hide_dropped_on_hold",
+                    "local_epub_filter_by_moon_shelf",
+                    "show_external_launch_button",
+                    "lib_filter_groups_only",
+                    "lib_filter_local_epubs_only",
+                    "prompt_categories_on_add",
+                    "prompt_group_on_add",
+                    "prompt_categories_in_queue",
+                    "prompt_group_in_queue"
                 )
                 val knownIntKeys = setOf(
                     "poster_card_width_dp",
@@ -815,15 +913,23 @@ object OmniBackupManager {
         PreferenceManager.cachedComicVineApiKey = pm.comicVineApiKey.first()
         PreferenceManager.cachedMetronUsername = pm.metronUsername.first()
         PreferenceManager.cachedMetronPassword = pm.metronPassword.first()
+        PreferenceManager.cachedMdblistApiKey = pm.mdblistApiKey.first()
+        PreferenceManager.cachedMdblistTrackerEnabled = pm.mdblistTrackerEnabled.first()
+        PreferenceManager.cachedWatchProviderRegion = pm.watchProviderRegion.first()
+        PreferenceManager.cachedCategoryAssignments = pm.categoryAssignments.first()
+        PreferenceManager.cachedGroupGlobalDefaults = pm.groupGlobalDefaults.first()
+        PreferenceManager.cachedPerGroupViewSettings = pm.perGroupViewSettings.first()
 
         TrackerAccountVerifier.customTraktClientId = pm.customTraktClientId.first()
         TrackerAccountVerifier.customTraktClientSecret = pm.customTraktClientSecret.first()
         TrackerAccountVerifier.customMalClientId = pm.customMalClientId.first()
         TrackerAccountVerifier.customSimklClientId = pm.customSimklClientId.first()
         TrackerAccountVerifier.customSimklClientSecret = pm.customSimklClientSecret.first()
+        TrackerAccountVerifier.customMdblistClientId = pm.customMdblistClientId.first()
 
-        TrackerTokenManager.cachedHardcoverToken =
-            TrackerTokenManager(context).tokens.first().hardcoverToken.orEmpty().trim()
+        val restoredTokens = TrackerTokenManager(context).tokens.first()
+        TrackerTokenManager.cachedHardcoverToken = restoredTokens.hardcoverToken.orEmpty().trim()
+        PreferenceManager.cachedMdblistAccessToken = restoredTokens.mdblistToken.orEmpty().trim()
     }
 
     private fun writeZipEntry(zipOut: ZipOutputStream, name: String, data: ByteArray) {

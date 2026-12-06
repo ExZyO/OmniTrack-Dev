@@ -3841,35 +3841,45 @@ class EnrichmentRepository(
             var comickLastCh: Int? = null
             coroutineScope {
                 val mdDef = async {
-                    var found = resolveMangaDexManga(primarySearchTitle, anilistId, malId, mangadexId)
-                    if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
-                        found = resolveMangaDexManga(title, anilistId, malId, mangadexId)
-                    }
-                    if (found == null) {
-                        for (alias in fallbackAliases) {
-                            found = resolveMangaDexManga(alias, anilistId, malId, mangadexId)
-                            if (found != null) break
+                    kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                        var found = resolveMangaDexManga(primarySearchTitle, anilistId, malId, mangadexId)
+                        if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
+                            found = resolveMangaDexManga(title, anilistId, malId, mangadexId)
                         }
+                        if (found == null) {
+                            for (alias in fallbackAliases) {
+                                found = resolveMangaDexManga(alias, anilistId, malId, mangadexId)
+                                if (found != null) break
+                            }
+                        }
+                        found
                     }
-                    found
                 }
                 val muDef = async {
-                    var found = fetchMangaUpdatesInfo(primarySearchTitle, directSeriesId = mangaUpdatesId)
-                    if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
-                        found = fetchMangaUpdatesInfo(title)
-                    }
-                    if (found == null) {
-                        for (alias in fallbackAliases) {
-                            found = fetchMangaUpdatesInfo(alias)
-                            if (found != null) break
+                    kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                        var found = fetchMangaUpdatesInfo(primarySearchTitle, directSeriesId = mangaUpdatesId)
+                        if (found == null && !primarySearchTitle.equals(title, ignoreCase = true)) {
+                            found = fetchMangaUpdatesInfo(title)
                         }
+                        if (found == null) {
+                            for (alias in fallbackAliases) {
+                                found = fetchMangaUpdatesInfo(alias)
+                                if (found != null) break
+                            }
+                        }
+                        found
                     }
-                    found
                 }
-                val kitsuDef = async { fetchKitsuMangaChapters(primarySearchTitle, limit = 20) }
+                val kitsuDef = async {
+                    kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                        fetchKitsuMangaChapters(primarySearchTitle, limit = 20)
+                    }.orEmpty()
+                }
                 val comickDef = async {
-                    fetchComickMaxChapter(primarySearchTitle)
-                        ?: if (!primarySearchTitle.equals(title, ignoreCase = true)) fetchComickMaxChapter(title) else null
+                    kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                        fetchComickMaxChapter(primarySearchTitle)
+                            ?: if (!primarySearchTitle.equals(title, ignoreCase = true)) fetchComickMaxChapter(title) else null
+                    }
                 }
                 mdPair = mdDef.await()
                 muInfo = muDef.await()
@@ -3892,87 +3902,92 @@ class EnrichmentRepository(
             if (resolvedMdId != null) {
                 coroutineScope {
                     val covDef = async {
-                        NetworkPacer.withMangaDexPacing {
-                            try {
-                                val req = Request.Builder()
-                                    .url("https://api.mangadex.org/cover?manga[]=$resolvedMdId&limit=100&order[volume]=asc")
-                                    .header("User-Agent", "OmniTrack/1.0")
-                                    .get()
-                                    .build()
-                                client.newCall(req).execute().use { resp ->
-                                    if (!resp.isSuccessful) return@withMangaDexPacing
-                                    val body = resp.body?.string() ?: return@withMangaDexPacing
-                                    val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
-                                    for (node in data) {
-                                        val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
-                                        val volNum = attrs["volume"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
-                                            ?: continue
-                                        val fileName = attrs["fileName"].cleanString() ?: continue
-                                        if (volNum > 0 && !volumeCovers.containsKey(volNum)) {
-                                            volumeCovers[volNum] = "https://uploads.mangadex.org/covers/$resolvedMdId/$fileName.256.jpg"
+                        kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                            NetworkPacer.withMangaDexPacing {
+                                try {
+                                    val req = Request.Builder()
+                                        .url("https://api.mangadex.org/cover?manga[]=$resolvedMdId&limit=100&order[volume]=asc")
+                                        .header("User-Agent", "OmniTrack/1.0")
+                                        .get()
+                                        .build()
+                                    client.newCall(req).execute().use { resp ->
+                                        if (!resp.isSuccessful) return@withMangaDexPacing
+                                        val body = resp.body?.string() ?: return@withMangaDexPacing
+                                        val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
+                                        for (node in data) {
+                                            val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
+                                            val volNum = attrs["volume"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
+                                                ?: continue
+                                            val fileName = attrs["fileName"].cleanString() ?: continue
+                                            if (volNum > 0 && !volumeCovers.containsKey(volNum)) {
+                                                volumeCovers[volNum] = "https://uploads.mangadex.org/covers/$resolvedMdId/$fileName.256.jpg"
+                                            }
                                         }
                                     }
+                                } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
                                 }
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) throw e
                             }
                         }
                     }
                     val feedDef = async {
-                        NetworkPacer.withMangaDexPacing {
-                            try {
-                                val req = Request.Builder()
-                                    .url("https://api.mangadex.org/manga/$resolvedMdId/feed?translatedLanguage[]=en&limit=500&order[chapter]=asc")
-                                    .header("User-Agent", "OmniTrack/1.0")
-                                    .get()
-                                    .build()
-                                client.newCall(req).execute().use { resp ->
-                                    if (!resp.isSuccessful) return@withMangaDexPacing
-                                    val body = resp.body?.string() ?: return@withMangaDexPacing
-                                    val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
-                                    for (node in data) {
-                                        val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
-                                        val rawChStr = attrs["chapter"]?.jsonPrimitive?.contentOrNull?.trim()
-                                        val rawChDouble = rawChStr?.toDoubleOrNull()
-                                        val volNum = attrs["volume"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
-                                        val cTitle = attrs["title"].cleanString()
-                                        val date = attrs["publishAt"].cleanString()?.take(10)
-                                        val pages = attrs["pages"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                                        val isFractional = rawChDouble != null && rawChDouble != kotlin.math.floor(rawChDouble)
-                                        val isExtraTitle = !cTitle.isNullOrBlank() && extraTitleRegex.containsMatchIn(cTitle)
-                                        if (rawChDouble == null || rawChDouble <= 0.0 || isFractional || isExtraTitle) {
-                                            if (volNum != null && volNum > 0) {
-                                                val extras = volumeExtras.getOrPut(volNum) { mutableListOf() }
-                                                val labelStr = rawChStr?.takeIf { it.isNotBlank() } ?: "Extra"
-                                                val titleStr = cTitle?.takeIf { it.isNotBlank() } ?: "Volume $volNum Extra"
-                                                val alreadyPresent = extras.any {
-                                                    it.label.equals(labelStr, ignoreCase = true) &&
-                                                        it.title.equals(titleStr, ignoreCase = true)
-                                                }
-                                                if (!alreadyPresent) {
-                                                    extras.add(
-                                                        RawExtraChap(
-                                                            volNum = volNum,
-                                                            rawCh = rawChDouble ?: Double.MAX_VALUE,
-                                                            label = labelStr,
-                                                            title = titleStr,
-                                                            date = date,
-                                                            pages = pages
+                        kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                            NetworkPacer.withMangaDexPacing {
+                                try {
+                                    val req = Request.Builder()
+                                        .url("https://api.mangadex.org/manga/$resolvedMdId/feed?translatedLanguage[]=en&limit=500&order[chapter]=asc")
+                                        .header("User-Agent", "OmniTrack/1.0")
+                                        .get()
+                                        .build()
+                                    client.newCall(req).execute().use { resp ->
+                                        if (!resp.isSuccessful) return@withMangaDexPacing
+                                        val body = resp.body?.string() ?: return@withMangaDexPacing
+                                        val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray.orEmpty()
+                                        for (node in data) {
+                                            val attrs = node.jsonObject["attributes"]?.jsonObject ?: continue
+                                            val rawChStr = attrs["chapter"]?.jsonPrimitive?.contentOrNull?.trim()
+                                            val rawChDouble = rawChStr?.toDoubleOrNull()
+                                            val volNum = attrs["volume"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull()?.toInt()
+                                                ?: null
+                                            val cTitle = attrs["title"].cleanString()
+                                            val date = attrs["publishAt"].cleanString()?.take(10)
+                                            val pages = attrs["pages"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                                            val isFractional = rawChDouble != null && rawChDouble != kotlin.math.floor(rawChDouble)
+                                            val isExtraTitle = !cTitle.isNullOrBlank() && extraTitleRegex.containsMatchIn(cTitle)
+                                            if (rawChDouble == null || rawChDouble <= 0.0 || isFractional || isExtraTitle) {
+                                                if (volNum != null && volNum > 0) {
+                                                    val extras = volumeExtras.getOrPut(volNum) { mutableListOf() }
+                                                    val labelStr = rawChStr?.takeIf { it.isNotBlank() } ?: "Extra"
+                                                    val titleStr = cTitle?.takeIf { it.isNotBlank() } ?: "Volume $volNum Extra"
+                                                    val alreadyPresent = extras.any {
+                                                        it.label.equals(labelStr, ignoreCase = true) &&
+                                                            it.title.equals(titleStr, ignoreCase = true)
+                                                    }
+                                                    if (!alreadyPresent) {
+                                                        extras.add(
+                                                            RawExtraChap(
+                                                                volNum = volNum,
+                                                                rawCh = rawChDouble ?: Double.MAX_VALUE,
+                                                                label = labelStr,
+                                                                title = titleStr,
+                                                                date = date,
+                                                                pages = pages
+                                                            )
                                                         )
-                                                    )
+                                                    }
                                                 }
+                                                continue
                                             }
-                                            continue
-                                        }
-                                        val chNum = rawChDouble.toInt()
-                                        val existing = feedChaps[chNum]
-                                        if (existing == null || (existing.title.isNullOrBlank() && !cTitle.isNullOrBlank())) {
-                                            feedChaps[chNum] = RawFeedChap(volNum ?: existing?.volNum, chNum, cTitle ?: existing?.title, date ?: existing?.date, pages ?: existing?.pages)
+                                            val chNum = rawChDouble.toInt()
+                                            val existing = feedChaps[chNum]
+                                            if (existing == null || (existing.title.isNullOrBlank() && !cTitle.isNullOrBlank())) {
+                                                feedChaps[chNum] = RawFeedChap(volNum ?: existing?.volNum, chNum, cTitle ?: existing?.title, date ?: existing?.date, pages ?: existing?.pages)
+                                            }
                                         }
                                     }
+                                } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
                                 }
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) throw e
                             }
                         }
                     }
