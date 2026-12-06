@@ -456,6 +456,37 @@ fun LocalBooksSettingsScreen(
                     )
                 )
             }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            // Artwork Priority toggle for Local Books
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Use Artwork Priority for Local Books",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Switch(
+                    checked = settings.useArtworkPriorityForLocalBooks,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(useArtworkPriorityForLocalBooks = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
             // Section 2: External Reader Progress Sync

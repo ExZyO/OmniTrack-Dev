@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
@@ -40,11 +41,19 @@ object LocalEpubScanner {
         val sizeBytes: Long
     )
 
+    data class VolumeToken(
+        val volumeNumber: Int?,
+        val label: String,
+        val sortKey: Float
+    )
+
     private data class ParsedEpubMeta(
         val displayTitle: String,
         val seriesTitle: String,
         val author: String?,
         val volumeNumber: Int?,
+        val volumeLabel: String?,
+        val volumeSortKey: Float?,
         val synopsis: String?,
         val coverPath: String?
     )
@@ -146,6 +155,8 @@ object LocalEpubScanner {
                         seriesTitle = parsed.seriesTitle,
                         author = parsed.author,
                         volumeNumber = parsed.volumeNumber,
+                        volumeLabel = parsed.volumeLabel,
+                        volumeSortKey = parsed.volumeSortKey,
                         coverPath = parsed.coverPath,
                         lastModifiedMs = doc.lastModifiedMs,
                         fileSizeBytes = doc.sizeBytes,
@@ -160,7 +171,11 @@ object LocalEpubScanner {
         // Group either by seriesTitle (Combined Series) or per-file (Separate Books)
         val groups: Map<String, List<LocalEpubFileEntity>> = if (folder.combineSeries) {
             scannedEntities
-                .sortedWith(compareBy<LocalEpubFileEntity> { it.volumeNumber ?: Int.MAX_VALUE }.thenBy { it.displayTitle.lowercase() })
+                .sortedWith(
+                    compareBy<LocalEpubFileEntity> { it.volumeSortKey ?: Float.MAX_VALUE }
+                        .thenBy { it.volumeNumber ?: Int.MAX_VALUE }
+                        .thenBy { it.displayTitle.lowercase() }
+                )
                 .groupBy { normalizeMatchKey(it.seriesTitle).ifBlank { it.uri } }
         } else {
             scannedEntities.associate { it.uri to listOf(it) }
@@ -396,7 +411,14 @@ object LocalEpubScanner {
         }
 
         val rawTitle = opfTitle?.takeIf { it.isNotBlank() } ?: fallback.displayTitle
-        val inferredVol = opfSeriesIndex ?: extractVolumeNumber(rawTitle) ?: fallback.volumeNumber
+        val tokenFromTitle = extractVolumeToken(rawTitle) ?: extractVolumeToken(fileName)
+        val inferredVol = opfSeriesIndex ?: tokenFromTitle?.volumeNumber ?: fallback.volumeNumber
+        val inferredLabel = tokenFromTitle?.label
+            ?: opfSeriesIndex?.let { "Vol. $it" }
+            ?: fallback.volumeLabel
+        val inferredSortKey = tokenFromTitle?.sortKey
+            ?: opfSeriesIndex?.toFloat()
+            ?: fallback.volumeSortKey
         val inferredSeries = opfSeries?.takeIf { it.isNotBlank() }
             ?: stripVolumeSuffix(rawTitle).ifBlank { fallback.seriesTitle }
 
@@ -405,8 +427,49 @@ object LocalEpubScanner {
             seriesTitle = inferredSeries,
             author = opfAuthor?.takeIf { it.isNotBlank() } ?: fallback.author,
             volumeNumber = inferredVol,
+            volumeLabel = inferredLabel,
+            volumeSortKey = inferredSortKey,
             synopsis = opfSynopsis?.takeIf { it.isNotBlank() },
             coverPath = coverPath
+        )
+    }
+
+    /**
+     * Parses a single manually-picked EPUB file and binds it to [mediaId].
+     */
+    suspend fun parseManualEpubForMedia(
+        context: Context,
+        uri: Uri,
+        mediaId: Long
+    ): LocalEpubFileEntity? = withContext(Dispatchers.IO) {
+        var fileName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "Book.epub"
+        var sizeBytes = 0L
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nIdx >= 0) c.getString(nIdx)?.takeIf { it.isNotBlank() }?.let { fileName = it }
+                    if (sIdx >= 0) sizeBytes = c.getLong(sIdx)
+                }
+            }
+        }
+        val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
+        val parsed = parseEpubFromUri(context, uri, fileName, coverDir)
+        LocalEpubFileEntity(
+            uri = uri.toString(),
+            folderId = "manual",
+            mediaId = mediaId,
+            fileName = fileName,
+            displayTitle = parsed.displayTitle,
+            seriesTitle = parsed.seriesTitle,
+            author = parsed.author,
+            volumeNumber = parsed.volumeNumber,
+            volumeLabel = parsed.volumeLabel,
+            volumeSortKey = parsed.volumeSortKey,
+            coverPath = parsed.coverPath,
+            lastModifiedMs = System.currentTimeMillis(),
+            fileSizeBytes = sizeBytes
         )
     }
 
@@ -416,41 +479,85 @@ object LocalEpubScanner {
         val parts = stem.split("--").map { it.trim() }.filter { it.isNotEmpty() }
         val cleanTitle = (parts.firstOrNull() ?: stem).replace('_', ' ').trim()
         val author = parts.getOrNull(1)?.takeIf { !it.all { ch -> ch.isDigit() } }
-        val vol = extractVolumeNumber(cleanTitle)
+        val token = extractVolumeToken(cleanTitle)
         val series = stripVolumeSuffix(cleanTitle).ifBlank { cleanTitle }
         return ParsedEpubMeta(
             displayTitle = cleanTitle,
             seriesTitle = series,
             author = author,
-            volumeNumber = vol,
+            volumeNumber = token?.volumeNumber,
+            volumeLabel = token?.label,
+            volumeSortKey = token?.sortKey,
             synopsis = null,
             coverPath = null
         )
     }
 
-    fun extractVolumeNumber(text: String): Int? {
-        val patterns = listOf(
-            Regex("""(?i)\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*(\d{1,3})\b"""),
-            Regex("""(?i)\bv0*(\d{1,3})\b"""),
-            Regex("""#0*(\d{1,3})\b"""),
-            Regex("""\[0*(\d{1,3})\]""")
+    fun extractVolumeToken(text: String): VolumeToken? {
+        // 1. Year + Volume shorthand: Y2V5, Y1V11.5, Y2 Vol. 5
+        val yvShort = Regex("""(?i)\bY0*(\d{1,2})\s*V(?:ol\.?)?\s*0*(\d{1,3}(?:\.\d)?)\b""").find(text)
+        if (yvShort != null) {
+            val year = yvShort.groupValues[1].toIntOrNull() ?: 1
+            val volStr = yvShort.groupValues[2]
+            val volFloat = volStr.toFloatOrNull() ?: return null
+            val sortKey = year * 1000f + volFloat
+            val cleanVol = if (volFloat % 1f == 0f) volFloat.toInt().toString() else volStr
+            return VolumeToken(
+                volumeNumber = year * 1000 + volFloat.toInt(),
+                label = "Y$year Vol. $cleanVol",
+                sortKey = sortKey
+            )
+        }
+
+        // 2. Spelled-out Year + Volume: Year 2 Vol. 5, Year 2 Volume 4.5
+        val yvLong = Regex("""(?i)\bYear\s*0*(\d{1,2})\s*[-:,]?\s*(?:Vol(?:ume)?\.?|Book|V)\s*0*(\d{1,3}(?:\.\d)?)\b""").find(text)
+        if (yvLong != null) {
+            val year = yvLong.groupValues[1].toIntOrNull() ?: 1
+            val volStr = yvLong.groupValues[2]
+            val volFloat = volStr.toFloatOrNull() ?: return null
+            val sortKey = year * 1000f + volFloat
+            val cleanVol = if (volFloat % 1f == 0f) volFloat.toInt().toString() else volStr
+            return VolumeToken(
+                volumeNumber = year * 1000 + volFloat.toInt(),
+                label = "Y$year Vol. $cleanVol",
+                sortKey = sortKey
+            )
+        }
+
+        // 3. Standard Volume / Book / Part / Tome / short V4 / V4.5 / #4 / [04]
+        val stdPatterns = listOf(
+            Regex("""(?i)\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*(\d{1,3}(?:\.\d)?)\b"""),
+            Regex("""(?i)\bV0*(\d{1,3}(?:\.\d)?)\b"""),
+            Regex("""#0*(\d{1,3}(?:\.\d)?)\b"""),
+            Regex("""\[0*(\d{1,3}(?:\.\d)?)\]""")
         )
-        for (p in patterns) {
+        for (p in stdPatterns) {
             val m = p.find(text)
             if (m != null) {
-                return m.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+                val volStr = m.groupValues[1]
+                val volFloat = volStr.toFloatOrNull()?.takeIf { it > 0f } ?: continue
+                val cleanVol = if (volFloat % 1f == 0f) volFloat.toInt().toString() else volStr
+                return VolumeToken(
+                    volumeNumber = volFloat.toInt(),
+                    label = "Vol. $cleanVol",
+                    sortKey = volFloat
+                )
             }
         }
         return null
     }
 
+    fun extractVolumeNumber(text: String): Int? = extractVolumeToken(text)?.volumeNumber
+
     fun stripVolumeSuffix(text: String): String {
         var cleaned = text
         val patterns = listOf(
-            Regex("""(?i)\s*[-:–—,]?\s*\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*\d{1,3}\b.*$"""),
-            Regex("""(?i)\s*[-:–—,]?\s*\bv0*\d{1,3}\b.*$"""),
-            Regex("""\s*[-:–—,]?\s*#0*\d{1,3}\b.*$"""),
-            Regex("""\s*\[0*\d{1,3}\]\s*$""")
+            Regex("""(?i)\s*[-:–—,]?\s*\bY0*\d{1,2}\s*V(?:ol\.?)?\s*0*\d{1,3}(?:\.\d)?\b.*$"""),
+            Regex("""(?i)\s*[-:–—,]?\s*\bYear\s*0*\d{1,2}\s*[-:,]?\s*(?:Vol(?:ume)?\.?|Book|V)\s*0*\d{1,3}(?:\.\d)?\b.*$"""),
+            Regex("""(?i)\s*[-:–—,]?\s*\b(?:vol(?:ume)?|book|part|tome)\.?\s*0*\d{1,3}(?:\.\d)?\b.*$"""),
+            Regex("""(?i)\s*[-:–—,]?\s*\bV0*\d{1,3}(?:\.\d)?\b.*$"""),
+            Regex("""\s*[-:–—,]?\s*#0*\d{1,3}(?:\.\d)?\b.*$"""),
+            Regex("""\s*\[0*\d{1,3}(?:\.\d)?\]\s*$""")
         )
         for (p in patterns) {
             cleaned = p.replace(cleaned, "").trim()

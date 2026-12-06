@@ -307,6 +307,7 @@ data class LocalBooksSettings(
     val moonLastSyncedMs: Long = 0L,
     val autoSyncOnReturn: Boolean = true,
     val autoLinkOnlineMetadata: Boolean = false,
+    val useArtworkPriorityForLocalBooks: Boolean = true,
     val preferMoonReader: Boolean = true
 )
 
@@ -3227,8 +3228,8 @@ class PreferenceManager(private val context: Context) {
             MediaType.ANIME -> listOf("AniList GraphQL", "TMDb", "Bangumi", "Kitsu", "MangaDex API")
             MediaType.MANGA -> listOf("MangaDex API", "AniList GraphQL", "BookWalker", "Comick", "Naver", "Kuaikan", "Bangumi", "Kitsu", "MyAnimeList")
             MediaType.COMIC -> listOf("Comic Vine", "Metron", "Apple Books", "Open Library")
-            MediaType.NOVEL -> listOf("BookWalker", "AniList GraphQL", "Apple Books", "Hardcover", "Open Library", "Google Books", "Bangumi", "MangaDex API", "RanobeDB", "Naver", "Kuaikan", "Kitsu", "MyAnimeList")
-            MediaType.BOOK -> listOf("Apple Books", "Hardcover", "Open Library", "Wikimedia Commons", "Google Books")
+            MediaType.NOVEL -> listOf("BookWalker", "AniList GraphQL", "Apple Books", "Hardcover", "Open Library", "Google Books", "Bangumi", "MangaDex API", "RanobeDB", "Naver", "Kuaikan", "Kitsu", "MyAnimeList", "Local EPUB")
+            MediaType.BOOK -> listOf("Apple Books", "Hardcover", "Open Library", "Wikimedia Commons", "Google Books", "Local EPUB")
             MediaType.SHOW -> listOf("TMDb", "TheTVDB", "TVMaze", "Bangumi")
             MediaType.MOVIE -> listOf("TMDb", "RPDB", "Bangumi")
             MediaType.GAME -> listOf("SteamGridDB", "IGDB", "Steam", "Bangumi")

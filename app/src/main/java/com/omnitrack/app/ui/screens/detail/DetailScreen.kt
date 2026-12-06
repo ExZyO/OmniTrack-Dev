@@ -384,6 +384,21 @@ fun DetailScreen(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
     )
     var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
+    val manualEpubPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.manuallyLinkLocalEpubs(context, uris) { count ->
+                if (count > 0) {
+                    Toast.makeText(
+                        context,
+                        "Linked $count EPUB ${if (count == 1) "file" else "files"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
     val detailLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(detailLifecycleOwner, item?.id) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1310,12 +1325,14 @@ fun DetailScreen(
                                 val base = ExternalAppLauncher.primaryLaunchAction(context, item)
                                 if (base != null &&
                                     (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                                    localEpubFiles.size > 1 &&
-                                    bestLocalEpub?.volumeNumber != null
+                                    localEpubFiles.size > 1
                                 ) {
-                                    val volLabel = "Vol. ${bestLocalEpub.volumeNumber}"
-                                    val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
-                                    base.copy(label = "Read $volLabel $suffix".trim())
+                                    val volLabel = bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
+                                        ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
+                                    if (volLabel != null) {
+                                        val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
+                                        base.copy(label = "Read $volLabel $suffix".trim())
+                                    } else base
                                 } else base
                             }
                         }
@@ -1394,8 +1411,10 @@ fun DetailScreen(
                             Spacer(modifier = Modifier.height(14.dp))
                         }
 
-                        // Local EPUB Volumes (synced with Moon+ Reader Pro) + Manual Online Metadata Linking
-                        if (localEpubFiles.isNotEmpty()) {
+                        // Local EPUB Volumes (synced with Moon+ Reader Pro) + Manual EPUB & Online Metadata Linking
+                        if (localEpubFiles.isNotEmpty() ||
+                            (!uiState.isPreviewMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK))
+                        ) {
                             val hasOnlineMeta = item.anilistId != null ||
                                 item.malId != null ||
                                 !item.hardcoverId.isNullOrBlank() ||
@@ -1413,6 +1432,15 @@ fun DetailScreen(
                                     if (!ok) {
                                         Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
                                     }
+                                },
+                                onAddManualEpubs = {
+                                    manualEpubPickerLauncher.launch(arrayOf("application/epub+zip", "*/*"))
+                                },
+                                onRenameEpub = { epub, newLabel ->
+                                    viewModel.updateLocalEpubVolumeLabel(epub.uri, newLabel)
+                                },
+                                onUnlinkEpub = { epub ->
+                                    viewModel.unlinkLocalEpub(epub.uri)
                                 },
                                 onLinkOnlineMetadata = { showLinkOnlineMetadataSheet = true },
                                 modifier = Modifier.padding(bottom = 16.dp)
@@ -3192,7 +3220,7 @@ fun DetailScreen(
             if (showLinkOnlineMetadataSheet) {
                 com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
                     initialQuery = item.title,
-                    onSearch = { q -> viewModel.searchOnlineMetadataForLocalEpub(q, item.mediaType) },
+                    onSearch = { q, sc -> viewModel.searchOnlineMetadataForLocalEpub(q, sc) },
                     onSelect = { selected ->
                         showLinkOnlineMetadataSheet = false
                         viewModel.applyOnlineMetadataToLocalEntry(selected) {

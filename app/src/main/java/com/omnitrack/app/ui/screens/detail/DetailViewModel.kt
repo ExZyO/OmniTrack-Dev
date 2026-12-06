@@ -6685,14 +6685,21 @@ class DetailViewModel(
 
     suspend fun searchOnlineMetadataForLocalEpub(
         query: String,
-        mediaType: MediaType
+        scope: String = "ALL"
     ): List<com.omnitrack.app.data.search.SearchResultItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
-        val searchType = if (mediaType == MediaType.BOOK) MediaType.BOOK else MediaType.NOVEL
-        runCatching {
-            com.omnitrack.app.data.search.OmniSearchRepository().search(trimmed, searchType)
-        }.getOrDefault(emptyList())
+        val searchRepo = com.omnitrack.app.data.search.OmniSearchRepository()
+        when (scope.uppercase()) {
+            "BOOK" -> runCatching { searchRepo.search(trimmed, MediaType.BOOK) }.getOrDefault(emptyList())
+            "LN", "WN" -> runCatching { searchRepo.search(trimmed, MediaType.NOVEL) }.getOrDefault(emptyList())
+            else -> coroutineScope {
+                val novelsDef = async { runCatching { searchRepo.search(trimmed, MediaType.NOVEL) }.getOrDefault(emptyList()) }
+                val booksDef = async { runCatching { searchRepo.search(trimmed, MediaType.BOOK) }.getOrDefault(emptyList()) }
+                (novelsDef.await() + booksDef.await())
+                    .distinctBy { "${it.mediaType.name}_${it.title.trim().lowercase()}_${it.sourceProvider}" }
+            }
+        }
     }
 
     fun applyOnlineMetadataToLocalEntry(
@@ -6702,11 +6709,19 @@ class DetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
             val live = repository.getMediaByIdOnce(current.id) ?: current
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+            val useArtPriority = prefs?.localBooksSettings?.first()?.useArtworkPriorityForLocalBooks ?: true
+            val resolvedCover = if (useArtPriority && result.coverUrl.isNotBlank()) {
+                result.coverUrl
+            } else {
+                live.coverUrl.ifBlank { result.coverUrl }
+            }
             val updated = live.copy(
                 title = result.title.ifBlank { live.title },
                 nativeTitle = result.nativeTitle ?: live.nativeTitle,
                 synopsis = result.synopsis?.takeIf { it.isNotBlank() } ?: live.synopsis,
-                coverUrl = result.coverUrl.ifBlank { live.coverUrl },
+                coverUrl = resolvedCover,
                 bannerUrl = result.bannerUrl ?: live.bannerUrl,
                 releaseYear = result.releaseYear ?: live.releaseYear,
                 communityScore = result.communityScore ?: live.communityScore,
@@ -6720,9 +6735,80 @@ class DetailViewModel(
             repository.updateMedia(updated)
             latestRoomItemCache[updated.id] = updated
             activeSeriesFetchKey = null
-            maybeEnrich(updated, force = true)
+            if (useArtPriority) {
+                maybeEnrich(updated, force = true)
+            }
             withContext(Dispatchers.Main) {
                 onDone()
+            }
+        }
+    }
+
+    fun manuallyLinkLocalEpubs(
+        context: android.content.Context,
+        uris: List<android.net.Uri>,
+        onDone: (Int) -> Unit = {}
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaId = ensureLibraryMediaId()
+            if (mediaId <= 0L) return@launch
+            val linked = mutableListOf<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
+            for (uri in uris) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                val parsed = com.omnitrack.app.data.localbooks.LocalEpubScanner.parseManualEpubForMedia(
+                    context = context,
+                    uri = uri,
+                    mediaId = mediaId
+                )
+                if (parsed != null) linked.add(parsed)
+            }
+            if (linked.isNotEmpty()) {
+                repository.upsertLocalEpubs(linked)
+                val live = repository.getMediaByIdOnce(mediaId)
+                if (live != null) {
+                    val firstCover = linked.firstNotNullOfOrNull { it.coverPath }
+                    val updated = live.copy(
+                        localEpubUri = live.localEpubUri?.takeIf { it.isNotBlank() } ?: linked.first().uri,
+                        coverUrl = live.coverUrl.ifBlank { firstCover.orEmpty() },
+                        lastUpdated = System.currentTimeMillis()
+                    )
+                    if (updated != live) {
+                        repository.updateMedia(updated)
+                        latestRoomItemCache[updated.id] = updated
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                onDone(linked.size)
+            }
+        }
+    }
+
+    fun updateLocalEpubVolumeLabel(uri: String, newLabel: String?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val clean = newLabel?.trim()?.takeIf { it.isNotBlank() }
+            val token = clean?.let { com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(it) }
+            repository.updateLocalEpubVolumeLabel(uri, clean, token?.sortKey)
+        }
+    }
+
+    fun unlinkLocalEpub(uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentId = uiState.value.item?.id?.takeIf { it > 0L } ?: return@launch
+            repository.deleteLocalEpubByUri(uri)
+            val remaining = repository.getLocalEpubsForMediaOnce(currentId)
+            val live = repository.getMediaByIdOnce(currentId) ?: return@launch
+            val nextUri = remaining.firstOrNull()?.uri
+            if (live.localEpubUri != nextUri) {
+                val updated = live.copy(localEpubUri = nextUri, lastUpdated = System.currentTimeMillis())
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
             }
         }
     }

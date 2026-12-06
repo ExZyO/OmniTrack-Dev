@@ -76,6 +76,14 @@ class MediaRepository(
     suspend fun reassignLocalEpubsMediaId(oldMediaId: Long, newMediaId: Long) {
         localEpubDao?.reassignMediaId(oldMediaId, newMediaId)
     }
+
+    suspend fun updateLocalEpubVolumeLabel(uri: String, label: String?, sortKey: Float?) {
+        localEpubDao?.updateVolumeLabel(uri, label, sortKey)
+    }
+
+    suspend fun deleteLocalEpubByUri(uri: String) {
+        localEpubDao?.deleteByUri(uri)
+    }
     fun getFanficChapters(mediaId: Long): Flow<List<FanficChapterEntity>> =
         (fanficChapterDao?.getChaptersForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
 

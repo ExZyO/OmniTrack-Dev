@@ -20,6 +20,8 @@ data class LocalEpubFileEntity(
     val seriesTitle: String,
     val author: String? = null,
     val volumeNumber: Int? = null,
+    val volumeLabel: String? = null,
+    val volumeSortKey: Float? = null,
     val coverPath: String? = null,
     val lastModifiedMs: Long = 0L,
     val fileSizeBytes: Long = 0L,
