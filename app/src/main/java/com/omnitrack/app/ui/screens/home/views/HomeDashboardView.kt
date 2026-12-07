@@ -440,7 +440,7 @@ fun HomeDashboardView(
         if (shelfLimit == Int.MAX_VALUE) combined else combined.take(shelfLimit)
     }
 
-    val heroSlides: List<HomeHeroSlide> = remember(
+    val heroSlides: ImmutableList<HomeHeroSlide> = remember(
         heroSettings.heroSource,
         heroSettings.heroSources,
         heroSettings.heroCategoryMode,
