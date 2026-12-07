@@ -65,9 +65,10 @@ object NetworkPacer {
     @Volatile private var lastOpenLibraryCallTime = 0L
     private const val OPENLIBRARY_MIN_INTERVAL_MS = 220L
 
-    private val hardcoverSemaphore = Semaphore(2)
+    private val hardcoverSemaphore = Semaphore(1)
     @Volatile private var lastHardcoverCallTime = 0L
-    private const val HARDCOVER_MIN_INTERVAL_MS = 260L
+    @Volatile private var hardcoverCooldownUntilMs = 0L
+    private const val HARDCOVER_MIN_INTERVAL_MS = 1150L
 
     private val generalSemaphore = Semaphore(2)
 
@@ -221,11 +222,20 @@ object NetworkPacer {
         }
     }
 
+    fun notifyHardcoverRateLimited(waitMs: Long = 1800L) {
+        val clampedWait = waitMs.coerceIn(1000L, 10_000L)
+        val target = System.currentTimeMillis() + clampedWait
+        if (target > hardcoverCooldownUntilMs) {
+            hardcoverCooldownUntilMs = target
+        }
+    }
+
     suspend fun <T> withHardcoverPacing(block: suspend () -> T): T = hardcoverSemaphore.withPermit {
         val now = System.currentTimeMillis()
-        val elapsed = now - lastHardcoverCallTime
-        if (elapsed < HARDCOVER_MIN_INTERVAL_MS) {
-            delay(HARDCOVER_MIN_INTERVAL_MS - elapsed)
+        val intervalDue = lastHardcoverCallTime + HARDCOVER_MIN_INTERVAL_MS
+        val dueAt = maxOf(intervalDue, hardcoverCooldownUntilMs)
+        if (dueAt > now) {
+            delay(dueAt - now)
         }
         try {
             block()

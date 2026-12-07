@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -324,6 +326,31 @@ private fun formatReadablePlatformBadge(raw: String?): String? {
     }
 }
 
+@Stable
+private class DetailModalState {
+    var pendingOrganizeAdded by mutableStateOf<Pair<Long, String>?>(null)
+    var showMoveToGroupSheet by mutableStateOf(false)
+    var authorActionTarget by mutableStateOf<Triple<String, String?, (() -> Unit)?>?>(null)
+    var showVnPlaytimeDialog by mutableStateOf(false)
+    var activeFanficWebView by mutableStateOf<Triple<String, com.omnitrack.app.data.model.FanficSite, com.omnitrack.app.data.db.entity.FanficChapterEntity?>?>(null)
+    var showLinkOnlineMetadataSheet by mutableStateOf(false)
+    var linkEpubTargetVolume by mutableStateOf<Int?>(null)
+    var chimanewDuplicateCopies by mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
+    var showArtworkPicker by mutableStateOf(false)
+    var showFullScreenCover by mutableStateOf(false)
+    var showTitleActionSheet by mutableStateOf(false)
+    var showOptionsMenu by mutableStateOf(false)
+    var showEditEntrySheet by mutableStateOf(false)
+    var showProgressEditSheet by mutableStateOf(false)
+    var showStatusPickerSheet by mutableStateOf(false)
+    var showScoreRatingSheet by mutableStateOf(false)
+    var showMultiTrackerSheet by mutableStateOf(false)
+    var pendingHideRatingBadge by mutableStateOf<RatingBadgeData?>(null)
+    var showManageRatingsSheet by mutableStateOf(false)
+    var showLinkEditionSheet by mutableStateOf(false)
+    var showManageSeasonsSheet by mutableStateOf(false)
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DetailScreen(
@@ -344,11 +371,9 @@ fun DetailScreen(
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
     val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = true)
     val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = true)
+    val modalState = remember { DetailModalState() }
     val allLibraryGroups by viewModel.allLibraryGroups.collectAsState()
     val allLibraryGroupMemberships by viewModel.allLibraryGroupMemberships.collectAsState()
-    var pendingOrganizeAdded by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    var showMoveToGroupSheet by remember { mutableStateOf(false) }
-    var authorActionTarget by remember { mutableStateOf<Triple<String, String?, (() -> Unit)?>?>(null) }
     val presentationSettings by prefManager.presentationSettings.collectAsState(initial = PreferenceManager.cachedPresentationSettings)
     val episodeLayoutMode by prefManager.episodeLayoutMode.collectAsState(initial = com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL)
     val episodeLayoutScale by prefManager.episodeLayoutScale.collectAsState(initial = 1.0f)
@@ -357,13 +382,9 @@ fun DetailScreen(
     val vnSpoilerLevel by prefManager.vnSpoilerLevel.collectAsState(initial = VnSpoilerLevel.MINOR)
     val vnNsfwFilterMode by prefManager.vnNsfwFilterMode.collectAsState(initial = VnNsfwFilterMode.BLUR_TAP)
     val hiddenRatingSourcesMap by prefManager.hiddenRatingSourcesMap.collectAsState(initial = emptyMap())
-    var showVnPlaytimeDialog by remember { mutableStateOf(false) }
 
     val uiState by viewModel.uiState.collectAsState()
     val fanficAuxState by viewModel.fanficAuxState.collectAsState()
-    var activeFanficWebView by remember {
-        mutableStateOf<Triple<String, com.omnitrack.app.data.model.FanficSite, com.omnitrack.app.data.db.entity.FanficChapterEntity?>?>(null)
-    }
     val isCommentsLoading by viewModel.isCommentsLoading.collectAsState()
     val previewEpisodeMeta by viewModel.previewEpisodeMeta.collectAsState()
     val ranobeBookDetails by viewModel.ranobeBookDetails.collectAsState()
@@ -406,14 +427,12 @@ fun DetailScreen(
             }
         }
     }
-    var showLinkOnlineMetadataSheet by remember { mutableStateOf(false) }
-    var linkEpubTargetVolume by remember { mutableStateOf<Int?>(null) }
     val volumeEpubPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val targetVol = linkEpubTargetVolume
+        val targetVol = modalState.linkEpubTargetVolume
         if (uri != null && targetVol != null) {
-            linkEpubTargetVolume = null
+            modalState.linkEpubTargetVolume = null
             viewModel.manuallyLinkSingleEpubToVolume(context, uri, targetVol) { ok ->
                 Toast.makeText(
                     context,
@@ -422,9 +441,6 @@ fun DetailScreen(
                 ).show()
             }
         }
-    }
-    var chimanewDuplicateCopies by remember {
-        mutableStateOf<List<com.omnitrack.app.data.chimanew.ChimanewSourceCopy>>(emptyList())
     }
     val manualEpubPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
@@ -573,20 +589,6 @@ fun DetailScreen(
     )
 
     val coroutineScope = rememberCoroutineScope()
-    var showArtworkPicker by remember { mutableStateOf(false) }
-    var showFullScreenCover by remember { mutableStateOf(false) }
-    var showTitleActionSheet by remember { mutableStateOf(false) }
-    var showOptionsMenu by remember { mutableStateOf(false) }
-    var showEditEntrySheet by remember { mutableStateOf(false) }
-
-    var showProgressEditSheet by remember { mutableStateOf(false) }
-    var showStatusPickerSheet by remember { mutableStateOf(false) }
-    var showScoreRatingSheet by remember { mutableStateOf(false) }
-    var showMultiTrackerSheet by remember { mutableStateOf(false) }
-    var pendingHideRatingBadge by remember { mutableStateOf<RatingBadgeData?>(null) }
-    var showManageRatingsSheet by remember { mutableStateOf(false) }
-    var showLinkEditionSheet by remember { mutableStateOf(false) }
-    var showManageSeasonsSheet by remember { mutableStateOf(false) }
     val entryRatingKey = remember(
         item?.id, item?.mediaType, item?.title, item?.tmdbId, item?.anilistId, item?.malId,
         item?.igdbId, item?.steamAppId, item?.vndbId, item?.hardcoverId, item?.comicVineId
@@ -1118,1316 +1120,6 @@ fun DetailScreen(
                 }
             }
 
-            val detailScrollBody: @Composable () -> Unit = {
-                val hasAuthenticBanner = hasAuthenticDetailBanner(item, effectiveCover, backdropTargetUrl)
-                val effectiveDetailLayout = when {
-                    presentationSettings.detailsPagePresentation == DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CENTERED_COVER
-                    presentationSettings.autoCenterCoverWhenNoBanner && !hasAuthenticBanner -> DetailsPagePresentation.CENTERED_COVER
-                    else -> presentationSettings.detailsPagePresentation
-                }
-                val jumpDensity = LocalDensity.current
-                val statusBarTopPx = WindowInsets.statusBars.getTop(jumpDensity)
-                val verticalJumpTopClearancePx = statusBarTopPx + with(jumpDensity) { 72.dp.roundToPx() }
-                LazyColumn(
-                    state = lazyListState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                item(key = "detail_top_header", contentType = "top_header") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // PRESENTATION MODES: HERO (centered, no cover), CENTERED_COVER (centered cover, no banner), CLASSIC (left poster + right text)
-                        when (effectiveDetailLayout) {
-                            DetailsPagePresentation.CENTERED_COVER -> {
-                                val bookAuthorProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                val authorProfileOpener: (String) -> (() -> Unit)? = { name ->
-                                    when {
-                                        bookAuthorProfile != null && (name.equals(bookAuthorProfile.name, ignoreCase = true) || name.equals(item.bookAuthor, ignoreCase = true)) -> {
-                                            { pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
-                                        }
-                                        item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                            uiState.animeStaff.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { staff ->
-                                                { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                            }
-                                        }
-                                        else -> null
-                                    }
-                                }
-                                DetailCenteredCoverHeroSection(
-                                    item = item,
-                                    coverImageModel = coverImageModel,
-                                    novelDetailMeta = uiState.novelDetailMeta,
-                                    vnDetailMeta = uiState.vnDetailMeta,
-                                    gameDetailMeta = uiState.gameDetailMeta,
-                                    bookDetailMeta = uiState.bookDetailMeta,
-                                    comicDetailMeta = uiState.comicDetailMeta,
-                                    hiddenRatingSources = hiddenRatingSources,
-                                    onLongPressRatingBadge = { pendingHideRatingBadge = it },
-                                    showInlineOptionsButton = false,
-                                    onCoverClick = { showFullScreenCover = true },
-                                    onCoverLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showArtworkPicker = true
-                                    },
-                                    onToggleTitle = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showTitleActionSheet = true
-                                    },
-                                    onSearchInDiscover = onSearchInDiscover,
-                                    onAuthorClick = { authorName ->
-                                        openAuthorOnTap(authorName, item.mediaType.displayName)
-                                    },
-                                    onAuthorLongClick = { authorName ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        authorActionTarget = Triple(clean, item.mediaType.displayName, authorProfileOpener(clean))
-                                    },
-                                    onOptionsClick = { showOptionsMenu = true },
-                                    onEditProgress = {
-                                        if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
-                                            showVnPlaytimeDialog = true
-                                        } else {
-                                            showProgressEditSheet = true
-                                        }
-                                    },
-                                    onEditStatus = { showStatusPickerSheet = true },
-                                    onEditScore = { showScoreRatingSheet = true },
-                                    onOpenTrackers = { showMultiTrackerSheet = true },
-                                    isPreviewMode = uiState.isPreviewMode,
-                                    onAddToLibrary = {
-                                        navHistory.clear()
-                                        viewModel.addToLibrary(item) { newId ->
-                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                                pendingOrganizeAdded = newId to item.title
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            DetailsPagePresentation.HERO -> {
-                                DetailHeroHeaderSection(
-                                    item = item,
-                                    backdropTargetUrl = backdropTargetUrl,
-                                    bannerSizing = presentationSettings.bannerSizing,
-                                    bannerBlurDp = presentationSettings.resolveBannerBlurDp(item.mediaType),
-                                    englishTitle = uiState.englishTitle,
-                                    romajiTitle = uiState.romajiTitle,
-                                    heroClearLogoUrl = uiState.heroClearLogoUrl,
-                                    novelDetailMeta = uiState.novelDetailMeta,
-                                    vnDetailMeta = uiState.vnDetailMeta,
-                                    gameDetailMeta = uiState.gameDetailMeta,
-                                    bookDetailMeta = uiState.bookDetailMeta,
-                                    comicDetailMeta = uiState.comicDetailMeta,
-                                    hiddenRatingSources = hiddenRatingSources,
-                                    onLongPressRatingBadge = { pendingHideRatingBadge = it },
-                                    scrollOffsetPx = detailScrollPx,
-                                    stretchPx = detailStretchPx,
-                                    animateOnScroll = animateHeroScroll,
-                                    showInlineOptionsButton = false,
-                                    onToggleTitle = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showTitleActionSheet = true
-                                    },
-                                    onSearchInDiscover = onSearchInDiscover,
-                                    onAuthorClick = { authorName ->
-                                        openAuthorOnTap(authorName, item.mediaType.displayName)
-                                    },
-                                    onAuthorLongClick = { authorName ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                        val opener: (() -> Unit)? = when {
-                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
-                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                            }
-                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
-                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                }
-                                            }
-                                            else -> null
-                                        }
-                                        authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
-                                    },
-                                    onOptionsClick = { showOptionsMenu = true },
-                                    onEditProgress = {
-                                        if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
-                                            showVnPlaytimeDialog = true
-                                        } else {
-                                            showProgressEditSheet = true
-                                        }
-                                    },
-                                    onEditStatus = { showStatusPickerSheet = true },
-                                    onEditScore = { showScoreRatingSheet = true },
-                                    onOpenTrackers = { showMultiTrackerSheet = true },
-                                    isPreviewMode = uiState.isPreviewMode,
-                                    onAddToLibrary = {
-                                        navHistory.clear()
-                                        viewModel.addToLibrary(item) { newId ->
-                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                                pendingOrganizeAdded = newId to item.title
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            DetailsPagePresentation.CLASSIC -> {
-                                DetailClassicHeaderSection(
-                                    item = item,
-                                    coverImageModel = coverImageModel,
-                                    backdropTargetUrl = backdropTargetUrl,
-                                    bannerBlurDp = presentationSettings.resolveBannerBlurDp(item.mediaType),
-                                    englishTitle = uiState.englishTitle,
-                                    romajiTitle = uiState.romajiTitle,
-                                    heroClearLogoUrl = uiState.heroClearLogoUrl,
-                                    novelDetailMeta = uiState.novelDetailMeta,
-                                    vnDetailMeta = uiState.vnDetailMeta,
-                                    gameDetailMeta = uiState.gameDetailMeta,
-                                    bookDetailMeta = uiState.bookDetailMeta,
-                                    comicDetailMeta = uiState.comicDetailMeta,
-                                    hiddenRatingSources = hiddenRatingSources,
-                                    onLongPressRatingBadge = { pendingHideRatingBadge = it },
-                                    scrollOffsetPx = detailScrollPx,
-                                    stretchPx = detailStretchPx,
-                                    animateOnScroll = animateHeroScroll,
-                                    onToggleTitle = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showTitleActionSheet = true
-                                    },
-                                    onSearchInDiscover = onSearchInDiscover,
-                                    onAuthorClick = { authorName ->
-                                        openAuthorOnTap(authorName, item.mediaType.displayName)
-                                    },
-                                    onAuthorLongClick = { authorName ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val clean = authorName.removePrefix("by ").trim()
-                                        val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                        val opener: (() -> Unit)? = when {
-                                            bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
-                                                { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                            }
-                                            item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
-                                                    { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                }
-                                            }
-                                            else -> null
-                                        }
-                                        authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
-                                    },
-                                    onCoverClick = { showFullScreenCover = true },
-                                    onCoverLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        showArtworkPicker = true
-                                    },
-                                    onCoverLoaded = { url ->
-                                        if (coverCache != null) {
-                                            val diskCache = coil3.SingletonImageLoader.get(context).diskCache
-                                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                coverCache.promoteFromDiskCache(url, diskCache)
-                                            }
-                                        }
-                                    },
-                                    onOptionsClick = { showOptionsMenu = true },
-                                    onEditProgress = {
-                                        if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
-                                            showVnPlaytimeDialog = true
-                                        } else {
-                                            showProgressEditSheet = true
-                                        }
-                                    },
-                                    onEditStatus = { showStatusPickerSheet = true },
-                                    onEditScore = { showScoreRatingSheet = true },
-                                    onOpenTrackers = { showMultiTrackerSheet = true },
-                                    isPreviewMode = uiState.isPreviewMode,
-                                    onAddToLibrary = {
-                                        navHistory.clear()
-                                        viewModel.addToLibrary(item) { newId ->
-                                            if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                                pendingOrganizeAdded = newId to item.title
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        // 1. Actions / Progress Section (Only rendered for tracked media types with top progress cards)
-                        val hasProgressControls = !uiState.isPreviewMode && item.mediaType == MediaType.MOVIE
-                        val hasBackdrop = backdropTargetUrl != null && effectiveDetailLayout != DetailsPagePresentation.CENTERED_COVER
-                        if (hasProgressControls) {
-                            Spacer(modifier = Modifier.height(if (hasBackdrop) (-10).dp else 4.dp))
-                            DetailProgressSection(
-                                item = item,
-                                onUpdateProgress = { viewModel.updateProgress(it) },
-                                onUpdatePlaytime = { viewModel.updatePlaytime(it) },
-                                onTogglePlatform = { viewModel.togglePlatform(it) },
-                                onUpdateStatus = { viewModel.updateStatus(it) }
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                        } else {
-                            Spacer(modifier = Modifier.height(if (hasBackdrop) 4.dp else 8.dp))
-                        }
-
-                        // Contextual External Quick-Launch (Watch in Nuvio / Read in Chimanew / Read in Moon+ Reader)
-                        val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
-                        val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes) {
-                            val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
-                            ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols)
-                        }
-                        val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton, bestLocalEpub) {
-                            if (!showExternalLaunchButton) null
-                            else {
-                                val base = ExternalAppLauncher.primaryLaunchAction(context, item)
-                                if (base != null &&
-                                    (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                                    localEpubFiles.size > 1
-                                ) {
-                                    val volLabel = bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
-                                        ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
-                                    if (volLabel != null) {
-                                        val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
-                                        base.copy(label = "Read $volLabel $suffix".trim())
-                                    } else base
-                                } else base
-                            }
-                        }
-                        if (launchAction != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .padding(top = 8.dp, bottom = 12.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
-                                                    coroutineScope.launch {
-                                                        if (item.chimanewMangaId == null) {
-                                                            val copies = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                com.omnitrack.app.data.chimanew.ChimanewBridgeManager
-                                                                    .getDuplicateCopiesForMedia(context, item.id)
-                                                            }
-                                                            if (copies.size > 1) {
-                                                                chimanewDuplicateCopies = copies
-                                                                return@launch
-                                                            }
-                                                        }
-                                                        val ok = ExternalAppLauncher.launchInChimanewAsync(
-                                                            context = context,
-                                                            item = item,
-                                                            onResolvedMangaId = { resolvedId ->
-                                                                viewModel.rememberChimanewMangaId(resolvedId)
-                                                            }
-                                                        )
-                                                        if (!ok) {
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Could not open ${launchAction.label}",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                        }
-                                                    }
-                                                    return@combinedClickable
-                                                }
-                                                val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
-                                                        launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                                                    bestLocalEpub != null
-                                                ) {
-                                                    ExternalAppLauncher.launchEpubUri(
-                                                        context = context,
-                                                        uriString = bestLocalEpub.uri,
-                                                        preferMoonReader = localBooksSettings.preferMoonReader,
-                                                        mediaId = item.id
-                                                    )
-                                                } else {
-                                                    ExternalAppLauncher.launch(context, item, launchAction.kind)
-                                                }
-                                                if (!ok) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Could not open ${launchAction.label}",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            },
-                                            onLongClick = {
-                                                if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
-                                                    val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
-                                                        .getDuplicateCopiesForMedia(context, item.id)
-                                                    if (copies.isNotEmpty()) {
-                                                        chimanewDuplicateCopies = copies
-                                                    } else if (item.chimanewMangaId != null) {
-                                                        viewModel.clearRememberedChimanewMangaId()
-                                                        Toast.makeText(
-                                                            context,
-                                                            "Cleared remembered Chimanew source",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                                ) {
-                                    Icon(
-                                        imageVector = when (launchAction.kind) {
-                                            ExternalAppLauncher.LaunchKind.NUVIO -> Icons.Default.PlayArrow
-                                            else -> Icons.Default.AutoStories
-                                        },
-                                        contentDescription = null,
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = launchAction.label,
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-
-                        // 2. Overview (Seamless Synopsis with bidirectional overflow-aware toggle)
-                        if (!item.synopsis.isNullOrBlank()) {
-                            DetailSynopsisSection(
-                                synopsis = item.synopsis,
-                                dominantAccent = dominantAccent,
-                                isVisualNovel = item.mediaType == MediaType.VISUAL_NOVEL,
-                                vnSpoilerLevel = vnSpoilerLevel
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                        }
-
-                        // Local EPUB Volumes (synced with Moon+ Reader Pro) + Manual EPUB & Online Metadata Linking
-                        if (localEpubFiles.isNotEmpty() ||
-                            (!uiState.isPreviewMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK))
-                        ) {
-                            val hasOnlineMeta = item.anilistId != null ||
-                                item.malId != null ||
-                                !item.hardcoverId.isNullOrBlank() ||
-                                !item.openLibraryId.isNullOrBlank()
-                            val watchedVolSet = remember(uiState.watchedEpisodes) {
-                                uiState.watchedEpisodes.map { it.second }.toSet()
-                            }
-                            com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection(
-                                epubs = localEpubFiles,
-                                hasOnlineMetadata = hasOnlineMeta,
-                                watchedVolumes = watchedVolSet,
-                                onOpenEpub = { epub ->
-                                    val ok = ExternalAppLauncher.launchEpubUri(
-                                        context = context,
-                                        uriString = epub.uri,
-                                        preferMoonReader = localBooksSettings.preferMoonReader,
-                                        mediaId = item.id
-                                    )
-                                    if (!ok) {
-                                        Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onAddManualEpubs = {
-                                    manualEpubPickerLauncher.launch(arrayOf("application/epub+zip", "*/*"))
-                                },
-                                onRenameEpub = { epub, newLabel ->
-                                    viewModel.updateLocalEpubVolumeLabel(epub.uri, newLabel)
-                                },
-                                onUnlinkEpub = { epub ->
-                                    viewModel.unlinkLocalEpub(epub.uri)
-                                },
-                                onLinkOnlineMetadata = { showLinkOnlineMetadataSheet = true },
-                                onUnlinkOnlineMetadata = {
-                                    viewModel.unlinkOnlineMetadataFromLocalEpub {
-                                        Toast.makeText(context, "Unlinked online metadata", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onToggleEpubRead = { idx, epub, markRead ->
-                                    viewModel.toggleLocalEpubReadState(idx, epub, markRead)
-                                },
-                                onReorderEpubs = { orderedUris ->
-                                    viewModel.reorderLocalEpubs(orderedUris)
-                                },
-                                onLoadMoveTargets = { viewModel.getLocalEpubMoveTargets() },
-                                onMoveEpubToEntry = { epub, targetId ->
-                                    viewModel.moveLocalEpubToMedia(epub.uri, targetId) { targetTitle ->
-                                        Toast.makeText(context, "Moved to $targetTitle", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                modifier = Modifier.padding(bottom = 16.dp)
-                            )
-                        }
-
-                        // Collapsible IGDB Storyline (for Games)
-                        val gameStoryline = uiState.gameDetailMeta.storyline?.takeIf { it.isNotBlank() }
-                        if (item.mediaType == MediaType.GAME && gameStoryline != null) {
-                            var showStoryline by remember(item.id, gameStoryline) { mutableStateOf(false) }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = if (showStoryline) "Hide Storyline ▴" else "Show Storyline ▾",
-                                    color = AccentGold,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clickable { showStoryline = !showStoryline }
-                                        .padding(vertical = 2.dp)
-                                )
-                                if (showStoryline) {
-                                    Text(
-                                        text = gameStoryline,
-                                        color = TextSecondary,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 20.sp
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                        }
-                    }
-                }
-
-                // 3. Dynamic Reorderable Sections (configured in Settings > Layout > Details Page)
-                val enabledSections = uiState.sectionOrder.filter { it.isEnabled }
-                enabledSections.forEach { sectionItem ->
-                    when (sectionItem.key) {
-                        DetailSectionKey.PERSONAL_NOTES -> {
-                            item(key = "section_personal_notes", contentType = "personal_notes") {
-                                DetailPersonalNotesSection(
-                                    item = item,
-                                    onUpdatePersonalLog = { notes, isFav, started, finished, rewatch ->
-                                        viewModel.updatePersonalLog(notes, isFav, started, finished, rewatch)
-                                    },
-                                    onOpenTrackingStudio = { showMultiTrackerSheet = true },
-                                    modifier = Modifier.padding(bottom = 18.dp)
-                                )
-                            }
-                        }
-                        DetailSectionKey.AIRING_STATUS -> {
-                            val airing = uiState.animeAiring
-                            if (airing != null) {
-                                item(key = "section_airing_status", contentType = "airing_status") {
-                                    DetailAiringStatusLine(
-                                        schedule = airing,
-                                        modifier = Modifier.padding(bottom = 16.dp)
-                                    )
-                                }
-                            }
-                        }
-                        DetailSectionKey.EPISODES -> {
-                            if (item.mediaType == MediaType.VISUAL_NOVEL) {
-                                item(key = "section_vn_routes", contentType = "vn_routes") {
-                                    Column {
-                                        DetailVnRoutesSection(
-                                            item = item,
-                                            vnMeta = uiState.vnDetailMeta,
-                                            routes = uiState.vnRoutes,
-                                            spoilerLevel = vnSpoilerLevel,
-                                            onStepPlaytime = { viewModel.stepVnPlaytime(it) },
-                                            onSetExactPlaytime = { viewModel.setVnPlaytimeExact(it) },
-                                            onToggleRouteCompleted = { viewModel.toggleVnRouteCompleted(it) },
-                                            onAddCustomRoute = { name, type, hours, spoiler, photo ->
-                                                viewModel.addCustomVnRoute(name, type, hours, spoiler, photo)
-                                            },
-                                            onUpdateRoutePhoto = { route, photo ->
-                                                viewModel.saveVnRouteDetails(
-                                                    route.copy(
-                                                        characterImageUrl = photo.imageUrl,
-                                                        imageFocalX = photo.focalX,
-                                                        imageFocalY = photo.focalY,
-                                                        imageZoom = photo.zoom
-                                                    )
-                                                )
-                                            },
-                                            onOpenRouteDetail = { route ->
-                                                pushSheet(DetailSheetTarget.VnRoute(route.id))
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (item.mediaType == MediaType.GAME) {
-                                item(key = "section_game_tracking", contentType = "game_tracking") {
-                                    Column {
-                                        DetailGameTrackingSection(
-                                            item = item,
-                                            gameMeta = uiState.gameDetailMeta,
-                                            entries = uiState.gameEntries,
-                                            onStepPlaytime = { viewModel.stepGamePlaytime(it) },
-                                            onSetExactPlaytime = { viewModel.setGamePlaytimeExact(it) },
-                                            onSelectCompletionTier = { viewModel.updateGameCompletionTier(it) },
-                                            onTogglePlatform = { viewModel.togglePlatform(it) },
-                                            onToggleEntryCompleted = { viewModel.toggleGameEntryCompleted(it) },
-                                            onAddCustomEntry = { name, type ->
-                                                viewModel.addCustomGameEntry(name, type)
-                                            },
-                                            onOpenEntryDetail = { entry ->
-                                                pushSheet(DetailSheetTarget.GameEntry(entry.id))
-                                            },
-                                            onSyncSteam = {
-                                                viewModel.syncSteamForCurrentGame { msg ->
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (item.mediaType == MediaType.BOOK) {
-                                item(key = "section_book_tracking", contentType = "book_tracking") {
-                                    Column {
-                                        DetailBookTrackingSection(
-                                            item = item,
-                                            bookDetailMeta = uiState.bookDetailMeta,
-                                            entries = uiState.bookEntries,
-                                            onStepProgress = { viewModel.stepBookProgress(it) },
-                                            onSetProgressExact = { valNum, totOpt ->
-                                                viewModel.setBookProgressExact(valNum, totOpt)
-                                            },
-                                            onSwitchMode = { viewModel.switchBookTrackingMode(it) },
-                                            onUpdateFormat = { viewModel.updateBookFormat(it) },
-                                            onUpdateAudioMinutes = { curM, totM ->
-                                                viewModel.updateBookAudioMinutes(curM, totM)
-                                            },
-                                            onToggleEntryCompleted = { viewModel.toggleBookEntryCompleted(it) },
-                                            onAddEntry = { name, type ->
-                                                viewModel.addCustomBookEntry(name, type)
-                                            },
-                                            onOpenEntryDetail = { entry ->
-                                                pushSheet(DetailSheetTarget.BookEntry(entry.id))
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (item.mediaType == MediaType.COMIC) {
-                                item(key = "section_comic_tracking", contentType = "comic_tracking") {
-                                    Column {
-                                        DetailComicTrackingSection(
-                                            item = item,
-                                            comicDetailMeta = uiState.comicDetailMeta,
-                                            issues = uiState.comicIssues,
-                                            onStepProgress = { viewModel.stepComicProgress(it) },
-                                            onSetProgressExact = { curVal, totOpt ->
-                                                viewModel.setComicProgressExact(curVal, totOpt)
-                                            },
-                                            onSwitchMode = { viewModel.switchComicTrackingMode(it) },
-                                            onUpdateFormat = { viewModel.updateComicFormat(it) },
-                                            onToggleIssueRead = { viewModel.toggleComicIssueRead(it) },
-                                            onAddCustomIssue = { num, ttl, typ, arc ->
-                                                viewModel.addCustomComicIssue(num, ttl, typ, arc)
-                                            },
-                                            onDeleteIssue = { viewModel.deleteComicIssue(it) },
-                                            onSeedIssues = { count -> viewModel.seedComicIssuesRange(count) },
-                                            episodeLayoutMode = episodeLayoutMode,
-                                            onCycleLayoutMode = {
-                                                val nextMode = if (episodeLayoutMode == com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY) {
-                                                    com.omnitrack.app.data.preferences.EpisodeLayoutMode.LIST
-                                                } else {
-                                                    com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY
-                                                }
-                                                coroutineScope.launch {
-                                                    prefManager.updateEpisodeLayoutMode(nextMode)
-                                                }
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (item.mediaType == MediaType.FANFICTION ||
-                                (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
-                            ) {
-                                item(key = "section_fanfic_tracking", contentType = "fanfic_tracking") {
-                                    val effectiveChapters = if (item.id > 0L) uiState.fanficChapters else fanficAuxState.previewChapters
-                                    Column {
-                                        DetailFanficTrackingSection(
-                                            item = item,
-                                            chapters = effectiveChapters,
-                                            isCheckingUpdates = fanficAuxState.isCheckingUpdates,
-                                            updateBannerMessage = fanficAuxState.updateMessage,
-                                            onCheckUpdates = { viewModel.checkFanficUpdates() },
-                                            onLinkMirrorUrl = { viewModel.linkFanficMirrorUrl(it) },
-                                            onRemoveMirror = { viewModel.removeFanficMirror(it) },
-                                            onToggleChapterRead = { viewModel.toggleFanficChapterRead(it) },
-                                            onMarkReadUpTo = { viewModel.markFanficChaptersReadUpTo(it) },
-                                            onMarkAllChaptersRead = { viewModel.markAllFanficChaptersRead(it) },
-                                            onToggleChapterBookmark = { viewModel.toggleFanficChapterBookmark(it) },
-                                            onUpdateChapterNote = { ch, note, rating ->
-                                                viewModel.updateFanficChapterNote(ch, note, rating)
-                                            },
-                                            onUpdateQuickMetadata = { cur, tot, wc, auth, fan, rat, st ->
-                                                viewModel.updateFanficQuickMetadata(cur, tot, wc, auth, fan, rat, st)
-                                            },
-                                            onTagClick = { tag ->
-                                                com.omnitrack.app.data.model.FanficTagFilterBus.emitTag(tag)
-                                                onBack()
-                                            },
-                                            onAddManualChapter = { num, title, cat, url ->
-                                                viewModel.addManualFanficChapter(num, title, cat, url)
-                                            },
-                                            onDeleteChapter = { viewModel.deleteFanficChapter(it) },
-                                            onStepProgress = { viewModel.stepFanficProgress(it) },
-                                            onUpdateWorkStatus = { viewModel.updateFanficWorkStatus(it) },
-                                            onOpenChapterInWebView = { url, site, ch ->
-                                                activeFanficWebView = Triple(url, site, ch)
-                                            },
-                                            onOpenExternalUrl = { url ->
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                }
-                                            },
-                                            onSearchFandomArt = { showArtworkPicker = true }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (
-                                item.mediaType == MediaType.SHOW ||
-                                item.mediaType == MediaType.ANIME ||
-                                item.mediaType == MediaType.MANGA ||
-                                item.mediaType == MediaType.NOVEL ||
-                                (item.mediaType == MediaType.MOVIE && allCustomizedSeasons.isNotEmpty())
-                            ) {
-                                detailSeriesItems(
-                                    seriesState = seriesUiState,
-                                    seasons = visibleSeasons,
-                                    episodes = uiState.realEpisodes,
-                                    episodesBySeason = uiState.episodesBySeason,
-                                    watchedEpisodes = uiState.watchedEpisodes,
-                                    selectedSeasonNumber = uiState.selectedSeasonNumber,
-                                    fallbackBackdropUrl = effectiveBanner,
-                                    fallbackCoverUrl = fallbackSeriesCover,
-                                    layoutScale = episodeLayoutScale,
-                                    onSeasonViewModeChanged = { next ->
-                                        coroutineScope.launch { prefManager.updateSeasonViewMode(next) }
-                                    },
-                                    onLayoutModeChanged = { next ->
-                                        coroutineScope.launch { prefManager.updateEpisodeLayoutMode(next) }
-                                    },
-                                    onSelectSeason = { viewModel.selectSeason(it) },
-                                    onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
-                                    onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
-                                    onOpenEpisodeDetail = { ep ->
-                                        pushSheet(DetailSheetTarget.VolumeChapterDetail(ep.seasonNumber, ep.episodeNumber))
-                                    },
-                                    episodeMetaMap = mergedEpisodeMeta,
-                                    seasonMetaMap = seasonMetaMap,
-                                    isFillerSkipEnabled = uiState.isFillerSkipEnabled,
-                                    onToggleSkipFillers = { viewModel.toggleSkipFillers() },
-                                    isMangaMode = isReadingType,
-                                    isMangaSeasonGrouped = uiState.isMangaSeasonGrouped,
-                                    isLightNovelVolumeMode = isLightNovelVolumeMode,
-                                    currentTotalProgress = item.currentProgress.toInt(),
-                                    onStepProgress = if (isReadingType) {
-                                        { delta -> viewModel.stepChapterProgress(delta) }
-                                    } else null,
-                                    onJumpToProgress = if (isReadingType) {
-                                        { target -> viewModel.jumpToChapterOrVolume(target) }
-                                    } else null,
-                                    hiddenSeasonsCount = hiddenSeasonsCount,
-                                    onOpenManageSeasons = if (canCustomizeSeasons) {
-                                        { showManageSeasonsSheet = true }
-                                    } else null,
-                                    linkedSeasonEntities = siblingSeasonEntities,
-                                    currentMediaId = item.id,
-                                    onJumpToVerticalEpisodeOffset = { epOffset ->
-                                        val headerIdx = lazyListState.layoutInfo.visibleItemsInfo
-                                            .firstOrNull { it.key == "series_controls_header" }
-                                            ?.index
-                                        if (headerIdx != null) {
-                                            coroutineScope.launch {
-                                                lazyListState.animateScrollToItem(
-                                                    index = headerIdx + 1 + epOffset,
-                                                    scrollOffset = -verticalJumpTopClearancePx
-                                                )
-                                            }
-                                        }
-                                    },
-                                    localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
-                                    onOpenLocalEpub = { epub ->
-                                        com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
-                                            context = context,
-                                            uriString = epub.uri,
-                                            preferMoonReader = localBooksSettings.preferMoonReader,
-                                            mediaId = item.id
-                                        )
-                                    },
-                                    onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
-                                        { volNum -> linkEpubTargetVolume = volNum }
-                                    } else null
-                                )
-                            }
-                        }
-                        DetailSectionKey.ACHIEVEMENTS -> {
-                            if (sectionsReady && item.mediaType == MediaType.GAME) {
-                                item(key = "section_game_achievements", contentType = "game_achievements") {
-                                    Column {
-                                        DetailGameAchievementsSection(
-                                            item = item,
-                                            gameMeta = uiState.gameDetailMeta,
-                                            onUpdateManualAchievements = { u, t ->
-                                                viewModel.updateManualAchievements(u, t)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.QUOTES -> {
-                            if (sectionsReady && item.mediaType == MediaType.BOOK) {
-                                item(key = "section_book_quotes", contentType = "book_quotes") {
-                                    Column {
-                                        DetailBookQuotesSection(
-                                            quotes = uiState.bookQuotes,
-                                            poemSampleLines = uiState.bookDetailMeta.poemSampleLines,
-                                            onAddQuote = { q, loc, note -> viewModel.addBookQuote(q, loc, note) },
-                                            onSaveQuote = { viewModel.saveBookQuote(it) },
-                                            onToggleFavorite = { viewModel.toggleBookQuoteFavorite(it) },
-                                            onDeleteQuote = { viewModel.deleteBookQuote(it) }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.SCREENSHOTS -> {
-                            if (sectionsReady && item.mediaType == MediaType.VISUAL_NOVEL && uiState.vnDetailMeta.screenshots.isNotEmpty()) {
-                                item(key = "section_vn_screenshots", contentType = "vn_screenshots") {
-                                    Column {
-                                        DetailScreenshotsGallerySection(
-                                            screenshots = uiState.vnDetailMeta.screenshots,
-                                            nsfwFilterMode = vnNsfwFilterMode,
-                                            onSetAsHeroBanner = { url ->
-                                                viewModel.setCgAsHeroBanner(url)
-                                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (sectionsReady && item.mediaType == MediaType.GAME && uiState.gameDetailMeta.mediaGallery.isNotEmpty()) {
-                                item(key = "section_game_gallery", contentType = "game_gallery") {
-                                    Column {
-                                        DetailGameGallerySection(
-                                            assets = uiState.gameDetailMeta.mediaGallery,
-                                            onSetAsHeroBanner = { url ->
-                                                viewModel.setCgAsHeroBanner(url)
-                                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            } else if (sectionsReady && item.mediaType == MediaType.BOOK && uiState.bookDetailMeta.illustrations.isNotEmpty()) {
-                                item(key = "section_book_gallery", contentType = "book_gallery") {
-                                    Column {
-                                        DetailBookGallerySection(
-                                            illustrations = uiState.bookDetailMeta.illustrations,
-                                            onSetAsHeroBanner = { url ->
-                                                viewModel.setBookIllustrationAsHeroBanner(url)
-                                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.RELEASES -> {
-                            if (sectionsReady && item.mediaType == MediaType.VISUAL_NOVEL && uiState.vnDetailMeta.releases.isNotEmpty()) {
-                                item(key = "section_vn_releases", contentType = "vn_releases") {
-                                    Column {
-                                        DetailVnReleasesSection(
-                                            releases = uiState.vnDetailMeta.releases
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.EDITIONS -> {
-                            if (sectionsReady && item.mediaType == MediaType.BOOK && uiState.bookDetailMeta.editions.isNotEmpty()) {
-                                item(key = "section_book_editions", contentType = "book_editions") {
-                                    Column {
-                                        DetailBookEditionsSection(
-                                            editions = uiState.bookDetailMeta.editions,
-                                            activeEditionLabel = item.bookEditionLabel,
-                                            activeIsbn = item.isbn,
-                                            onAdoptEdition = { ed ->
-                                                viewModel.adoptBookEdition(ed)
-                                                Toast.makeText(context, "Edition applied: ${ed.title}", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.FRANCHISE -> {
-                            if (sectionsReady && uiState.animeRelations.isNotEmpty()) {
-                                item(key = "section_franchise", contentType = "franchise") {
-                                    Column {
-                                        DetailFranchiseSection(
-                                            relations = uiState.animeRelations,
-                                            onRelationClick = { relation ->
-                                                pushRelationPreview(relation)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.CAST -> {
-                            if (sectionsReady) {
-                                val isAnimeLike = item.mediaType == MediaType.ANIME ||
-                                    item.mediaType == MediaType.MANGA ||
-                                    item.mediaType == MediaType.NOVEL ||
-                                    item.mediaType == MediaType.VISUAL_NOVEL
-                                val hasAnimeCast = isAnimeLike && (uiState.animeCharacters.isNotEmpty() || uiState.animeStaff.isNotEmpty())
-                                val hasStdCast = !isAnimeLike && item.mediaType != MediaType.BOOK && uiState.cast.isNotEmpty()
-                                val bookAuthorProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                if (hasAnimeCast || hasStdCast) {
-                                    item(key = "section_cast", contentType = "cast") {
-                                        Column {
-                                            if (isAnimeLike) {
-                                                if (uiState.animeCharacters.isNotEmpty()) {
-                                                    DetailAnimeCastSection(
-                                                        characters = uiState.animeCharacters,
-                                                        isMangaOrNovel = isReadingType,
-                                                        spoilerThreshold = if (item.mediaType == MediaType.VISUAL_NOVEL) vnSpoilerLevel.level else Int.MAX_VALUE,
-                                                        onCharacterClick = { character ->
-                                                            pushSheet(DetailSheetTarget.AnimeCharacter(character))
-                                                        },
-                                                        onVoiceActorClick = { char ->
-                                                            if (item.mediaType != MediaType.VISUAL_NOVEL && char.voiceActorId != null) {
-                                                                pushSheet(
-                                                                    DetailSheetTarget.AnimeStaff(
-                                                                        AnimeStaffItem(
-                                                                            staffId = char.voiceActorId,
-                                                                            name = char.voiceActorName ?: "Voice Actor",
-                                                                            role = "Voice Actor",
-                                                                            imageUrl = char.voiceActorImageUrl
-                                                                        )
-                                                                    )
-                                                                )
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                                if (uiState.animeStaff.isNotEmpty()) {
-                                                    if (uiState.animeCharacters.isNotEmpty()) {
-                                                        Spacer(modifier = Modifier.height(16.dp))
-                                                    }
-                                                    DetailAnimeStaffSection(
-                                                        staff = uiState.animeStaff,
-                                                        isMangaOrNovel = isReadingType,
-                                                        onStaffClick = { staff ->
-                                                            if (item.mediaType != MediaType.VISUAL_NOVEL) {
-                                                                pushSheet(DetailSheetTarget.AnimeStaff(staff))
-                                                            } else {
-                                                                openAuthorOnTap(staff.name, staff.role)
-                                                            }
-                                                        },
-                                                        onStaffLongClick = { staff ->
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            val opener: (() -> Unit)? = if (item.mediaType != MediaType.VISUAL_NOVEL) {
-                                                                { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                            } else null
-                                                            authorActionTarget = Triple(staff.name, staff.role, opener)
-                                                        }
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.height(20.dp))
-                                            } else {
-                                                DetailCastSection(
-                                                    cast = uiState.cast,
-                                                    onCastMemberClick = { member ->
-                                                        if (member.tmdbPersonId != null) {
-                                                            pushSheet(DetailSheetTarget.Person(member))
-                                                        }
-                                                    }
-                                                )
-                                                Spacer(modifier = Modifier.height(20.dp))
-                                            }
-                                        }
-                                    }
-                                } else if (bookAuthorProfile != null) {
-                                    item(key = "section_book_author", contentType = "book_author") {
-                                        Column {
-                                            DetailBookAuthorSection(
-                                                authorProfile = bookAuthorProfile,
-                                                onSelectWork = { rec -> pushPreview(rec) },
-                                                onOpenAuthorProfile = {
-                                                    pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile))
-                                                },
-                                                onLongClickAuthor = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    authorActionTarget = Triple(
-                                                        bookAuthorProfile.name,
-                                                        "Author",
-                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
-                                                    )
-                                                }
-                                            )
-                                            Spacer(modifier = Modifier.height(20.dp))
-                                        }
-                                    }
-                                } else if (item.mediaType == MediaType.COMIC && (
-                                        uiState.comicDetailMeta.creators.isNotEmpty() ||
-                                        uiState.comicDetailMeta.characters.isNotEmpty() ||
-                                        uiState.comicDetailMeta.storyArcs.isNotEmpty() ||
-                                        uiState.comicDetailMeta.variantCovers.size > 1
-                                    )
-                                ) {
-                                    item(key = "section_comic_creators", contentType = "comic_creators") {
-                                        Column {
-                                            DetailComicCreatorsCharactersSection(
-                                                comicDetailMeta = uiState.comicDetailMeta,
-                                                onCreatorClick = { name, role, avatarUrl ->
-                                                    pushSheet(
-                                                        DetailSheetTarget.ComicCreatorOrCharacter(
-                                                            name = name,
-                                                            role = role,
-                                                            imageUrl = avatarUrl
-                                                        )
-                                                    )
-                                                },
-                                                onCreatorLongClick = { name, role, avatarUrl ->
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    authorActionTarget = Triple(
-                                                        name,
-                                                        role,
-                                                        {
-                                                            pushSheet(
-                                                                DetailSheetTarget.ComicCreatorOrCharacter(
-                                                                    name = name,
-                                                                    role = role,
-                                                                    imageUrl = avatarUrl
-                                                                )
-                                                            )
-                                                        }
-                                                    )
-                                                },
-                                                onCharacterClick = { name, role, avatarUrl ->
-                                                    pushSheet(
-                                                        DetailSheetTarget.ComicCreatorOrCharacter(
-                                                            name = name,
-                                                            role = role,
-                                                            imageUrl = avatarUrl
-                                                        )
-                                                    )
-                                                },
-                                                onSetAsCover = { url ->
-                                                    viewModel.setComicCoverAsArtwork(url, asBanner = false)
-                                                    Toast.makeText(context, "Cover updated", Toast.LENGTH_SHORT).show()
-                                                },
-                                                onSetAsBanner = { url ->
-                                                    viewModel.setComicCoverAsArtwork(url, asBanner = true)
-                                                    Toast.makeText(context, "Banner updated", Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
-                                            Spacer(modifier = Modifier.height(20.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.NETWORKS -> {
-                            if (sectionsReady) {
-                                item(key = "section_networks", contentType = "networks") {
-                                    Column {
-                                        DetailNetworksSection(
-                                            item = item,
-                                            companies = uiState.companies,
-                                            onCompanyClick = { company ->
-                                                pushSheet(DetailSheetTarget.Company(company))
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.GENRES_TAGS -> {
-                            if (sectionsReady && item.mediaType != MediaType.FANFICTION) {
-                                item(key = "section_genres_tags", contentType = "genres_tags") {
-                                    Column {
-                                        DetailGenresTagsSection(
-                                            item = item,
-                                            tags = uiState.tags,
-                                            vnSpoilerLevel = vnSpoilerLevel,
-                                            vnNsfwFilterMode = vnNsfwFilterMode,
-                                            gameDetailMeta = if (item.mediaType == MediaType.GAME) uiState.gameDetailMeta else null,
-                                            bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
-                                            onGenreOrTagClick = { name, isTag ->
-                                                pushSheet(
-                                                    DetailSheetTarget.Company(
-                                                        NetworkProductionCompany(
-                                                            id = null,
-                                                            name = name,
-                                                            logoUrl = null,
-                                                            kind = if (isTag) "anime_tag" else "anime_genre"
-                                                        )
-                                                    )
-                                                )
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.NAMES_SYNONYMS -> {
-                            if (sectionsReady) {
-                                item(key = "section_names_synonyms", contentType = "names_synonyms") {
-                                    Column {
-                                        DetailNamesSynonymsSection(
-                                            item = item,
-                                            englishTitle = uiState.englishTitle,
-                                            romajiTitle = uiState.romajiTitle,
-                                            nativeTitle = item.nativeTitle,
-                                            synonyms = uiState.synonyms
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.DETAILS_INFO -> {
-                            if (sectionsReady) {
-                                item(key = "section_details_info", contentType = "details_info") {
-                                    Column {
-                                        DetailGeneralInfoSection(
-                                            item = item,
-                                            popularity = uiState.popularity,
-                                            favourites = uiState.favourites,
-                                            durationMinutes = uiState.durationMinutes,
-                                            format = uiState.format,
-                                            season = uiState.season,
-                                            seasonYear = uiState.seasonYear,
-                                            source = uiState.source,
-                                            countryOfOrigin = uiState.countryOfOrigin,
-                                            startDate = uiState.startDate,
-                                            endDate = uiState.endDate,
-                                            nextAiringEpochSeconds = uiState.animeAiring?.airingAtEpochSeconds,
-                                            vnDetailMeta = if (item.mediaType == MediaType.VISUAL_NOVEL) uiState.vnDetailMeta else null,
-                                            gameDetailMeta = if (item.mediaType == MediaType.GAME) uiState.gameDetailMeta else null,
-                                            bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
-                                            comicDetailMeta = if (item.mediaType == MediaType.COMIC) uiState.comicDetailMeta else null,
-                                            onCreatorClick = { creatorName, roleLabel ->
-                                                openAuthorOnTap(creatorName, roleLabel)
-                                            },
-                                            onCreatorLongClick = { creatorName, roleLabel ->
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
-                                                val opener: (() -> Unit)? = when {
-                                                    bookProfile != null && (creatorName.equals(bookProfile.name, ignoreCase = true) || roleLabel == "Author") -> {
-                                                        { pushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
-                                                    }
-                                                    item.mediaType != MediaType.VISUAL_NOVEL -> {
-                                                        uiState.animeStaff.firstOrNull { it.name.equals(creatorName, ignoreCase = true) }?.let { staff ->
-                                                            { pushSheet(DetailSheetTarget.AnimeStaff(staff)) }
-                                                        }
-                                                    }
-                                                    else -> null
-                                                }
-                                                authorActionTarget = Triple(creatorName, roleLabel, opener)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.EXTERNAL_LINKS -> {
-                            if (sectionsReady && uiState.externalLinks.isNotEmpty() && item.mediaType != MediaType.FANFICTION) {
-                                item(key = "section_external_links", contentType = "external_links") {
-                                    Column {
-                                        DetailExternalLinksSection(
-                                            links = uiState.externalLinks
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.TRAILERS -> {
-                            if (sectionsReady && uiState.trailers.isNotEmpty()) {
-                                item(key = "section_trailers", contentType = "trailers") {
-                                    Column {
-                                        DetailTrailersSection(
-                                            trailers = uiState.trailers,
-                                            contentTitle = item.title
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.REVIEWS -> {
-                            if (sectionsReady) {
-                                item(key = "section_reviews", contentType = "reviews") {
-                                    Column {
-                                        UnifiedDiscussionSection(
-                                            mediaType = item.mediaType,
-                                            mediaTitle = item.title,
-                                            reviews = uiState.reviews,
-                                            episodeOrChapterCount = item.totalProgress?.toInt() ?: uiState.realEpisodes.size.takeIf { it > 0 },
-                                            comments = uiState.discussionComments,
-                                            isLoading = isCommentsLoading,
-                                            seasons = uiState.realSeasons,
-                                            selectedSeasonNumber = uiState.selectedSeasonNumber,
-                                            currentUsername = uiState.currentUsername,
-                                            hasAniList = ((item.anilistId != null && item.anilistId > 0) || (uiState.item?.anilistId != null && (uiState.item?.anilistId ?: 0) > 0)),
-                                            onSeasonSelect = { viewModel.selectSeason(it) },
-                                            onTagSelect = { tag -> viewModel.selectDiscussionTag(tag) },
-                                            onPostComment = { content, tag, parentId ->
-                                                viewModel.postDiscussionComment(content, tag, parentId)
-                                            },
-                                            onEditComment = { commentId, newContent ->
-                                                viewModel.editDiscussionComment(commentId, newContent)
-                                            },
-                                            onDeleteComment = { commentId ->
-                                                viewModel.deleteDiscussionComment(commentId)
-                                            },
-                                            onVote = { commentId, voteType ->
-                                                viewModel.voteDiscussionComment(commentId, voteType)
-                                            },
-                                            onUserClick = { username, anilistUserId ->
-                                                pushSheet(DetailSheetTarget.UserProfile(username, anilistUserId))
-                                            },
-                                            onSortChange = { sort ->
-                                                viewModel.changeDiscussionSort(sort)
-                                            },
-                                            onLoadReplies = { commentId ->
-                                                viewModel.loadCommentReplies(commentId)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.COLLECTION -> {
-                            if (sectionsReady && item.mediaType == MediaType.MOVIE && uiState.collectionItems.isNotEmpty()) {
-                                item(key = "section_collection", contentType = "collection") {
-                                    Column {
-                                        DetailCollectionSection(
-                                            collectionName = uiState.collectionName ?: "Collection",
-                                            items = uiState.collectionItems,
-                                            onSelectItem = {
-                                                pushPreview(it)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.RECOMMENDATIONS -> {
-                            if (sectionsReady && uiState.recommendations.isNotEmpty()) {
-                                item(key = "section_recommendations", contentType = "recommendations") {
-                                    Column {
-                                        RecommendationsSection(
-                                            recommendations = uiState.recommendations,
-                                            onSelectRecommendation = {
-                                                pushPreview(it)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.CROSS_MEDIUM_EDITIONS -> {
-                            if (!uiState.isPreviewMode && item.id > 0L) {
-                                item(key = "section_cross_medium_editions", contentType = "cross_medium_editions") {
-                                    Column {
-                                        CrossMediumEditionsSection(
-                                            currentItem = item,
-                                            editions = crossMediumEditions,
-                                            isPreviewMode = uiState.isPreviewMode,
-                                            onOpenEdition = { edition ->
-                                                pushLibraryEntry(edition)
-                                            },
-                                            onOpenLinkPicker = { showLinkEditionSheet = true },
-                                            onUnlinkEdition = { edition -> viewModel.unlinkCrossMediumEdition(edition) },
-                                            switcherStyle = editionsSwitcherStyle,
-                                            customLabels = customEditionLabels,
-                                            onSaveCustomLabel = { edition, label ->
-                                                coroutineScope.launch {
-                                                    prefManager.setCustomEditionLabel(edition.id, label)
-                                                }
-                                            },
-                                            onChangeSwitcherStyle = { nextStyle ->
-                                                coroutineScope.launch {
-                                                    prefManager.setEditionsSwitcherStyle(nextStyle)
-                                                }
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.WHERE_TO_WATCH -> {
-                            val showWhereToWatch = sectionsReady &&
-                                (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
-                                item.tmdbId != null && item.tmdbId > 0L
-                            if (showWhereToWatch) {
-                                item(key = "section_where_to_watch", contentType = "where_to_watch") {
-                                    Column {
-                                        DetailWhereToWatchSection(
-                                            bundle = watchProviders,
-                                            configuredRegionPref = watchRegionPref,
-                                            isLoading = isLoadingWatchProviders,
-                                            onSelectRegionPref = { chosen ->
-                                                coroutineScope.launch {
-                                                    prefManager.setWatchProviderRegion(chosen)
-                                                }
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        DetailSectionKey.AWARDS -> {
-                            if (sectionsReady && awards.isNotEmpty()) {
-                                item(key = "section_awards", contentType = "awards") {
-                                    Column {
-                                        DetailAwardsSection(
-                                            awards = awards,
-                                            onAwardClick = { honor ->
-                                                viewModel.openAwardWinners(honor, item.mediaType)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(48.dp))
-                }
-                }
-            }
-
             if (supportsPullRefresh) {
                 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(
@@ -2445,7 +1137,61 @@ fun DetailScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    detailScrollBody()
+                    DetailScrollBody(
+                        item = item,
+                        uiState = uiState,
+                        fanficAuxState = fanficAuxState,
+                        presentationSettings = presentationSettings,
+                        effectiveCover = effectiveCover,
+                        backdropTargetUrl = backdropTargetUrl,
+                        coverImageModel = coverImageModel,
+                        coverCache = coverCache,
+                        dominantAccent = dominantAccent,
+                        vnSpoilerLevel = vnSpoilerLevel,
+                        vnNsfwFilterMode = vnNsfwFilterMode,
+                        hiddenRatingSources = hiddenRatingSources,
+                        episodeLayoutMode = episodeLayoutMode,
+                        episodeLayoutScale = episodeLayoutScale,
+                        editionsSwitcherStyle = editionsSwitcherStyle,
+                        customEditionLabels = customEditionLabels,
+                        visibleSeasons = visibleSeasons,
+                        allCustomizedSeasons = allCustomizedSeasons,
+                        hiddenSeasonsCount = hiddenSeasonsCount,
+                        canCustomizeSeasons = canCustomizeSeasons,
+                        isReadingType = isReadingType,
+                        isLightNovelVolumeMode = isLightNovelVolumeMode,
+                        fallbackSeriesCover = fallbackSeriesCover,
+                        localEpubFiles = localEpubFiles,
+                        localBooksSettings = localBooksSettings,
+                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        mergedEpisodeMeta = mergedEpisodeMeta,
+                        seasonMetaMap = seasonMetaMap,
+                        siblingSeasonEntities = siblingSeasonEntities,
+                        crossMediumEditions = crossMediumEditions,
+                        watchProviders = watchProviders,
+                        watchRegionPref = watchRegionPref,
+                        isLoadingWatchProviders = isLoadingWatchProviders,
+                        awards = awards,
+                        isCommentsLoading = isCommentsLoading,
+                        sectionsReady = sectionsReady,
+                        animateHeroScroll = animateHeroScroll,
+                        detailScrollPx = detailScrollPx,
+                        detailStretchPx = detailStretchPx,
+                        lazyListState = lazyListState,
+                        seriesUiState = seriesUiState,
+                        modalState = modalState,
+                        prefManager = prefManager,
+                        viewModel = viewModel,
+                        onSearchInDiscover = onSearchInDiscover,
+                        onOpenAuthorOnTap = openAuthorOnTap,
+                        onLaunchManualEpubPicker = { manualEpubPickerLauncher.launch(arrayOf("application/epub+zip", "*/*")) },
+                        onPushSheet = pushSheet,
+                        onPushPreview = pushPreview,
+                        onPushRelationPreview = pushRelationPreview,
+                        onPushLibraryEntry = pushLibraryEntry,
+                        onResetNavHistory = { navHistory.clear() },
+                        onBack = onBack
+                    )
                 }
             } else {
                 Box(
@@ -2459,1571 +1205,145 @@ fun DetailScreen(
                             }
                         )
                 ) {
-                    detailScrollBody()
-                }
-            }
-
-            // Subtle top status bar gradient scrim (so white back arrow stays legible on bright banners)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.30f), Color.Transparent)
-                        )
-                    )
-            )
-
-            // 1:1 Nuvio Mobile Parity: Clean floating icons when unscrolled,
-            // crisp solid DetailFloatingHeader sliding down once hero collapses.
-            val heroCollapseThresholdPx = with(LocalDensity.current) { 220.dp.toPx() }
-            val isHeroCollapsed by remember(heroCollapseThresholdPx) {
-                derivedStateOf {
-                    lazyListState.firstVisibleItemIndex > 0 ||
-                        lazyListState.firstVisibleItemScrollOffset > heroCollapseThresholdPx
-                }
-            }
-            val headerProgress by animateFloatAsState(
-                targetValue = if (isHeroCollapsed) 1f else 0f,
-                animationSpec = tween(
-                    durationMillis = if (isHeroCollapsed) 150 else 100,
-                    easing = LinearOutSlowInEasing
-                ),
-                label = "detail_floating_header_progress"
-            )
-            val hasAuthenticTopBarBanner = item != null && hasAuthenticDetailBanner(item, effectiveCover, backdropTargetUrl)
-            val topBarEffectiveLayout = when {
-                presentationSettings.detailsPagePresentation == DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CENTERED_COVER
-                presentationSettings.autoCenterCoverWhenNoBanner && !hasAuthenticTopBarBanner -> DetailsPagePresentation.CENTERED_COVER
-                else -> presentationSettings.detailsPagePresentation
-            }
-            val showTopBarOptions = topBarEffectiveLayout == DetailsPagePresentation.HERO ||
-                topBarEffectiveLayout == DetailsPagePresentation.CENTERED_COVER
-
-            if (headerProgress <= 0.05f) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                onClick = { stepBackOneLevel() },
-                                onLongClick = { exitAllToRoot() }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    if (item != null) {
-                        val isCompleted = item.status == TrackingStatus.COMPLETED
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    val nextStatus = if (isCompleted) {
-                                        if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.FANFICTION) {
-                                            TrackingStatus.IN_PROGRESS
-                                        } else {
-                                            TrackingStatus.PLAN_TO_TRACK
-                                        }
-                                    } else {
-                                        TrackingStatus.COMPLETED
-                                    }
-                                    viewModel.updateStatus(nextStatus)
-                                },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Toggle Watched Status",
-                                    tint = if (isCompleted) AccentJade else Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            if (showTopBarOptions) {
-                                IconButton(
-                                    onClick = { showOptionsMenu = true },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MoreVert,
-                                        contentDescription = "Options",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (headerProgress > 0.01f) {
-                val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-                val useCinematicHeaderBackdrop =
-                    presentationSettings.fallbackBackgroundStyle == FallbackBackgroundStyle.CINEMATIC_BLUR &&
-                        backdropBitmap != null
-                val scrolledBarBg = when (presentationSettings.fallbackBackgroundStyle) {
-                    FallbackBackgroundStyle.DOMINANT_COLOR -> androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.42f)
-                    else -> AmoledBlack
-                }
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .graphicsLayer {
-                            alpha = headerProgress
-                            translationY = lerp((-20).dp, 0.dp, headerProgress).toPx()
-                            shadowElevation = if (useCinematicHeaderBackdrop) 0f else 4.dp.toPx()
-                            shape = RectangleShape
-                        }
-                ) {
-                    val logoWidth = (maxWidth * 0.6f).coerceAtMost(240.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .then(if (!useCinematicHeaderBackdrop) Modifier.background(scrolledBarBg) else Modifier)
-                    ) {
-                        if (useCinematicHeaderBackdrop) {
-                            Box(modifier = Modifier.matchParentSize()) {
-                                ArtworkBackdrop(
-                                    image = backdropBitmap,
-                                    modifier = Modifier
-                                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                                        .height(screenHeightDp)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 16.dp)
-                                .height(56.dp)
-                                .graphicsLayer { alpha = headerProgress },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        onClick = { stepBackOneLevel() },
-                                        onLongClick = { exitAllToRoot() }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            if (item != null && showTopBarOptions) {
-                                Spacer(modifier = Modifier.size(36.dp))
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-                                val effectiveHeaderClearart = uiState.heroClearLogoUrl?.takeIf { it.isNotBlank() }
-                                    ?: item?.clearartUrl?.takeIf { it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) }
-                                    ?: item?.let { com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(it) }?.takeIf {
-                                        !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
-                                    }
-                                var headerClearartFailed by remember(effectiveHeaderClearart) { mutableStateOf(false) }
-                                if (!effectiveHeaderClearart.isNullOrBlank() && !headerClearartFailed) {
-                                    val headerLogoRequest = remember(effectiveHeaderClearart) {
-                                        ImageRequest.Builder(context)
-                                            .data(effectiveHeaderClearart)
-                                            .crossfade(false)
-                                            .build()
-                                    }
-                                    AsyncImage(
-                                        model = headerLogoRequest,
-                                        contentDescription = item?.title.orEmpty(),
-                                        modifier = Modifier
-                                            .width(logoWidth)
-                                            .widthIn(max = 240.dp)
-                                            .height(42.dp),
-                                        contentScale = ContentScale.Fit,
-                                        onError = { headerClearartFailed = true }
-                                    )
-                                } else if (item != null) {
-                                    Text(
-                                        text = item.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 18.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-
-                            if (item != null) {
-                                val isCompleted = item.status == TrackingStatus.COMPLETED
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = {
-                                            val nextStatus = if (isCompleted) {
-                                                if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.FANFICTION) {
-                                                    TrackingStatus.IN_PROGRESS
-                                                } else {
-                                                    TrackingStatus.PLAN_TO_TRACK
-                                                }
-                                            } else {
-                                                TrackingStatus.COMPLETED
-                                            }
-                                            viewModel.updateStatus(nextStatus)
-                                        },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Toggle Watched Status",
-                                            tint = if (isCompleted) AccentJade else Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                    if (showTopBarOptions) {
-                                        IconButton(
-                                            onClick = { showOptionsMenu = true },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.MoreVert,
-                                                contentDescription = "Options",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.size(40.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            }
-
-            // Entry Options Bottom Sheet (Triggered by '...' button beside Title)
-            if (showOptionsMenu) {
-                DetailOptionsMenuBottomSheet(
-                    presentationSettings = presentationSettings,
-                    isCustomEntry = item.isCustomEntry,
-                    canLinkEditions = !uiState.isPreviewMode && item.id > 0L,
-                    canMoveToGroup = !uiState.isPreviewMode && item.id > 0L,
-                    canManageSeasons = canCustomizeSeasons,
-                    onDismiss = { showOptionsMenu = false },
-                    onManageSeasons = {
-                        showOptionsMenu = false
-                        showManageSeasonsSheet = true
-                    },
-                    onLinkEditions = {
-                        showOptionsMenu = false
-                        showLinkEditionSheet = true
-                    },
-                    onMoveToGroup = {
-                        showOptionsMenu = false
-                        showMoveToGroupSheet = true
-                    },
-                    onToggleTitleLanguage = {
-                        showOptionsMenu = false
-                        viewModel.togglePreferredTitle()
-                    },
-                    onEditDetails = {
-                        showOptionsMenu = false
-                        showEditEntrySheet = true
-                    },
-                    onMatchAndEnrich = {
-                        showOptionsMenu = false
-                        viewModel.forceMatchAndEnrich()
-                    },
-                    onChangeArtwork = {
-                        showOptionsMenu = false
-                        showArtworkPicker = true
-                    },
-                    onToggleLayout = {
-                        val newMode = when (presentationSettings.detailsPagePresentation) {
-                            DetailsPagePresentation.HERO -> DetailsPagePresentation.CENTERED_COVER
-                            DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CLASSIC
-                            DetailsPagePresentation.CLASSIC -> DetailsPagePresentation.HERO
-                        }
-                        coroutineScope.launch {
-                            prefManager.updateDetailsPagePresentation(newMode)
-                        }
-                        showOptionsMenu = false
-                    },
-                    onManageRatings = {
-                        showOptionsMenu = false
-                        showManageRatingsSheet = true
-                    },
-                    onRemoveFromLibrary = {
-                        showOptionsMenu = false
-                        viewModel.removeFromLibraryKeepingPreview()
-                    }
-                )
-            }
-
-            pendingHideRatingBadge?.let { badge ->
-                AlertDialog(
-                    onDismissRequest = { pendingHideRatingBadge = null },
-                    containerColor = DarkSurface,
-                    title = {
-                        Text(
-                            text = "Hide ${badge.displayName} Rating?",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Hide ${badge.displayName} from this entry's details and Home showcase banner. You can turn it back on anytime in Options → Manage Ratings.",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val src = badge.source
-                                pendingHideRatingBadge = null
-                                if (entryRatingKey.isNotBlank()) {
-                                    coroutineScope.launch {
-                                        prefManager.hideRatingSourceForEntry(entryRatingKey, src)
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Hide Rating", color = AccentGold, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { pendingHideRatingBadge = null }) {
-                            Text("Keep", color = TextSecondary)
-                        }
-                    }
-                )
-            }
-
-            if (showMoveToGroupSheet && item != null && item.id > 0L) {
-                AddToLibraryOrganizeSheet(
-                    entryTitle = item.title,
-                    showCategoriesSection = false,
-                    showGroupSection = true,
-                    categories = emptyList(),
-                    initialCategoryIds = emptySet(),
-                    groups = allLibraryGroups,
-                    initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == item.id }.map { it.groupId }.toSet(),
-                    dismissLabel = "Cancel",
-                    onCreateCategory = { _, _ -> },
-                    onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                    onConfirm = { _, chosenGroupIds ->
-                        viewModel.setMediaGroups(item.id, chosenGroupIds)
-                        showMoveToGroupSheet = false
-                    },
-                    onDismiss = { showMoveToGroupSheet = false }
-                )
-            }
-
-            pendingOrganizeAdded?.let { (addedMediaId, addedTitle) ->
-                AddToLibraryOrganizeSheet(
-                    entryTitle = addedTitle,
-                    showCategoriesSection = promptCategoriesOnAdd,
-                    showGroupSection = promptGroupOnAdd,
-                    categories = allCategories,
-                    initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
-                    groups = allLibraryGroups,
-                    initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
-                    dismissLabel = "Skip",
-                    onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
-                    onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                    onConfirm = { chosenCats, chosenGroupIds ->
-                        if (promptCategoriesOnAdd) {
-                            coroutineScope.launch {
-                                prefManager.setMediaCategories(addedMediaId, chosenCats)
-                            }
-                        }
-                        if (promptGroupOnAdd) {
-                            viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
-                        }
-                        pendingOrganizeAdded = null
-                    },
-                    onDismiss = { pendingOrganizeAdded = null }
-                )
-            }
-
-            authorActionTarget?.let { (creatorName, creatorRole, openProfileFn) ->
-                AuthorActionBottomSheet(
-                    creatorName = creatorName,
-                    subtitle = creatorRole,
-                    onOpenProfile = openProfileFn,
-                    onCopy = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Creator", creatorName))
-                        Toast.makeText(context, "Copied \"$creatorName\"", Toast.LENGTH_SHORT).show()
-                    },
-                    onSearchInLibrary = { onSearchInLibrary(creatorName) },
-                    onSearchInDiscover = { onSearchInDiscover(creatorName) },
-                    onDismiss = { authorActionTarget = null }
-                )
-            }
-
-            if (showManageRatingsSheet) {
-                val availableBadges = remember(
-                    item, uiState.novelDetailMeta, uiState.vnDetailMeta,
-                    uiState.gameDetailMeta, uiState.bookDetailMeta, uiState.comicDetailMeta
-                ) {
-                    collectRatingBadgesForEntry(
+                    DetailScrollBody(
                         item = item,
-                        anilistScore = uiState.novelDetailMeta.anilistScore,
-                        malScore = uiState.novelDetailMeta.malScore,
-                        kitsuScore = uiState.novelDetailMeta.kitsuScore,
-                        mangaUpdatesScore = uiState.novelDetailMeta.mangaUpdatesScore,
-                        bangumiScore = uiState.novelDetailMeta.bangumiScore,
-                        vnDetailMeta = uiState.vnDetailMeta,
-                        gameDetailMeta = uiState.gameDetailMeta,
-                        bookDetailMeta = uiState.bookDetailMeta,
-                        comicDetailMeta = uiState.comicDetailMeta
+                        uiState = uiState,
+                        fanficAuxState = fanficAuxState,
+                        presentationSettings = presentationSettings,
+                        effectiveCover = effectiveCover,
+                        backdropTargetUrl = backdropTargetUrl,
+                        coverImageModel = coverImageModel,
+                        coverCache = coverCache,
+                        dominantAccent = dominantAccent,
+                        vnSpoilerLevel = vnSpoilerLevel,
+                        vnNsfwFilterMode = vnNsfwFilterMode,
+                        hiddenRatingSources = hiddenRatingSources,
+                        episodeLayoutMode = episodeLayoutMode,
+                        episodeLayoutScale = episodeLayoutScale,
+                        editionsSwitcherStyle = editionsSwitcherStyle,
+                        customEditionLabels = customEditionLabels,
+                        visibleSeasons = visibleSeasons,
+                        allCustomizedSeasons = allCustomizedSeasons,
+                        hiddenSeasonsCount = hiddenSeasonsCount,
+                        canCustomizeSeasons = canCustomizeSeasons,
+                        isReadingType = isReadingType,
+                        isLightNovelVolumeMode = isLightNovelVolumeMode,
+                        fallbackSeriesCover = fallbackSeriesCover,
+                        localEpubFiles = localEpubFiles,
+                        localBooksSettings = localBooksSettings,
+                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        mergedEpisodeMeta = mergedEpisodeMeta,
+                        seasonMetaMap = seasonMetaMap,
+                        siblingSeasonEntities = siblingSeasonEntities,
+                        crossMediumEditions = crossMediumEditions,
+                        watchProviders = watchProviders,
+                        watchRegionPref = watchRegionPref,
+                        isLoadingWatchProviders = isLoadingWatchProviders,
+                        awards = awards,
+                        isCommentsLoading = isCommentsLoading,
+                        sectionsReady = sectionsReady,
+                        animateHeroScroll = animateHeroScroll,
+                        detailScrollPx = detailScrollPx,
+                        detailStretchPx = detailStretchPx,
+                        lazyListState = lazyListState,
+                        seriesUiState = seriesUiState,
+                        modalState = modalState,
+                        prefManager = prefManager,
+                        viewModel = viewModel,
+                        onSearchInDiscover = onSearchInDiscover,
+                        onOpenAuthorOnTap = openAuthorOnTap,
+                        onLaunchManualEpubPicker = { manualEpubPickerLauncher.launch(arrayOf("application/epub+zip", "*/*")) },
+                        onPushSheet = pushSheet,
+                        onPushPreview = pushPreview,
+                        onPushRelationPreview = pushRelationPreview,
+                        onPushLibraryEntry = pushLibraryEntry,
+                        onResetNavHistory = { navHistory.clear() },
+                        onBack = onBack
                     )
                 }
-                val badgeBySource = remember(availableBadges) { availableBadges.associateBy { it.source.lowercase() } }
-                val managedSources = remember(availableBadges, hiddenRatingSources) {
-                    (availableBadges.map { it.source.lowercase() } + hiddenRatingSources.map { it.lowercase() }).distinct()
-                }
-                ModalBottomSheet(
-                    onDismissRequest = { showManageRatingsSheet = false },
-                    containerColor = AmoledBlack,
-                    dragHandle = {
-                        Box(
-                            modifier = Modifier
-                                .padding(vertical = 10.dp)
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.2f))
-                        )
-                    }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Manage Entry Ratings",
-                                    color = TextPrimary,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Applies to both this Details page and the Home showcase banner",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            if (hiddenRatingSources.isNotEmpty() && entryRatingKey.isNotBlank()) {
-                                TextButton(
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            prefManager.resetHiddenRatingSourcesForEntry(entryRatingKey)
-                                        }
-                                    }
-                                ) {
-                                    Text("Restore All", color = AccentGold, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-
-                        if (managedSources.isEmpty()) {
-                            Text(
-                                text = "No external community ratings are currently linked for this entry.",
-                                color = TextSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        } else {
-                            managedSources.forEach { srcKey ->
-                                val badge = badgeBySource[srcKey]
-                                val isShown = srcKey !in hiddenRatingSources
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(DarkSurfaceCard)
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        if (badge != null) {
-                                            androidx.compose.foundation.Image(
-                                                painter = androidx.compose.ui.res.painterResource(badge.iconRes),
-                                                contentDescription = badge.displayName,
-                                                modifier = Modifier.size(width = badge.iconWidth, height = badge.iconHeight)
-                                            )
-                                        }
-                                        Column {
-                                            Text(
-                                                text = badge?.displayName ?: ratingSourceDisplayName(srcKey),
-                                                color = TextPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            badge?.let {
-                                                Text(
-                                                    text = it.valueText,
-                                                    color = it.valueColor,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Switch(
-                                        checked = isShown,
-                                        onCheckedChange = { show ->
-                                            if (entryRatingKey.isNotBlank()) {
-                                                coroutineScope.launch {
-                                                    if (show) {
-                                                        prefManager.unhideRatingSourceForEntry(entryRatingKey, srcKey)
-                                                    } else {
-                                                        prefManager.hideRatingSourceForEntry(entryRatingKey, srcKey)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = AmoledBlack,
-                                            checkedTrackColor = AccentGold,
-                                            uncheckedThumbColor = TextSecondary,
-                                            uncheckedTrackColor = DarkSurfaceElevated
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-                }
             }
 
-            if (showEditEntrySheet) {
-                CustomEntryEditorSheet(
-                    existingItem = item,
-                    availableCategories = allCategories,
-                    linkableSeries = allLibrarySummaries,
-                    initialCategoryIds = categoryAssignments[item.id].orEmpty(),
-                    initialVnRoutes = uiState.vnRoutes,
-                    vnMeta = uiState.vnDetailMeta,
-                    onCreateCategory = { name, onCreated ->
-                        val trimmed = name.trim()
-                        if (trimmed.isNotEmpty()) {
-                            coroutineScope.launch {
-                                val nextOrder = (allCategories.maxOfOrNull { it.orderIndex } ?: -1) + 1
-                                val id = app.repository.insertCategory(
-                                    CategoryEntity(name = trimmed, orderIndex = nextOrder, isVisible = true)
-                                )
-                                if (id > 0L) onCreated(id)
-                            }
-                        }
-                    },
-                    onSaveFull = { updated, selectedCatIds, vnDrafts ->
-                        showEditEntrySheet = false
-                        viewModel.updateCustomEntryDetails(updated)
-                        if (updated.mediaType == MediaType.VISUAL_NOVEL && item.id > 0L) {
-                            viewModel.syncCustomVnRoutes(item.id, vnDrafts)
-                        }
-                        coroutineScope.launch {
-                            prefManager.setMediaCategories(item.id, selectedCatIds)
-                        }
-                    },
-                    onSaveWithCategories = { updated, selectedCatIds ->
-                        showEditEntrySheet = false
-                        viewModel.updateCustomEntryDetails(updated)
-                        coroutineScope.launch {
-                            prefManager.setMediaCategories(item.id, selectedCatIds)
-                        }
-                    },
-                    onSave = { updated ->
-                        showEditEntrySheet = false
-                        viewModel.updateCustomEntryDetails(updated)
-                    },
-                    onDismiss = { showEditEntrySheet = false }
-                )
-            }
+            DetailFloatingAndStickyHeader(
+                item = item,
+                uiState = uiState,
+                presentationSettings = presentationSettings,
+                effectiveCover = effectiveCover,
+                backdropTargetUrl = backdropTargetUrl,
+                backdropBitmap = backdropBitmap,
+                dominantAccent = dominantAccent,
+                lazyListState = lazyListState,
+                viewModel = viewModel,
+                onStepBack = stepBackOneLevel,
+                onExitAllToRoot = exitAllToRoot,
+                onShowOptionsMenu = { modalState.showOptionsMenu = true }
+            )
 
-            // Cover & Banner artwork customization bottom sheet (Option A multi-tab)
-            if (showArtworkPicker) {
-                val effectiveGameSteamAppId = item.steamAppId ?: uiState.gameDetailMeta.steamAppId
-                val initialArtCandidates = remember(item.id, losslessCover, item.bannerUrl, uiState.vnDetailMeta, uiState.gameDetailMeta, uiState.bookDetailMeta, effectiveGameSteamAppId) {
-                    buildList {
-                        val effectiveInitCover = losslessCover.takeIf { it.isNotBlank() } ?: item.coverUrl
-                        if (effectiveInitCover.isNotBlank()) {
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = effectiveInitCover,
-                                    sourceName = "Default",
-                                    description = "Current Cover",
-                                    isBanner = false
-                                )
-                            )
-                        }
-                        item.bannerUrl?.takeIf { it.isNotBlank() }?.let { b ->
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = b,
-                                    sourceName = "Default",
-                                    description = "Current Banner",
-                                    isBanner = true,
-                                    isScreenshot = b.contains("t.vndb.org/sf/")
-                                )
-                            )
-                        }
-                        val seedSteamAppId = uiState.vnDetailMeta.steamAppId ?: effectiveGameSteamAppId
-                        seedSteamAppId?.let { appId ->
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900_2x.jpg",
-                                    sourceName = "Steam",
-                                    description = "Steam 600x900 Capsule",
-                                    isBanner = false
-                                )
-                            )
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_hero.jpg",
-                                    sourceName = "Steam Hero",
-                                    description = "Steam Hero Banner",
-                                    isBanner = true,
-                                    isScreenshot = false
-                                )
-                            )
-                        }
-                        uiState.vnDetailMeta.screenshots.forEachIndexed { idx, shot ->
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = shot.url,
-                                    sourceName = "VNDB Screenshot",
-                                    description = shot.releaseTitle ?: "VNDB CG ${idx + 1}",
-                                    isBanner = true,
-                                    isNsfw = shot.isSensitive,
-                                    isScreenshot = true
-                                )
-                            )
-                        }
-                        uiState.gameDetailMeta.mediaGallery.forEachIndexed { idx, asset ->
-                            add(
-                                com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                    url = asset.url,
-                                    sourceName = if (asset.isScreenshot) "Game Screenshot" else "Game Artwork",
-                                    description = asset.label ?: "Game Art ${idx + 1}",
-                                    isBanner = true,
-                                    isScreenshot = asset.isScreenshot
-                                )
-                            )
-                        }
-                        if (item.mediaType == MediaType.BOOK) {
-                            uiState.bookDetailMeta.illustrations.forEachIndexed { idx, ill ->
-                                add(
-                                    com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                        url = ill.url,
-                                        sourceName = "Wikimedia Commons",
-                                        description = ill.caption ?: "Book Illustration ${idx + 1}",
-                                        isBanner = ill.isWideHero,
-                                        isScreenshot = !ill.isWideHero
-                                    )
-                                )
-                            }
-                            uiState.bookDetailMeta.editions.forEach { ed ->
-                                ed.coverUrl?.takeIf { it.isNotBlank() }?.let { cov ->
-                                    add(
-                                        com.omnitrack.app.data.artwork.ArtworkCandidate(
-                                            url = cov,
-                                            sourceName = "Open Library",
-                                            description = ed.title,
-                                            isBanner = false
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }.distinctBy { "${it.isBanner}:${it.url}" }
-                }
-                ArtworkPickerBottomSheet(
-                    title = if (item.mediaType == MediaType.FANFICTION) {
-                        item.fanficPrimaryFandom?.takeIf { it.isNotBlank() } ?: item.title
-                    } else item.title,
-                    mediaType = item.mediaType,
-                    currentCoverUrl = losslessCover,
-                    currentBannerUrl = item.bannerUrl,
-                    currentCustomBannerPath = item.customBannerPath,
-                    mediaId = item.id,
-                    currentRole = item.artworkRole,
-                    anilistId = item.anilistId,
-                    malId = item.malId,
-                    mangadexId = item.mangadexId,
-                    nativeTitle = item.nativeTitle,
-                    romajiTitle = uiState.romajiTitle,
-                    originCountry = item.originCountry ?: uiState.countryOfOrigin,
-                    defaultCoverUrl = item.coverUrl,
-                    vndbId = item.vndbId,
-                    englishTitle = uiState.englishTitle,
-                    steamAppId = effectiveGameSteamAppId,
-                    openLibraryId = item.openLibraryId,
-                    bookAuthor = item.bookAuthor ?: uiState.bookDetailMeta.authorName,
-                    initialCandidates = initialArtCandidates,
-                    initialExcludedSources = remember(item.excludedArtSources) {
-                        item.excludedArtSources
-                            ?.split(",")
-                            ?.map { it.trim().uppercase() }
-                            ?.filter { it.isNotBlank() }
-                            ?.toSet()
-                            ?: emptySet()
-                    },
-                    onExcludedSourcesChanged = { excluded ->
-                        viewModel.updateExcludedArtSources(excluded)
-                    },
-                    currentBannerFocalX = item.bannerFocalX,
-                    currentBannerFocalY = item.bannerFocalY,
-                    currentBannerZoom = item.bannerZoom,
-                    onBannerFramingChanged = { fx, fy, z ->
-                        viewModel.updateBannerFraming(fx, fy, z)
-                    },
-                    onDismiss = { showArtworkPicker = false },
-                    onCoverSelected = { newUrl ->
-                        if (uiState.isPreviewMode || item.id <= 0L) {
-                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
-                        }
-                        if (newUrl.startsWith("/") || newUrl.startsWith("file:") || newUrl.startsWith("content:")) {
-                            viewModel.updateCustomCoverPath(newUrl, context)
-                        } else {
-                            viewModel.updateCover(newUrl)
-                        }
-                    },
-                    onBannerSelected = { newBanner ->
-                        if (uiState.isPreviewMode || item.id <= 0L) {
-                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
-                        }
-                        if (newBanner == "NONE") {
-                            viewModel.toggleDisableBanner()
-                        } else if (newBanner.startsWith("/") || newBanner.startsWith("file:")) {
-                            viewModel.updateCustomBannerPath(newBanner, context)
-                        } else {
-                            viewModel.updateBanner(newBanner)
-                        }
-                    },
-                    onResetCover = {
-                        viewModel.resetCover(context)
-                    },
-                    onResetBanner = {
-                        viewModel.resetBanner(context)
-                    },
-                    onRoleSelected = { newRole ->
-                        if (uiState.isPreviewMode || item.id <= 0L) {
-                            Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
-                        }
-                        viewModel.updateArtworkRole(newRole)
-                    }
-                )
-            }
-
-            // Chimanew Instant Progress Bottom Sheet
-            if (showProgressEditSheet) {
-                ChimanewProgressBottomSheet(
-                    currentProgress = item.currentProgress,
-                    totalProgress = item.totalProgress,
-                    onProgressConfirmed = { viewModel.updateProgress(it) },
-                    onDismiss = { showProgressEditSheet = false },
-                    unitLabel = item.mediaType.unitLabel,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner
-                )
-            }
-
-            if (showVnPlaytimeDialog) {
-                var hoursText by remember(item.id, item.playtimeHours) {
-                    mutableStateOf(String.format(java.util.Locale.US, "%.1f", item.playtimeHours))
-                }
-                AlertDialog(
-                    onDismissRequest = { showVnPlaytimeDialog = false },
-                    containerColor = AmoledBlack,
-                    title = {
-                        Text("Playtime (Hours)", color = Color.White, fontWeight = FontWeight.Bold)
-                    },
-                    text = {
-                        OutlinedTextField(
-                            value = hoursText,
-                            onValueChange = { next ->
-                                if (next.length <= 7 && next.all { it.isDigit() || it == '.' }) {
-                                    hoursText = next
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = Color.White,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                            )
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            val parsed = hoursText.toDoubleOrNull()
-                            if (parsed != null) {
-                                if (item.mediaType == MediaType.GAME) {
-                                    viewModel.setGamePlaytimeExact(parsed)
-                                } else {
-                                    viewModel.setVnPlaytimeExact(parsed)
-                                }
-                            }
-                            showVnPlaytimeDialog = false
-                        }) {
-                            Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showVnPlaytimeDialog = false }) {
-                            Text("Cancel", color = Color.White.copy(alpha = 0.7f))
-                        }
-                    }
-                )
-            }
-
-            // Chimanew Instant Status Bottom Sheet
-            if (showStatusPickerSheet) {
-                ChimanewStatusBottomSheet(
-                    currentStatus = item.status,
-                    onStatusSelected = { newStatus ->
-                        viewModel.updateStatus(newStatus) { outcomes ->
-                            val failed = outcomes.filter { !it.success }
-                            if (failed.isNotEmpty()) {
-                                val first = failed.first()
-                                Toast.makeText(
-                                    context,
-                                    "Saved locally; ${first.trackerKey} sync: ${first.message}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    },
-                    onDismiss = { showStatusPickerSheet = false },
-                    mediaType = item.mediaType,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner
-                )
-            }
-
-            // Tenth-Decimal Score & Rating Sheet (1.0 to 10.0, 0.1 precision)
-            if (showScoreRatingSheet) {
-                ScoreRatingSheet(
-                    initialScore = item.userRating,
-                    onDismiss = { showScoreRatingSheet = false },
-                    onScoreConfirmed = { viewModel.updateRating(it) },
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner
-                )
-            }
-
-            // Fanfiction In-App WebView (Reading Chapters or Browser Session / Verification)
-            val promptWebView = fanficAuxState.webViewPrompt
-            val activeWv = activeFanficWebView
-            if (activeWv != null) {
-                val (wvUrl, wvSite, wvChapter) = activeWv
-                FanficWebViewSheet(
-                    initialUrl = wvUrl,
-                    initialSite = wvSite,
-                    showImportButton = true,
-                    chapterReadLabel = wvChapter?.let { "Mark Ch.${it.chapterNumber} Read" },
-                    onMarkChapterRead = wvChapter?.let { ch -> { viewModel.toggleFanficChapterRead(ch) } },
-                    onPageImported = { work ->
-                        viewModel.applyWebViewParsedFanfic(work)
-                        activeFanficWebView = null
-                    },
-                    onDismiss = { activeFanficWebView = null }
-                )
-            } else if (promptWebView != null) {
-                FanficWebViewSheet(
-                    initialUrl = promptWebView.second,
-                    initialSite = promptWebView.first,
-                    helperBanner = "Complete browser sign-in or site verification, then tap Import Page",
-                    showImportButton = true,
-                    onPageImported = { work -> viewModel.applyWebViewParsedFanfic(work) },
-                    onDismiss = { viewModel.dismissFanficWebViewPrompt() }
-                )
-            }
-
-            // Chimanew-Style Multi-Tracker Sheet
-            if (chimanewDuplicateCopies.isNotEmpty()) {
-                com.omnitrack.app.ui.screens.detail.components.ChimanewSourcePickerSheet(
-                    mangaTitle = item.title,
-                    copies = chimanewDuplicateCopies,
-                    currentRememberedMangaId = item.chimanewMangaId,
-                    onPickCopy = { copy, rememberChoice ->
-                        chimanewDuplicateCopies = emptyList()
-                        if (rememberChoice && copy.chimanewMangaId > 0L) {
-                            viewModel.rememberChimanewMangaId(copy.chimanewMangaId)
-                        } else if (!rememberChoice && item.chimanewMangaId != null) {
-                            viewModel.clearRememberedChimanewMangaId()
-                        }
-                        val ok = ExternalAppLauncher.launchChimanewMangaId(
-                            context = context,
-                            mangaId = copy.chimanewMangaId,
-                            fallbackTitle = copy.title.ifBlank { item.title },
-                            mediaId = item.id
-                        )
-                        if (!ok) {
-                            Toast.makeText(context, "Could not open Chimanew", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onDismiss = { chimanewDuplicateCopies = emptyList() }
-                )
-            }
-
-            linkEpubTargetVolume?.let { targetVol ->
-                val currentlyLinked = localEpubByVolumeNumber[targetVol]
-                ModalBottomSheet(
-                    onDismissRequest = { linkEpubTargetVolume = null },
-                    containerColor = AmoledBlack
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Link EPUB to Volume $targetVol",
-                            color = TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (localEpubFiles.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 280.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                localEpubFiles.forEach { epub ->
-                                    val isAssignedHere = currentlyLinked?.uri == epub.uri
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isAssignedHere) AccentGold.copy(alpha = 0.16f) else DarkSurfaceElevated)
-                                            .border(
-                                                width = if (isAssignedHere) 1.dp else 0.5.dp,
-                                                color = if (isAssignedHere) AccentGold else GlassBorder,
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            .clickable {
-                                                viewModel.assignLocalEpubToVolume(epub.uri, targetVol)
-                                                linkEpubTargetVolume = null
-                                                Toast.makeText(context, "Linked to Volume $targetVol", Toast.LENGTH_SHORT).show()
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = epub.volumeLabel?.takeIf { it.isNotBlank() } ?: epub.displayTitle,
-                                                color = if (isAssignedHere) AccentGold else TextPrimary,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = epub.fileName,
-                                                color = TextMuted,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (isAssignedHere) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = "Linked",
-                                                tint = AccentGold,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = "No local EPUB files attached to this entry yet.",
-                                color = TextMuted,
-                                fontSize = 12.5.sp
-                            )
-                        }
-                        if (currentlyLinked != null && currentlyLinked.volumeNumber == targetVol) {
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = {
-                                    viewModel.assignLocalEpubToVolume(currentlyLinked.uri, null)
-                                    linkEpubTargetVolume = null
-                                    Toast.makeText(context, "Unlinked EPUB from Volume $targetVol", Toast.LENGTH_SHORT).show()
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Unlink from Volume $targetVol", color = TextPrimary, fontSize = 13.sp)
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                volumeEpubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(46.dp)
-                        ) {
-                            Text("+ Pick EPUB File from Device", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        }
-                    }
-                }
-            }
-
-            if (showLinkOnlineMetadataSheet) {
-                val hasOnlineMeta = item.anilistId != null ||
-                    item.malId != null ||
-                    !item.hardcoverId.isNullOrBlank() ||
-                    !item.openLibraryId.isNullOrBlank()
-                com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
-                    initialQuery = item.title,
-                    hasOnlineMetadata = hasOnlineMeta,
-                    onUnlinkOnlineMetadata = if (hasOnlineMeta) {
-                        {
-                            showLinkOnlineMetadataSheet = false
-                            viewModel.unlinkOnlineMetadataFromLocalEpub {
-                                Toast.makeText(context, "Unlinked online metadata", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    } else null,
-                    onSearch = { q, sc, onPartial ->
-                        viewModel.searchOnlineMetadataForLocalEpub(q, sc, onPartial)
-                    },
-                    onSelect = { selected ->
-                        showLinkOnlineMetadataSheet = false
-                        viewModel.applyOnlineMetadataToLocalEntry(selected) {
-                            Toast.makeText(context, "Linked metadata: ${selected.title}", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onDismiss = { showLinkOnlineMetadataSheet = false }
-                )
-            }
-
-            if (showMultiTrackerSheet) {
-                MultiTrackerSheet(
-                    item = item,
-                    onDismiss = { showMultiTrackerSheet = false },
-                    onUpdateItem = { updatedItem ->
-                        viewModel.updateMediaItem(updatedItem)
-                    },
-                    onDeleteLocalEntry = {
-                        showMultiTrackerSheet = false
-                        viewModel.removeFromLibraryKeepingPreview()
-                    },
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onPullFromTracker = { trackerKey, overrideItem, cb ->
-                        viewModel.pullFromTracker(trackerKey, overrideItem, cb)
-                    },
-                    onPushToTracker = { overrideItem, trackerKey, selectedKeys, cb ->
-                        viewModel.pushToTracker(overrideItem, trackerKey, selectedKeys, cb)
-                    },
-                    onDeleteFromRemote = { trackerKey, alsoDeleteLocal, unlinkedItem, cb ->
-                        viewModel.deleteFromRemoteTracker(trackerKey, alsoDeleteLocal, unlinkedItem) { outcome, removedLocal ->
-                            cb(outcome, removedLocal)
-                            if (removedLocal) {
-                                showMultiTrackerSheet = false
-                            }
-                        }
-                    }
-                )
-            }
-
-            if (showTitleActionSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showTitleActionSheet = false },
-                    containerColor = AmoledBlack,
-                    dragHandle = {
-                        Box(
-                            modifier = Modifier
-                                .padding(vertical = 10.dp)
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.2f))
-                        )
-                    }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp)
-                            .navigationBarsPadding(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = item.title,
-                            color = TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    showTitleActionSheet = false
-                                    onSearchInLibrary(item.title)
-                                }
-                                .padding(vertical = 13.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.VideoLibrary,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Library Search",
-                                    color = TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Filter your Library for this title",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    showTitleActionSheet = false
-                                    onSearchInDiscover(item.title)
-                                }
-                                .padding(vertical = 13.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Global Search",
-                                    color = TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Search across all Discover sources",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Title", item.title))
-                                    Toast.makeText(context, "Copied title to clipboard", Toast.LENGTH_SHORT).show()
-                                    showTitleActionSheet = false
-                                }
-                                .padding(vertical = 13.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Copy to Clipboard",
-                                    color = TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Copy full title text",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            DetailSeriesDialogs(
-                seriesState = seriesUiState,
-                seasons = visibleSeasons,
-                episodes = uiState.realEpisodes,
-                episodesBySeason = uiState.episodesBySeason,
-                watchedEpisodes = uiState.watchedEpisodes,
-                selectedSeasonNumber = uiState.selectedSeasonNumber,
-                isFillerSkipEnabled = uiState.isFillerSkipEnabled,
-                isMangaMode = isReadingType,
+            DetailItemModalsHost(
+                item = item,
+                uiState = uiState,
+                fanficAuxState = fanficAuxState,
+                presentationSettings = presentationSettings,
+                effectiveBanner = effectiveBanner,
+                losslessCover = losslessCover,
+                backdropBitmap = backdropBitmap,
+                entryRatingKey = entryRatingKey,
+                hiddenRatingSources = hiddenRatingSources,
+                allCategories = allCategories,
+                allLibrarySummaries = allLibrarySummaries,
+                categoryAssignments = categoryAssignments,
+                allLibraryGroups = allLibraryGroups,
+                allLibraryGroupMemberships = allLibraryGroupMemberships,
+                promptCategoriesOnAdd = promptCategoriesOnAdd,
+                promptGroupOnAdd = promptGroupOnAdd,
+                canCustomizeSeasons = canCustomizeSeasons,
+                visibleSeasons = visibleSeasons,
+                isReadingType = isReadingType,
                 isLightNovelVolumeMode = isLightNovelVolumeMode,
-                maxTotalProgress = item.totalProgress?.toInt(),
-                currentTotalProgress = item.currentProgress.toInt(),
-                onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
-                onMarkPreviousWatched = { viewModel.markPreviousEpisodesWatched(it) },
-                onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
-                onMarkPreviousSeasonsWatched = { seasonNum ->
-                    viewModel.markPreviousSeasonsWatched(seasonNum, visibleSeasons.map { it.seasonNumber })
-                },
-                onMarkWatchedChoice = { ep, markFillers -> viewModel.markWatchedUpToWithFillerChoice(ep, markFillers) },
-                onJumpToProgress = if (isReadingType) {
-                    { target -> viewModel.jumpToChapterOrVolume(target) }
-                } else null,
+                fallbackSeriesCover = fallbackSeriesCover,
+                localEpubFiles = localEpubFiles,
+                localEpubByVolumeNumber = localEpubByVolumeNumber,
+                localBooksSettings = localBooksSettings,
+                mergedEpisodeMeta = mergedEpisodeMeta,
                 seasonMetaMap = seasonMetaMap,
-                onSaveSeasonMeta = { seasonNum, rating, note ->
-                    viewModel.saveSeasonMeta(seasonNum, rating, note)
-                },
                 siblingSeasonEntities = siblingSeasonEntities,
-                currentMediaId = item.id,
-                onOpenLinkedSeasonEntry = { linked ->
-                    pushLibraryEntry(linked)
+                seriesUiState = seriesUiState,
+                modalState = modalState,
+                app = app,
+                prefManager = prefManager,
+                viewModel = viewModel,
+                onLaunchVolumeEpubPicker = {
+                    volumeEpubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
                 },
-                onOpenManageSeasons = if (canCustomizeSeasons) {
-                    { showManageSeasonsSheet = true }
-                } else null
+                onSearchInLibrary = onSearchInLibrary,
+                onSearchInDiscover = onSearchInDiscover,
+                onPushLibraryEntry = pushLibraryEntry
             )
         }
     }
 
-        // 4. UNIFIED IN-WINDOW SHEETS & DRILL-DOWN OVERLAYS (Render above DetailScreen preserving scroll)
-        val topSheet = (navHistory.lastOrNull() as? DetailNavStep.Sheet)?.target
-        BackHandler(enabled = topSheet != null) {
-            stepBackOneLevel()
+        DetailNavSheetOverlay(
+            navHistory = navHistory,
+            item = item,
+            uiState = uiState,
+            presentationSettings = presentationSettings,
+            backdropBitmap = backdropBitmap,
+            effectiveBanner = effectiveBanner,
+            vnSpoilerLevel = vnSpoilerLevel,
+            isReadingType = isReadingType,
+            isLightNovelVolumeMode = isLightNovelVolumeMode,
+            fallbackSeriesCover = fallbackSeriesCover,
+            mergedEpisodeMeta = mergedEpisodeMeta,
+            ranobeBookDetails = ranobeBookDetails,
+            localEpubByVolumeNumber = localEpubByVolumeNumber,
+            localBooksSettings = localBooksSettings,
+            viewModel = viewModel,
+            modalState = modalState,
+            onStepBack = stepBackOneLevel,
+            onPushSheet = pushSheet,
+            onPushPreview = pushPreview
+        )
         }
-        when (topSheet) {
-            is DetailSheetTarget.UserProfile -> {
-                UserProfileSheet(
-                    username = topSheet.username,
-                    anilistUserId = topSheet.userId,
-                    userAuthToken = uiState.anilistAuthToken,
-                    currentUsername = uiState.currentUsername,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onOpenMediaPreview = { recItem -> pushPreview(recItem) },
-                    onOpenCharacter = { charItem -> pushSheet(DetailSheetTarget.AnimeCharacter(charItem)) },
-                    onOpenStaff = { staffItem -> pushSheet(DetailSheetTarget.AnimeStaff(staffItem)) },
-                    onOpenMediaList = { uid, uname, isAnime ->
-                        pushSheet(DetailSheetTarget.UserMediaList(uid, uname, isAnime))
-                    },
-                    onDismiss = { stepBackOneLevel() }
-                )
-            }
-            is DetailSheetTarget.UserMediaList -> {
-                UserMediaListOverlay(
-                    userId = topSheet.userId,
-                    username = topSheet.username,
-                    isAnime = topSheet.isAnime,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onBack = { stepBackOneLevel() },
-                    onOpenMediaPreview = { recItem -> pushPreview(recItem) }
-                )
-            }
-            is DetailSheetTarget.AnimeCharacter -> {
-                AnimeCharacterSheet(
-                    character = topSheet.character,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    vnProfile = topSheet.character.vndbCharacterId?.let { uiState.vnDetailMeta.characterProfiles[it] },
-                    vnSpoilerLevel = vnSpoilerLevel,
-                    onDismissRequest = { stepBackOneLevel() },
-                    onOpenMediaPreview = { recItem -> pushPreview(recItem) },
-                    onOpenStaff = { staffItem ->
-                        if (item?.mediaType != MediaType.VISUAL_NOVEL) {
-                            pushSheet(DetailSheetTarget.AnimeStaff(staffItem))
-                        }
-                    }
-                )
-            }
-            is DetailSheetTarget.AnimeStaff -> {
-                AnimeStaffSheet(
-                    staff = topSheet.staff,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onDismissRequest = { stepBackOneLevel() },
-                    onOpenMediaPreview = { recItem -> pushPreview(recItem) }
-                )
-            }
-            is DetailSheetTarget.Person -> {
-                val personId = topSheet.person.tmdbPersonId
-                if (personId != null) {
-                    val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
-                    PersonDetailScreen(
-                        personId = personId,
-                        personName = topSheet.person.name,
-                        initialAvatarUrl = topSheet.person.avatarUrl,
-                        apiKey = tmdbKey,
-                        presentationSettings = presentationSettings,
-                        backdropBitmap = backdropBitmap,
-                        backdropTargetUrl = effectiveBanner,
-                        onBack = { stepBackOneLevel() },
-                        onOpenMediaPreview = { recItem -> pushPreview(recItem) }
-                    )
-                }
-            }
-            is DetailSheetTarget.Company -> {
-                val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
-                TmdbEntityBrowseScreen(
-                    entityId = topSheet.company.id,
-                    entityName = topSheet.company.name,
-                    entityKind = topSheet.company.kind,
-                    apiKey = tmdbKey,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onBack = { stepBackOneLevel() },
-                    onOpenMediaPreview = { recItem -> pushPreview(recItem) }
-                )
-            }
-            is DetailSheetTarget.VolumeChapterDetail -> {
-                if (item != null) {
-                    val seasonEpisodesForSheet = uiState.episodesBySeason[topSheet.seasonNumber]
-                        ?: uiState.realEpisodes.filter { it.seasonNumber == topSheet.seasonNumber }
-                            .ifEmpty { uiState.realEpisodes }
-                    val totalItemsAcrossSeasons = uiState.episodesBySeason.values
-                        .sumOf { it.size }
-                        .takeIf { it > 0 } ?: uiState.realEpisodes.size
-                    val useProgressAsWatchedTruth = isReadingType && (
-                        totalItemsAcrossSeasons > 200 ||
-                            (uiState.watchedEpisodes.isEmpty() && item.currentProgress.toInt() > 0)
-                        )
-                    val seasonLabel = uiState.realSeasons
-                        .firstOrNull { it.seasonNumber == topSheet.seasonNumber }
-                        ?.name
-                        ?: if (isLightNovelVolumeMode) {
-                            "Volumes"
-                        } else if (isReadingType) {
-                            if (uiState.isMangaSeasonGrouped) "Volume ${topSheet.seasonNumber}" else "Chapters"
-                        } else {
-                            "Season ${topSheet.seasonNumber}"
-                        }
-                    val appInstance = context.applicationContext as? com.omnitrack.app.OmniTrackApplication
-                    val epTrackerTokens by remember(appInstance) {
-                        appInstance?.trackerTokenManager?.tokens ?: kotlinx.coroutines.flow.flowOf(com.omnitrack.app.data.sync.TrackerTokens())
-                    }.collectAsState(initial = com.omnitrack.app.data.sync.TrackerTokens())
-                    val epMdblistKey by remember(appInstance) {
-                        appInstance?.preferenceManager?.mdblistApiKey ?: kotlinx.coroutines.flow.flowOf("")
-                    }.collectAsState(initial = "")
-                    val epMdblistEnabled by remember(appInstance) {
-                        appInstance?.preferenceManager?.mdblistTrackerEnabled ?: kotlinx.coroutines.flow.flowOf(false)
-                    }.collectAsState(initial = false)
-                    val connectedEpTrackers = remember(epTrackerTokens.traktToken, epMdblistKey, epMdblistEnabled, item.mediaType) {
-                        if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) {
-                            buildList {
-                                if (!epTrackerTokens.traktToken.isNullOrBlank()) add("Trakt")
-                                if (epMdblistEnabled && epMdblistKey.isNotBlank()) add("MDBList")
-                            }
-                        } else emptyList()
-                    }
-                    VolumeChapterDetailSheet(
-                        episodes = seasonEpisodesForSheet,
-                        initialSeasonNumber = topSheet.seasonNumber,
-                        initialEpisodeNumber = topSheet.episodeNumber,
-                        seasonLabel = seasonLabel,
-                        fallbackCoverUrl = fallbackSeriesCover,
-                        isMangaMode = isReadingType,
-                        isLightNovelVolumeMode = isLightNovelVolumeMode,
-                        watchedEpisodes = uiState.watchedEpisodes,
-                        useProgressAsWatchedTruth = useProgressAsWatchedTruth,
-                        currentTotalProgress = item.currentProgress.toInt(),
-                        episodeMetaMap = mergedEpisodeMeta,
-                        ranobeBookDetails = ranobeBookDetails,
-                        onRequestRanobeBook = { bookId, adj -> viewModel.loadRanobeBookDetail(bookId, adj) },
-                        onToggleWatched = { ep -> viewModel.toggleEpisodeWatched(ep) },
-                        onMarkPreviousWatched = { ep -> viewModel.markPreviousEpisodesWatched(ep) },
-                        onToggleSeasonWatched = { seasonNum -> viewModel.toggleSeasonWatched(seasonNum) },
-                        onSaveMetadata = { sNum, eNum, rating, note, bookmarked, label, isSpoiler ->
-                            viewModel.updateEpisodeMetadata(sNum, eNum, rating, note, bookmarked, label, isSpoiler)
-                        },
-                        onDismiss = { stepBackOneLevel() },
-                        connectedEpisodeRatingTrackers = connectedEpTrackers,
-                        onSyncEpisodeRatingNow = { sNum, eNum, rating, cb ->
-                            viewModel.syncSingleEpisodeRatingNow(sNum, eNum, rating, cb)
-                        },
-                        onShareCommentToTrakt = { sNum, eNum, comment, spoiler, cb ->
-                            viewModel.shareEpisodeCommentToTrakt(sNum, eNum, comment, spoiler, cb)
-                        },
-                        localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
-                        onOpenLocalEpub = { epub ->
-                            com.omnitrack.app.data.launcher.ExternalAppLauncher.launchEpubUri(
-                                context = context,
-                                uriString = epub.uri,
-                                preferMoonReader = localBooksSettings.preferMoonReader,
-                                mediaId = item.id
-                            )
-                        },
-                        onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
-                            { volNum -> linkEpubTargetVolume = volNum }
-                        } else null,
-                        presentationSettings = presentationSettings,
-                        backdropBitmap = backdropBitmap,
-                        backdropTargetUrl = effectiveBanner
-                    )
-                }
-            }
-            is DetailSheetTarget.VnRoute -> {
-                val activeRoute = uiState.vnRoutes.firstOrNull { it.id == topSheet.routeId }
-                if (activeRoute != null) {
-                    VnRouteDetailSheet(
-                        route = activeRoute,
-                        mediaItem = item,
-                        vnMeta = uiState.vnDetailMeta,
-                        presentationSettings = presentationSettings,
-                        backdropBitmap = backdropBitmap,
-                        backdropTargetUrl = effectiveBanner,
-                        onSave = { updated -> viewModel.saveVnRouteDetails(updated) },
-                        onDelete = { routeId -> viewModel.deleteVnRoute(routeId) },
-                        onDismiss = { stepBackOneLevel() }
-                    )
-                }
-            }
-            is DetailSheetTarget.GameEntry -> {
-                val activeEntry = uiState.gameEntries.firstOrNull { it.id == topSheet.entryId }
-                if (activeEntry != null) {
-                    GameEntryDetailSheet(
-                        entry = activeEntry,
-                        presentationSettings = presentationSettings,
-                        backdropBitmap = backdropBitmap,
-                        backdropTargetUrl = effectiveBanner,
-                        onSave = { updated -> viewModel.saveGameEntryDetails(updated) },
-                        onDelete = { entryId -> viewModel.deleteGameEntry(entryId) },
-                        onDismiss = { stepBackOneLevel() }
-                    )
-                }
-            }
-            is DetailSheetTarget.BookEntry -> {
-                val activeEntry = uiState.bookEntries.firstOrNull { it.id == topSheet.entryId }
-                if (activeEntry != null) {
-                    BookEntryDetailSheet(
-                        entry = activeEntry,
-                        presentationSettings = presentationSettings,
-                        backdropBitmap = backdropBitmap,
-                        backdropTargetUrl = effectiveBanner,
-                        onSave = { updated -> viewModel.saveBookEntryDetails(updated) },
-                        onDelete = { entryId -> viewModel.deleteBookEntry(entryId) },
-                        onDismiss = { stepBackOneLevel() }
-                    )
-                }
-            }
-            is DetailSheetTarget.BookAuthor -> {
-                AuthorProfileBottomSheet(
-                    authorProfile = topSheet.profile,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onSelectWork = { rec ->
-                        stepBackOneLevel()
-                        pushPreview(rec)
-                    },
-                    onDismiss = { stepBackOneLevel() }
-                )
-            }
-            is DetailSheetTarget.ComicCreatorOrCharacter -> {
-                ComicCreatorCharacterSheet(
-                    name = topSheet.name,
-                    role = topSheet.role,
-                    avatarUrl = topSheet.imageUrl,
-                    description = topSheet.description,
-                    presentationSettings = presentationSettings,
-                    backdropBitmap = backdropBitmap,
-                    backdropTargetUrl = effectiveBanner,
-                    onSelectComic = { rec ->
-                        stepBackOneLevel()
-                        pushPreview(rec)
-                    },
-                    onDismiss = { stepBackOneLevel() }
-                )
-            }
-            null -> {}
-        }
-}
-        if (showFullScreenCover && item != null) {
+        if (modalState.showFullScreenCover && item != null) {
             val fullScreenCoverModel = remember(effectiveCover, item.customCoverPath, item.coverUrl) {
                 ArtworkModelResolver.toCoilModel(effectiveCover)
                     ?: LosslessCoverMapper.toLosslessUrl(item.coverUrl)
@@ -4031,14 +1351,14 @@ fun DetailScreen(
             FullScreenCoverViewerDialog(
                 coverModel = fullScreenCoverModel,
                 title = item.title,
-                onDismiss = { showFullScreenCover = false },
+                onDismiss = { modalState.showFullScreenCover = false },
                 onCustomizeArtwork = {
-                    showFullScreenCover = false
-                    showArtworkPicker = true
+                    modalState.showFullScreenCover = false
+                    modalState.showArtworkPicker = true
                 }
             )
         }
-        if (showLinkEditionSheet && item != null && item.id > 0L) {
+        if (modalState.showLinkEditionSheet && item != null && item.id > 0L) {
             LinkCrossMediumEditionSheet(
                 currentItem = item,
                 allLibraryItems = allLibraryMedia,
@@ -4046,10 +1366,10 @@ fun DetailScreen(
                 onLinkTarget = { target -> viewModel.linkCrossMediumEdition(target) },
                 onUnlinkTarget = { target -> viewModel.unlinkCrossMediumEdition(target) },
                 onReorderLinked = { orderedIds -> viewModel.updateCrossMediumEditionOrder(orderedIds) },
-                onDismiss = { showLinkEditionSheet = false }
+                onDismiss = { modalState.showLinkEditionSheet = false }
             )
         }
-        if (showManageSeasonsSheet && item != null && item.id > 0L && rootSeasonId > 0L) {
+        if (modalState.showManageSeasonsSheet && item != null && item.id > 0L && rootSeasonId > 0L) {
             SeasonMergeCustomizeSheet(
                 currentItem = item,
                 rootMediaId = rootSeasonId,
@@ -4076,7 +1396,7 @@ fun DetailScreen(
                 onUnlinkSeason = { sNum -> viewModel.unlinkMergedSeason(sNum) },
                 onOpenLinkedEntry = { linked -> pushLibraryEntry(linked) },
                 onSearchOnline = { query -> viewModel.searchOnlineForSeasonMerge(query) },
-                onDismiss = { showManageSeasonsSheet = false }
+                onDismiss = { modalState.showManageSeasonsSheet = false }
             )
         }
         awardWinnersSheetState?.let { winnersState ->
@@ -4129,6 +1449,3068 @@ fun DetailScreen(
                 com.omnitrack.app.ui.components.NuvioLoadingIndicator(size = 44.dp)
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DetailScrollBody(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    fanficAuxState: FanficDetailAuxState,
+    presentationSettings: PresentationSettings,
+    effectiveCover: String,
+    backdropTargetUrl: String?,
+    coverImageModel: Any,
+    coverCache: com.omnitrack.app.data.cache.CoverCache?,
+    dominantAccent: Color,
+    vnSpoilerLevel: VnSpoilerLevel,
+    vnNsfwFilterMode: VnNsfwFilterMode,
+    hiddenRatingSources: Set<String>,
+    episodeLayoutMode: com.omnitrack.app.data.preferences.EpisodeLayoutMode,
+    episodeLayoutScale: Float,
+    editionsSwitcherStyle: EditionsSwitcherStyle,
+    customEditionLabels: Map<Long, String>,
+    visibleSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    allCustomizedSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    hiddenSeasonsCount: Int,
+    canCustomizeSeasons: Boolean,
+    isReadingType: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    fallbackSeriesCover: String?,
+    localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
+    seasonMetaMap: Map<Int, com.omnitrack.app.data.db.entity.SeasonMetaEntity>,
+    siblingSeasonEntities: Map<Int, MediaItemEntity>,
+    crossMediumEditions: List<MediaItemEntity>,
+    watchProviders: com.omnitrack.app.data.enrichment.WatchProviderBundle?,
+    watchRegionPref: String,
+    isLoadingWatchProviders: Boolean,
+    awards: List<com.omnitrack.app.data.enrichment.AwardHonorItem>,
+    isCommentsLoading: Boolean,
+    sectionsReady: Boolean,
+    animateHeroScroll: Boolean,
+    detailScrollPx: () -> Float,
+    detailStretchPx: () -> Float,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    seriesUiState: com.omnitrack.app.ui.screens.detail.components.DetailSeriesUiState,
+    modalState: DetailModalState,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    onSearchInDiscover: (String) -> Unit,
+    onOpenAuthorOnTap: (String, String?) -> Unit,
+    onLaunchManualEpubPicker: () -> Unit,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onPushPreview: (RecommendationItem) -> Unit,
+    onPushRelationPreview: (AnimeRelationItem) -> Unit,
+    onPushLibraryEntry: (MediaItemEntity) -> Unit,
+    onResetNavHistory: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val hasAuthenticBanner = hasAuthenticDetailBanner(item, effectiveCover, backdropTargetUrl)
+    val effectiveDetailLayout = when {
+        presentationSettings.detailsPagePresentation == DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CENTERED_COVER
+        presentationSettings.autoCenterCoverWhenNoBanner && !hasAuthenticBanner -> DetailsPagePresentation.CENTERED_COVER
+        else -> presentationSettings.detailsPagePresentation
+    }
+    val jumpDensity = LocalDensity.current
+    val statusBarTopPx = WindowInsets.statusBars.getTop(jumpDensity)
+    val verticalJumpTopClearancePx = statusBarTopPx + with(jumpDensity) { 72.dp.roundToPx() }
+    val promptCategoriesOnAdd by prefManager.promptCategoriesOnAdd.collectAsState(initial = true)
+    val promptGroupOnAdd by prefManager.promptGroupOnAdd.collectAsState(initial = true)
+
+    LazyColumn(
+        state = lazyListState,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        detailTopHeaderItem(
+            item = item,
+            uiState = uiState,
+            effectiveDetailLayout = effectiveDetailLayout,
+            presentationSettings = presentationSettings,
+            coverImageModel = coverImageModel,
+            backdropTargetUrl = backdropTargetUrl,
+            coverCache = coverCache,
+            dominantAccent = dominantAccent,
+            vnSpoilerLevel = vnSpoilerLevel,
+            hiddenRatingSources = hiddenRatingSources,
+            animateHeroScroll = animateHeroScroll,
+            detailScrollPx = detailScrollPx,
+            detailStretchPx = detailStretchPx,
+            localEpubFiles = localEpubFiles,
+            localBooksSettings = localBooksSettings,
+            promptCategoriesOnAdd = promptCategoriesOnAdd,
+            promptGroupOnAdd = promptGroupOnAdd,
+            modalState = modalState,
+            prefManager = prefManager,
+            viewModel = viewModel,
+            context = context,
+            haptic = haptic,
+            coroutineScope = coroutineScope,
+            onSearchInDiscover = onSearchInDiscover,
+            onOpenAuthorOnTap = onOpenAuthorOnTap,
+            onLaunchManualEpubPicker = onLaunchManualEpubPicker,
+            onPushSheet = onPushSheet,
+            onResetNavHistory = onResetNavHistory
+        )
+
+        val enabledSections = uiState.sectionOrder.filter { it.isEnabled }
+        enabledSections.forEach { sectionItem ->
+            when (sectionItem.key) {
+                DetailSectionKey.PERSONAL_NOTES,
+                DetailSectionKey.AIRING_STATUS,
+                DetailSectionKey.EPISODES -> {
+                    detailTrackingSectionItem(
+                        sectionKey = sectionItem.key,
+                        item = item,
+                        uiState = uiState,
+                        fanficAuxState = fanficAuxState,
+                        vnSpoilerLevel = vnSpoilerLevel,
+                        episodeLayoutMode = episodeLayoutMode,
+                        episodeLayoutScale = episodeLayoutScale,
+                        visibleSeasons = visibleSeasons,
+                        allCustomizedSeasons = allCustomizedSeasons,
+                        hiddenSeasonsCount = hiddenSeasonsCount,
+                        canCustomizeSeasons = canCustomizeSeasons,
+                        isReadingType = isReadingType,
+                        isLightNovelVolumeMode = isLightNovelVolumeMode,
+                        effectiveBanner = backdropTargetUrl,
+                        fallbackSeriesCover = fallbackSeriesCover,
+                        mergedEpisodeMeta = mergedEpisodeMeta,
+                        seasonMetaMap = seasonMetaMap,
+                        siblingSeasonEntities = siblingSeasonEntities,
+                        localEpubByVolumeNumber = localEpubByVolumeNumber,
+                        localBooksSettings = localBooksSettings,
+                        verticalJumpTopClearancePx = verticalJumpTopClearancePx,
+                        lazyListState = lazyListState,
+                        seriesUiState = seriesUiState,
+                        modalState = modalState,
+                        prefManager = prefManager,
+                        viewModel = viewModel,
+                        context = context,
+                        coroutineScope = coroutineScope,
+                        onPushSheet = onPushSheet,
+                        onPushLibraryEntry = onPushLibraryEntry,
+                        onBack = onBack
+                    )
+                }
+                DetailSectionKey.ACHIEVEMENTS,
+                DetailSectionKey.QUOTES,
+                DetailSectionKey.SCREENSHOTS,
+                DetailSectionKey.RELEASES,
+                DetailSectionKey.EDITIONS,
+                DetailSectionKey.FRANCHISE,
+                DetailSectionKey.CAST -> {
+                    detailMediaAndCreditsSectionItem(
+                        sectionKey = sectionItem.key,
+                        sectionsReady = sectionsReady,
+                        item = item,
+                        uiState = uiState,
+                        vnSpoilerLevel = vnSpoilerLevel,
+                        vnNsfwFilterMode = vnNsfwFilterMode,
+                        isReadingType = isReadingType,
+                        modalState = modalState,
+                        viewModel = viewModel,
+                        context = context,
+                        haptic = haptic,
+                        onOpenAuthorOnTap = onOpenAuthorOnTap,
+                        onPushSheet = onPushSheet,
+                        onPushPreview = onPushPreview,
+                        onPushRelationPreview = onPushRelationPreview
+                    )
+                }
+                else -> {
+                    detailInfoAndCommunitySectionItem(
+                        sectionKey = sectionItem.key,
+                        sectionsReady = sectionsReady,
+                        item = item,
+                        uiState = uiState,
+                        vnSpoilerLevel = vnSpoilerLevel,
+                        vnNsfwFilterMode = vnNsfwFilterMode,
+                        editionsSwitcherStyle = editionsSwitcherStyle,
+                        customEditionLabels = customEditionLabels,
+                        crossMediumEditions = crossMediumEditions,
+                        watchProviders = watchProviders,
+                        watchRegionPref = watchRegionPref,
+                        isLoadingWatchProviders = isLoadingWatchProviders,
+                        awards = awards,
+                        isCommentsLoading = isCommentsLoading,
+                        modalState = modalState,
+                        prefManager = prefManager,
+                        viewModel = viewModel,
+                        haptic = haptic,
+                        coroutineScope = coroutineScope,
+                        onOpenAuthorOnTap = onOpenAuthorOnTap,
+                        onPushSheet = onPushSheet,
+                        onPushPreview = onPushPreview,
+                        onPushLibraryEntry = onPushLibraryEntry
+                    )
+                }
+            }
+        }
+
+        item(key = "bottom_spacer", contentType = "spacer") {
+            Spacer(modifier = Modifier.height(48.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun LazyListScope.detailTopHeaderItem(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    effectiveDetailLayout: DetailsPagePresentation,
+    presentationSettings: PresentationSettings,
+    coverImageModel: Any,
+    backdropTargetUrl: String?,
+    coverCache: com.omnitrack.app.data.cache.CoverCache?,
+    dominantAccent: Color,
+    vnSpoilerLevel: VnSpoilerLevel,
+    hiddenRatingSources: Set<String>,
+    animateHeroScroll: Boolean,
+    detailScrollPx: () -> Float,
+    detailStretchPx: () -> Float,
+    localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    promptCategoriesOnAdd: Boolean,
+    promptGroupOnAdd: Boolean,
+    modalState: DetailModalState,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    context: Context,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    onSearchInDiscover: (String) -> Unit,
+    onOpenAuthorOnTap: (String, String?) -> Unit,
+    onLaunchManualEpubPicker: () -> Unit,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onResetNavHistory: () -> Unit
+) {
+    item(key = "detail_top_header", contentType = "top_header") {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            when (effectiveDetailLayout) {
+                DetailsPagePresentation.CENTERED_COVER -> {
+                    val bookAuthorProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                    val authorProfileOpener: (String) -> (() -> Unit)? = { name ->
+                        when {
+                            bookAuthorProfile != null && (name.equals(bookAuthorProfile.name, ignoreCase = true) || name.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                { onPushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
+                            }
+                            item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                uiState.animeStaff.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { staff ->
+                                    { onPushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                }
+                            }
+                            else -> null
+                        }
+                    }
+                    DetailCenteredCoverHeroSection(
+                        item = item,
+                        coverImageModel = coverImageModel,
+                        novelDetailMeta = uiState.novelDetailMeta,
+                        vnDetailMeta = uiState.vnDetailMeta,
+                        gameDetailMeta = uiState.gameDetailMeta,
+                        bookDetailMeta = uiState.bookDetailMeta,
+                        comicDetailMeta = uiState.comicDetailMeta,
+                        hiddenRatingSources = hiddenRatingSources,
+                        onLongPressRatingBadge = { modalState.pendingHideRatingBadge = it },
+                        showInlineOptionsButton = false,
+                        onCoverClick = { modalState.showFullScreenCover = true },
+                        onCoverLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            modalState.showArtworkPicker = true
+                        },
+                        onToggleTitle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            modalState.showTitleActionSheet = true
+                        },
+                        onSearchInDiscover = onSearchInDiscover,
+                        onAuthorClick = { authorName -> onOpenAuthorOnTap(authorName, item.mediaType.displayName) },
+                        onAuthorLongClick = { authorName ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val clean = authorName.removePrefix("by ").trim()
+                            modalState.authorActionTarget = Triple(clean, item.mediaType.displayName, authorProfileOpener(clean))
+                        },
+                        onOptionsClick = { modalState.showOptionsMenu = true },
+                        onEditProgress = {
+                            if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
+                                modalState.showVnPlaytimeDialog = true
+                            } else {
+                                modalState.showProgressEditSheet = true
+                            }
+                        },
+                        onEditStatus = { modalState.showStatusPickerSheet = true },
+                        onEditScore = { modalState.showScoreRatingSheet = true },
+                        onOpenTrackers = { modalState.showMultiTrackerSheet = true },
+                        isPreviewMode = uiState.isPreviewMode,
+                        onAddToLibrary = {
+                            onResetNavHistory()
+                            viewModel.addToLibrary(item) { newId ->
+                                if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                    modalState.pendingOrganizeAdded = newId to item.title
+                                }
+                            }
+                        }
+                    )
+                }
+                DetailsPagePresentation.HERO -> {
+                    DetailHeroHeaderSection(
+                        item = item,
+                        backdropTargetUrl = backdropTargetUrl,
+                        bannerSizing = presentationSettings.bannerSizing,
+                        bannerBlurDp = presentationSettings.resolveBannerBlurDp(item.mediaType),
+                        englishTitle = uiState.englishTitle,
+                        romajiTitle = uiState.romajiTitle,
+                        heroClearLogoUrl = uiState.heroClearLogoUrl,
+                        novelDetailMeta = uiState.novelDetailMeta,
+                        vnDetailMeta = uiState.vnDetailMeta,
+                        gameDetailMeta = uiState.gameDetailMeta,
+                        bookDetailMeta = uiState.bookDetailMeta,
+                        comicDetailMeta = uiState.comicDetailMeta,
+                        hiddenRatingSources = hiddenRatingSources,
+                        onLongPressRatingBadge = { modalState.pendingHideRatingBadge = it },
+                        scrollOffsetPx = detailScrollPx,
+                        stretchPx = detailStretchPx,
+                        animateOnScroll = animateHeroScroll,
+                        showInlineOptionsButton = false,
+                        onToggleTitle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            modalState.showTitleActionSheet = true
+                        },
+                        onSearchInDiscover = onSearchInDiscover,
+                        onAuthorClick = { authorName -> onOpenAuthorOnTap(authorName, item.mediaType.displayName) },
+                        onAuthorLongClick = { authorName ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val clean = authorName.removePrefix("by ").trim()
+                            val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                            val opener: (() -> Unit)? = when {
+                                bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                    { onPushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                }
+                                item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                    uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                        { onPushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                    }
+                                }
+                                else -> null
+                            }
+                            modalState.authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
+                        },
+                        onOptionsClick = { modalState.showOptionsMenu = true },
+                        onEditProgress = {
+                            if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
+                                modalState.showVnPlaytimeDialog = true
+                            } else {
+                                modalState.showProgressEditSheet = true
+                            }
+                        },
+                        onEditStatus = { modalState.showStatusPickerSheet = true },
+                        onEditScore = { modalState.showScoreRatingSheet = true },
+                        onOpenTrackers = { modalState.showMultiTrackerSheet = true },
+                        isPreviewMode = uiState.isPreviewMode,
+                        onAddToLibrary = {
+                            onResetNavHistory()
+                            viewModel.addToLibrary(item) { newId ->
+                                if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                    modalState.pendingOrganizeAdded = newId to item.title
+                                }
+                            }
+                        }
+                    )
+                }
+                DetailsPagePresentation.CLASSIC -> {
+                    DetailClassicHeaderSection(
+                        item = item,
+                        coverImageModel = coverImageModel,
+                        backdropTargetUrl = backdropTargetUrl,
+                        bannerBlurDp = presentationSettings.resolveBannerBlurDp(item.mediaType),
+                        englishTitle = uiState.englishTitle,
+                        romajiTitle = uiState.romajiTitle,
+                        heroClearLogoUrl = uiState.heroClearLogoUrl,
+                        novelDetailMeta = uiState.novelDetailMeta,
+                        vnDetailMeta = uiState.vnDetailMeta,
+                        gameDetailMeta = uiState.gameDetailMeta,
+                        bookDetailMeta = uiState.bookDetailMeta,
+                        comicDetailMeta = uiState.comicDetailMeta,
+                        hiddenRatingSources = hiddenRatingSources,
+                        onLongPressRatingBadge = { modalState.pendingHideRatingBadge = it },
+                        scrollOffsetPx = detailScrollPx,
+                        stretchPx = detailStretchPx,
+                        animateOnScroll = animateHeroScroll,
+                        onToggleTitle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            modalState.showTitleActionSheet = true
+                        },
+                        onSearchInDiscover = onSearchInDiscover,
+                        onAuthorClick = { authorName -> onOpenAuthorOnTap(authorName, item.mediaType.displayName) },
+                        onAuthorLongClick = { authorName ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val clean = authorName.removePrefix("by ").trim()
+                            val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                            val opener: (() -> Unit)? = when {
+                                bookProfile != null && (clean.equals(bookProfile.name, ignoreCase = true) || clean.equals(item.bookAuthor, ignoreCase = true)) -> {
+                                    { onPushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                }
+                                item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                    uiState.animeStaff.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { staff ->
+                                        { onPushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                    }
+                                }
+                                else -> null
+                            }
+                            modalState.authorActionTarget = Triple(clean, item.mediaType.displayName, opener)
+                        },
+                        onCoverClick = { modalState.showFullScreenCover = true },
+                        onCoverLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            modalState.showArtworkPicker = true
+                        },
+                        onCoverLoaded = { url ->
+                            if (coverCache != null) {
+                                val diskCache = coil3.SingletonImageLoader.get(context).diskCache
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    coverCache.promoteFromDiskCache(url, diskCache)
+                                }
+                            }
+                        },
+                        onOptionsClick = { modalState.showOptionsMenu = true },
+                        onEditProgress = {
+                            if (item.mediaType == MediaType.VISUAL_NOVEL || item.mediaType == MediaType.GAME) {
+                                modalState.showVnPlaytimeDialog = true
+                            } else {
+                                modalState.showProgressEditSheet = true
+                            }
+                        },
+                        onEditStatus = { modalState.showStatusPickerSheet = true },
+                        onEditScore = { modalState.showScoreRatingSheet = true },
+                        onOpenTrackers = { modalState.showMultiTrackerSheet = true },
+                        isPreviewMode = uiState.isPreviewMode,
+                        onAddToLibrary = {
+                            onResetNavHistory()
+                            viewModel.addToLibrary(item) { newId ->
+                                if (promptCategoriesOnAdd || promptGroupOnAdd) {
+                                    modalState.pendingOrganizeAdded = newId to item.title
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            val hasProgressControls = !uiState.isPreviewMode && item.mediaType == MediaType.MOVIE
+            val hasBackdrop = backdropTargetUrl != null && effectiveDetailLayout != DetailsPagePresentation.CENTERED_COVER
+            if (hasProgressControls) {
+                Spacer(modifier = Modifier.height(if (hasBackdrop) (-10).dp else 4.dp))
+                DetailProgressSection(
+                    item = item,
+                    onUpdateProgress = { viewModel.updateProgress(it) },
+                    onUpdatePlaytime = { viewModel.updatePlaytime(it) },
+                    onTogglePlatform = { viewModel.togglePlatform(it) },
+                    onUpdateStatus = { viewModel.updateStatus(it) }
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            } else {
+                Spacer(modifier = Modifier.height(if (hasBackdrop) 4.dp else 8.dp))
+            }
+
+            val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
+            val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes) {
+                val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
+                ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols)
+            }
+            val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton, bestLocalEpub) {
+                if (!showExternalLaunchButton) null
+                else {
+                    val base = ExternalAppLauncher.primaryLaunchAction(context, item)
+                    if (base != null &&
+                        (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
+                        localEpubFiles.size > 1
+                    ) {
+                        val volLabel = bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
+                            ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
+                        if (volLabel != null) {
+                            val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
+                            base.copy(label = "Read $volLabel $suffix".trim())
+                        } else base
+                    } else base
+                }
+            }
+            if (launchAction != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .combinedClickable(
+                                onClick = {
+                                    if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
+                                        coroutineScope.launch {
+                                            if (item.chimanewMangaId == null) {
+                                                val copies = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                                        .getDuplicateCopiesForMedia(context, item.id)
+                                                }
+                                                if (copies.size > 1) {
+                                                    modalState.chimanewDuplicateCopies = copies
+                                                    return@launch
+                                                }
+                                            }
+                                            val ok = ExternalAppLauncher.launchInChimanewAsync(
+                                                context = context,
+                                                item = item,
+                                                onResolvedMangaId = { resolvedId ->
+                                                    viewModel.rememberChimanewMangaId(resolvedId)
+                                                }
+                                            )
+                                            if (!ok) {
+                                                Toast.makeText(context, "Could not open ${launchAction.label}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        return@combinedClickable
+                                    }
+                                    val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
+                                            launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
+                                        bestLocalEpub != null
+                                    ) {
+                                        ExternalAppLauncher.launchEpubUri(
+                                            context = context,
+                                            uriString = bestLocalEpub.uri,
+                                            preferMoonReader = localBooksSettings.preferMoonReader,
+                                            mediaId = item.id
+                                        )
+                                    } else {
+                                        ExternalAppLauncher.launch(context, item, launchAction.kind)
+                                    }
+                                    if (!ok) {
+                                        Toast.makeText(context, "Could not open ${launchAction.label}", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onLongClick = {
+                                    if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
+                                        val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
+                                            .getDuplicateCopiesForMedia(context, item.id)
+                                        if (copies.isNotEmpty()) {
+                                            modalState.chimanewDuplicateCopies = copies
+                                        } else if (item.chimanewMangaId != null) {
+                                            viewModel.clearRememberedChimanewMangaId()
+                                            Toast.makeText(context, "Cleared remembered Chimanew source", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            imageVector = when (launchAction.kind) {
+                                ExternalAppLauncher.LaunchKind.NUVIO -> Icons.Default.PlayArrow
+                                else -> Icons.Default.AutoStories
+                            },
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = launchAction.label,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            if (!item.synopsis.isNullOrBlank()) {
+                DetailSynopsisSection(
+                    synopsis = item.synopsis,
+                    dominantAccent = dominantAccent,
+                    isVisualNovel = item.mediaType == MediaType.VISUAL_NOVEL,
+                    vnSpoilerLevel = vnSpoilerLevel
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            if (localEpubFiles.isNotEmpty() ||
+                (!uiState.isPreviewMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK))
+            ) {
+                val hasOnlineMeta = item.anilistId != null ||
+                    item.malId != null ||
+                    !item.hardcoverId.isNullOrBlank() ||
+                    !item.openLibraryId.isNullOrBlank()
+                val watchedVolSet = remember(uiState.watchedEpisodes) {
+                    uiState.watchedEpisodes.map { it.second }.toSet()
+                }
+                com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection(
+                    epubs = localEpubFiles,
+                    hasOnlineMetadata = hasOnlineMeta,
+                    watchedVolumes = watchedVolSet,
+                    onOpenEpub = { epub ->
+                        val ok = ExternalAppLauncher.launchEpubUri(
+                            context = context,
+                            uriString = epub.uri,
+                            preferMoonReader = localBooksSettings.preferMoonReader,
+                            mediaId = item.id
+                        )
+                        if (!ok) {
+                            Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onAddManualEpubs = onLaunchManualEpubPicker,
+                    onRenameEpub = { epub, newLabel -> viewModel.updateLocalEpubVolumeLabel(epub.uri, newLabel) },
+                    onUnlinkEpub = { epub -> viewModel.unlinkLocalEpub(epub.uri) },
+                    onLinkOnlineMetadata = { modalState.showLinkOnlineMetadataSheet = true },
+                    onUnlinkOnlineMetadata = {
+                        viewModel.unlinkOnlineMetadataFromLocalEpub {
+                            Toast.makeText(context, "Unlinked online metadata", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onToggleEpubRead = { idx, epub, markRead -> viewModel.toggleLocalEpubReadState(idx, epub, markRead) },
+                    onReorderEpubs = { orderedUris -> viewModel.reorderLocalEpubs(orderedUris) },
+                    onLoadMoveTargets = { viewModel.getLocalEpubMoveTargets() },
+                    onMoveEpubToEntry = { epub, targetId ->
+                        viewModel.moveLocalEpubToMedia(epub.uri, targetId) { targetTitle ->
+                            Toast.makeText(context, "Moved to $targetTitle", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+
+            val gameStoryline = uiState.gameDetailMeta.storyline?.takeIf { it.isNotBlank() }
+            if (item.mediaType == MediaType.GAME && gameStoryline != null) {
+                var showStoryline by remember(item.id, gameStoryline) { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (showStoryline) "Hide Storyline ▴" else "Show Storyline ▾",
+                        color = AccentGold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { showStoryline = !showStoryline }
+                            .padding(vertical = 2.dp)
+                    )
+                    if (showStoryline) {
+                        Text(
+                            text = gameStoryline,
+                            color = TextSecondary,
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+}
+
+private fun LazyListScope.detailTrackingSectionItem(
+    sectionKey: DetailSectionKey,
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    fanficAuxState: FanficDetailAuxState,
+    vnSpoilerLevel: VnSpoilerLevel,
+    episodeLayoutMode: com.omnitrack.app.data.preferences.EpisodeLayoutMode,
+    episodeLayoutScale: Float,
+    visibleSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    allCustomizedSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    hiddenSeasonsCount: Int,
+    canCustomizeSeasons: Boolean,
+    isReadingType: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    effectiveBanner: String?,
+    fallbackSeriesCover: String?,
+    mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
+    seasonMetaMap: Map<Int, com.omnitrack.app.data.db.entity.SeasonMetaEntity>,
+    siblingSeasonEntities: Map<Int, MediaItemEntity>,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    verticalJumpTopClearancePx: Int,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    seriesUiState: com.omnitrack.app.ui.screens.detail.components.DetailSeriesUiState,
+    modalState: DetailModalState,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    context: Context,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onPushLibraryEntry: (MediaItemEntity) -> Unit,
+    onBack: () -> Unit
+) {
+    when (sectionKey) {
+        DetailSectionKey.PERSONAL_NOTES -> {
+            item(key = "section_personal_notes", contentType = "personal_notes") {
+                DetailPersonalNotesSection(
+                    item = item,
+                    onUpdatePersonalLog = { notes, isFav, started, finished, rewatch ->
+                        viewModel.updatePersonalLog(notes, isFav, started, finished, rewatch)
+                    },
+                    onOpenTrackingStudio = { modalState.showMultiTrackerSheet = true },
+                    modifier = Modifier.padding(bottom = 18.dp)
+                )
+            }
+        }
+        DetailSectionKey.AIRING_STATUS -> {
+            val airing = uiState.animeAiring
+            if (airing != null) {
+                item(key = "section_airing_status", contentType = "airing_status") {
+                    DetailAiringStatusLine(
+                        schedule = airing,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
+            }
+        }
+        DetailSectionKey.EPISODES -> {
+            if (item.mediaType == MediaType.VISUAL_NOVEL) {
+                item(key = "section_vn_routes", contentType = "vn_routes") {
+                    Column {
+                        DetailVnRoutesSection(
+                            item = item,
+                            vnMeta = uiState.vnDetailMeta,
+                            routes = uiState.vnRoutes,
+                            spoilerLevel = vnSpoilerLevel,
+                            onStepPlaytime = { viewModel.stepVnPlaytime(it) },
+                            onSetExactPlaytime = { viewModel.setVnPlaytimeExact(it) },
+                            onToggleRouteCompleted = { viewModel.toggleVnRouteCompleted(it) },
+                            onAddCustomRoute = { name, type, hours, spoiler, photo ->
+                                viewModel.addCustomVnRoute(name, type, hours, spoiler, photo)
+                            },
+                            onUpdateRoutePhoto = { route, photo ->
+                                viewModel.saveVnRouteDetails(
+                                    route.copy(
+                                        characterImageUrl = photo.imageUrl,
+                                        imageFocalX = photo.focalX,
+                                        imageFocalY = photo.focalY,
+                                        imageZoom = photo.zoom
+                                    )
+                                )
+                            },
+                            onOpenRouteDetail = { route -> onPushSheet(DetailSheetTarget.VnRoute(route.id)) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (item.mediaType == MediaType.GAME) {
+                item(key = "section_game_tracking", contentType = "game_tracking") {
+                    Column {
+                        DetailGameTrackingSection(
+                            item = item,
+                            gameMeta = uiState.gameDetailMeta,
+                            entries = uiState.gameEntries,
+                            onStepPlaytime = { viewModel.stepGamePlaytime(it) },
+                            onSetExactPlaytime = { viewModel.setGamePlaytimeExact(it) },
+                            onSelectCompletionTier = { viewModel.updateGameCompletionTier(it) },
+                            onTogglePlatform = { viewModel.togglePlatform(it) },
+                            onToggleEntryCompleted = { viewModel.toggleGameEntryCompleted(it) },
+                            onAddCustomEntry = { name, type -> viewModel.addCustomGameEntry(name, type) },
+                            onOpenEntryDetail = { entry -> onPushSheet(DetailSheetTarget.GameEntry(entry.id)) },
+                            onSyncSteam = {
+                                viewModel.syncSteamForCurrentGame { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (item.mediaType == MediaType.BOOK) {
+                item(key = "section_book_tracking", contentType = "book_tracking") {
+                    Column {
+                        DetailBookTrackingSection(
+                            item = item,
+                            bookDetailMeta = uiState.bookDetailMeta,
+                            entries = uiState.bookEntries,
+                            onStepProgress = { viewModel.stepBookProgress(it) },
+                            onSetProgressExact = { valNum, totOpt -> viewModel.setBookProgressExact(valNum, totOpt) },
+                            onSwitchMode = { viewModel.switchBookTrackingMode(it) },
+                            onUpdateFormat = { viewModel.updateBookFormat(it) },
+                            onUpdateAudioMinutes = { curM, totM -> viewModel.updateBookAudioMinutes(curM, totM) },
+                            onToggleEntryCompleted = { viewModel.toggleBookEntryCompleted(it) },
+                            onAddEntry = { name, type -> viewModel.addCustomBookEntry(name, type) },
+                            onOpenEntryDetail = { entry -> onPushSheet(DetailSheetTarget.BookEntry(entry.id)) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (item.mediaType == MediaType.COMIC) {
+                item(key = "section_comic_tracking", contentType = "comic_tracking") {
+                    Column {
+                        DetailComicTrackingSection(
+                            item = item,
+                            comicDetailMeta = uiState.comicDetailMeta,
+                            issues = uiState.comicIssues,
+                            onStepProgress = { viewModel.stepComicProgress(it) },
+                            onSetProgressExact = { curVal, totOpt -> viewModel.setComicProgressExact(curVal, totOpt) },
+                            onSwitchMode = { viewModel.switchComicTrackingMode(it) },
+                            onUpdateFormat = { viewModel.updateComicFormat(it) },
+                            onToggleIssueRead = { viewModel.toggleComicIssueRead(it) },
+                            onAddCustomIssue = { num, ttl, typ, arc -> viewModel.addCustomComicIssue(num, ttl, typ, arc) },
+                            onDeleteIssue = { viewModel.deleteComicIssue(it) },
+                            onSeedIssues = { count -> viewModel.seedComicIssuesRange(count) },
+                            episodeLayoutMode = episodeLayoutMode,
+                            onCycleLayoutMode = {
+                                val nextMode = if (episodeLayoutMode == com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY) {
+                                    com.omnitrack.app.data.preferences.EpisodeLayoutMode.LIST
+                                } else {
+                                    com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY
+                                }
+                                coroutineScope.launch { prefManager.updateEpisodeLayoutMode(nextMode) }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (item.mediaType == MediaType.FANFICTION ||
+                (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
+            ) {
+                item(key = "section_fanfic_tracking", contentType = "fanfic_tracking") {
+                    val effectiveChapters = if (item.id > 0L) uiState.fanficChapters else fanficAuxState.previewChapters
+                    Column {
+                        DetailFanficTrackingSection(
+                            item = item,
+                            chapters = effectiveChapters,
+                            isCheckingUpdates = fanficAuxState.isCheckingUpdates,
+                            updateBannerMessage = fanficAuxState.updateMessage,
+                            onCheckUpdates = { viewModel.checkFanficUpdates() },
+                            onLinkMirrorUrl = { viewModel.linkFanficMirrorUrl(it) },
+                            onRemoveMirror = { viewModel.removeFanficMirror(it) },
+                            onToggleChapterRead = { viewModel.toggleFanficChapterRead(it) },
+                            onMarkReadUpTo = { viewModel.markFanficChaptersReadUpTo(it) },
+                            onMarkAllChaptersRead = { viewModel.markAllFanficChaptersRead(it) },
+                            onToggleChapterBookmark = { viewModel.toggleFanficChapterBookmark(it) },
+                            onUpdateChapterNote = { ch, note, rating -> viewModel.updateFanficChapterNote(ch, note, rating) },
+                            onUpdateQuickMetadata = { cur, tot, wc, auth, fan, rat, st ->
+                                viewModel.updateFanficQuickMetadata(cur, tot, wc, auth, fan, rat, st)
+                            },
+                            onTagClick = { tag ->
+                                com.omnitrack.app.data.model.FanficTagFilterBus.emitTag(tag)
+                                onBack()
+                            },
+                            onAddManualChapter = { num, title, cat, url -> viewModel.addManualFanficChapter(num, title, cat, url) },
+                            onDeleteChapter = { viewModel.deleteFanficChapter(it) },
+                            onStepProgress = { viewModel.stepFanficProgress(it) },
+                            onUpdateWorkStatus = { viewModel.updateFanficWorkStatus(it) },
+                            onOpenChapterInWebView = { url, site, ch ->
+                                modalState.activeFanficWebView = Triple(url, site, ch)
+                            },
+                            onOpenExternalUrl = { url ->
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            },
+                            onSearchFandomArt = { modalState.showArtworkPicker = true }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (
+                item.mediaType == MediaType.SHOW ||
+                item.mediaType == MediaType.ANIME ||
+                item.mediaType == MediaType.MANGA ||
+                item.mediaType == MediaType.NOVEL ||
+                (item.mediaType == MediaType.MOVIE && allCustomizedSeasons.isNotEmpty())
+            ) {
+                detailSeriesItems(
+                    seriesState = seriesUiState,
+                    seasons = visibleSeasons,
+                    episodes = uiState.realEpisodes,
+                    episodesBySeason = uiState.episodesBySeason,
+                    watchedEpisodes = uiState.watchedEpisodes,
+                    selectedSeasonNumber = uiState.selectedSeasonNumber,
+                    fallbackBackdropUrl = effectiveBanner,
+                    fallbackCoverUrl = fallbackSeriesCover,
+                    layoutScale = episodeLayoutScale,
+                    onSeasonViewModeChanged = { next -> coroutineScope.launch { prefManager.updateSeasonViewMode(next) } },
+                    onLayoutModeChanged = { next -> coroutineScope.launch { prefManager.updateEpisodeLayoutMode(next) } },
+                    onSelectSeason = { viewModel.selectSeason(it) },
+                    onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
+                    onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
+                    onOpenEpisodeDetail = { ep ->
+                        onPushSheet(DetailSheetTarget.VolumeChapterDetail(ep.seasonNumber, ep.episodeNumber))
+                    },
+                    episodeMetaMap = mergedEpisodeMeta,
+                    seasonMetaMap = seasonMetaMap,
+                    isFillerSkipEnabled = uiState.isFillerSkipEnabled,
+                    onToggleSkipFillers = { viewModel.toggleSkipFillers() },
+                    isMangaMode = isReadingType,
+                    isMangaSeasonGrouped = uiState.isMangaSeasonGrouped,
+                    isLightNovelVolumeMode = isLightNovelVolumeMode,
+                    currentTotalProgress = item.currentProgress.toInt(),
+                    onStepProgress = if (isReadingType) {
+                        { delta -> viewModel.stepChapterProgress(delta) }
+                    } else null,
+                    onJumpToProgress = if (isReadingType) {
+                        { target -> viewModel.jumpToChapterOrVolume(target) }
+                    } else null,
+                    hiddenSeasonsCount = hiddenSeasonsCount,
+                    onOpenManageSeasons = if (canCustomizeSeasons) {
+                        { modalState.showManageSeasonsSheet = true }
+                    } else null,
+                    linkedSeasonEntities = siblingSeasonEntities,
+                    currentMediaId = item.id,
+                    onJumpToVerticalEpisodeOffset = { epOffset ->
+                        val headerIdx = lazyListState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.key == "series_controls_header" }
+                            ?.index
+                        if (headerIdx != null) {
+                            coroutineScope.launch {
+                                lazyListState.animateScrollToItem(
+                                    index = headerIdx + 1 + epOffset,
+                                    scrollOffset = -verticalJumpTopClearancePx
+                                )
+                            }
+                        }
+                    },
+                    localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
+                    onOpenLocalEpub = { epub ->
+                        ExternalAppLauncher.launchEpubUri(
+                            context = context,
+                            uriString = epub.uri,
+                            preferMoonReader = localBooksSettings.preferMoonReader,
+                            mediaId = item.id
+                        )
+                    },
+                    onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
+                        { volNum -> modalState.linkEpubTargetVolume = volNum }
+                    } else null
+                )
+            }
+        }
+        else -> Unit
+    }
+}
+
+private fun LazyListScope.detailMediaAndCreditsSectionItem(
+    sectionKey: DetailSectionKey,
+    sectionsReady: Boolean,
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    vnSpoilerLevel: VnSpoilerLevel,
+    vnNsfwFilterMode: VnNsfwFilterMode,
+    isReadingType: Boolean,
+    modalState: DetailModalState,
+    viewModel: DetailViewModel,
+    context: Context,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    onOpenAuthorOnTap: (String, String?) -> Unit,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onPushPreview: (RecommendationItem) -> Unit,
+    onPushRelationPreview: (AnimeRelationItem) -> Unit
+) {
+    when (sectionKey) {
+        DetailSectionKey.ACHIEVEMENTS -> {
+            if (sectionsReady && item.mediaType == MediaType.GAME) {
+                item(key = "section_game_achievements", contentType = "game_achievements") {
+                    Column {
+                        DetailGameAchievementsSection(
+                            item = item,
+                            gameMeta = uiState.gameDetailMeta,
+                            onUpdateManualAchievements = { u, t -> viewModel.updateManualAchievements(u, t) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.QUOTES -> {
+            if (sectionsReady && item.mediaType == MediaType.BOOK) {
+                item(key = "section_book_quotes", contentType = "book_quotes") {
+                    Column {
+                        DetailBookQuotesSection(
+                            quotes = uiState.bookQuotes,
+                            poemSampleLines = uiState.bookDetailMeta.poemSampleLines,
+                            onAddQuote = { q, loc, note -> viewModel.addBookQuote(q, loc, note) },
+                            onSaveQuote = { viewModel.saveBookQuote(it) },
+                            onToggleFavorite = { viewModel.toggleBookQuoteFavorite(it) },
+                            onDeleteQuote = { viewModel.deleteBookQuote(it) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.SCREENSHOTS -> {
+            if (sectionsReady && item.mediaType == MediaType.VISUAL_NOVEL && uiState.vnDetailMeta.screenshots.isNotEmpty()) {
+                item(key = "section_vn_screenshots", contentType = "vn_screenshots") {
+                    Column {
+                        DetailScreenshotsGallerySection(
+                            screenshots = uiState.vnDetailMeta.screenshots,
+                            nsfwFilterMode = vnNsfwFilterMode,
+                            onSetAsHeroBanner = { url ->
+                                viewModel.setCgAsHeroBanner(url)
+                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (sectionsReady && item.mediaType == MediaType.GAME && uiState.gameDetailMeta.mediaGallery.isNotEmpty()) {
+                item(key = "section_game_gallery", contentType = "game_gallery") {
+                    Column {
+                        DetailGameGallerySection(
+                            assets = uiState.gameDetailMeta.mediaGallery,
+                            onSetAsHeroBanner = { url ->
+                                viewModel.setCgAsHeroBanner(url)
+                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            } else if (sectionsReady && item.mediaType == MediaType.BOOK && uiState.bookDetailMeta.illustrations.isNotEmpty()) {
+                item(key = "section_book_gallery", contentType = "book_gallery") {
+                    Column {
+                        DetailBookGallerySection(
+                            illustrations = uiState.bookDetailMeta.illustrations,
+                            onSetAsHeroBanner = { url ->
+                                viewModel.setBookIllustrationAsHeroBanner(url)
+                                Toast.makeText(context, "Hero banner updated", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.RELEASES -> {
+            if (sectionsReady && item.mediaType == MediaType.VISUAL_NOVEL && uiState.vnDetailMeta.releases.isNotEmpty()) {
+                item(key = "section_vn_releases", contentType = "vn_releases") {
+                    Column {
+                        DetailVnReleasesSection(releases = uiState.vnDetailMeta.releases)
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.EDITIONS -> {
+            if (sectionsReady && item.mediaType == MediaType.BOOK && uiState.bookDetailMeta.editions.isNotEmpty()) {
+                item(key = "section_book_editions", contentType = "book_editions") {
+                    Column {
+                        DetailBookEditionsSection(
+                            editions = uiState.bookDetailMeta.editions,
+                            activeEditionLabel = item.bookEditionLabel,
+                            activeIsbn = item.isbn,
+                            onAdoptEdition = { ed ->
+                                viewModel.adoptBookEdition(ed)
+                                Toast.makeText(context, "Edition applied: ${ed.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.FRANCHISE -> {
+            if (sectionsReady && uiState.animeRelations.isNotEmpty()) {
+                item(key = "section_franchise", contentType = "franchise") {
+                    Column {
+                        DetailFranchiseSection(
+                            relations = uiState.animeRelations,
+                            onRelationClick = onPushRelationPreview
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.CAST -> {
+            if (sectionsReady) {
+                val isAnimeLike = item.mediaType == MediaType.ANIME ||
+                    item.mediaType == MediaType.MANGA ||
+                    item.mediaType == MediaType.NOVEL ||
+                    item.mediaType == MediaType.VISUAL_NOVEL
+                val hasAnimeCast = isAnimeLike && (uiState.animeCharacters.isNotEmpty() || uiState.animeStaff.isNotEmpty())
+                val hasStdCast = !isAnimeLike && item.mediaType != MediaType.BOOK && uiState.cast.isNotEmpty()
+                val bookAuthorProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                if (hasAnimeCast || hasStdCast) {
+                    item(key = "section_cast", contentType = "cast") {
+                        Column {
+                            if (isAnimeLike) {
+                                if (uiState.animeCharacters.isNotEmpty()) {
+                                    DetailAnimeCastSection(
+                                        characters = uiState.animeCharacters,
+                                        isMangaOrNovel = isReadingType,
+                                        spoilerThreshold = if (item.mediaType == MediaType.VISUAL_NOVEL) vnSpoilerLevel.level else Int.MAX_VALUE,
+                                        onCharacterClick = { character ->
+                                            onPushSheet(DetailSheetTarget.AnimeCharacter(character))
+                                        },
+                                        onVoiceActorClick = { char ->
+                                            if (item.mediaType != MediaType.VISUAL_NOVEL && char.voiceActorId != null) {
+                                                onPushSheet(
+                                                    DetailSheetTarget.AnimeStaff(
+                                                        AnimeStaffItem(
+                                                            staffId = char.voiceActorId,
+                                                            name = char.voiceActorName ?: "Voice Actor",
+                                                            role = "Voice Actor",
+                                                            imageUrl = char.voiceActorImageUrl
+                                                        )
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                                if (uiState.animeStaff.isNotEmpty()) {
+                                    if (uiState.animeCharacters.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                    }
+                                    DetailAnimeStaffSection(
+                                        staff = uiState.animeStaff,
+                                        isMangaOrNovel = isReadingType,
+                                        onStaffClick = { staff ->
+                                            if (item.mediaType != MediaType.VISUAL_NOVEL) {
+                                                onPushSheet(DetailSheetTarget.AnimeStaff(staff))
+                                            } else {
+                                                onOpenAuthorOnTap(staff.name, staff.role)
+                                            }
+                                        },
+                                        onStaffLongClick = { staff ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val opener: (() -> Unit)? = if (item.mediaType != MediaType.VISUAL_NOVEL) {
+                                                { onPushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                            } else null
+                                            modalState.authorActionTarget = Triple(staff.name, staff.role, opener)
+                                        }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(20.dp))
+                            } else {
+                                DetailCastSection(
+                                    cast = uiState.cast,
+                                    onCastMemberClick = { member ->
+                                        if (member.tmdbPersonId != null) {
+                                            onPushSheet(DetailSheetTarget.Person(member))
+                                        }
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                            }
+                        }
+                    }
+                } else if (bookAuthorProfile != null) {
+                    item(key = "section_book_author", contentType = "book_author") {
+                        Column {
+                            DetailBookAuthorSection(
+                                authorProfile = bookAuthorProfile,
+                                onSelectWork = onPushPreview,
+                                onOpenAuthorProfile = { onPushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) },
+                                onLongClickAuthor = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    modalState.authorActionTarget = Triple(
+                                        bookAuthorProfile.name,
+                                        "Author",
+                                        { onPushSheet(DetailSheetTarget.BookAuthor(bookAuthorProfile)) }
+                                    )
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                } else if (item.mediaType == MediaType.COMIC && (
+                        uiState.comicDetailMeta.creators.isNotEmpty() ||
+                        uiState.comicDetailMeta.characters.isNotEmpty() ||
+                        uiState.comicDetailMeta.storyArcs.isNotEmpty() ||
+                        uiState.comicDetailMeta.variantCovers.size > 1
+                    )
+                ) {
+                    item(key = "section_comic_creators", contentType = "comic_creators") {
+                        Column {
+                            DetailComicCreatorsCharactersSection(
+                                comicDetailMeta = uiState.comicDetailMeta,
+                                onCreatorClick = { name, role, avatarUrl ->
+                                    onPushSheet(DetailSheetTarget.ComicCreatorOrCharacter(name = name, role = role, imageUrl = avatarUrl))
+                                },
+                                onCreatorLongClick = { name, role, avatarUrl ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    modalState.authorActionTarget = Triple(
+                                        name,
+                                        role,
+                                        { onPushSheet(DetailSheetTarget.ComicCreatorOrCharacter(name = name, role = role, imageUrl = avatarUrl)) }
+                                    )
+                                },
+                                onCharacterClick = { name, role, avatarUrl ->
+                                    onPushSheet(DetailSheetTarget.ComicCreatorOrCharacter(name = name, role = role, imageUrl = avatarUrl))
+                                },
+                                onSetAsCover = { url ->
+                                    viewModel.setComicCoverAsArtwork(url, asBanner = false)
+                                    Toast.makeText(context, "Cover updated", Toast.LENGTH_SHORT).show()
+                                },
+                                onSetAsBanner = { url ->
+                                    viewModel.setComicCoverAsArtwork(url, asBanner = true)
+                                    Toast.makeText(context, "Banner updated", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+        else -> Unit
+    }
+}
+
+private fun LazyListScope.detailInfoAndCommunitySectionItem(
+    sectionKey: DetailSectionKey,
+    sectionsReady: Boolean,
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    vnSpoilerLevel: VnSpoilerLevel,
+    vnNsfwFilterMode: VnNsfwFilterMode,
+    editionsSwitcherStyle: EditionsSwitcherStyle,
+    customEditionLabels: Map<Long, String>,
+    crossMediumEditions: List<MediaItemEntity>,
+    watchProviders: com.omnitrack.app.data.enrichment.WatchProviderBundle?,
+    watchRegionPref: String,
+    isLoadingWatchProviders: Boolean,
+    awards: List<com.omnitrack.app.data.enrichment.AwardHonorItem>,
+    isCommentsLoading: Boolean,
+    modalState: DetailModalState,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    onOpenAuthorOnTap: (String, String?) -> Unit,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onPushPreview: (RecommendationItem) -> Unit,
+    onPushLibraryEntry: (MediaItemEntity) -> Unit
+) {
+    when (sectionKey) {
+        DetailSectionKey.NETWORKS -> {
+            if (sectionsReady) {
+                item(key = "section_networks", contentType = "networks") {
+                    Column {
+                        DetailNetworksSection(
+                            item = item,
+                            companies = uiState.companies,
+                            onCompanyClick = { company -> onPushSheet(DetailSheetTarget.Company(company)) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.GENRES_TAGS -> {
+            if (sectionsReady && item.mediaType != MediaType.FANFICTION) {
+                item(key = "section_genres_tags", contentType = "genres_tags") {
+                    Column {
+                        DetailGenresTagsSection(
+                            item = item,
+                            tags = uiState.tags,
+                            vnSpoilerLevel = vnSpoilerLevel,
+                            vnNsfwFilterMode = vnNsfwFilterMode,
+                            gameDetailMeta = if (item.mediaType == MediaType.GAME) uiState.gameDetailMeta else null,
+                            bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
+                            onGenreOrTagClick = { name, isTag ->
+                                onPushSheet(
+                                    DetailSheetTarget.Company(
+                                        NetworkProductionCompany(
+                                            id = null,
+                                            name = name,
+                                            logoUrl = null,
+                                            kind = if (isTag) "anime_tag" else "anime_genre"
+                                        )
+                                    )
+                                )
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.NAMES_SYNONYMS -> {
+            if (sectionsReady) {
+                item(key = "section_names_synonyms", contentType = "names_synonyms") {
+                    Column {
+                        DetailNamesSynonymsSection(
+                            item = item,
+                            englishTitle = uiState.englishTitle,
+                            romajiTitle = uiState.romajiTitle,
+                            nativeTitle = item.nativeTitle,
+                            synonyms = uiState.synonyms
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.DETAILS_INFO -> {
+            if (sectionsReady) {
+                item(key = "section_details_info", contentType = "details_info") {
+                    Column {
+                        DetailGeneralInfoSection(
+                            item = item,
+                            popularity = uiState.popularity,
+                            favourites = uiState.favourites,
+                            durationMinutes = uiState.durationMinutes,
+                            format = uiState.format,
+                            season = uiState.season,
+                            seasonYear = uiState.seasonYear,
+                            source = uiState.source,
+                            countryOfOrigin = uiState.countryOfOrigin,
+                            startDate = uiState.startDate,
+                            endDate = uiState.endDate,
+                            nextAiringEpochSeconds = uiState.animeAiring?.airingAtEpochSeconds,
+                            vnDetailMeta = if (item.mediaType == MediaType.VISUAL_NOVEL) uiState.vnDetailMeta else null,
+                            gameDetailMeta = if (item.mediaType == MediaType.GAME) uiState.gameDetailMeta else null,
+                            bookDetailMeta = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta else null,
+                            comicDetailMeta = if (item.mediaType == MediaType.COMIC) uiState.comicDetailMeta else null,
+                            onCreatorClick = onOpenAuthorOnTap,
+                            onCreatorLongClick = { creatorName, roleLabel ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val bookProfile = if (item.mediaType == MediaType.BOOK) uiState.bookDetailMeta.authorProfile else null
+                                val opener: (() -> Unit)? = when {
+                                    bookProfile != null && (creatorName.equals(bookProfile.name, ignoreCase = true) || roleLabel == "Author") -> {
+                                        { onPushSheet(DetailSheetTarget.BookAuthor(bookProfile)) }
+                                    }
+                                    item.mediaType != MediaType.VISUAL_NOVEL -> {
+                                        uiState.animeStaff.firstOrNull { it.name.equals(creatorName, ignoreCase = true) }?.let { staff ->
+                                            { onPushSheet(DetailSheetTarget.AnimeStaff(staff)) }
+                                        }
+                                    }
+                                    else -> null
+                                }
+                                modalState.authorActionTarget = Triple(creatorName, roleLabel, opener)
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.EXTERNAL_LINKS -> {
+            if (sectionsReady && uiState.externalLinks.isNotEmpty() && item.mediaType != MediaType.FANFICTION) {
+                item(key = "section_external_links", contentType = "external_links") {
+                    Column {
+                        DetailExternalLinksSection(links = uiState.externalLinks)
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.TRAILERS -> {
+            if (sectionsReady && uiState.trailers.isNotEmpty()) {
+                item(key = "section_trailers", contentType = "trailers") {
+                    Column {
+                        DetailTrailersSection(trailers = uiState.trailers, contentTitle = item.title)
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.REVIEWS -> {
+            if (sectionsReady) {
+                item(key = "section_reviews", contentType = "reviews") {
+                    Column {
+                        UnifiedDiscussionSection(
+                            mediaType = item.mediaType,
+                            mediaTitle = item.title,
+                            reviews = uiState.reviews,
+                            episodeOrChapterCount = item.totalProgress?.toInt() ?: uiState.realEpisodes.size.takeIf { it > 0 },
+                            comments = uiState.discussionComments,
+                            isLoading = isCommentsLoading,
+                            seasons = uiState.realSeasons,
+                            selectedSeasonNumber = uiState.selectedSeasonNumber,
+                            currentUsername = uiState.currentUsername,
+                            hasAniList = ((item.anilistId != null && item.anilistId > 0) || (uiState.item?.anilistId != null && (uiState.item?.anilistId ?: 0) > 0)),
+                            onSeasonSelect = { viewModel.selectSeason(it) },
+                            onTagSelect = { tag -> viewModel.selectDiscussionTag(tag) },
+                            onPostComment = { content, tag, parentId -> viewModel.postDiscussionComment(content, tag, parentId) },
+                            onEditComment = { commentId, newContent -> viewModel.editDiscussionComment(commentId, newContent) },
+                            onDeleteComment = { commentId -> viewModel.deleteDiscussionComment(commentId) },
+                            onVote = { commentId, voteType -> viewModel.voteDiscussionComment(commentId, voteType) },
+                            onUserClick = { username, anilistUserId -> onPushSheet(DetailSheetTarget.UserProfile(username, anilistUserId)) },
+                            onSortChange = { sort -> viewModel.changeDiscussionSort(sort) },
+                            onLoadReplies = { commentId -> viewModel.loadCommentReplies(commentId) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.COLLECTION -> {
+            if (sectionsReady && item.mediaType == MediaType.MOVIE && uiState.collectionItems.isNotEmpty()) {
+                item(key = "section_collection", contentType = "collection") {
+                    Column {
+                        DetailCollectionSection(
+                            collectionName = uiState.collectionName ?: "Collection",
+                            items = uiState.collectionItems,
+                            onSelectItem = onPushPreview
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.RECOMMENDATIONS -> {
+            if (sectionsReady && uiState.recommendations.isNotEmpty()) {
+                item(key = "section_recommendations", contentType = "recommendations") {
+                    Column {
+                        RecommendationsSection(
+                            recommendations = uiState.recommendations,
+                            onSelectRecommendation = onPushPreview
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.CROSS_MEDIUM_EDITIONS -> {
+            if (!uiState.isPreviewMode && item.id > 0L) {
+                item(key = "section_cross_medium_editions", contentType = "cross_medium_editions") {
+                    Column {
+                        CrossMediumEditionsSection(
+                            currentItem = item,
+                            editions = crossMediumEditions,
+                            isPreviewMode = uiState.isPreviewMode,
+                            onOpenEdition = onPushLibraryEntry,
+                            onOpenLinkPicker = { modalState.showLinkEditionSheet = true },
+                            onUnlinkEdition = { edition -> viewModel.unlinkCrossMediumEdition(edition) },
+                            switcherStyle = editionsSwitcherStyle,
+                            customLabels = customEditionLabels,
+                            onSaveCustomLabel = { edition, label ->
+                                coroutineScope.launch { prefManager.setCustomEditionLabel(edition.id, label) }
+                            },
+                            onChangeSwitcherStyle = { nextStyle ->
+                                coroutineScope.launch { prefManager.setEditionsSwitcherStyle(nextStyle) }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.WHERE_TO_WATCH -> {
+            val showWhereToWatch = sectionsReady &&
+                (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
+                item.tmdbId != null && item.tmdbId > 0L
+            if (showWhereToWatch) {
+                item(key = "section_where_to_watch", contentType = "where_to_watch") {
+                    Column {
+                        DetailWhereToWatchSection(
+                            bundle = watchProviders,
+                            configuredRegionPref = watchRegionPref,
+                            isLoading = isLoadingWatchProviders,
+                            onSelectRegionPref = { chosen ->
+                                coroutineScope.launch { prefManager.setWatchProviderRegion(chosen) }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        DetailSectionKey.AWARDS -> {
+            if (sectionsReady && awards.isNotEmpty()) {
+                item(key = "section_awards", contentType = "awards") {
+                    Column {
+                        DetailAwardsSection(
+                            awards = awards,
+                            onAwardClick = { honor -> viewModel.openAwardWinners(honor, item.mediaType) }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+        else -> Unit
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.DetailFloatingAndStickyHeader(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    presentationSettings: PresentationSettings,
+    effectiveCover: String,
+    backdropTargetUrl: String?,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    dominantAccent: Color,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    viewModel: DetailViewModel,
+    onStepBack: () -> Unit,
+    onExitAllToRoot: () -> Unit,
+    onShowOptionsMenu: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .align(Alignment.TopCenter)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = 0.30f), Color.Transparent)
+                )
+            )
+    )
+
+    val heroCollapseThresholdPx = with(LocalDensity.current) { 220.dp.toPx() }
+    val isHeroCollapsed by remember(heroCollapseThresholdPx) {
+        derivedStateOf {
+            lazyListState.firstVisibleItemIndex > 0 ||
+                lazyListState.firstVisibleItemScrollOffset > heroCollapseThresholdPx
+        }
+    }
+    val headerProgress by animateFloatAsState(
+        targetValue = if (isHeroCollapsed) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isHeroCollapsed) 150 else 100,
+            easing = LinearOutSlowInEasing
+        ),
+        label = "detail_floating_header_progress"
+    )
+    val hasAuthenticTopBarBanner = hasAuthenticDetailBanner(item, effectiveCover, backdropTargetUrl)
+    val topBarEffectiveLayout = when {
+        presentationSettings.detailsPagePresentation == DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CENTERED_COVER
+        presentationSettings.autoCenterCoverWhenNoBanner && !hasAuthenticTopBarBanner -> DetailsPagePresentation.CENTERED_COVER
+        else -> presentationSettings.detailsPagePresentation
+    }
+    val showTopBarOptions = topBarEffectiveLayout == DetailsPagePresentation.HERO ||
+        topBarEffectiveLayout == DetailsPagePresentation.CENTERED_COVER
+
+    if (headerProgress <= 0.05f) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = onStepBack,
+                        onLongClick = onExitAllToRoot
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            val isCompleted = item.status == TrackingStatus.COMPLETED
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        val nextStatus = if (isCompleted) {
+                            if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.FANFICTION) {
+                                TrackingStatus.IN_PROGRESS
+                            } else {
+                                TrackingStatus.PLAN_TO_TRACK
+                            }
+                        } else {
+                            TrackingStatus.COMPLETED
+                        }
+                        viewModel.updateStatus(nextStatus)
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Toggle Watched Status",
+                        tint = if (isCompleted) AccentJade else Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                if (showTopBarOptions) {
+                    IconButton(
+                        onClick = onShowOptionsMenu,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Options",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (headerProgress > 0.01f) {
+        val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        val useCinematicHeaderBackdrop =
+            presentationSettings.fallbackBackgroundStyle == FallbackBackgroundStyle.CINEMATIC_BLUR &&
+                backdropBitmap != null
+        val scrolledBarBg = when (presentationSettings.fallbackBackgroundStyle) {
+            FallbackBackgroundStyle.DOMINANT_COLOR -> androidx.compose.ui.graphics.lerp(AmoledBlack, dominantAccent, 0.42f)
+            else -> AmoledBlack
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .graphicsLayer {
+                    alpha = headerProgress
+                    translationY = lerp((-20).dp, 0.dp, headerProgress).toPx()
+                    shadowElevation = if (useCinematicHeaderBackdrop) 0f else 4.dp.toPx()
+                    shape = RectangleShape
+                }
+        ) {
+            val logoWidth = (maxWidth * 0.6f).coerceAtMost(240.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .then(if (!useCinematicHeaderBackdrop) Modifier.background(scrolledBarBg) else Modifier)
+            ) {
+                if (useCinematicHeaderBackdrop) {
+                    Box(modifier = Modifier.matchParentSize()) {
+                        ArtworkBackdrop(
+                            image = backdropBitmap,
+                            modifier = Modifier
+                                .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                                .height(screenHeightDp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp)
+                        .height(56.dp)
+                        .graphicsLayer { alpha = headerProgress },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = onStepBack,
+                                onLongClick = onExitAllToRoot
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (showTopBarOptions) {
+                        Spacer(modifier = Modifier.size(36.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                        val effectiveHeaderClearart = uiState.heroClearLogoUrl?.takeIf { it.isNotBlank() }
+                            ?: item.clearartUrl?.takeIf { it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE) }
+                            ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(item)?.takeIf {
+                                !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+                            }
+                        var headerClearartFailed by remember(effectiveHeaderClearart) { mutableStateOf(false) }
+                        if (!effectiveHeaderClearart.isNullOrBlank() && !headerClearartFailed) {
+                            val headerLogoRequest = remember(effectiveHeaderClearart) {
+                                ImageRequest.Builder(context)
+                                    .data(effectiveHeaderClearart)
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = headerLogoRequest,
+                                contentDescription = item.title,
+                                modifier = Modifier
+                                    .width(logoWidth)
+                                    .widthIn(max = 240.dp)
+                                    .height(42.dp),
+                                contentScale = ContentScale.Fit,
+                                onError = { headerClearartFailed = true }
+                            )
+                        } else {
+                            Text(
+                                text = item.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    val isCompleted = item.status == TrackingStatus.COMPLETED
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                val nextStatus = if (isCompleted) {
+                                    if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.FANFICTION) {
+                                        TrackingStatus.IN_PROGRESS
+                                    } else {
+                                        TrackingStatus.PLAN_TO_TRACK
+                                    }
+                                } else {
+                                    TrackingStatus.COMPLETED
+                                }
+                                viewModel.updateStatus(nextStatus)
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Toggle Watched Status",
+                                tint = if (isCompleted) AccentJade else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (showTopBarOptions) {
+                            IconButton(
+                                onClick = onShowOptionsMenu,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Options",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailItemModalsHost(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    fanficAuxState: FanficDetailAuxState,
+    presentationSettings: PresentationSettings,
+    effectiveBanner: String?,
+    losslessCover: String,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    entryRatingKey: String,
+    hiddenRatingSources: Set<String>,
+    allCategories: List<CategoryEntity>,
+    allLibrarySummaries: List<com.omnitrack.app.data.db.dto.MediaCardSummary>,
+    categoryAssignments: Map<Long, Set<Long>>,
+    allLibraryGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    allLibraryGroupMemberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
+    promptCategoriesOnAdd: Boolean,
+    promptGroupOnAdd: Boolean,
+    canCustomizeSeasons: Boolean,
+    visibleSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    isReadingType: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    fallbackSeriesCover: String?,
+    localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
+    seasonMetaMap: Map<Int, com.omnitrack.app.data.db.entity.SeasonMetaEntity>,
+    siblingSeasonEntities: Map<Int, MediaItemEntity>,
+    seriesUiState: com.omnitrack.app.ui.screens.detail.components.DetailSeriesUiState,
+    modalState: DetailModalState,
+    app: com.omnitrack.app.OmniTrackApplication,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    onLaunchVolumeEpubPicker: () -> Unit,
+    onSearchInLibrary: (String) -> Unit,
+    onSearchInDiscover: (String) -> Unit,
+    onPushLibraryEntry: (MediaItemEntity) -> Unit
+) {
+    DetailPrimaryModalsHost(
+        item = item,
+        uiState = uiState,
+        presentationSettings = presentationSettings,
+        effectiveBanner = effectiveBanner,
+        losslessCover = losslessCover,
+        backdropBitmap = backdropBitmap,
+        entryRatingKey = entryRatingKey,
+        hiddenRatingSources = hiddenRatingSources,
+        allCategories = allCategories,
+        allLibrarySummaries = allLibrarySummaries,
+        categoryAssignments = categoryAssignments,
+        allLibraryGroups = allLibraryGroups,
+        allLibraryGroupMemberships = allLibraryGroupMemberships,
+        promptCategoriesOnAdd = promptCategoriesOnAdd,
+        promptGroupOnAdd = promptGroupOnAdd,
+        canCustomizeSeasons = canCustomizeSeasons,
+        modalState = modalState,
+        app = app,
+        prefManager = prefManager,
+        viewModel = viewModel,
+        onSearchInLibrary = onSearchInLibrary,
+        onSearchInDiscover = onSearchInDiscover
+    )
+
+    DetailSecondaryModalsHost(
+        item = item,
+        uiState = uiState,
+        fanficAuxState = fanficAuxState,
+        presentationSettings = presentationSettings,
+        effectiveBanner = effectiveBanner,
+        backdropBitmap = backdropBitmap,
+        visibleSeasons = visibleSeasons,
+        isReadingType = isReadingType,
+        isLightNovelVolumeMode = isLightNovelVolumeMode,
+        canCustomizeSeasons = canCustomizeSeasons,
+        localEpubFiles = localEpubFiles,
+        localEpubByVolumeNumber = localEpubByVolumeNumber,
+        mergedEpisodeMeta = mergedEpisodeMeta,
+        seasonMetaMap = seasonMetaMap,
+        siblingSeasonEntities = siblingSeasonEntities,
+        seriesUiState = seriesUiState,
+        modalState = modalState,
+        viewModel = viewModel,
+        onLaunchVolumeEpubPicker = onLaunchVolumeEpubPicker,
+        onSearchInLibrary = onSearchInLibrary,
+        onSearchInDiscover = onSearchInDiscover,
+        onPushLibraryEntry = onPushLibraryEntry
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailPrimaryModalsHost(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    presentationSettings: PresentationSettings,
+    effectiveBanner: String?,
+    losslessCover: String,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    entryRatingKey: String,
+    hiddenRatingSources: Set<String>,
+    allCategories: List<CategoryEntity>,
+    allLibrarySummaries: List<com.omnitrack.app.data.db.dto.MediaCardSummary>,
+    categoryAssignments: Map<Long, Set<Long>>,
+    allLibraryGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    allLibraryGroupMemberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
+    promptCategoriesOnAdd: Boolean,
+    promptGroupOnAdd: Boolean,
+    canCustomizeSeasons: Boolean,
+    modalState: DetailModalState,
+    app: com.omnitrack.app.OmniTrackApplication,
+    prefManager: PreferenceManager,
+    viewModel: DetailViewModel,
+    onSearchInLibrary: (String) -> Unit,
+    onSearchInDiscover: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    if (modalState.showOptionsMenu) {
+        DetailOptionsMenuBottomSheet(
+            presentationSettings = presentationSettings,
+            isCustomEntry = item.isCustomEntry,
+            canLinkEditions = !uiState.isPreviewMode && item.id > 0L,
+            canMoveToGroup = !uiState.isPreviewMode && item.id > 0L,
+            canManageSeasons = canCustomizeSeasons,
+            onDismiss = { modalState.showOptionsMenu = false },
+            onManageSeasons = {
+                modalState.showOptionsMenu = false
+                modalState.showManageSeasonsSheet = true
+            },
+            onLinkEditions = {
+                modalState.showOptionsMenu = false
+                modalState.showLinkEditionSheet = true
+            },
+            onMoveToGroup = {
+                modalState.showOptionsMenu = false
+                modalState.showMoveToGroupSheet = true
+            },
+            onToggleTitleLanguage = {
+                modalState.showOptionsMenu = false
+                viewModel.togglePreferredTitle()
+            },
+            onEditDetails = {
+                modalState.showOptionsMenu = false
+                modalState.showEditEntrySheet = true
+            },
+            onMatchAndEnrich = {
+                modalState.showOptionsMenu = false
+                viewModel.forceMatchAndEnrich()
+            },
+            onChangeArtwork = {
+                modalState.showOptionsMenu = false
+                modalState.showArtworkPicker = true
+            },
+            onToggleLayout = {
+                val newMode = when (presentationSettings.detailsPagePresentation) {
+                    DetailsPagePresentation.HERO -> DetailsPagePresentation.CENTERED_COVER
+                    DetailsPagePresentation.CENTERED_COVER -> DetailsPagePresentation.CLASSIC
+                    DetailsPagePresentation.CLASSIC -> DetailsPagePresentation.HERO
+                }
+                coroutineScope.launch { prefManager.updateDetailsPagePresentation(newMode) }
+                modalState.showOptionsMenu = false
+            },
+            onManageRatings = {
+                modalState.showOptionsMenu = false
+                modalState.showManageRatingsSheet = true
+            },
+            onRemoveFromLibrary = {
+                modalState.showOptionsMenu = false
+                viewModel.removeFromLibraryKeepingPreview()
+            }
+        )
+    }
+
+    modalState.pendingHideRatingBadge?.let { badge ->
+        AlertDialog(
+            onDismissRequest = { modalState.pendingHideRatingBadge = null },
+            containerColor = DarkSurface,
+            title = {
+                Text(
+                    text = "Hide ${badge.displayName} Rating?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Hide ${badge.displayName} from this entry's details and Home showcase banner. You can turn it back on anytime in Options → Manage Ratings.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val src = badge.source
+                        modalState.pendingHideRatingBadge = null
+                        if (entryRatingKey.isNotBlank()) {
+                            coroutineScope.launch { prefManager.hideRatingSourceForEntry(entryRatingKey, src) }
+                        }
+                    }
+                ) {
+                    Text("Hide Rating", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { modalState.pendingHideRatingBadge = null }) {
+                    Text("Keep", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (modalState.showMoveToGroupSheet && item.id > 0L) {
+        AddToLibraryOrganizeSheet(
+            entryTitle = item.title,
+            showCategoriesSection = false,
+            showGroupSection = true,
+            categories = emptyList(),
+            initialCategoryIds = emptySet(),
+            groups = allLibraryGroups,
+            initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == item.id }.map { it.groupId }.toSet(),
+            dismissLabel = "Cancel",
+            onCreateCategory = { _, _ -> },
+            onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+            onConfirm = { _, chosenGroupIds ->
+                viewModel.setMediaGroups(item.id, chosenGroupIds)
+                modalState.showMoveToGroupSheet = false
+            },
+            onDismiss = { modalState.showMoveToGroupSheet = false }
+        )
+    }
+
+    modalState.pendingOrganizeAdded?.let { (addedMediaId, addedTitle) ->
+        AddToLibraryOrganizeSheet(
+            entryTitle = addedTitle,
+            showCategoriesSection = promptCategoriesOnAdd,
+            showGroupSection = promptGroupOnAdd,
+            categories = allCategories,
+            initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
+            groups = allLibraryGroups,
+            initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
+            dismissLabel = "Skip",
+            onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
+            onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+            onConfirm = { chosenCats, chosenGroupIds ->
+                if (promptCategoriesOnAdd) {
+                    coroutineScope.launch { prefManager.setMediaCategories(addedMediaId, chosenCats) }
+                }
+                if (promptGroupOnAdd) {
+                    viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
+                }
+                modalState.pendingOrganizeAdded = null
+            },
+            onDismiss = { modalState.pendingOrganizeAdded = null }
+        )
+    }
+
+    modalState.authorActionTarget?.let { (creatorName, creatorRole, openProfileFn) ->
+        AuthorActionBottomSheet(
+            creatorName = creatorName,
+            subtitle = creatorRole,
+            onOpenProfile = openProfileFn,
+            onCopy = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Creator", creatorName))
+                Toast.makeText(context, "Copied \"$creatorName\"", Toast.LENGTH_SHORT).show()
+            },
+            onSearchInLibrary = { onSearchInLibrary(creatorName) },
+            onSearchInDiscover = { onSearchInDiscover(creatorName) },
+            onDismiss = { modalState.authorActionTarget = null }
+        )
+    }
+
+    if (modalState.showManageRatingsSheet) {
+        val availableBadges = remember(
+            item, uiState.novelDetailMeta, uiState.vnDetailMeta,
+            uiState.gameDetailMeta, uiState.bookDetailMeta, uiState.comicDetailMeta
+        ) {
+            collectRatingBadgesForEntry(
+                item = item,
+                anilistScore = uiState.novelDetailMeta.anilistScore,
+                malScore = uiState.novelDetailMeta.malScore,
+                kitsuScore = uiState.novelDetailMeta.kitsuScore,
+                mangaUpdatesScore = uiState.novelDetailMeta.mangaUpdatesScore,
+                bangumiScore = uiState.novelDetailMeta.bangumiScore,
+                vnDetailMeta = uiState.vnDetailMeta,
+                gameDetailMeta = uiState.gameDetailMeta,
+                bookDetailMeta = uiState.bookDetailMeta,
+                comicDetailMeta = uiState.comicDetailMeta
+            )
+        }
+        val badgeBySource = remember(availableBadges) { availableBadges.associateBy { it.source.lowercase() } }
+        val managedSources = remember(availableBadges, hiddenRatingSources) {
+            (availableBadges.map { it.source.lowercase() } + hiddenRatingSources.map { it.lowercase() }).distinct()
+        }
+        ModalBottomSheet(
+            onDismissRequest = { modalState.showManageRatingsSheet = false },
+            containerColor = AmoledBlack,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 10.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.2f))
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Manage Entry Ratings",
+                            color = TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Applies to both this Details page and the Home showcase banner",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (hiddenRatingSources.isNotEmpty() && entryRatingKey.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                coroutineScope.launch { prefManager.resetHiddenRatingSourcesForEntry(entryRatingKey) }
+                            }
+                        ) {
+                            Text("Restore All", color = AccentGold, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (managedSources.isEmpty()) {
+                    Text(
+                        text = "No external community ratings are currently linked for this entry.",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    managedSources.forEach { srcKey ->
+                        val badge = badgeBySource[srcKey]
+                        val isShown = srcKey !in hiddenRatingSources
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DarkSurfaceCard)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (badge != null) {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(badge.iconRes),
+                                        contentDescription = badge.displayName,
+                                        modifier = Modifier.size(width = badge.iconWidth, height = badge.iconHeight)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = badge?.displayName ?: ratingSourceDisplayName(srcKey),
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    badge?.let {
+                                        Text(
+                                            text = it.valueText,
+                                            color = it.valueColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Switch(
+                                checked = isShown,
+                                onCheckedChange = { show ->
+                                    if (entryRatingKey.isNotBlank()) {
+                                        coroutineScope.launch {
+                                            if (show) {
+                                                prefManager.unhideRatingSourceForEntry(entryRatingKey, srcKey)
+                                            } else {
+                                                prefManager.hideRatingSourceForEntry(entryRatingKey, srcKey)
+                                            }
+                                        }
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = AmoledBlack,
+                                    checkedTrackColor = AccentGold,
+                                    uncheckedThumbColor = TextSecondary,
+                                    uncheckedTrackColor = DarkSurfaceElevated
+                                )
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+
+    if (modalState.showEditEntrySheet) {
+        CustomEntryEditorSheet(
+            existingItem = item,
+            availableCategories = allCategories,
+            linkableSeries = allLibrarySummaries,
+            initialCategoryIds = categoryAssignments[item.id].orEmpty(),
+            initialVnRoutes = uiState.vnRoutes,
+            vnMeta = uiState.vnDetailMeta,
+            onCreateCategory = { name, onCreated ->
+                val trimmed = name.trim()
+                if (trimmed.isNotEmpty()) {
+                    coroutineScope.launch {
+                        val nextOrder = (allCategories.maxOfOrNull { it.orderIndex } ?: -1) + 1
+                        val id = app.repository.insertCategory(
+                            CategoryEntity(name = trimmed, orderIndex = nextOrder, isVisible = true)
+                        )
+                        if (id > 0L) onCreated(id)
+                    }
+                }
+            },
+            onSaveFull = { updated, selectedCatIds, vnDrafts ->
+                modalState.showEditEntrySheet = false
+                viewModel.updateCustomEntryDetails(updated)
+                if (updated.mediaType == MediaType.VISUAL_NOVEL && item.id > 0L) {
+                    viewModel.syncCustomVnRoutes(item.id, vnDrafts)
+                }
+                coroutineScope.launch { prefManager.setMediaCategories(item.id, selectedCatIds) }
+            },
+            onSaveWithCategories = { updated, selectedCatIds ->
+                modalState.showEditEntrySheet = false
+                viewModel.updateCustomEntryDetails(updated)
+                coroutineScope.launch { prefManager.setMediaCategories(item.id, selectedCatIds) }
+            },
+            onSave = { updated ->
+                modalState.showEditEntrySheet = false
+                viewModel.updateCustomEntryDetails(updated)
+            },
+            onDismiss = { modalState.showEditEntrySheet = false }
+        )
+    }
+
+    if (modalState.showArtworkPicker) {
+        val effectiveGameSteamAppId = item.steamAppId ?: uiState.gameDetailMeta.steamAppId
+        val initialArtCandidates = remember(item.id, losslessCover, item.bannerUrl, uiState.vnDetailMeta, uiState.gameDetailMeta, uiState.bookDetailMeta, effectiveGameSteamAppId) {
+            buildList {
+                val effectiveInitCover = losslessCover.takeIf { it.isNotBlank() } ?: item.coverUrl
+                if (effectiveInitCover.isNotBlank()) {
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = effectiveInitCover, sourceName = "Default", description = "Current Cover", isBanner = false))
+                }
+                item.bannerUrl?.takeIf { it.isNotBlank() }?.let { b ->
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = b, sourceName = "Default", description = "Current Banner", isBanner = true, isScreenshot = b.contains("t.vndb.org/sf/")))
+                }
+                val seedSteamAppId = uiState.vnDetailMeta.steamAppId ?: effectiveGameSteamAppId
+                seedSteamAppId?.let { appId ->
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900_2x.jpg", sourceName = "Steam", description = "Steam 600x900 Capsule", isBanner = false))
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_hero.jpg", sourceName = "Steam Hero", description = "Steam Hero Banner", isBanner = true, isScreenshot = false))
+                }
+                uiState.vnDetailMeta.screenshots.forEachIndexed { idx, shot ->
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = shot.url, sourceName = "VNDB Screenshot", description = shot.releaseTitle ?: "VNDB CG ${idx + 1}", isBanner = true, isNsfw = shot.isSensitive, isScreenshot = true))
+                }
+                uiState.gameDetailMeta.mediaGallery.forEachIndexed { idx, asset ->
+                    add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = asset.url, sourceName = if (asset.isScreenshot) "Game Screenshot" else "Game Artwork", description = asset.label ?: "Game Art ${idx + 1}", isBanner = true, isScreenshot = asset.isScreenshot))
+                }
+                if (item.mediaType == MediaType.BOOK) {
+                    uiState.bookDetailMeta.illustrations.forEachIndexed { idx, ill ->
+                        add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = ill.url, sourceName = "Wikimedia Commons", description = ill.caption ?: "Book Illustration ${idx + 1}", isBanner = ill.isWideHero, isScreenshot = !ill.isWideHero))
+                    }
+                    uiState.bookDetailMeta.editions.forEach { ed ->
+                        ed.coverUrl?.takeIf { it.isNotBlank() }?.let { cov ->
+                            add(com.omnitrack.app.data.artwork.ArtworkCandidate(url = cov, sourceName = "Open Library", description = ed.title, isBanner = false))
+                        }
+                    }
+                }
+            }.distinctBy { "${it.isBanner}:${it.url}" }
+        }
+        ArtworkPickerBottomSheet(
+            title = if (item.mediaType == MediaType.FANFICTION) {
+                item.fanficPrimaryFandom?.takeIf { it.isNotBlank() } ?: item.title
+            } else item.title,
+            mediaType = item.mediaType,
+            currentCoverUrl = losslessCover,
+            currentBannerUrl = item.bannerUrl,
+            currentCustomBannerPath = item.customBannerPath,
+            mediaId = item.id,
+            currentRole = item.artworkRole,
+            anilistId = item.anilistId,
+            malId = item.malId,
+            mangadexId = item.mangadexId,
+            nativeTitle = item.nativeTitle,
+            romajiTitle = uiState.romajiTitle,
+            originCountry = item.originCountry ?: uiState.countryOfOrigin,
+            defaultCoverUrl = item.coverUrl,
+            vndbId = item.vndbId,
+            englishTitle = uiState.englishTitle,
+            steamAppId = effectiveGameSteamAppId,
+            openLibraryId = item.openLibraryId,
+            bookAuthor = item.bookAuthor ?: uiState.bookDetailMeta.authorName,
+            initialCandidates = initialArtCandidates,
+            initialExcludedSources = remember(item.excludedArtSources) {
+                item.excludedArtSources?.split(",")?.map { it.trim().uppercase() }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+            },
+            onExcludedSourcesChanged = { excluded -> viewModel.updateExcludedArtSources(excluded) },
+            currentBannerFocalX = item.bannerFocalX,
+            currentBannerFocalY = item.bannerFocalY,
+            currentBannerZoom = item.bannerZoom,
+            onBannerFramingChanged = { fx, fy, z -> viewModel.updateBannerFraming(fx, fy, z) },
+            onDismiss = { modalState.showArtworkPicker = false },
+            onCoverSelected = { newUrl ->
+                if (uiState.isPreviewMode || item.id <= 0L) {
+                    Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                }
+                if (newUrl.startsWith("/") || newUrl.startsWith("file:") || newUrl.startsWith("content:")) {
+                    viewModel.updateCustomCoverPath(newUrl, context)
+                } else {
+                    viewModel.updateCover(newUrl)
+                }
+            },
+            onBannerSelected = { newBanner ->
+                if (uiState.isPreviewMode || item.id <= 0L) {
+                    Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                }
+                if (newBanner == "NONE") {
+                    viewModel.toggleDisableBanner()
+                } else if (newBanner.startsWith("/") || newBanner.startsWith("file:")) {
+                    viewModel.updateCustomBannerPath(newBanner, context)
+                } else {
+                    viewModel.updateBanner(newBanner)
+                }
+            },
+            onResetCover = { viewModel.resetCover(context) },
+            onResetBanner = { viewModel.resetBanner(context) },
+            onRoleSelected = { newRole ->
+                if (uiState.isPreviewMode || item.id <= 0L) {
+                    Toast.makeText(context, "Add to Library to save custom artwork", Toast.LENGTH_SHORT).show()
+                }
+                viewModel.updateArtworkRole(newRole)
+            }
+        )
+    }
+
+    if (modalState.showProgressEditSheet) {
+        ChimanewProgressBottomSheet(
+            currentProgress = item.currentProgress,
+            totalProgress = item.totalProgress,
+            onProgressConfirmed = { viewModel.updateProgress(it) },
+            onDismiss = { modalState.showProgressEditSheet = false },
+            unitLabel = item.mediaType.unitLabel,
+            presentationSettings = presentationSettings,
+            backdropBitmap = backdropBitmap,
+            backdropTargetUrl = effectiveBanner
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailSecondaryModalsHost(
+    item: MediaItemEntity,
+    uiState: DetailUiState,
+    fanficAuxState: FanficDetailAuxState,
+    presentationSettings: PresentationSettings,
+    effectiveBanner: String?,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    visibleSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
+    isReadingType: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    canCustomizeSeasons: Boolean,
+    localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
+    seasonMetaMap: Map<Int, com.omnitrack.app.data.db.entity.SeasonMetaEntity>,
+    siblingSeasonEntities: Map<Int, MediaItemEntity>,
+    seriesUiState: com.omnitrack.app.ui.screens.detail.components.DetailSeriesUiState,
+    modalState: DetailModalState,
+    viewModel: DetailViewModel,
+    onLaunchVolumeEpubPicker: () -> Unit,
+    onSearchInLibrary: (String) -> Unit,
+    onSearchInDiscover: (String) -> Unit,
+    onPushLibraryEntry: (MediaItemEntity) -> Unit
+) {
+    val context = LocalContext.current
+
+    if (modalState.showVnPlaytimeDialog) {
+        var hoursText by remember(item.id, item.playtimeHours) {
+            mutableStateOf(String.format(java.util.Locale.US, "%.1f", item.playtimeHours))
+        }
+        AlertDialog(
+            onDismissRequest = { modalState.showVnPlaytimeDialog = false },
+            containerColor = AmoledBlack,
+            title = { Text("Playtime (Hours)", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = hoursText,
+                    onValueChange = { next ->
+                        if (next.length <= 7 && next.all { it.isDigit() || it == '.' }) {
+                            hoursText = next
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = hoursText.toDoubleOrNull()
+                    if (parsed != null) {
+                        if (item.mediaType == MediaType.GAME) {
+                            viewModel.setGamePlaytimeExact(parsed)
+                        } else {
+                            viewModel.setVnPlaytimeExact(parsed)
+                        }
+                    }
+                    modalState.showVnPlaytimeDialog = false
+                }) {
+                    Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { modalState.showVnPlaytimeDialog = false }) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
+    }
+
+    if (modalState.showStatusPickerSheet) {
+        ChimanewStatusBottomSheet(
+            currentStatus = item.status,
+            onStatusSelected = { newStatus ->
+                viewModel.updateStatus(newStatus) { outcomes ->
+                    val failed = outcomes.filter { !it.success }
+                    if (failed.isNotEmpty()) {
+                        val first = failed.first()
+                        Toast.makeText(context, "Saved locally; ${first.trackerKey} sync: ${first.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { modalState.showStatusPickerSheet = false },
+            mediaType = item.mediaType,
+            presentationSettings = presentationSettings,
+            backdropBitmap = backdropBitmap,
+            backdropTargetUrl = effectiveBanner
+        )
+    }
+
+    if (modalState.showScoreRatingSheet) {
+        ScoreRatingSheet(
+            initialScore = item.userRating,
+            onDismiss = { modalState.showScoreRatingSheet = false },
+            onScoreConfirmed = { viewModel.updateRating(it) },
+            presentationSettings = presentationSettings,
+            backdropBitmap = backdropBitmap,
+            backdropTargetUrl = effectiveBanner
+        )
+    }
+
+    val promptWebView = fanficAuxState.webViewPrompt
+    val activeWv = modalState.activeFanficWebView
+    if (activeWv != null) {
+        val (wvUrl, wvSite, wvChapter) = activeWv
+        FanficWebViewSheet(
+            initialUrl = wvUrl,
+            initialSite = wvSite,
+            showImportButton = true,
+            chapterReadLabel = wvChapter?.let { "Mark Ch.${it.chapterNumber} Read" },
+            onMarkChapterRead = wvChapter?.let { ch -> { viewModel.toggleFanficChapterRead(ch) } },
+            onPageImported = { work ->
+                viewModel.applyWebViewParsedFanfic(work)
+                modalState.activeFanficWebView = null
+            },
+            onDismiss = { modalState.activeFanficWebView = null }
+        )
+    } else if (promptWebView != null) {
+        FanficWebViewSheet(
+            initialUrl = promptWebView.second,
+            initialSite = promptWebView.first,
+            helperBanner = "Complete browser sign-in or site verification, then tap Import Page",
+            showImportButton = true,
+            onPageImported = { work -> viewModel.applyWebViewParsedFanfic(work) },
+            onDismiss = { viewModel.dismissFanficWebViewPrompt() }
+        )
+    }
+
+    if (modalState.chimanewDuplicateCopies.isNotEmpty()) {
+        com.omnitrack.app.ui.screens.detail.components.ChimanewSourcePickerSheet(
+            mangaTitle = item.title,
+            copies = modalState.chimanewDuplicateCopies,
+            currentRememberedMangaId = item.chimanewMangaId,
+            onPickCopy = { copy, rememberChoice ->
+                modalState.chimanewDuplicateCopies = emptyList()
+                if (rememberChoice && copy.chimanewMangaId > 0L) {
+                    viewModel.rememberChimanewMangaId(copy.chimanewMangaId)
+                } else if (!rememberChoice && item.chimanewMangaId != null) {
+                    viewModel.clearRememberedChimanewMangaId()
+                }
+                val ok = ExternalAppLauncher.launchChimanewMangaId(
+                    context = context,
+                    mangaId = copy.chimanewMangaId,
+                    fallbackTitle = copy.title.ifBlank { item.title },
+                    mediaId = item.id
+                )
+                if (!ok) {
+                    Toast.makeText(context, "Could not open Chimanew", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { modalState.chimanewDuplicateCopies = emptyList() }
+        )
+    }
+
+    modalState.linkEpubTargetVolume?.let { targetVol ->
+        val currentlyLinked = localEpubByVolumeNumber[targetVol]
+        ModalBottomSheet(
+            onDismissRequest = { modalState.linkEpubTargetVolume = null },
+            containerColor = AmoledBlack
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Link EPUB to Volume $targetVol",
+                    color = TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (localEpubFiles.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        localEpubFiles.forEach { epub ->
+                            val isAssignedHere = currentlyLinked?.uri == epub.uri
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isAssignedHere) AccentGold.copy(alpha = 0.16f) else DarkSurfaceElevated)
+                                    .border(
+                                        width = if (isAssignedHere) 1.dp else 0.5.dp,
+                                        color = if (isAssignedHere) AccentGold else GlassBorder,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        viewModel.assignLocalEpubToVolume(epub.uri, targetVol)
+                                        modalState.linkEpubTargetVolume = null
+                                        Toast.makeText(context, "Linked to Volume $targetVol", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = epub.volumeLabel?.takeIf { it.isNotBlank() } ?: epub.displayTitle,
+                                        color = if (isAssignedHere) AccentGold else TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = epub.fileName,
+                                        color = TextMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isAssignedHere) {
+                                    Icon(imageVector = Icons.Default.Check, contentDescription = "Linked", tint = AccentGold, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "No local EPUB files attached to this entry yet.",
+                        color = TextMuted,
+                        fontSize = 12.5.sp
+                    )
+                }
+                if (currentlyLinked != null && currentlyLinked.volumeNumber == targetVol) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            viewModel.assignLocalEpubToVolume(currentlyLinked.uri, null)
+                            modalState.linkEpubTargetVolume = null
+                            Toast.makeText(context, "Unlinked EPUB from Volume $targetVol", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Unlink from Volume $targetVol", color = TextPrimary, fontSize = 13.sp)
+                    }
+                }
+                Button(
+                    onClick = onLaunchVolumeEpubPicker,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text("+ Pick EPUB File from Device", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                }
+            }
+        }
+    }
+
+    if (modalState.showLinkOnlineMetadataSheet) {
+        val hasOnlineMeta = item.anilistId != null ||
+            item.malId != null ||
+            !item.hardcoverId.isNullOrBlank() ||
+            !item.openLibraryId.isNullOrBlank()
+        com.omnitrack.app.ui.screens.detail.components.LinkOnlineMetadataSheet(
+            initialQuery = item.title,
+            hasOnlineMetadata = hasOnlineMeta,
+            onUnlinkOnlineMetadata = if (hasOnlineMeta) {
+                {
+                    modalState.showLinkOnlineMetadataSheet = false
+                    viewModel.unlinkOnlineMetadataFromLocalEpub {
+                        Toast.makeText(context, "Unlinked online metadata", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else null,
+            onSearch = { q, sc, onPartial -> viewModel.searchOnlineMetadataForLocalEpub(q, sc, onPartial) },
+            onSelect = { selected ->
+                modalState.showLinkOnlineMetadataSheet = false
+                viewModel.applyOnlineMetadataToLocalEntry(selected) {
+                    Toast.makeText(context, "Linked metadata: ${selected.title}", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { modalState.showLinkOnlineMetadataSheet = false }
+        )
+    }
+
+    if (modalState.showMultiTrackerSheet) {
+        MultiTrackerSheet(
+            item = item,
+            onDismiss = { modalState.showMultiTrackerSheet = false },
+            onUpdateItem = { updatedItem -> viewModel.updateMediaItem(updatedItem) },
+            onDeleteLocalEntry = {
+                modalState.showMultiTrackerSheet = false
+                viewModel.removeFromLibraryKeepingPreview()
+            },
+            presentationSettings = presentationSettings,
+            backdropBitmap = backdropBitmap,
+            backdropTargetUrl = effectiveBanner,
+            onPullFromTracker = { trackerKey, overrideItem, cb -> viewModel.pullFromTracker(trackerKey, overrideItem, cb) },
+            onPushToTracker = { overrideItem, trackerKey, selectedKeys, cb -> viewModel.pushToTracker(overrideItem, trackerKey, selectedKeys, cb) },
+            onDeleteFromRemote = { trackerKey, alsoDeleteLocal, unlinkedItem, cb ->
+                viewModel.deleteFromRemoteTracker(trackerKey, alsoDeleteLocal, unlinkedItem) { outcome, removedLocal ->
+                    cb(outcome, removedLocal)
+                    if (removedLocal) {
+                        modalState.showMultiTrackerSheet = false
+                    }
+                }
+            }
+        )
+    }
+
+    if (modalState.showTitleActionSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { modalState.showTitleActionSheet = false },
+            containerColor = AmoledBlack,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 10.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.2f))
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    color = TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            modalState.showTitleActionSheet = false
+                            onSearchInLibrary(item.title)
+                        }
+                        .padding(vertical = 13.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.VideoLibrary, contentDescription = null, tint = AccentGold, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text(text = "Library Search", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = "Filter your Library for this title", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            modalState.showTitleActionSheet = false
+                            onSearchInDiscover(item.title)
+                        }
+                        .padding(vertical = 13.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = AccentGold, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text(text = "Global Search", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = "Search across all Discover sources", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Title", item.title))
+                            Toast.makeText(context, "Copied title to clipboard", Toast.LENGTH_SHORT).show()
+                            modalState.showTitleActionSheet = false
+                        }
+                        .padding(vertical = 13.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, tint = AccentGold, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text(text = "Copy to Clipboard", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = "Copy full title text", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    DetailSeriesDialogs(
+        seriesState = seriesUiState,
+        seasons = visibleSeasons,
+        episodes = uiState.realEpisodes,
+        episodesBySeason = uiState.episodesBySeason,
+        watchedEpisodes = uiState.watchedEpisodes,
+        selectedSeasonNumber = uiState.selectedSeasonNumber,
+        isFillerSkipEnabled = uiState.isFillerSkipEnabled,
+        isMangaMode = isReadingType,
+        isLightNovelVolumeMode = isLightNovelVolumeMode,
+        maxTotalProgress = item.totalProgress?.toInt(),
+        currentTotalProgress = item.currentProgress.toInt(),
+        onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
+        onMarkPreviousWatched = { viewModel.markPreviousEpisodesWatched(it) },
+        onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
+        onMarkPreviousSeasonsWatched = { seasonNum ->
+            viewModel.markPreviousSeasonsWatched(seasonNum, visibleSeasons.map { it.seasonNumber })
+        },
+        onMarkWatchedChoice = { ep, markFillers -> viewModel.markWatchedUpToWithFillerChoice(ep, markFillers) },
+        onJumpToProgress = if (isReadingType) {
+            { target -> viewModel.jumpToChapterOrVolume(target) }
+        } else null,
+        seasonMetaMap = seasonMetaMap,
+        onSaveSeasonMeta = { seasonNum, rating, note -> viewModel.saveSeasonMeta(seasonNum, rating, note) },
+        siblingSeasonEntities = siblingSeasonEntities,
+        currentMediaId = item.id,
+        onOpenLinkedSeasonEntry = onPushLibraryEntry,
+        onOpenManageSeasons = if (canCustomizeSeasons) {
+            { modalState.showManageSeasonsSheet = true }
+        } else null
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailNavSheetOverlay(
+    navHistory: List<DetailNavStep>,
+    item: MediaItemEntity?,
+    uiState: DetailUiState,
+    presentationSettings: PresentationSettings,
+    backdropBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    effectiveBanner: String?,
+    vnSpoilerLevel: VnSpoilerLevel,
+    isReadingType: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    fallbackSeriesCover: String?,
+    mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
+    ranobeBookDetails: Map<Long, com.omnitrack.app.data.enrichment.EnrichmentRepository.RanobeDbBookDetail>,
+    localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+    localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    viewModel: DetailViewModel,
+    modalState: DetailModalState,
+    onStepBack: () -> Unit,
+    onPushSheet: (DetailSheetTarget) -> Unit,
+    onPushPreview: (RecommendationItem) -> Unit
+) {
+    val context = LocalContext.current
+    val topSheet = (navHistory.lastOrNull() as? DetailNavStep.Sheet)?.target
+    BackHandler(enabled = topSheet != null) {
+        onStepBack()
+    }
+    when (topSheet) {
+        is DetailSheetTarget.UserProfile -> {
+            UserProfileSheet(
+                username = topSheet.username,
+                anilistUserId = topSheet.userId,
+                userAuthToken = uiState.anilistAuthToken,
+                currentUsername = uiState.currentUsername,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onOpenMediaPreview = onPushPreview,
+                onOpenCharacter = { charItem -> onPushSheet(DetailSheetTarget.AnimeCharacter(charItem)) },
+                onOpenStaff = { staffItem -> onPushSheet(DetailSheetTarget.AnimeStaff(staffItem)) },
+                onOpenMediaList = { uid, uname, isAnime -> onPushSheet(DetailSheetTarget.UserMediaList(uid, uname, isAnime)) },
+                onDismiss = onStepBack
+            )
+        }
+        is DetailSheetTarget.UserMediaList -> {
+            UserMediaListOverlay(
+                userId = topSheet.userId,
+                username = topSheet.username,
+                isAnime = topSheet.isAnime,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onBack = onStepBack,
+                onOpenMediaPreview = onPushPreview
+            )
+        }
+        is DetailSheetTarget.AnimeCharacter -> {
+            AnimeCharacterSheet(
+                character = topSheet.character,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                vnProfile = topSheet.character.vndbCharacterId?.let { uiState.vnDetailMeta.characterProfiles[it] },
+                vnSpoilerLevel = vnSpoilerLevel,
+                onDismissRequest = onStepBack,
+                onOpenMediaPreview = onPushPreview,
+                onOpenStaff = { staffItem ->
+                    if (item?.mediaType != MediaType.VISUAL_NOVEL) {
+                        onPushSheet(DetailSheetTarget.AnimeStaff(staffItem))
+                    }
+                }
+            )
+        }
+        is DetailSheetTarget.AnimeStaff -> {
+            AnimeStaffSheet(
+                staff = topSheet.staff,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onDismissRequest = onStepBack,
+                onOpenMediaPreview = onPushPreview
+            )
+        }
+        is DetailSheetTarget.Person -> {
+            val personId = topSheet.person.tmdbPersonId
+            if (personId != null) {
+                val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
+                PersonDetailScreen(
+                    personId = personId,
+                    personName = topSheet.person.name,
+                    initialAvatarUrl = topSheet.person.avatarUrl,
+                    apiKey = tmdbKey,
+                    presentationSettings = presentationSettings,
+                    backdropBitmap = backdropBitmap,
+                    backdropTargetUrl = effectiveBanner,
+                    onBack = onStepBack,
+                    onOpenMediaPreview = onPushPreview
+                )
+            }
+        }
+        is DetailSheetTarget.Company -> {
+            val tmdbKey = com.omnitrack.app.data.preferences.PreferenceManager.cachedTmdbApiKey.trim()
+            TmdbEntityBrowseScreen(
+                entityId = topSheet.company.id,
+                entityName = topSheet.company.name,
+                entityKind = topSheet.company.kind,
+                apiKey = tmdbKey,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onBack = onStepBack,
+                onOpenMediaPreview = onPushPreview
+            )
+        }
+        is DetailSheetTarget.VolumeChapterDetail -> {
+            if (item != null) {
+                val seasonEpisodesForSheet = uiState.episodesBySeason[topSheet.seasonNumber]
+                    ?: uiState.realEpisodes.filter { it.seasonNumber == topSheet.seasonNumber }
+                        .ifEmpty { uiState.realEpisodes }
+                val totalItemsAcrossSeasons = uiState.episodesBySeason.values
+                    .sumOf { it.size }
+                    .takeIf { it > 0 } ?: uiState.realEpisodes.size
+                val useProgressAsWatchedTruth = isReadingType && (
+                    totalItemsAcrossSeasons > 200 ||
+                        (uiState.watchedEpisodes.isEmpty() && item.currentProgress.toInt() > 0)
+                    )
+                val seasonLabel = uiState.realSeasons
+                    .firstOrNull { it.seasonNumber == topSheet.seasonNumber }
+                    ?.name
+                    ?: if (isLightNovelVolumeMode) {
+                        "Volumes"
+                    } else if (isReadingType) {
+                        if (uiState.isMangaSeasonGrouped) "Volume ${topSheet.seasonNumber}" else "Chapters"
+                    } else {
+                        "Season ${topSheet.seasonNumber}"
+                    }
+                val appInstance = context.applicationContext as? com.omnitrack.app.OmniTrackApplication
+                val epTrackerTokens by remember(appInstance) {
+                    appInstance?.trackerTokenManager?.tokens ?: kotlinx.coroutines.flow.flowOf(com.omnitrack.app.data.sync.TrackerTokens())
+                }.collectAsState(initial = com.omnitrack.app.data.sync.TrackerTokens())
+                val epMdblistKey by remember(appInstance) {
+                    appInstance?.preferenceManager?.mdblistApiKey ?: kotlinx.coroutines.flow.flowOf("")
+                }.collectAsState(initial = "")
+                val epMdblistEnabled by remember(appInstance) {
+                    appInstance?.preferenceManager?.mdblistTrackerEnabled ?: kotlinx.coroutines.flow.flowOf(false)
+                }.collectAsState(initial = false)
+                val connectedEpTrackers = remember(epTrackerTokens.traktToken, epMdblistKey, epMdblistEnabled, item.mediaType) {
+                    if (item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) {
+                        buildList {
+                            if (!epTrackerTokens.traktToken.isNullOrBlank()) add("Trakt")
+                            if (epMdblistEnabled && epMdblistKey.isNotBlank()) add("MDBList")
+                        }
+                    } else emptyList()
+                }
+                VolumeChapterDetailSheet(
+                    episodes = seasonEpisodesForSheet,
+                    initialSeasonNumber = topSheet.seasonNumber,
+                    initialEpisodeNumber = topSheet.episodeNumber,
+                    seasonLabel = seasonLabel,
+                    fallbackCoverUrl = fallbackSeriesCover,
+                    isMangaMode = isReadingType,
+                    isLightNovelVolumeMode = isLightNovelVolumeMode,
+                    watchedEpisodes = uiState.watchedEpisodes,
+                    useProgressAsWatchedTruth = useProgressAsWatchedTruth,
+                    currentTotalProgress = item.currentProgress.toInt(),
+                    episodeMetaMap = mergedEpisodeMeta,
+                    ranobeBookDetails = ranobeBookDetails,
+                    onRequestRanobeBook = { bookId, adj -> viewModel.loadRanobeBookDetail(bookId, adj) },
+                    onToggleWatched = { ep -> viewModel.toggleEpisodeWatched(ep) },
+                    onMarkPreviousWatched = { ep -> viewModel.markPreviousEpisodesWatched(ep) },
+                    onToggleSeasonWatched = { seasonNum -> viewModel.toggleSeasonWatched(seasonNum) },
+                    onSaveMetadata = { sNum, eNum, rating, note, bookmarked, label, isSpoiler ->
+                        viewModel.updateEpisodeMetadata(sNum, eNum, rating, note, bookmarked, label, isSpoiler)
+                    },
+                    onDismiss = onStepBack,
+                    connectedEpisodeRatingTrackers = connectedEpTrackers,
+                    onSyncEpisodeRatingNow = { sNum, eNum, rating, cb ->
+                        viewModel.syncSingleEpisodeRatingNow(sNum, eNum, rating, cb)
+                    },
+                    onShareCommentToTrakt = { sNum, eNum, comment, spoiler, cb ->
+                        viewModel.shareEpisodeCommentToTrakt(sNum, eNum, comment, spoiler, cb)
+                    },
+                    localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
+                    onOpenLocalEpub = { epub ->
+                        ExternalAppLauncher.launchEpubUri(
+                            context = context,
+                            uriString = epub.uri,
+                            preferMoonReader = localBooksSettings.preferMoonReader,
+                            mediaId = item.id
+                        )
+                    },
+                    onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
+                        { volNum -> modalState.linkEpubTargetVolume = volNum }
+                    } else null,
+                    presentationSettings = presentationSettings,
+                    backdropBitmap = backdropBitmap,
+                    backdropTargetUrl = effectiveBanner
+                )
+            }
+        }
+        is DetailSheetTarget.VnRoute -> {
+            val activeRoute = uiState.vnRoutes.firstOrNull { it.id == topSheet.routeId }
+            if (activeRoute != null) {
+                VnRouteDetailSheet(
+                    route = activeRoute,
+                    mediaItem = item,
+                    vnMeta = uiState.vnDetailMeta,
+                    presentationSettings = presentationSettings,
+                    backdropBitmap = backdropBitmap,
+                    backdropTargetUrl = effectiveBanner,
+                    onSave = { updated -> viewModel.saveVnRouteDetails(updated) },
+                    onDelete = { routeId -> viewModel.deleteVnRoute(routeId) },
+                    onDismiss = onStepBack
+                )
+            }
+        }
+        is DetailSheetTarget.GameEntry -> {
+            val activeEntry = uiState.gameEntries.firstOrNull { it.id == topSheet.entryId }
+            if (activeEntry != null) {
+                GameEntryDetailSheet(
+                    entry = activeEntry,
+                    presentationSettings = presentationSettings,
+                    backdropBitmap = backdropBitmap,
+                    backdropTargetUrl = effectiveBanner,
+                    onSave = { updated -> viewModel.saveGameEntryDetails(updated) },
+                    onDelete = { entryId -> viewModel.deleteGameEntry(entryId) },
+                    onDismiss = onStepBack
+                )
+            }
+        }
+        is DetailSheetTarget.BookEntry -> {
+            val activeEntry = uiState.bookEntries.firstOrNull { it.id == topSheet.entryId }
+            if (activeEntry != null) {
+                BookEntryDetailSheet(
+                    entry = activeEntry,
+                    presentationSettings = presentationSettings,
+                    backdropBitmap = backdropBitmap,
+                    backdropTargetUrl = effectiveBanner,
+                    onSave = { updated -> viewModel.saveBookEntryDetails(updated) },
+                    onDelete = { entryId -> viewModel.deleteBookEntry(entryId) },
+                    onDismiss = onStepBack
+                )
+            }
+        }
+        is DetailSheetTarget.BookAuthor -> {
+            AuthorProfileBottomSheet(
+                authorProfile = topSheet.profile,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onSelectWork = { rec ->
+                    onStepBack()
+                    onPushPreview(rec)
+                },
+                onDismiss = onStepBack
+            )
+        }
+        is DetailSheetTarget.ComicCreatorOrCharacter -> {
+            ComicCreatorCharacterSheet(
+                name = topSheet.name,
+                role = topSheet.role,
+                avatarUrl = topSheet.imageUrl,
+                description = topSheet.description,
+                presentationSettings = presentationSettings,
+                backdropBitmap = backdropBitmap,
+                backdropTargetUrl = effectiveBanner,
+                onSelectComic = { rec ->
+                    onStepBack()
+                    onPushPreview(rec)
+                },
+                onDismiss = onStepBack
+            )
+        }
+        null -> {}
+    }
 }
 
 private fun hasAuthenticDetailBanner(

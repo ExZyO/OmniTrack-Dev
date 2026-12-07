@@ -17,7 +17,11 @@ import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,9 +61,19 @@ data class ExternalCoverHealRequest(
  */
 object CoverAutoHealManager {
 
+    private data class PendingDbHeal(
+        val mediaId: Long,
+        val healedUrl: String,
+        val normalizedFailed: String
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val healSemaphore = Semaphore(2)
+    // Serialize cover-heal lookups to avoid bursting rate-limited metadata APIs while scrolling.
+    private val healSemaphore = Semaphore(1)
     private val attemptedKeys = ConcurrentHashMap<String, Boolean>()
+    private val pendingDbHeals = ConcurrentHashMap<Long, PendingDbHeal>()
+    @Volatile
+    private var dbFlushJob: Job? = null
 
     private val _healedUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val healedUrls: StateFlow<Map<String, String>> = _healedUrls.asStateFlow()
@@ -352,6 +366,43 @@ object CoverAutoHealManager {
         }.getOrDefault(false)
     }
 
+    private fun scheduleDebouncedDbPersist(app: OmniTrackApplication, entry: PendingDbHeal) {
+        pendingDbHeals[entry.mediaId] = entry
+        dbFlushJob?.cancel()
+        dbFlushJob = scope.launch {
+            delay(2_000L)
+            withContext(NonCancellable) {
+                flushPendingDbHeals(app)
+            }
+        }
+    }
+
+    private suspend fun flushPendingDbHeals(app: OmniTrackApplication) {
+        if (pendingDbHeals.isEmpty()) return
+        val snapshot = pendingDbHeals.entries.toList()
+        if (snapshot.isEmpty()) return
+        val updatedItems = mutableListOf<MediaItemEntity>()
+        for ((mediaId, pending) in snapshot) {
+            pendingDbHeals.remove(mediaId, pending)
+            val latest = runCatching { app.repository.getMediaByIdOnce(mediaId) }.getOrNull() ?: continue
+            val shouldUpdateCustom = !latest.customCoverPath.isNullOrBlank() && (
+                latest.customCoverPath == pending.normalizedFailed ||
+                    LosslessCoverMapper.toLosslessUrl(latest.customCoverPath) == pending.normalizedFailed ||
+                    LosslessCoverMapper.toGridThumbnailUrl(latest.customCoverPath) == pending.normalizedFailed ||
+                    !ArtworkModelResolver.isUsableArtworkPath(latest.customCoverPath)
+                )
+            updatedItems.add(
+                latest.copy(
+                    coverUrl = pending.healedUrl,
+                    customCoverPath = if (shouldUpdateCustom) pending.healedUrl else latest.customCoverPath
+                )
+            )
+        }
+        if (updatedItems.isNotEmpty()) {
+            runCatching { app.repository.updateMediaList(updatedItems) }
+        }
+    }
+
     fun requestHealLibraryCover(
         context: Context,
         mediaId: Long,
@@ -448,22 +499,20 @@ object CoverAutoHealManager {
                         deadVariants = deadVariants,
                         itemKey = itemKeyForEntity(latest)
                     )
-                    val shouldUpdateCustom = !latest.customCoverPath.isNullOrBlank() && (
-                        latest.customCoverPath == normalizedFailed ||
-                            LosslessCoverMapper.toLosslessUrl(latest.customCoverPath) == normalizedFailed ||
-                            LosslessCoverMapper.toGridThumbnailUrl(latest.customCoverPath) == normalizedFailed ||
-                            !ArtworkModelResolver.isUsableArtworkPath(latest.customCoverPath)
-                        )
-                    app.repository.updateMedia(
-                        latest.copy(
-                            coverUrl = healedUrl,
-                            customCoverPath = if (shouldUpdateCustom) healedUrl else latest.customCoverPath
+                    scheduleDebouncedDbPersist(
+                        app = app,
+                        entry = PendingDbHeal(
+                            mediaId = mediaId,
+                            healedUrl = healedUrl,
+                            normalizedFailed = normalizedFailed
                         )
                     )
                     AppLogger.i("CoverAutoHeal", "Healed cover for '${latest.title}' (id=$mediaId) -> ${replacement.sourceName}")
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     AppLogger.w("CoverAutoHeal", "Failed auto-healing cover for mediaId=$mediaId: ${e.message}")
+                } finally {
+                    delay(250L)
                 }
             }
         }
@@ -542,6 +591,8 @@ object CoverAutoHealManager {
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     AppLogger.w("CoverAutoHeal", "Failed auto-healing external cover for '${request.title}': ${e.message}")
+                } finally {
+                    delay(250L)
                 }
             }
         }

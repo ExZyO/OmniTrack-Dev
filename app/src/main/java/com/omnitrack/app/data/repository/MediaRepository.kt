@@ -529,6 +529,10 @@ class MediaRepository(
 
     suspend fun updateMedia(item: MediaItemEntity) = mediaDao.updateMedia(item)
 
+    suspend fun updateMediaList(items: List<MediaItemEntity>) {
+        if (items.isNotEmpty()) mediaDao.updateMediaList(items)
+    }
+
     suspend fun updateProgress(id: Long, progress: Double) = mediaDao.updateProgress(id, progress)
 
     suspend fun updateCover(id: Long, coverUrl: String) = mediaDao.updateCover(id, coverUrl)

@@ -21,11 +21,12 @@ HSPLcom/omnitrack/app/data/artwork/ArtworkModelResolver**;->**(**)**
 HSPLcom/omnitrack/app/data/artwork/LosslessCoverMapper**;->**(**)**
 HSPLcom/omnitrack/app/data/artwork/CoverAutoHealManager**;->**(**)**
 
-# Home, Library, Discover & Card Rendering
+# Home, Library, Discover, Detail & Card Rendering
 HSPLcom/omnitrack/app/ui/screens/home/HomeViewModel**;->**(**)**
 HSPLcom/omnitrack/app/ui/screens/home/HomeScreenKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboard**;->**(**)**
 HSPLcom/omnitrack/app/ui/screens/home/views/DiscoverViewKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/detail/DetailScreenKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/MediaCardKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/NuvioRailPosterCardKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/ArtworkRequestHelperKt**;->**(**)**

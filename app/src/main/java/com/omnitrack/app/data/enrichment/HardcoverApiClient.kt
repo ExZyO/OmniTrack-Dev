@@ -90,49 +90,65 @@ class HardcoverApiClient(
         return "Bearer $stripped"
     }
 
-    private suspend fun executeGraphQl(token: String, query: String, variables: JsonObject? = null): JsonObject? =
-        NetworkPacer.withHardcoverPacing {
-            if (token.isBlank()) return@withHardcoverPacing null
-            lastError = null
-            lastHttpCode = null
-            try {
-                val payload = buildJsonObject {
-                    put("query", query)
-                    if (variables != null) put("variables", variables)
-                }
-                val req = Request.Builder()
-                    .url(endpoint)
-                    .header("Authorization", cleanAuth(token))
-                    .header("Content-Type", "application/json")
-                    .header("User-Agent", "OmniTrack/1.0 (Android)")
-                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    lastHttpCode = resp.code
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val snippet = body.replace(Regex("\\s+"), " ").trim().take(160)
-                        lastError = "Hardcover HTTP ${resp.code}"
-                        AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql http=${resp.code} body=$snippet")
-                        return@withHardcoverPacing null
-                    }
-                    if (body.isBlank()) return@withHardcoverPacing null
-                    val root = json.parseToJsonElement(body).obj() ?: return@withHardcoverPacing null
-                    val errMsg = root["errors"].arr()?.firstOrNull().obj()?.get("message").str()
-                    if (!errMsg.isNullOrBlank()) {
-                        val errSnippet = errMsg.replace(Regex("\\s+"), " ").trim().take(160)
-                        lastError = "Hardcover GraphQL: $errSnippet"
-                        AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql graphqlError=true msg=$errSnippet")
-                    }
-                    root["data"].obj()
-                }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                lastError = "Hardcover network error (${e.javaClass.simpleName})"
-                AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql ex=${e.javaClass.simpleName}")
-                null
-            }
+    private suspend fun executeGraphQl(token: String, query: String, variables: JsonObject? = null): JsonObject? {
+        if (token.isBlank()) return null
+        lastError = null
+        lastHttpCode = null
+        val payload = buildJsonObject {
+            put("query", query)
+            if (variables != null) put("variables", variables)
         }
+        val requestBody = payload.toString().toRequestBody("application/json".toMediaType())
+
+        for (attempt in 0..1) {
+            var shouldRetry429 = false
+            val result = NetworkPacer.withHardcoverPacing {
+                try {
+                    val req = Request.Builder()
+                        .url(endpoint)
+                        .header("Authorization", cleanAuth(token))
+                        .header("Content-Type", "application/json")
+                        .header("User-Agent", "OmniTrack/1.0 (Android)")
+                        .post(requestBody)
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        lastHttpCode = resp.code
+                        val body = resp.body?.string().orEmpty()
+                        if (resp.code == 429) {
+                            val retryAfterSec = resp.header("Retry-After")?.trim()?.toLongOrNull() ?: 1L
+                            NetworkPacer.notifyHardcoverRateLimited((retryAfterSec * 1000L) + 400L)
+                            if (attempt == 0) {
+                                shouldRetry429 = true
+                                return@withHardcoverPacing null
+                            }
+                        }
+                        if (!resp.isSuccessful) {
+                            val snippet = body.replace(Regex("\\s+"), " ").trim().take(160)
+                            lastError = "Hardcover HTTP ${resp.code}"
+                            AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql http=${resp.code} body=$snippet")
+                            return@withHardcoverPacing null
+                        }
+                        if (body.isBlank()) return@withHardcoverPacing null
+                        val root = json.parseToJsonElement(body).obj() ?: return@withHardcoverPacing null
+                        val errMsg = root["errors"].arr()?.firstOrNull().obj()?.get("message").str()
+                        if (!errMsg.isNullOrBlank()) {
+                            val errSnippet = errMsg.replace(Regex("\\s+"), " ").trim().take(160)
+                            lastError = "Hardcover GraphQL: $errSnippet"
+                            AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql graphqlError=true msg=$errSnippet")
+                        }
+                        root["data"].obj()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    lastError = "Hardcover network error (${e.javaClass.simpleName})"
+                    AppLogger.w("TrackerSync", "service=HARDCOVER op=graphql ex=${e.javaClass.simpleName}")
+                    null
+                }
+            }
+            if (!shouldRetry429) return result
+        }
+        return null
+    }
 
     suspend fun verifyToken(token: String): String? = withContext(Dispatchers.IO) {
         val data = executeGraphQl(token, "query { me { id username name } }") ?: return@withContext null

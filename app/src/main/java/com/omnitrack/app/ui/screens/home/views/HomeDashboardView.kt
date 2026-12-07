@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -773,892 +774,1022 @@ fun HomeDashboardView(
                 }
             }.forEach { row ->
                 when (row.key) {
-                    HomeRowKey.CONTINUE -> {
-                        if (continueItems.isNotEmpty()) {
-                            item(key = "row_continue") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HomeShelfHeader(
-                                        title = "Continue Tracking",
-                                        actionLabel = "Library",
-                                        onActionClick = { onNavigateToLibraryCategory(selectedCategory) }
-                                    )
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(continueItems, key = { "cont_${it.id}" }) { item ->
-                                            ContinueTrackingCard(
-                                                item = item,
-                                                style = continueTrackingStyle,
-                                                posterStyle = posterStyle,
-                                                coverScale = coverScale,
-                                                posterWidthDp = posterWidthDp,
-                                                showQuickPlus = heroSettings.showQuickPlusOnContinue,
-                                                onClick = { onItemClick(item.id) },
-                                                onLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    actionSheetItem = item
-                                                },
-                                                onQuickProgress = { onQuickProgress(item) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HomeRowKey.UP_NEXT -> {
-                        if (upNextReleases.isNotEmpty()) {
-                            item(key = "row_up_next_${heroSettings.homeDashboardStyle}") {
-                                val activeUpNext = upNextReleasesState.value
-                                val activeHeroSettings = heroSettingsState.value
-                                val openRelease: (CalendarReleaseItem) -> Unit = { release ->
-                                    if (release.localMediaId != null) {
-                                        onItemClick(release.localMediaId)
-                                    } else {
-                                        val safeSource = when (release.mediaType) {
-                                            MediaType.COMIC -> "Metron"
-                                            MediaType.SHOW -> "TVMaze"
-                                            MediaType.MOVIE -> "TMDb"
-                                            MediaType.MANGA -> "MangaDex"
-                                            MediaType.NOVEL -> if (release.anilistId != null) "AniList" else "RanobeDB"
-                                            MediaType.BOOK -> "Hardcover"
-                                            MediaType.GAME -> "Steam"
-                                            MediaType.VISUAL_NOVEL -> "VNDB"
-                                            MediaType.FANFICTION -> "AO3"
-                                            else -> "AniList"
-                                        }
-                                        onPreviewSearchItem(
-                                            SearchResultItem(
-                                                title = release.title,
-                                                nativeTitle = release.titleNative,
-                                                coverUrl = release.coverUrl,
-                                                mediaType = release.mediaType,
-                                                sourceProvider = safeSource,
-                                                anilistId = release.anilistId,
-                                                malId = release.malId,
-                                                tmdbId = release.tmdbId,
-                                                imdbId = release.imdbId,
-                                                vndbId = release.vndbId,
-                                                steamAppId = release.steamAppId,
-                                                igdbId = release.igdbId,
-                                                hardcoverId = release.hardcoverId,
-                                                mangadexId = release.mangadexId,
-                                                metronId = release.metronId,
-                                                comicPublisher = if (release.mediaType == MediaType.COMIC) {
-                                                    release.formatLabel.takeIf { it.isNotBlank() && it != "COMIC" }
-                                                } else null
-                                            )
-                                        )
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HomeShelfHeader(
-                                        title = "Up Next & Airing",
-                                        actionLabel = "Calendar",
-                                        onActionClick = onOpenCalendar
-                                    )
-                                    if (activeHeroSettings.homeDashboardStyle.equals("COMPACT", ignoreCase = true)) {
-                                        // Option C — Dense Timeline vertical hairline guide
-                                        val compactSlice = remember(activeUpNext) { activeUpNext.take(5) }
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 20.dp)
-                                        ) {
-                                            compactSlice.forEachIndexed { idx, release ->
-                                                UpNextCompactRow(
-                                                    release = release,
-                                                    onClick = { openRelease(release) }
-                                                )
-                                                if (idx < compactSlice.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = Color.White.copy(alpha = 0.08f),
-                                                        thickness = 0.6.dp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        // Option A — Frameless Editorial horizontal shelf
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 20.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            items(activeUpNext, key = { "up_${it.id}" }) { release ->
-                                                UpNextCalendarCard(
-                                                    release = release,
-                                                    onClick = { openRelease(release) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HomeRowKey.STATS -> {
-                        item(key = "row_stats_${heroSettings.homeDashboardStyle}") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                HomeShelfHeader(
-                                    title = "Overview",
-                                    actionLabel = "90d Map",
-                                    onActionClick = onOpenHeatmap
-                                )
-                                if (heroSettings.homeDashboardStyle.equals("COMPACT", ignoreCase = true)) {
-                                    // Option C — Dense inline strip
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 20.dp)
-                                            .clickable(onClick = onOpenHeatmap)
-                                    ) {
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 11.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "${statsSnapshot.first} Active",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = TextPrimary
-                                                )
-                                                Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
-                                                Text(
-                                                    text = "${statsSnapshot.second}d Streak",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = AccentGold
-                                                )
-                                                Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
-                                                Text(
-                                                    text = "${statsSnapshot.third} Done",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = TextPrimary
-                                                )
-                                            }
-                                            Text(
-                                                text = "History \u203A",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = AccentGold,
-                                                modifier = Modifier.clickable(onClick = onNavigateToHistory)
-                                            )
-                                        }
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                                    }
-                                } else {
-                                    // Option A — Frameless 3-column typographic hairline strip
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 20.dp)
-                                            .clickable(onClick = onOpenHeatmap)
-                                    ) {
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 14.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            CompactStatCell(
-                                                value = "${statsSnapshot.first}",
-                                                label = "Active",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(0.6.dp)
-                                                    .height(26.dp)
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                            )
-                                            CompactStatCell(
-                                                value = "${statsSnapshot.second}d",
-                                                label = "Streak",
-                                                highlight = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(0.6.dp)
-                                                    .height(26.dp)
-                                                    .background(Color.White.copy(alpha = 0.08f))
-                                            )
-                                            CompactStatCell(
-                                                value = "${statsSnapshot.third}",
-                                                label = "Completed",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HomeRowKey.RECENT -> {
-                        if (recentItems.isNotEmpty()) {
-                            item(key = "row_recent") {
-                                MediaSummaryRail(
-                                    title = "Recently Updated",
-                                    actionLabel = "View All",
-                                    items = recentItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.PLAN -> {
-                        if (planItems.isNotEmpty()) {
-                            item(key = "row_plan") {
-                                MediaSummaryRail(
-                                    title = TrackingStatus.PLAN_TO_TRACK.labelFor(selectedCategory),
-                                    actionLabel = "Library",
-                                    items = planItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.FAVORITES -> {
-                        if (favoriteItems.isNotEmpty()) {
-                            item(key = "row_favorites") {
-                                MediaSummaryRail(
-                                    title = "Favorites & Top Rated",
-                                    actionLabel = "Library",
-                                    items = favoriteItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.COMPLETED -> {
-                        if (completedItems.isNotEmpty()) {
-                            item(key = "row_completed") {
-                                MediaSummaryRail(
-                                    title = "Completed",
-                                    actionLabel = "Library",
-                                    items = completedItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.ON_HOLD -> {
-                        if (onHoldItems.isNotEmpty()) {
-                            item(key = "row_on_hold") {
-                                MediaSummaryRail(
-                                    title = "On Hold",
-                                    actionLabel = "Library",
-                                    items = onHoldItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DROPPED -> {
-                        if (droppedItems.isNotEmpty()) {
-                            item(key = "row_dropped") {
-                                MediaSummaryRail(
-                                    title = "Dropped",
-                                    actionLabel = "Library",
-                                    items = droppedItems,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = { onNavigateToLibraryCategory(selectedCategory) },
-                                    onItemClick = onItemClick
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.CUSTOM_CATEGORIES -> {
-                        customCategories.filter { it.isVisible }.forEach { cat ->
-                            val rawCatItems = categoryMedia.filter { cat.id in categoryAssignments[it.id].orEmpty() }
-                                .sortedByDescending { it.lastUpdated }
-                            val catItems = if (shelfLimit == Int.MAX_VALUE) rawCatItems else rawCatItems.take(shelfLimit)
-                            if (catItems.isNotEmpty()) {
-                                item(key = "row_custom_cat_${cat.id}") {
-                                    MediaSummaryRail(
-                                        title = cat.name,
-                                        actionLabel = "Open",
-                                        items = catItems,
-                                        cardWidth = posterWidthDp,
-                                        cardHeight = posterHeightDp,
-                                        onActionClick = { onNavigateToCustomCategory(cat.id) },
-                                        onItemClick = onItemClick
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    HomeRowKey.CONTINUE,
+                    HomeRowKey.UP_NEXT,
+                    HomeRowKey.STATS,
+                    HomeRowKey.RECENT,
+                    HomeRowKey.PLAN,
+                    HomeRowKey.FAVORITES,
+                    HomeRowKey.COMPLETED,
+                    HomeRowKey.ON_HOLD,
+                    HomeRowKey.DROPPED,
+                    HomeRowKey.CUSTOM_CATEGORIES,
                     HomeRowKey.CATALOG_ADDONS -> {
-                        visibleHomeAddonRails.forEach { rail ->
-                            item(key = "home_${rail.railId}", contentType = "discover_shelf") {
-                                HomeDiscoverSearchShelf(
-                                    title = rail.title,
-                                    subtitle = rail.addonName,
-                                    actionLabel = "",
-                                    items = rail.items,
-                                    allMedia = allMedia,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = onNavigateToDiscover,
-                                    onItemClick = onItemClick,
-                                    onPreviewSearchItem = onPreviewSearchItem
-                                )
-                            }
-                        }
+                        homeDashboardPrimaryRow(
+                            rowKey = row.key,
+                            selectedCategory = selectedCategory,
+                            allMedia = allMedia,
+                            continueItems = continueItems,
+                            recentItems = recentItems,
+                            planItems = planItems,
+                            favoriteItems = favoriteItems,
+                            completedItems = completedItems,
+                            onHoldItems = onHoldItems,
+                            droppedItems = droppedItems,
+                            categoryMedia = categoryMedia,
+                            customCategories = customCategories,
+                            categoryAssignments = categoryAssignments,
+                            visibleHomeAddonRails = visibleHomeAddonRails,
+                            upNextReleases = upNextReleases,
+                            upNextReleasesState = upNextReleasesState,
+                            heroSettings = heroSettings,
+                            heroSettingsState = heroSettingsState,
+                            continueTrackingStyle = continueTrackingStyle,
+                            posterStyle = posterStyle,
+                            posterWidthDp = posterWidthDp,
+                            posterHeightDp = posterHeightDp,
+                            coverScale = coverScale,
+                            shelfLimit = shelfLimit,
+                            statsSnapshot = statsSnapshot,
+                            haptic = haptic,
+                            actions = actions,
+                            onShowActionSheet = { actionSheetItem = it }
+                        )
                     }
-
-                    HomeRowKey.DISCOVER_TASTE_MATCHED -> {
-                        if (tasteMatchedSeed != null && tasteMatchedItems.isNotEmpty()) {
-                            item(key = "row_discover_taste_matched") {
-                                TasteMatchedDiscoverSection(
-                                    seed = tasteMatchedSeed,
-                                    items = tasteMatchedItems,
-                                    allMedia = allMedia,
-                                    onItemClick = onItemClick,
-                                    horizontalPadding = 20.dp
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_TOP_10 -> {
-                        if (top10TodayItems.isNotEmpty()) {
-                            item(key = "row_discover_top_10") {
-                                Top10TodayDiscoverSection(
-                                    items = top10TodayItems,
-                                    allMedia = allMedia,
-                                    onItemClick = onItemClick,
-                                    horizontalPadding = 20.dp
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_CRITICS_PICK -> {
-                        val pick = dailyCriticsPick
-                        if (pick != null) {
-                            item(key = "row_discover_critics_pick") {
-                                val libMatch = remember(allMedia, pick) {
-                                    ArtworkModelResolver.findLibraryMatch(
-                                        library = allMedia,
-                                        mediaType = pick.mediaType,
-                                        anilistId = pick.anilistId,
-                                        malId = pick.malId,
-                                        tmdbId = pick.tmdbId,
-                                        imdbId = pick.imdbId,
-                                        vndbId = pick.vndbId,
-                                        openLibraryId = pick.openLibraryId,
-                                        title = pick.title
-                                    )
-                                }
-                                DailyCriticsPickCard(
-                                    item = pick,
-                                    libraryMatch = libMatch,
-                                    onOpenDetails = {
-                                        if (libMatch != null) onItemClick(libMatch.id)
-                                        else onPreviewSearchItem(pick)
-                                    },
-                                    onAddToLibrary = { onAddSearchItem(pick) },
-                                    horizontalPadding = 20.dp
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_SWIPE_QUEUE -> {
-                        item(key = "row_discover_swipe_queue") {
-                            val queuePreview = remember(
-                                allMedia,
-                                top10TodayItems,
-                                tasteMatchedItems,
-                                curatedRowItems,
-                                streamingServiceTitles,
-                                skippedSwipeKeys
-                            ) {
-                                actions.onBuildSwipeQueue(allMedia)
-                            }
-                            DiscoveryQueueLauncherCard(
-                                queueItems = queuePreview,
-                                onStartSwiping = { showHomeSwipeQueueSheet = true },
-                                horizontalPadding = 20.dp
-                            )
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_STREAMING -> {
-                        val showStreamingOnHome = selectedCategory == MediaType.ALL ||
-                            selectedCategory == MediaType.MOVIE ||
-                            selectedCategory == MediaType.SHOW ||
-                            selectedCategory == MediaType.ANIME
-                        if (showStreamingOnHome && (streamingProviders.isNotEmpty() || streamingServiceTitles.isNotEmpty())) {
-                            item(key = "row_discover_streaming") {
-                                StreamingServiceDiscoverSection(
-                                    providers = streamingProviders,
-                                    selectedProviderId = selectedStreamingProviderId,
-                                    regionPref = watchRegionPref,
-                                    titles = streamingServiceTitles,
-                                    isLoadingTitles = isLoadingStreamingTitles,
-                                    allMedia = allMedia,
-                                    onSelectProvider = { provId ->
-                                        actions.onSelectStreamingProvider(provId, watchRegionPref, selectedCategory, tmdbApiKey)
-                                    },
-                                    onSelectRegionPref = { chosen ->
-                                        actions.onSelectWatchRegion(chosen)
-                                    },
-                                    onItemClick = onItemClick,
-                                    horizontalPadding = 20.dp
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_CURATED -> {
-                        val showCuratedOnHome = selectedCategory == MediaType.ALL ||
-                            selectedCategory == MediaType.MOVIE ||
-                            selectedCategory == MediaType.SHOW
-                        if (showCuratedOnHome) {
-                            item(key = "row_discover_curated") {
-                                CuratedFilterDiscoverSection(
-                                    selectedRowKey = selectedCuratedRowKey,
-                                    items = curatedRowItems,
-                                    isLoading = isLoadingCuratedRow,
-                                    allMedia = allMedia,
-                                    onSelectRow = { rowKey ->
-                                        actions.onSelectCuratedRow(rowKey, tmdbApiKey)
-                                    },
-                                    onItemClick = onItemClick,
-                                    horizontalPadding = 20.dp
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.TRENDING -> {
-                        val shownTrending = if (shelfLimit == Int.MAX_VALUE) categoryTrending else categoryTrending.take(shelfLimit)
-                        if (shownTrending.isNotEmpty()) {
-                            item(key = "row_trending") {
-                                HomeDiscoverSearchShelf(
-                                    title = "Trending Now",
-                                    actionLabel = "Discover",
-                                    items = shownTrending,
-                                    allMedia = allMedia,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = onNavigateToDiscover,
-                                    onItemClick = onItemClick,
-                                    onPreviewSearchItem = onPreviewSearchItem
-                                )
-                            }
-                        }
-                    }
-
-                    HomeRowKey.DISCOVER_ANIME,
-                    HomeRowKey.DISCOVER_MANGA,
-                    HomeRowKey.DISCOVER_COMICS,
-                    HomeRowKey.DISCOVER_NOVELS,
-                    HomeRowKey.DISCOVER_BOOKS,
-                    HomeRowKey.DISCOVER_SHOWS,
-                    HomeRowKey.DISCOVER_MOVIES,
-                    HomeRowKey.DISCOVER_GAMES,
-                    HomeRowKey.DISCOVER_VNS,
-                    HomeRowKey.DISCOVER_FANFICTION -> {
-                        item(key = "row_${row.key.name}") {
-                            LaunchedEffect(row.key) {
-                                onRequestDiscoverShelf(row.key)
-                            }
-                            val rawShelfItems = categoryDiscoverShelves[row.key].orEmpty().filterNot { item ->
-                                item.mediaType == MediaType.FANFICTION &&
-                                    com.omnitrack.app.ui.components.shouldHideFanficItem(item.fanficRating, fanficNsfwMode)
-                            }
-                            val shelfItems = if (shelfLimit == Int.MAX_VALUE) rawShelfItems else rawShelfItems.take(shelfLimit)
-                            if (shelfItems.isEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HomeShelfHeader(
-                                        title = row.key.displayName,
-                                        actionLabel = "Discover",
-                                        onActionClick = onNavigateToDiscover
-                                    )
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(4, key = { "hskel_${row.key.name}_$it" }) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(posterWidthDp)
-                                                    .height(posterHeightDp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color.White.copy(alpha = 0.06f))
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                HomeDiscoverSearchShelf(
-                                    title = row.key.displayName,
-                                    actionLabel = "Discover",
-                                    items = shelfItems,
-                                    allMedia = allMedia,
-                                    cardWidth = posterWidthDp,
-                                    cardHeight = posterHeightDp,
-                                    onActionClick = onNavigateToDiscover,
-                                    onItemClick = onItemClick,
-                                    onPreviewSearchItem = onPreviewSearchItem,
-                                    onLoadMore = if (isUnlimitedShelf) ({ onLoadMoreDiscoverShelf(row.key) }) else null
-                                )
-                            }
-                        }
+                    else -> {
+                        homeDashboardDiscoverRow(
+                            rowKey = row.key,
+                            selectedCategory = selectedCategory,
+                            allMedia = allMedia,
+                            highlights = highlights,
+                            categoryTrending = categoryTrending,
+                            categoryDiscoverShelves = categoryDiscoverShelves,
+                            fanficNsfwMode = fanficNsfwMode,
+                            tmdbApiKey = tmdbApiKey,
+                            posterWidthDp = posterWidthDp,
+                            posterHeightDp = posterHeightDp,
+                            shelfLimit = shelfLimit,
+                            isUnlimitedShelf = isUnlimitedShelf,
+                            actions = actions,
+                            onOpenSwipeQueueSheet = { showHomeSwipeQueueSheet = true }
+                        )
                     }
                 }
             }
         }
 
-        // Translucent Floating Top Header
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            AmoledBlack.copy(alpha = 0.86f),
-                            AmoledBlack.copy(alpha = 0.45f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .clickable { categoryMenuExpanded = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = if (selectedCategory == MediaType.ALL) "All Media" else selectedCategory.displayName,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Filter Category",
-                        tint = AccentGold,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+        HomeDashboardTopBar(
+            selectedCategory = selectedCategory,
+            categoryMenuExpanded = categoryMenuExpanded,
+            visibleFilterTabs = visibleFilterTabs,
+            fanfictionEnabled = fanfictionEnabled,
+            hasUpdateAvailable = hasUpdateAvailable,
+            onToggleMenu = { categoryMenuExpanded = it },
+            onSelectCategory = { selectedCategory = it },
+            onOpenUpdate = onOpenUpdate,
+            onOpenCalendar = onOpenCalendar,
+            onOpenSearch = onOpenSearch,
+            onOpenCustomizer = onOpenCustomizer,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
-                DropdownMenu(
-                    expanded = categoryMenuExpanded,
-                    onDismissRequest = { categoryMenuExpanded = false },
-                    containerColor = AmoledBlack
-                ) {
-                    visibleFilterTabs.filter { fanfictionEnabled || it != MediaType.FANFICTION }.forEach { type ->
-                        val selected = type == selectedCategory
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (type == MediaType.ALL) "All Media" else type.displayName,
-                                        color = if (selected) AccentGold else TextPrimary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.5.sp
-                                    )
-                                }
-                            },
-                            onClick = {
-                                selectedCategory = type
-                                categoryMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (hasUpdateAvailable) {
-                    HeroHeaderIconButton(
-                        icon = Icons.Default.SystemUpdate,
-                        contentDescription = "App Update Available",
-                        tint = AccentGold,
-                        onClick = onOpenUpdate
-                    )
-                }
-                HeroHeaderIconButton(
-                    icon = Icons.Default.CalendarMonth,
-                    contentDescription = "Release Calendar",
-                    tint = TextPrimary,
-                    onClick = onOpenCalendar
-                )
-                HeroHeaderIconButton(
-                    icon = Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = TextPrimary,
-                    onClick = onOpenSearch
-                )
-                HeroHeaderIconButton(
-                    icon = Icons.Default.Tune,
-                    contentDescription = "Customize Home Layout",
-                    tint = AccentGold,
-                    onClick = onOpenCustomizer
-                )
-            }
-        }
-
-        // Long-press quick-action sheet for Continue Tracking cards
         val sheetTarget = actionSheetItem
         if (sheetTarget != null) {
-            val coverThumb = remember(sheetTarget.customCoverPath, sheetTarget.customBannerPath, sheetTarget.artworkRole, sheetTarget.coverUrl, sheetTarget.bannerUrl) {
-                ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(sheetTarget), preferGridThumbnail = true)
-            }
-            val sheetThumbReq = rememberBoundedArtworkRequest(
-                model = coverThumb,
-                widthPx = 160,
-                heightPx = 240,
-                scale = Scale.FILL,
-                crossfade = false
+            HomeDashboardContinueActionSheet(
+                sheetTarget = sheetTarget,
+                onDismiss = { actionSheetItem = null },
+                onItemClick = onItemClick,
+                onQuickProgress = onQuickProgress,
+                onMarkCompleted = onMarkCompleted,
+                onSetStatus = onSetStatus
             )
-            ModalBottomSheet(
-                onDismissRequest = { actionSheetItem = null },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = AmoledBlack,
-                dragHandle = null
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AmoledBlack)
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                        .padding(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 38.dp, height = 4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .height(64.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DarkSurfaceCard)
-                        ) {
-                            if (coverThumb != null) {
-                                AsyncImage(
-                                    model = sheetThumbReq ?: coverThumb,
-                                    contentDescription = sheetTarget.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else if (sheetTarget.mediaType == MediaType.FANFICTION) {
-                                FanficTypographicCover(
-                                    title = sheetTarget.title,
-                                    author = sheetTarget.bookAuthor,
-                                    primaryFandom = sheetTarget.fanficPrimaryFandom,
-                                    sourceSite = sheetTarget.fanficSourceSite,
-                                    ratingCode = sheetTarget.fanficRating,
-                                    wordCount = sheetTarget.fanficWordCount,
-                                    isCrossover = sheetTarget.fanficIsCrossover,
-                                    compact = true,
-                                    isBlurred = false
-                                )
-                            } else if (shouldUseEditorialCoverFallback(
-                                    mediaType = sheetTarget.mediaType,
-                                    isCustomEntry = sheetTarget.isCustomEntry,
-                                    localEpubUri = sheetTarget.localEpubUri,
-                                    platform = sheetTarget.platform
-                                )
-                            ) {
-                                EditorialTypographicCover(
-                                    title = sheetTarget.title,
-                                    author = sheetTarget.bookAuthor,
-                                    badgeLabel = resolveEditorialCoverBadge(
-                                        mediaType = sheetTarget.mediaType,
-                                        isCustomEntry = sheetTarget.isCustomEntry,
-                                        localEpubUri = sheetTarget.localEpubUri,
-                                        platform = sheetTarget.platform
-                                    ),
-                                    footerLabel = sheetTarget.mediaType.displayName,
-                                    compact = true
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = sheetTarget.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = formatConciseProgress(sheetTarget).ifBlank { sheetTarget.mediaType.displayName },
-                                fontSize = 12.5.sp,
-                                color = AccentGold,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                    ContinueActionSheetRow(
-                        icon = Icons.Default.Info,
-                        label = "Go to Details",
-                        onClick = {
-                            actionSheetItem = null
-                            onItemClick(sheetTarget.id)
-                        }
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
-                    ContinueActionSheetRow(
-                        icon = Icons.Default.Add,
-                        label = heroPrimaryCtaLabel(sheetTarget),
-                        accent = true,
-                        onClick = {
-                            actionSheetItem = null
-                            onQuickProgress(sheetTarget)
-                        }
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
-                    ContinueActionSheetRow(
-                        icon = Icons.Default.Check,
-                        label = "Mark Completed",
-                        onClick = {
-                            actionSheetItem = null
-                            onMarkCompleted(sheetTarget)
-                        }
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
-                    ContinueActionSheetRow(
-                        icon = Icons.Default.Pause,
-                        label = "Move to On Hold",
-                        onClick = {
-                            actionSheetItem = null
-                            onSetStatus(sheetTarget, TrackingStatus.ON_HOLD)
-                        }
-                    )
-                }
-            }
         }
 
         if (showHomeSwipeQueueSheet) {
-            val homeQueue = remember(
-                allMedia,
-                top10TodayItems,
-                tasteMatchedItems,
-                curatedRowItems,
-                streamingServiceTitles,
-                skippedSwipeKeys
-            ) {
-                actions.onBuildSwipeQueue(allMedia)
-            }
-            SwipeDiscoveryQueueSheet(
-                queueItems = homeQueue,
-                onAddPlanToWatch = { picked ->
-                    (onAddFromQueue ?: onAddSearchItem)(picked)
-                    actions.onSkipSwipeQueueItem(picked)
-                },
-                onSkip = { skipped ->
-                    actions.onSkipSwipeQueueItem(skipped)
-                },
-                onUndoSkip = { restored ->
-                    actions.onUnskipSwipeQueueItem(restored)
-                },
-                promptCategoriesInQueue = highlights.promptCategoriesInQueue,
-                promptGroupInQueue = highlights.promptGroupInQueue,
-                onTogglePromptCategoriesInQueue = actions.onTogglePromptCategoriesInQueue,
-                onTogglePromptGroupInQueue = actions.onTogglePromptGroupInQueue,
-                onUndoAdd = { undone ->
-                    actions.onUndoAddSwipeQueueItem(undone)
-                },
-                onOpenDetails = { picked ->
-                    val inLib = ArtworkModelResolver.findLibraryMatch(
-                        library = allMedia,
-                        mediaType = picked.mediaType,
-                        anilistId = picked.anilistId,
-                        malId = picked.malId,
-                        tmdbId = picked.tmdbId,
-                        imdbId = picked.imdbId,
-                        vndbId = picked.vndbId,
-                        openLibraryId = picked.openLibraryId,
-                        title = picked.title
-                    )
-                    if (inLib != null) {
-                        onItemClick(inLib.id)
-                    } else {
-                        onPreviewSearchItem(picked)
-                    }
-                },
+            HomeDashboardSwipeQueueSheet(
+                allMedia = allMedia,
+                highlights = highlights,
+                actions = actions,
                 onDismiss = { showHomeSwipeQueueSheet = false }
             )
         }
     }
+}
+
+private fun LazyListScope.homeDashboardPrimaryRow(
+    rowKey: HomeRowKey,
+    selectedCategory: MediaType,
+    allMedia: List<MediaCardSummary>,
+    continueItems: List<MediaCardSummary>,
+    recentItems: List<MediaCardSummary>,
+    planItems: List<MediaCardSummary>,
+    favoriteItems: List<MediaCardSummary>,
+    completedItems: List<MediaCardSummary>,
+    onHoldItems: List<MediaCardSummary>,
+    droppedItems: List<MediaCardSummary>,
+    categoryMedia: List<MediaCardSummary>,
+    customCategories: List<CategoryEntity>,
+    categoryAssignments: Map<Long, Set<Long>>,
+    visibleHomeAddonRails: List<com.omnitrack.app.data.addons.AddonCatalogRail>,
+    upNextReleases: List<CalendarReleaseItem>,
+    upNextReleasesState: androidx.compose.runtime.State<List<CalendarReleaseItem>>,
+    heroSettings: HomeHeroSettings,
+    heroSettingsState: androidx.compose.runtime.State<HomeHeroSettings>,
+    continueTrackingStyle: ContinueTrackingStyle,
+    posterStyle: com.omnitrack.app.data.preferences.PosterCardStyle,
+    posterWidthDp: Dp,
+    posterHeightDp: Dp,
+    coverScale: Float,
+    shelfLimit: Int,
+    statsSnapshot: Triple<Int, Int, Int>,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    actions: HomeDashboardActions,
+    onShowActionSheet: (MediaCardSummary) -> Unit
+) {
+    when (rowKey) {
+        HomeRowKey.CONTINUE -> {
+            if (continueItems.isNotEmpty()) {
+                item(key = "row_continue") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeShelfHeader(
+                            title = "Continue Tracking",
+                            actionLabel = "Library",
+                            onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) }
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(continueItems, key = { "cont_${it.id}" }) { item ->
+                                ContinueTrackingCard(
+                                    item = item,
+                                    style = continueTrackingStyle,
+                                    posterStyle = posterStyle,
+                                    coverScale = coverScale,
+                                    posterWidthDp = posterWidthDp,
+                                    showQuickPlus = heroSettings.showQuickPlusOnContinue,
+                                    onClick = { actions.onItemClick(item.id) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onShowActionSheet(item)
+                                    },
+                                    onQuickProgress = { actions.onQuickProgress(item) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HomeRowKey.UP_NEXT -> {
+            if (upNextReleases.isNotEmpty()) {
+                item(key = "row_up_next_${heroSettings.homeDashboardStyle}") {
+                    val activeUpNext = upNextReleasesState.value
+                    val activeHeroSettings = heroSettingsState.value
+                    val openRelease: (CalendarReleaseItem) -> Unit = { release ->
+                        if (release.localMediaId != null) {
+                            actions.onItemClick(release.localMediaId)
+                        } else {
+                            val safeSource = when (release.mediaType) {
+                                MediaType.COMIC -> "Metron"
+                                MediaType.SHOW -> "TVMaze"
+                                MediaType.MOVIE -> "TMDb"
+                                MediaType.MANGA -> "MangaDex"
+                                MediaType.NOVEL -> if (release.anilistId != null) "AniList" else "RanobeDB"
+                                MediaType.BOOK -> "Hardcover"
+                                MediaType.GAME -> "Steam"
+                                MediaType.VISUAL_NOVEL -> "VNDB"
+                                MediaType.FANFICTION -> "AO3"
+                                else -> "AniList"
+                            }
+                            actions.onPreviewSearchItem(
+                                SearchResultItem(
+                                    title = release.title,
+                                    nativeTitle = release.titleNative,
+                                    coverUrl = release.coverUrl,
+                                    mediaType = release.mediaType,
+                                    sourceProvider = safeSource,
+                                    anilistId = release.anilistId,
+                                    malId = release.malId,
+                                    tmdbId = release.tmdbId,
+                                    imdbId = release.imdbId,
+                                    vndbId = release.vndbId,
+                                    steamAppId = release.steamAppId,
+                                    igdbId = release.igdbId,
+                                    hardcoverId = release.hardcoverId,
+                                    mangadexId = release.mangadexId,
+                                    metronId = release.metronId,
+                                    comicPublisher = if (release.mediaType == MediaType.COMIC) {
+                                        release.formatLabel.takeIf { it.isNotBlank() && it != "COMIC" }
+                                    } else null
+                                )
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeShelfHeader(
+                            title = "Up Next & Airing",
+                            actionLabel = "Calendar",
+                            onActionClick = actions.onOpenCalendar
+                        )
+                        if (activeHeroSettings.homeDashboardStyle.equals("COMPACT", ignoreCase = true)) {
+                            val compactSlice = remember(activeUpNext) { activeUpNext.take(5) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                            ) {
+                                compactSlice.forEachIndexed { idx, release ->
+                                    UpNextCompactRow(release = release, onClick = { openRelease(release) })
+                                    if (idx < compactSlice.lastIndex) {
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(activeUpNext, key = { "up_${it.id}" }) { release ->
+                                    UpNextCalendarCard(release = release, onClick = { openRelease(release) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HomeRowKey.STATS -> {
+            item(key = "row_stats_${heroSettings.homeDashboardStyle}") {
+                HomeDashboardStatsStripItem(
+                    dashboardStyle = heroSettings.homeDashboardStyle,
+                    statsSnapshot = statsSnapshot,
+                    onOpenHeatmap = actions.onOpenHeatmap,
+                    onNavigateToHistory = actions.onNavigateToHistory
+                )
+            }
+        }
+
+        HomeRowKey.RECENT -> {
+            if (recentItems.isNotEmpty()) {
+                item(key = "row_recent") {
+                    MediaSummaryRail(
+                        title = "Recently Updated",
+                        actionLabel = "View All",
+                        items = recentItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.PLAN -> {
+            if (planItems.isNotEmpty()) {
+                item(key = "row_plan") {
+                    MediaSummaryRail(
+                        title = TrackingStatus.PLAN_TO_TRACK.labelFor(selectedCategory),
+                        actionLabel = "Library",
+                        items = planItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.FAVORITES -> {
+            if (favoriteItems.isNotEmpty()) {
+                item(key = "row_favorites") {
+                    MediaSummaryRail(
+                        title = "Favorites & Top Rated",
+                        actionLabel = "Library",
+                        items = favoriteItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.COMPLETED -> {
+            if (completedItems.isNotEmpty()) {
+                item(key = "row_completed") {
+                    MediaSummaryRail(
+                        title = "Completed",
+                        actionLabel = "Library",
+                        items = completedItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.ON_HOLD -> {
+            if (onHoldItems.isNotEmpty()) {
+                item(key = "row_on_hold") {
+                    MediaSummaryRail(
+                        title = "On Hold",
+                        actionLabel = "Library",
+                        items = onHoldItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DROPPED -> {
+            if (droppedItems.isNotEmpty()) {
+                item(key = "row_dropped") {
+                    MediaSummaryRail(
+                        title = "Dropped",
+                        actionLabel = "Library",
+                        items = droppedItems,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = { actions.onNavigateToLibraryCategory(selectedCategory) },
+                        onItemClick = actions.onItemClick
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.CUSTOM_CATEGORIES -> {
+            customCategories.filter { it.isVisible }.forEach { cat ->
+                val rawCatItems = categoryMedia.filter { cat.id in categoryAssignments[it.id].orEmpty() }
+                    .sortedByDescending { it.lastUpdated }
+                val catItems = if (shelfLimit == Int.MAX_VALUE) rawCatItems else rawCatItems.take(shelfLimit)
+                if (catItems.isNotEmpty()) {
+                    item(key = "row_custom_cat_${cat.id}") {
+                        MediaSummaryRail(
+                            title = cat.name,
+                            actionLabel = "Open",
+                            items = catItems,
+                            cardWidth = posterWidthDp,
+                            cardHeight = posterHeightDp,
+                            onActionClick = { actions.onNavigateToCustomCategory(cat.id) },
+                            onItemClick = actions.onItemClick
+                        )
+                    }
+                }
+            }
+        }
+
+        HomeRowKey.CATALOG_ADDONS -> {
+            visibleHomeAddonRails.forEach { rail ->
+                item(key = "home_${rail.railId}", contentType = "discover_shelf") {
+                    HomeDiscoverSearchShelf(
+                        title = rail.title,
+                        subtitle = rail.addonName,
+                        actionLabel = "",
+                        items = rail.items,
+                        allMedia = allMedia,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = actions.onNavigateToDiscover,
+                        onItemClick = actions.onItemClick,
+                        onPreviewSearchItem = actions.onPreviewSearchItem
+                    )
+                }
+            }
+        }
+
+        else -> Unit
+    }
+}
+
+@Composable
+private fun HomeDashboardStatsStripItem(
+    dashboardStyle: String,
+    statsSnapshot: Triple<Int, Int, Int>,
+    onOpenHeatmap: () -> Unit,
+    onNavigateToHistory: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeShelfHeader(
+            title = "Overview",
+            actionLabel = "90d Map",
+            onActionClick = onOpenHeatmap
+        )
+        if (dashboardStyle.equals("COMPACT", ignoreCase = true)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clickable(onClick = onOpenHeatmap)
+            ) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "${statsSnapshot.first} Active", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
+                        Text(text = "${statsSnapshot.second}d Streak", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                        Text("\u00B7", fontSize = 12.sp, color = TextSecondary.copy(alpha = 0.45f))
+                        Text(text = "${statsSnapshot.third} Done", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    }
+                    Text(
+                        text = "History \u203A",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentGold,
+                        modifier = Modifier.clickable(onClick = onNavigateToHistory)
+                    )
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clickable(onClick = onOpenHeatmap)
+            ) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactStatCell(value = "${statsSnapshot.first}", label = "Active", modifier = Modifier.weight(1f))
+                    Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(Color.White.copy(alpha = 0.08f)))
+                    CompactStatCell(value = "${statsSnapshot.second}d", label = "Streak", highlight = true, modifier = Modifier.weight(1f))
+                    Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(Color.White.copy(alpha = 0.08f)))
+                    CompactStatCell(value = "${statsSnapshot.third}", label = "Completed", modifier = Modifier.weight(1f))
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+            }
+        }
+    }
+}
+
+private fun LazyListScope.homeDashboardDiscoverRow(
+    rowKey: HomeRowKey,
+    selectedCategory: MediaType,
+    allMedia: ImmutableList<MediaCardSummary>,
+    highlights: HomeDiscoverHighlightsState,
+    categoryTrending: List<SearchResultItem>,
+    categoryDiscoverShelves: Map<HomeRowKey, List<SearchResultItem>>,
+    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode,
+    tmdbApiKey: String,
+    posterWidthDp: Dp,
+    posterHeightDp: Dp,
+    shelfLimit: Int,
+    isUnlimitedShelf: Boolean,
+    actions: HomeDashboardActions,
+    onOpenSwipeQueueSheet: () -> Unit
+) {
+    when (rowKey) {
+        HomeRowKey.DISCOVER_TASTE_MATCHED -> {
+            if (highlights.tasteMatchedSeed != null && highlights.tasteMatchedItems.isNotEmpty()) {
+                item(key = "row_discover_taste_matched") {
+                    TasteMatchedDiscoverSection(
+                        seed = highlights.tasteMatchedSeed,
+                        items = highlights.tasteMatchedItems,
+                        allMedia = allMedia,
+                        onItemClick = actions.onItemClick,
+                        horizontalPadding = 20.dp
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DISCOVER_TOP_10 -> {
+            if (highlights.top10TodayItems.isNotEmpty()) {
+                item(key = "row_discover_top_10") {
+                    Top10TodayDiscoverSection(
+                        items = highlights.top10TodayItems,
+                        allMedia = allMedia,
+                        onItemClick = actions.onItemClick,
+                        horizontalPadding = 20.dp
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DISCOVER_CRITICS_PICK -> {
+            val pick = highlights.dailyCriticsPick
+            if (pick != null) {
+                item(key = "row_discover_critics_pick") {
+                    val libMatch = remember(allMedia, pick) {
+                        ArtworkModelResolver.findLibraryMatch(
+                            library = allMedia,
+                            mediaType = pick.mediaType,
+                            anilistId = pick.anilistId,
+                            malId = pick.malId,
+                            tmdbId = pick.tmdbId,
+                            imdbId = pick.imdbId,
+                            vndbId = pick.vndbId,
+                            openLibraryId = pick.openLibraryId,
+                            title = pick.title
+                        )
+                    }
+                    DailyCriticsPickCard(
+                        item = pick,
+                        libraryMatch = libMatch,
+                        onOpenDetails = {
+                            if (libMatch != null) actions.onItemClick(libMatch.id)
+                            else actions.onPreviewSearchItem(pick)
+                        },
+                        onAddToLibrary = { actions.onAddSearchItem(pick) },
+                        horizontalPadding = 20.dp
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DISCOVER_SWIPE_QUEUE -> {
+            item(key = "row_discover_swipe_queue") {
+                val queuePreview = remember(
+                    allMedia,
+                    highlights.top10TodayItems,
+                    highlights.tasteMatchedItems,
+                    highlights.curatedRowItems,
+                    highlights.streamingServiceTitles,
+                    highlights.skippedSwipeKeys
+                ) {
+                    actions.onBuildSwipeQueue(allMedia)
+                }
+                DiscoveryQueueLauncherCard(
+                    queueItems = queuePreview,
+                    onStartSwiping = onOpenSwipeQueueSheet,
+                    horizontalPadding = 20.dp
+                )
+            }
+        }
+
+        HomeRowKey.DISCOVER_STREAMING -> {
+            val showStreamingOnHome = selectedCategory == MediaType.ALL ||
+                selectedCategory == MediaType.MOVIE ||
+                selectedCategory == MediaType.SHOW ||
+                selectedCategory == MediaType.ANIME
+            if (showStreamingOnHome && (highlights.streamingProviders.isNotEmpty() || highlights.streamingServiceTitles.isNotEmpty())) {
+                item(key = "row_discover_streaming") {
+                    StreamingServiceDiscoverSection(
+                        providers = highlights.streamingProviders,
+                        selectedProviderId = highlights.selectedStreamingProviderId,
+                        regionPref = highlights.watchRegionPref,
+                        titles = highlights.streamingServiceTitles,
+                        isLoadingTitles = highlights.isLoadingStreamingTitles,
+                        allMedia = allMedia,
+                        onSelectProvider = { provId ->
+                            actions.onSelectStreamingProvider(provId, highlights.watchRegionPref, selectedCategory, tmdbApiKey)
+                        },
+                        onSelectRegionPref = actions.onSelectWatchRegion,
+                        onItemClick = actions.onItemClick,
+                        horizontalPadding = 20.dp
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DISCOVER_CURATED -> {
+            val showCuratedOnHome = selectedCategory == MediaType.ALL ||
+                selectedCategory == MediaType.MOVIE ||
+                selectedCategory == MediaType.SHOW
+            if (showCuratedOnHome) {
+                item(key = "row_discover_curated") {
+                    CuratedFilterDiscoverSection(
+                        selectedRowKey = highlights.selectedCuratedRowKey,
+                        items = highlights.curatedRowItems,
+                        isLoading = highlights.isLoadingCuratedRow,
+                        allMedia = allMedia,
+                        onSelectRow = { rk -> actions.onSelectCuratedRow(rk, tmdbApiKey) },
+                        onItemClick = actions.onItemClick,
+                        horizontalPadding = 20.dp
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.TRENDING -> {
+            val shownTrending = if (shelfLimit == Int.MAX_VALUE) categoryTrending else categoryTrending.take(shelfLimit)
+            if (shownTrending.isNotEmpty()) {
+                item(key = "row_trending") {
+                    HomeDiscoverSearchShelf(
+                        title = "Trending Now",
+                        actionLabel = "Discover",
+                        items = shownTrending,
+                        allMedia = allMedia,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = actions.onNavigateToDiscover,
+                        onItemClick = actions.onItemClick,
+                        onPreviewSearchItem = actions.onPreviewSearchItem
+                    )
+                }
+            }
+        }
+
+        HomeRowKey.DISCOVER_ANIME,
+        HomeRowKey.DISCOVER_MANGA,
+        HomeRowKey.DISCOVER_COMICS,
+        HomeRowKey.DISCOVER_NOVELS,
+        HomeRowKey.DISCOVER_BOOKS,
+        HomeRowKey.DISCOVER_SHOWS,
+        HomeRowKey.DISCOVER_MOVIES,
+        HomeRowKey.DISCOVER_GAMES,
+        HomeRowKey.DISCOVER_VNS,
+        HomeRowKey.DISCOVER_FANFICTION -> {
+            item(key = "row_${rowKey.name}") {
+                LaunchedEffect(rowKey) {
+                    actions.onRequestDiscoverShelf(rowKey)
+                }
+                val rawShelfItems = categoryDiscoverShelves[rowKey].orEmpty().filterNot { item ->
+                    item.mediaType == MediaType.FANFICTION &&
+                        com.omnitrack.app.ui.components.shouldHideFanficItem(item.fanficRating, fanficNsfwMode)
+                }
+                val shelfItems = if (shelfLimit == Int.MAX_VALUE) rawShelfItems else rawShelfItems.take(shelfLimit)
+                if (shelfItems.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeShelfHeader(
+                            title = rowKey.displayName,
+                            actionLabel = "Discover",
+                            onActionClick = actions.onNavigateToDiscover
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(4, key = { "hskel_${rowKey.name}_$it" }) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(posterWidthDp)
+                                        .height(posterHeightDp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    HomeDiscoverSearchShelf(
+                        title = rowKey.displayName,
+                        actionLabel = "Discover",
+                        items = shelfItems,
+                        allMedia = allMedia,
+                        cardWidth = posterWidthDp,
+                        cardHeight = posterHeightDp,
+                        onActionClick = actions.onNavigateToDiscover,
+                        onItemClick = actions.onItemClick,
+                        onPreviewSearchItem = actions.onPreviewSearchItem,
+                        onLoadMore = if (isUnlimitedShelf) ({ actions.onLoadMoreDiscoverShelf(rowKey) }) else null
+                    )
+                }
+            }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun HomeDashboardTopBar(
+    selectedCategory: MediaType,
+    categoryMenuExpanded: Boolean,
+    visibleFilterTabs: ImmutableList<MediaType>,
+    fanfictionEnabled: Boolean,
+    hasUpdateAvailable: Boolean,
+    onToggleMenu: (Boolean) -> Unit,
+    onSelectCategory: (MediaType) -> Unit,
+    onOpenUpdate: () -> Unit,
+    onOpenCalendar: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenCustomizer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        AmoledBlack.copy(alpha = 0.86f),
+                        AmoledBlack.copy(alpha = 0.45f),
+                        Color.Transparent
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .clickable { onToggleMenu(true) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = if (selectedCategory == MediaType.ALL) "All Media" else selectedCategory.displayName,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Filter Category",
+                    tint = AccentGold,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            DropdownMenu(
+                expanded = categoryMenuExpanded,
+                onDismissRequest = { onToggleMenu(false) },
+                containerColor = AmoledBlack
+            ) {
+                visibleFilterTabs.filter { fanfictionEnabled || it != MediaType.FANFICTION }.forEach { type ->
+                    val selected = type == selectedCategory
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (type == MediaType.ALL) "All Media" else type.displayName,
+                                    color = if (selected) AccentGold else TextPrimary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSelectCategory(type)
+                            onToggleMenu(false)
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hasUpdateAvailable) {
+                HeroHeaderIconButton(
+                    icon = Icons.Default.SystemUpdate,
+                    contentDescription = "App Update Available",
+                    tint = AccentGold,
+                    onClick = onOpenUpdate
+                )
+            }
+            HeroHeaderIconButton(
+                icon = Icons.Default.CalendarMonth,
+                contentDescription = "Release Calendar",
+                tint = TextPrimary,
+                onClick = onOpenCalendar
+            )
+            HeroHeaderIconButton(
+                icon = Icons.Default.Search,
+                contentDescription = "Search",
+                tint = TextPrimary,
+                onClick = onOpenSearch
+            )
+            HeroHeaderIconButton(
+                icon = Icons.Default.Tune,
+                contentDescription = "Customize Home Layout",
+                tint = AccentGold,
+                onClick = onOpenCustomizer
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeDashboardContinueActionSheet(
+    sheetTarget: MediaCardSummary,
+    onDismiss: () -> Unit,
+    onItemClick: (Long) -> Unit,
+    onQuickProgress: (MediaCardSummary) -> Unit,
+    onMarkCompleted: (MediaCardSummary) -> Unit,
+    onSetStatus: (MediaCardSummary, TrackingStatus) -> Unit
+) {
+    val coverThumb = remember(sheetTarget.customCoverPath, sheetTarget.customBannerPath, sheetTarget.artworkRole, sheetTarget.coverUrl, sheetTarget.bannerUrl) {
+        ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(sheetTarget), preferGridThumbnail = true)
+    }
+    val sheetThumbReq = rememberBoundedArtworkRequest(
+        model = coverThumb,
+        widthPx = 160,
+        heightPx = 240,
+        scale = Scale.FILL,
+        crossfade = false
+    )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = AmoledBlack,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AmoledBlack)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(64.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(DarkSurfaceCard)
+                ) {
+                    if (coverThumb != null) {
+                        AsyncImage(
+                            model = sheetThumbReq ?: coverThumb,
+                            contentDescription = sheetTarget.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (sheetTarget.mediaType == MediaType.FANFICTION) {
+                        FanficTypographicCover(
+                            title = sheetTarget.title,
+                            author = sheetTarget.bookAuthor,
+                            primaryFandom = sheetTarget.fanficPrimaryFandom,
+                            sourceSite = sheetTarget.fanficSourceSite,
+                            ratingCode = sheetTarget.fanficRating,
+                            wordCount = sheetTarget.fanficWordCount,
+                            isCrossover = sheetTarget.fanficIsCrossover,
+                            compact = true,
+                            isBlurred = false
+                        )
+                    } else if (shouldUseEditorialCoverFallback(
+                            mediaType = sheetTarget.mediaType,
+                            isCustomEntry = sheetTarget.isCustomEntry,
+                            localEpubUri = sheetTarget.localEpubUri,
+                            platform = sheetTarget.platform
+                        )
+                    ) {
+                        EditorialTypographicCover(
+                            title = sheetTarget.title,
+                            author = sheetTarget.bookAuthor,
+                            badgeLabel = resolveEditorialCoverBadge(
+                                mediaType = sheetTarget.mediaType,
+                                isCustomEntry = sheetTarget.isCustomEntry,
+                                localEpubUri = sheetTarget.localEpubUri,
+                                platform = sheetTarget.platform
+                            ),
+                            footerLabel = sheetTarget.mediaType.displayName,
+                            compact = true
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = sheetTarget.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = formatConciseProgress(sheetTarget).ifBlank { sheetTarget.mediaType.displayName },
+                        fontSize = 12.5.sp,
+                        color = AccentGold,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+            ContinueActionSheetRow(
+                icon = Icons.Default.Info,
+                label = "Go to Details",
+                onClick = {
+                    onDismiss()
+                    onItemClick(sheetTarget.id)
+                }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+            ContinueActionSheetRow(
+                icon = Icons.Default.Add,
+                label = heroPrimaryCtaLabel(sheetTarget),
+                accent = true,
+                onClick = {
+                    onDismiss()
+                    onQuickProgress(sheetTarget)
+                }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+            ContinueActionSheetRow(
+                icon = Icons.Default.Check,
+                label = "Mark Completed",
+                onClick = {
+                    onDismiss()
+                    onMarkCompleted(sheetTarget)
+                }
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+            ContinueActionSheetRow(
+                icon = Icons.Default.Pause,
+                label = "Move to On Hold",
+                onClick = {
+                    onDismiss()
+                    onSetStatus(sheetTarget, TrackingStatus.ON_HOLD)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeDashboardSwipeQueueSheet(
+    allMedia: ImmutableList<MediaCardSummary>,
+    highlights: HomeDiscoverHighlightsState,
+    actions: HomeDashboardActions,
+    onDismiss: () -> Unit
+) {
+    val homeQueue = remember(
+        allMedia,
+        highlights.top10TodayItems,
+        highlights.tasteMatchedItems,
+        highlights.curatedRowItems,
+        highlights.streamingServiceTitles,
+        highlights.skippedSwipeKeys
+    ) {
+        actions.onBuildSwipeQueue(allMedia)
+    }
+    SwipeDiscoveryQueueSheet(
+        queueItems = homeQueue,
+        onAddPlanToWatch = { picked ->
+            (actions.onAddFromQueue ?: actions.onAddSearchItem)(picked)
+            actions.onSkipSwipeQueueItem(picked)
+        },
+        onSkip = { skipped -> actions.onSkipSwipeQueueItem(skipped) },
+        onUndoSkip = { restored -> actions.onUnskipSwipeQueueItem(restored) },
+        promptCategoriesInQueue = highlights.promptCategoriesInQueue,
+        promptGroupInQueue = highlights.promptGroupInQueue,
+        onTogglePromptCategoriesInQueue = actions.onTogglePromptCategoriesInQueue,
+        onTogglePromptGroupInQueue = actions.onTogglePromptGroupInQueue,
+        onUndoAdd = { undone -> actions.onUndoAddSwipeQueueItem(undone) },
+        onOpenDetails = { picked ->
+            val inLib = ArtworkModelResolver.findLibraryMatch(
+                library = allMedia,
+                mediaType = picked.mediaType,
+                anilistId = picked.anilistId,
+                malId = picked.malId,
+                tmdbId = picked.tmdbId,
+                imdbId = picked.imdbId,
+                vndbId = picked.vndbId,
+                openLibraryId = picked.openLibraryId,
+                title = picked.title
+            )
+            if (inLib != null) actions.onItemClick(inLib.id)
+            else actions.onPreviewSearchItem(picked)
+        },
+        onDismiss = onDismiss
+    )
 }
 
 @Composable

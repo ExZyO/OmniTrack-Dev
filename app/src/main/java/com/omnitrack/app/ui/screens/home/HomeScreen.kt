@@ -70,6 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -204,6 +205,99 @@ private data class LibraryGroupTab(
     val trackerKey: String? = null
 )
 
+@Stable
+private class HomeLibraryFilterState(
+    selectedMangaSubtypeInit: String = "ALL",
+    selectedNovelSubtypeInit: String = "ALL",
+    selectedVnOriginSubtypeInit: String = "ALL",
+    selectedVnLengthSubtypeInit: String = "ALL",
+    selectedGamePlatformInit: String = "ALL",
+    selectedGameCompletionInit: String = "ALL",
+    selectedBookFormatInit: String = "ALL",
+    selectedBookCategoryInit: String = "ALL",
+    selectedComicPublisherInit: String = "ALL",
+    selectedComicFormatInit: String = "ALL",
+    selectedFanficSitesRawInit: String = "",
+    selectedFanficRatingInit: String = "ALL",
+    selectedFanficStatusInit: String = "ALL",
+    selectedFanficMinWordsInit: Int = 0,
+    fanficCrossoverOnlyInit: Boolean = false,
+    fanficTagFilterInit: String = "",
+    randomShuffleNonceInit: Int = 0
+) {
+    var selectedMangaSubtype by mutableStateOf(selectedMangaSubtypeInit)
+    var selectedNovelSubtype by mutableStateOf(selectedNovelSubtypeInit)
+    var selectedVnOriginSubtype by mutableStateOf(selectedVnOriginSubtypeInit)
+    var selectedVnLengthSubtype by mutableStateOf(selectedVnLengthSubtypeInit)
+    var selectedGamePlatform by mutableStateOf(selectedGamePlatformInit)
+    var selectedGameCompletion by mutableStateOf(selectedGameCompletionInit)
+    var selectedBookFormat by mutableStateOf(selectedBookFormatInit)
+    var selectedBookCategory by mutableStateOf(selectedBookCategoryInit)
+    var selectedComicPublisher by mutableStateOf(selectedComicPublisherInit)
+    var selectedComicFormat by mutableStateOf(selectedComicFormatInit)
+    var selectedFanficSitesRaw by mutableStateOf(selectedFanficSitesRawInit)
+    val selectedFanficSites: Set<String>
+        get() = selectedFanficSitesRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    var selectedFanficRating by mutableStateOf(selectedFanficRatingInit)
+    var selectedFanficStatus by mutableStateOf(selectedFanficStatusInit)
+    var selectedFanficMinWords by mutableIntStateOf(selectedFanficMinWordsInit)
+    var fanficCrossoverOnly by mutableStateOf(fanficCrossoverOnlyInit)
+    var fanficTagFilter by mutableStateOf(fanficTagFilterInit)
+    var randomShuffleNonce by mutableIntStateOf(randomShuffleNonceInit)
+
+    fun resetAll() {
+        selectedMangaSubtype = "ALL"
+        selectedNovelSubtype = "ALL"
+        selectedVnOriginSubtype = "ALL"
+        selectedVnLengthSubtype = "ALL"
+        selectedGamePlatform = "ALL"
+        selectedGameCompletion = "ALL"
+        selectedBookFormat = "ALL"
+        selectedBookCategory = "ALL"
+        selectedComicPublisher = "ALL"
+        selectedComicFormat = "ALL"
+        selectedFanficSitesRaw = ""
+        selectedFanficRating = "ALL"
+        selectedFanficStatus = "ALL"
+        selectedFanficMinWords = 0
+        fanficCrossoverOnly = false
+        fanficTagFilter = ""
+    }
+}
+
+@Stable
+private class HomeScreenUiModalState {
+    var currentNavDestination by mutableStateOf(NavDestination.HOME)
+    var showDiagnostics by mutableStateOf(false)
+    var availableUpdate by mutableStateOf<AppRelease?>(null)
+    var showUpdateSheet by mutableStateOf(false)
+    var showHomeCustomizerSheet by mutableStateOf(false)
+    var showDiscoverCustomizerSheet by mutableStateOf(false)
+    var showActivityHeatmapSheet by mutableStateOf(false)
+    var showLibraryFilterSheet by mutableStateOf(false)
+    var librarySheetActiveTab by mutableIntStateOf(0)
+    var showMultiSelectCategoriesSheet by mutableStateOf(false)
+    var showBatchGroupSheet by mutableStateOf(false)
+    var pendingOrganizeAdded by mutableStateOf<Triple<Long, String, Boolean>?>(null)
+    var showCustomEntrySheet by mutableStateOf(false)
+    var customEntryInitTitle by mutableStateOf("")
+    var customEntryInitType by mutableStateOf(MediaType.NOVEL)
+    var isSearchVisible by mutableStateOf(false)
+    var searchFocusTrigger by mutableIntStateOf(0)
+    var searchQuery by mutableStateOf("")
+    var debouncedSearchQuery by mutableStateOf("")
+    var isLibraryMultiSelect by mutableStateOf(false)
+    var isHistoryMultiSelect by mutableStateOf(false)
+    var selectedLibraryIds by mutableStateOf(setOf<Long>())
+    var artworkPickerMediaId by mutableStateOf<Long?>(null)
+    var showBatchDeleteConfirm by mutableStateOf(false)
+    var pendingLibraryTabKey by mutableStateOf<String?>(null)
+    var savedLibraryTabKey by mutableStateOf<String?>(null)
+    var showFanficImportSheet by mutableStateOf(false)
+    var fanficImportInitialTab by mutableIntStateOf(0)
+    var fanficImportInitialUrl by mutableStateOf("")
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -246,15 +340,23 @@ fun HomeScreen(
     val visibleMediaTypes = remember(mediaCategoryPrefs) {
         mediaCategoryPrefs.visibleMediaTypes()
     }
+    val modalState = remember { HomeScreenUiModalState() }
+    val libFilters = remember { HomeLibraryFilterState() }
+    var savedDestName by rememberSaveable { mutableStateOf(NavDestination.HOME.name) }
+    LaunchedEffect(modalState.currentNavDestination) {
+        savedDestName = modalState.currentNavDestination.name
+    }
+    LaunchedEffect(Unit) {
+        runCatching { NavDestination.valueOf(savedDestName) }.getOrNull()?.let { restored ->
+            modalState.currentNavDestination = restored
+        }
+    }
     val sharedFanficUrl by com.omnitrack.app.SharedFanficUrlBus.pendingUrl.collectAsState()
-    var showFanficImportSheet by remember { mutableStateOf(false) }
-    var fanficImportInitialTab by remember { mutableIntStateOf(0) }
-    var fanficImportInitialUrl by remember { mutableStateOf("") }
     LaunchedEffect(sharedFanficUrl) {
         val shared = sharedFanficUrl ?: return@LaunchedEffect
-        fanficImportInitialTab = 0
-        fanficImportInitialUrl = shared
-        showFanficImportSheet = true
+        modalState.fanficImportInitialTab = 0
+        modalState.fanficImportInitialUrl = shared
+        modalState.showFanficImportSheet = true
         com.omnitrack.app.SharedFanficUrlBus.consume()
     }
 
@@ -287,38 +389,10 @@ fun HomeScreen(
     val tabGridStates = viewModel.tabGridStates
     val tabListStates = viewModel.tabListStates
 
-    var currentNavDestination by rememberSaveable { mutableStateOf(NavDestination.HOME) }
-    var showDiagnostics by remember { mutableStateOf(false) }
-    var availableUpdate by remember { mutableStateOf<AppRelease?>(null) }
-    var showUpdateSheet by remember { mutableStateOf(false) }
-    var showHomeCustomizerSheet by remember { mutableStateOf(false) }
-    var showDiscoverCustomizerSheet by remember { mutableStateOf(false) }
-    var showActivityHeatmapSheet by remember { mutableStateOf(false) }
-    var showLibraryFilterSheet by rememberSaveable { mutableStateOf(false) }
-    var librarySheetActiveTab by rememberSaveable { mutableIntStateOf(0) }
-    var showMultiSelectCategoriesSheet by remember { mutableStateOf(false) }
-    var showBatchGroupSheet by remember { mutableStateOf(false) }
-    var pendingOrganizeAdded by remember { mutableStateOf<Triple<Long, String, Boolean>?>(null) }
-    var showCustomEntrySheet by remember { mutableStateOf(false) }
-    var customEntryInitTitle by remember { mutableStateOf("") }
-    var customEntryInitType by remember { mutableStateOf(MediaType.NOVEL) }
-    var isSearchVisible by rememberSaveable { mutableStateOf(false) }
-    var searchFocusTrigger by remember { mutableIntStateOf(0) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
-    var randomShuffleNonce by rememberSaveable { mutableIntStateOf(0) }
-    var isLibraryMultiSelect by remember { mutableStateOf(false) }
-    var isHistoryMultiSelect by remember { mutableStateOf(false) }
-    var selectedLibraryIds by remember { mutableStateOf(setOf<Long>()) }
-    var artworkPickerMediaId by remember { mutableStateOf<Long?>(null) }
-    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
-    var pendingLibraryTabKey by remember { mutableStateOf<String?>(null) }
-    var savedLibraryTabKey by rememberSaveable { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(searchQuery) {
-        if (searchQuery == debouncedSearchQuery) return@LaunchedEffect
-        delay(if (searchQuery.isBlank()) 45L else 120L)
-        debouncedSearchQuery = searchQuery
+    LaunchedEffect(modalState.searchQuery) {
+        if (modalState.searchQuery == modalState.debouncedSearchQuery) return@LaunchedEffect
+        delay(if (modalState.searchQuery.isBlank()) 45L else 120L)
+        modalState.debouncedSearchQuery = modalState.searchQuery
     }
 
     val undoEvent by viewModel.undoEvent.collectAsState()
@@ -335,25 +409,6 @@ fun HomeScreen(
             viewModel.dismissUndoEvent()
         }
     }
-    var selectedMangaSubtype by rememberSaveable { mutableStateOf("ALL") }
-    var selectedNovelSubtype by rememberSaveable { mutableStateOf("ALL") }
-    var selectedVnOriginSubtype by rememberSaveable { mutableStateOf("ALL") }
-    var selectedVnLengthSubtype by rememberSaveable { mutableStateOf("ALL") }
-    var selectedGamePlatform by rememberSaveable { mutableStateOf("ALL") }
-    var selectedGameCompletion by rememberSaveable { mutableStateOf("ALL") }
-    var selectedBookFormat by rememberSaveable { mutableStateOf("ALL") }
-    var selectedBookCategory by rememberSaveable { mutableStateOf("ALL") }
-    var selectedComicPublisher by rememberSaveable { mutableStateOf("ALL") }
-    var selectedComicFormat by rememberSaveable { mutableStateOf("ALL") }
-    var selectedFanficSitesRaw by rememberSaveable { mutableStateOf("") }
-    val selectedFanficSites = remember(selectedFanficSitesRaw) {
-        selectedFanficSitesRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
-    var selectedFanficRating by rememberSaveable { mutableStateOf("ALL") }
-    var selectedFanficStatus by rememberSaveable { mutableStateOf("ALL") }
-    var selectedFanficMinWords by rememberSaveable { mutableIntStateOf(0) }
-    var fanficCrossoverOnly by rememberSaveable { mutableStateOf(false) }
-    var fanficTagFilter by rememberSaveable { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
@@ -361,25 +416,25 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         val release = AppUpdateChecker().checkForUpdateIfDue(context)
         if (release != null) {
-            availableUpdate = release
+            modalState.availableUpdate = release
             if (!release.isBuilding) {
-                showUpdateSheet = true
+                modalState.showUpdateSheet = true
             }
         }
     }
 
     // Background CI build auto-poller while GitHub Actions is compiling a newer APK
-    LaunchedEffect(availableUpdate?.isBuilding, availableUpdate?.version) {
-        val cur = availableUpdate
+    LaunchedEffect(modalState.availableUpdate?.isBuilding, modalState.availableUpdate?.version) {
+        val cur = modalState.availableUpdate
         if (cur == null || !cur.isBuilding) return@LaunchedEffect
         val checker = AppUpdateChecker()
         while (isActive) {
             delay(15_000L)
             val updated = checker.checkForUpdate(context)
             if (updated != null && updated != cur) {
-                availableUpdate = updated
+                modalState.availableUpdate = updated
                 if (!updated.isBuilding) {
-                    showUpdateSheet = true
+                    modalState.showUpdateSheet = true
                     break
                 }
             }
@@ -465,8 +520,8 @@ fun HomeScreen(
             pagerState.scrollToPage(0)
         }
     }
-    LaunchedEffect(pendingLibraryTabKey, savedLibraryTabKey, dynamicTabs) {
-        val targetKey = pendingLibraryTabKey
+    LaunchedEffect(modalState.pendingLibraryTabKey, modalState.savedLibraryTabKey, dynamicTabs) {
+        val targetKey = modalState.pendingLibraryTabKey
         if (targetKey != null) {
             var targetIdx = dynamicTabs.indexOfFirst { it.key == targetKey }
             if (targetIdx < 0 && targetKey == "MT_NOVEL") {
@@ -474,11 +529,11 @@ fun HomeScreen(
             }
             if (targetIdx >= 0) {
                 runCatching { pagerState.scrollToPage(targetIdx) }
-                savedLibraryTabKey = dynamicTabs[targetIdx].key
-                pendingLibraryTabKey = null
+                modalState.savedLibraryTabKey = dynamicTabs[targetIdx].key
+                modalState.pendingLibraryTabKey = null
             }
         } else {
-            val savedKey = savedLibraryTabKey
+            val savedKey = modalState.savedLibraryTabKey
             if (savedKey != null) {
                 val savedIdx = dynamicTabs.indexOfFirst { it.key == savedKey }
                 if (savedIdx >= 0 && pagerState.currentPage != savedIdx) {
@@ -496,7 +551,7 @@ fun HomeScreen(
                 } else if (wasScrolling) {
                     wasScrolling = false
                     dynamicTabs.getOrNull(settled)?.key?.let { key ->
-                        savedLibraryTabKey = key
+                        modalState.savedLibraryTabKey = key
                     }
                 }
             }
@@ -509,34 +564,34 @@ fun HomeScreen(
     val pendingFanficTag by com.omnitrack.app.data.model.FanficTagFilterBus.pendingTag.collectAsState()
     LaunchedEffect(pendingFanficTag, dynamicTabs) {
         val tag = pendingFanficTag ?: return@LaunchedEffect
-        fanficTagFilter = tag
+        libFilters.fanficTagFilter = tag
         if (libSettings.groupMode != LibraryGroupMode.BY_MEDIA_TYPE) {
             prefManager.setChimanewGroupMode(LibraryGroupMode.BY_MEDIA_TYPE)
         }
         val targetPage = dynamicTabs.indexOfFirst { it.mediaTypeFilter == MediaType.FANFICTION }.coerceAtLeast(0)
         viewModel.selectMediaType(MediaType.FANFICTION)
         runCatching { pagerState.scrollToPage(targetPage) }
-        pendingLibraryTabKey = "MT_FANFICTION"
-        currentNavDestination = NavDestination.LIBRARY
+        modalState.pendingLibraryTabKey = "MT_FANFICTION"
+        modalState.currentNavDestination = NavDestination.LIBRARY
         com.omnitrack.app.data.model.FanficTagFilterBus.consume()
     }
 
     val pendingLibSearch by com.omnitrack.app.data.model.LibrarySearchBus.pendingQuery.collectAsState()
     LaunchedEffect(pendingLibSearch) {
         val q = pendingLibSearch ?: return@LaunchedEffect
-        isLibraryMultiSelect = false
-        selectedLibraryIds = emptySet()
-        searchQuery = q
-        debouncedSearchQuery = q
-        isSearchVisible = true
-        currentNavDestination = NavDestination.LIBRARY
+        modalState.isLibraryMultiSelect = false
+        modalState.selectedLibraryIds = emptySet()
+        modalState.searchQuery = q
+        modalState.debouncedSearchQuery = q
+        modalState.isSearchVisible = true
+        modalState.currentNavDestination = NavDestination.LIBRARY
         runCatching { pagerState.scrollToPage(0) }
         com.omnitrack.app.data.model.LibrarySearchBus.consume()
     }
 
     // Auto-focus search text field when opened
-    LaunchedEffect(searchFocusTrigger) {
-        if (searchFocusTrigger > 0 && isSearchVisible) {
+    LaunchedEffect(modalState.searchFocusTrigger) {
+        if (modalState.searchFocusTrigger > 0 && modalState.isSearchVisible) {
             delay(120)
             try {
                 searchFocusRequester.requestFocus()
@@ -547,15 +602,15 @@ fun HomeScreen(
     // System Back Gesture handling:
     // 1. If search is open -> close search
     // 2. If on another tab (Discover, History, Settings) -> return to Library (Home page)
-    BackHandler(enabled = isLibraryMultiSelect || isSearchVisible || currentNavDestination != NavDestination.HOME) {
-        if (isLibraryMultiSelect) {
-            isLibraryMultiSelect = false
-            selectedLibraryIds = emptySet()
-        } else if (isSearchVisible) {
-            isSearchVisible = false
-            searchQuery = ""
-        } else if (currentNavDestination != NavDestination.HOME) {
-            currentNavDestination = NavDestination.HOME
+    BackHandler(enabled = modalState.isLibraryMultiSelect || modalState.isSearchVisible || modalState.currentNavDestination != NavDestination.HOME) {
+        if (modalState.isLibraryMultiSelect) {
+            modalState.isLibraryMultiSelect = false
+            modalState.selectedLibraryIds = emptySet()
+        } else if (modalState.isSearchVisible) {
+            modalState.isSearchVisible = false
+            modalState.searchQuery = ""
+        } else if (modalState.currentNavDestination != NavDestination.HOME) {
+            modalState.currentNavDestination = NavDestination.HOME
         }
     }
 
@@ -563,12 +618,12 @@ fun HomeScreen(
     val isActiveLibraryScrolling by remember(
         perfSettings.autoPauseBlurOnScroll,
         enableLiveNavBlur,
-        currentNavDestination,
+        modalState.currentNavDestination,
         pagerState,
         dynamicTabs
     ) {
         derivedStateOf {
-            if (!enableLiveNavBlur || !perfSettings.autoPauseBlurOnScroll || currentNavDestination != NavDestination.LIBRARY) {
+            if (!enableLiveNavBlur || !perfSettings.autoPauseBlurOnScroll || modalState.currentNavDestination != NavDestination.LIBRARY) {
                 false
             } else {
                 val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
@@ -589,7 +644,7 @@ fun HomeScreen(
                 .nestedScroll(navScrollState.nestedScrollConnection)
         ) {
         AnimatedContent(
-            targetState = currentNavDestination,
+            targetState = modalState.currentNavDestination,
             transitionSpec = {
                 fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(180))
             },
@@ -619,46 +674,46 @@ fun HomeScreen(
                         categoryDiscoverShelves = categoryDiscoverShelves,
                         watchedTimestamps90d = watchedTimestamps90d,
                         homeListState = homeListState,
-                        hasUpdateAvailable = availableUpdate != null,
+                        hasUpdateAvailable = modalState.availableUpdate != null,
                         posterStyle = posterStyle,
                         fanfictionEnabled = fanfictionEnabled,
                         visibleFilterTabs = visibleFilterTabs,
                         fanficNsfwMode = fanficNsfwMode,
                         onItemClick = onItemClick,
                         onOpenCalendar = onOpenCalendar,
-                        onOpenCustomizer = { showHomeCustomizerSheet = true },
-                        onOpenHeatmap = { showActivityHeatmapSheet = true },
+                        onOpenCustomizer = { modalState.showHomeCustomizerSheet = true },
+                        onOpenHeatmap = { modalState.showActivityHeatmapSheet = true },
                         onOpenSearch = {
-                            currentNavDestination = NavDestination.LIBRARY
-                            isSearchVisible = true
-                            searchFocusTrigger++
+                            modalState.currentNavDestination = NavDestination.LIBRARY
+                            modalState.isSearchVisible = true
+                            modalState.searchFocusTrigger++
                         },
                         onOpenUpdate = {
-                            if (availableUpdate != null) {
-                                showUpdateSheet = true
+                            if (modalState.availableUpdate != null) {
+                                modalState.showUpdateSheet = true
                             }
                         },
                         onNavigateToLibraryCategory = { type ->
                             coroutineScope.launch {
                                 prefManager.setChimanewGroupMode(LibraryGroupMode.BY_MEDIA_TYPE)
                             }
-                            pendingLibraryTabKey = "MT_${type.name}"
+                            modalState.pendingLibraryTabKey = "MT_${type.name}"
                             viewModel.selectMediaType(type)
-                            currentNavDestination = NavDestination.LIBRARY
+                            modalState.currentNavDestination = NavDestination.LIBRARY
                         },
                         onNavigateToCustomCategory = { catId ->
                             coroutineScope.launch {
                                 prefManager.setChimanewGroupMode(LibraryGroupMode.BY_CATEGORY)
                             }
-                            pendingLibraryTabKey = "CAT_$catId"
-                            currentNavDestination = NavDestination.LIBRARY
+                            modalState.pendingLibraryTabKey = "CAT_$catId"
+                            modalState.currentNavDestination = NavDestination.LIBRARY
                         },
-                        onNavigateToDiscover = { currentNavDestination = NavDestination.DISCOVER },
-                        onNavigateToHistory = { currentNavDestination = NavDestination.HISTORY },
+                        onNavigateToDiscover = { modalState.currentNavDestination = NavDestination.DISCOVER },
+                        onNavigateToHistory = { modalState.currentNavDestination = NavDestination.HISTORY },
                         onAddSearchResult = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
                                 if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                    pendingOrganizeAdded = Triple(newId, searchItem.title, false)
+                                    modalState.pendingOrganizeAdded = Triple(newId, searchItem.title, false)
                                 }
                             }
                         },
@@ -667,7 +722,7 @@ fun HomeScreen(
                                 val askCat = promptCategoriesInQueue
                                 val askGrp = promptGroupInQueue
                                 if (askCat || askGrp) {
-                                    pendingOrganizeAdded = Triple(newId, searchItem.title, true)
+                                    modalState.pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
                             }
                         }
@@ -675,999 +730,26 @@ fun HomeScreen(
                 }
 
                 NavDestination.LIBRARY -> {
-                    val libraryBaseKey = remember(
-                        dynamicTabs,
-                        uiState.allMediaSummaries,
-                        uiState.selectedStatus,
-                        libSettings,
-                        categoryAssignments,
-                        selectedMangaSubtype,
-                        selectedNovelSubtype,
-                        selectedVnOriginSubtype,
-                        selectedVnLengthSubtype,
-                        selectedGamePlatform,
-                        selectedGameCompletion,
-                        selectedBookFormat,
-                        selectedBookCategory,
-                        selectedComicPublisher,
-                        selectedComicFormat,
-                        selectedFanficSites,
-                        selectedFanficRating,
-                        selectedFanficStatus,
-                        selectedFanficMinWords,
-                        fanficCrossoverOnly,
-                        fanficTagFilter,
-                        fanficNsfwMode,
-                        randomShuffleNonce
-                    ) {
-                        listOf<Any?>(
-                            dynamicTabs,
-                            uiState.allMediaSummaries,
-                            uiState.selectedStatus,
-                            libSettings,
-                            categoryAssignments,
-                            selectedMangaSubtype,
-                            selectedNovelSubtype,
-                            selectedVnOriginSubtype,
-                            selectedVnLengthSubtype,
-                            selectedGamePlatform,
-                            selectedGameCompletion,
-                            selectedBookFormat,
-                            selectedBookCategory,
-                            selectedComicPublisher,
-                            selectedComicFormat,
-                            selectedFanficSites,
-                            selectedFanficRating,
-                            selectedFanficStatus,
-                            selectedFanficMinWords,
-                            fanficCrossoverOnly,
-                            fanficTagFilter,
-                            fanficNsfwMode,
-                            randomShuffleNonce
-                        )
-                    }
-                    val unsearchedItemsByTabKey = remember {
-                        mutableStateMapOf<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>().apply {
-                            if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey) {
-                                putAll(viewModel.cachedLibraryUnsearchedItems)
-                            }
-                        }
-                    }
-                    LaunchedEffect(libraryBaseKey) {
-                        if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey &&
-                            viewModel.cachedLibraryUnsearchedItems.keys.containsAll(dynamicTabs.map { it.key })
-                        ) {
-                            if (unsearchedItemsByTabKey.isEmpty()) {
-                                unsearchedItemsByTabKey.putAll(viewModel.cachedLibraryUnsearchedItems)
-                            }
-                            return@LaunchedEffect
-                        }
-                        val activeIdx = pagerState.currentPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
-                        val orderedTabs = buildList {
-                            dynamicTabs.getOrNull(activeIdx)?.let(::add)
-                            dynamicTabs.getOrNull(activeIdx - 1)?.let(::add)
-                            dynamicTabs.getOrNull(activeIdx + 1)?.let(::add)
-                            dynamicTabs.forEachIndexed { idx, t ->
-                                if (idx != activeIdx && idx != activeIdx - 1 && idx != activeIdx + 1) add(t)
-                            }
-                        }
-                        val computed = HashMap<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>(orderedTabs.size)
-                        val activeKeySet = dynamicTabs.mapTo(HashSet()) { it.key }
-                        for (tab in orderedTabs) {
-                            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                computeLibraryTabItems(
-                                    allSummaries = uiState.allMediaSummaries,
-                                    tab = tab,
-                                    selectedStatus = uiState.selectedStatus,
-                                    searchQuery = "",
-                                    libSettings = libSettings,
-                                    categoryAssignments = categoryAssignments,
-                                    fanficNsfwMode = fanficNsfwMode,
-                                    selectedMangaSubtype = selectedMangaSubtype,
-                                    selectedNovelSubtype = selectedNovelSubtype,
-                                    selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                    selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                    selectedGamePlatform = selectedGamePlatform,
-                                    selectedGameCompletion = selectedGameCompletion,
-                                    selectedBookFormat = selectedBookFormat,
-                                    selectedBookCategory = selectedBookCategory,
-                                    selectedComicPublisher = selectedComicPublisher,
-                                    selectedComicFormat = selectedComicFormat,
-                                    selectedFanficSites = selectedFanficSites,
-                                    selectedFanficRating = selectedFanficRating,
-                                    selectedFanficStatus = selectedFanficStatus,
-                                    selectedFanficMinWords = selectedFanficMinWords,
-                                    fanficCrossoverOnly = fanficCrossoverOnly,
-                                    fanficTagFilter = fanficTagFilter,
-                                    randomShuffleNonce = randomShuffleNonce
-                                )
-                            }
-                            computed[tab.key] = list
-                            unsearchedItemsByTabKey[tab.key] = list
-                        }
-                        unsearchedItemsByTabKey.keys.toList().forEach { k ->
-                            if (k !in activeKeySet) unsearchedItemsByTabKey.remove(k)
-                        }
-                        viewModel.cachedLibraryUnsearchedKey = libraryBaseKey
-                        viewModel.cachedLibraryUnsearchedItems = computed
-                    }
-
-                    val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
-                    val activeTab = dynamicTabs.getOrNull(settledTabIndex)
-                    val sortScrollKey = Triple(libSettings.sortOption, libSettings.sortAscending, randomShuffleNonce)
-                    var lastAppliedSortScrollKey by remember { mutableStateOf(sortScrollKey) }
-                    LaunchedEffect(sortScrollKey) {
-                        if (lastAppliedSortScrollKey != sortScrollKey) {
-                            lastAppliedSortScrollKey = sortScrollKey
-                            activeTab?.key?.let { k ->
-                                tabGridStates[k]?.scrollToItem(0)
-                                tabListStates[k]?.scrollToItem(0)
-                            }
-                        }
-                    }
-                    val activeTabFilteredItems = remember(activeTab?.key, debouncedSearchQuery, libraryBaseKey, unsearchedItemsByTabKey[activeTab?.key]) {
-                        if (activeTab == null) {
-                            emptyList()
-                        } else if (debouncedSearchQuery.isBlank()) {
-                            unsearchedItemsByTabKey[activeTab.key]
-                                ?: viewModel.cachedLibraryUnsearchedItems[activeTab.key]
-                                ?: computeLibraryTabItems(
-                                allSummaries = uiState.allMediaSummaries,
-                                tab = activeTab,
-                                selectedStatus = uiState.selectedStatus,
-                                searchQuery = "",
-                                libSettings = libSettings,
-                                categoryAssignments = categoryAssignments,
-                                fanficNsfwMode = fanficNsfwMode,
-                                selectedMangaSubtype = selectedMangaSubtype,
-                                selectedNovelSubtype = selectedNovelSubtype,
-                                selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                selectedGamePlatform = selectedGamePlatform,
-                                selectedGameCompletion = selectedGameCompletion,
-                                selectedBookFormat = selectedBookFormat,
-                                selectedBookCategory = selectedBookCategory,
-                                selectedComicPublisher = selectedComicPublisher,
-                                selectedComicFormat = selectedComicFormat,
-                                selectedFanficSites = selectedFanficSites,
-                                selectedFanficRating = selectedFanficRating,
-                                selectedFanficStatus = selectedFanficStatus,
-                                selectedFanficMinWords = selectedFanficMinWords,
-                                fanficCrossoverOnly = fanficCrossoverOnly,
-                                fanficTagFilter = fanficTagFilter,
-                                randomShuffleNonce = randomShuffleNonce
-                            )
-                        } else {
-                            computeLibraryTabItems(
-                                allSummaries = uiState.allMediaSummaries,
-                                tab = activeTab,
-                                selectedStatus = uiState.selectedStatus,
-                                searchQuery = debouncedSearchQuery,
-                                libSettings = libSettings,
-                                categoryAssignments = categoryAssignments,
-                                fanficNsfwMode = fanficNsfwMode,
-                                selectedMangaSubtype = selectedMangaSubtype,
-                                selectedNovelSubtype = selectedNovelSubtype,
-                                selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                selectedGamePlatform = selectedGamePlatform,
-                                selectedGameCompletion = selectedGameCompletion,
-                                selectedBookFormat = selectedBookFormat,
-                                selectedBookCategory = selectedBookCategory,
-                                selectedComicPublisher = selectedComicPublisher,
-                                selectedComicFormat = selectedComicFormat,
-                                selectedFanficSites = selectedFanficSites,
-                                selectedFanficRating = selectedFanficRating,
-                                selectedFanficStatus = selectedFanficStatus,
-                                selectedFanficMinWords = selectedFanficMinWords,
-                                fanficCrossoverOnly = fanficCrossoverOnly,
-                                fanficTagFilter = fanficTagFilter,
-                                randomShuffleNonce = randomShuffleNonce
-                            )
-                        }
-                    }
-                    val activeMediaTabType = activeTab?.mediaTypeFilter
-                    val activeNovelTabSplit = activeTab?.novelSubtypeFilter != null
-                    val activeSubFilterPills = remember(
-                        activeMediaTabType,
-                        activeNovelTabSplit,
-                        selectedMangaSubtype,
-                        selectedNovelSubtype,
-                        selectedVnOriginSubtype,
-                        selectedVnLengthSubtype,
-                        selectedGamePlatform,
-                        selectedGameCompletion,
-                        selectedBookFormat,
-                        selectedBookCategory,
-                        selectedComicPublisher,
-                        selectedComicFormat,
-                        selectedFanficSites,
-                        selectedFanficRating,
-                        selectedFanficStatus,
-                        selectedFanficMinWords,
-                        fanficCrossoverOnly,
-                        fanficTagFilter
-                    ) {
-                        buildList<Pair<String, () -> Unit>> {
-                            when (activeMediaTabType) {
-                                MediaType.MANGA -> {
-                                    if (selectedMangaSubtype != "ALL") add(selectedMangaSubtype.lowercase().replaceFirstChar { it.uppercase() } to { selectedMangaSubtype = "ALL" })
-                                }
-                                MediaType.NOVEL -> {
-                                    if (!activeNovelTabSplit && selectedNovelSubtype != "ALL") {
-                                        add((if (selectedNovelSubtype == "LIGHT_NOVEL") "Light Novel" else "Web Novel") to { selectedNovelSubtype = "ALL" })
-                                    }
-                                }
-                                MediaType.VISUAL_NOVEL -> {
-                                    if (selectedVnOriginSubtype != "ALL") add(selectedVnOriginSubtype to { selectedVnOriginSubtype = "ALL" })
-                                    if (selectedVnLengthSubtype != "ALL") add(selectedVnLengthSubtype to { selectedVnLengthSubtype = "ALL" })
-                                }
-                                MediaType.GAME -> {
-                                    if (selectedGamePlatform != "ALL") add(selectedGamePlatform to { selectedGamePlatform = "ALL" })
-                                    if (selectedGameCompletion != "ALL") add(selectedGameCompletion to { selectedGameCompletion = "ALL" })
-                                }
-                                MediaType.BOOK -> {
-                                    if (selectedBookFormat != "ALL") add(selectedBookFormat to { selectedBookFormat = "ALL" })
-                                    if (selectedBookCategory != "ALL") add(selectedBookCategory to { selectedBookCategory = "ALL" })
-                                }
-                                MediaType.COMIC -> {
-                                    if (selectedComicPublisher != "ALL") add(selectedComicPublisher to { selectedComicPublisher = "ALL" })
-                                    if (selectedComicFormat != "ALL") add(selectedComicFormat.replace("_", " ") to { selectedComicFormat = "ALL" })
-                                }
-                                MediaType.FANFICTION -> {
-                                    selectedFanficSites.sorted().forEach { site ->
-                                        add(
-                                            site to {
-                                                selectedFanficSitesRaw = (selectedFanficSites - site).joinToString(",")
-                                            }
-                                        )
-                                    }
-                                    if (selectedFanficRating != "ALL") add("Rated $selectedFanficRating" to { selectedFanficRating = "ALL" })
-                                    if (selectedFanficStatus != "ALL") add(selectedFanficStatus to { selectedFanficStatus = "ALL" })
-                                    if (selectedFanficMinWords > 0) add("${selectedFanficMinWords / 1000}k+ words" to { selectedFanficMinWords = 0 })
-                                    if (fanficCrossoverOnly) add("Crossovers" to { fanficCrossoverOnly = false })
-                                    if (fanficTagFilter.isNotBlank()) add("#${fanficTagFilter.trim()}" to { fanficTagFilter = "" })
-                                }
-                                else -> Unit
-                            }
-                        }
-                    }
-                    val hasActiveChimanewFilters = remember(libSettings, uiState.selectedStatus, activeSubFilterPills) {
-                        uiState.selectedStatus != TrackingStatus.ALL ||
-                            activeSubFilterPills.isNotEmpty() ||
-                            libSettings.filterStarted != TriStateFilter.OFF ||
-                            libSettings.filterCompleted != TriStateFilter.OFF ||
-                            libSettings.filterUnread != TriStateFilter.OFF ||
-                            libSettings.filterRated != TriStateFilter.OFF ||
-                            libSettings.filterFavorite != TriStateFilter.OFF ||
-                            libSettings.filterMediaTypes.isNotEmpty() ||
-                            libSettings.filterTrackers.isNotEmpty() ||
-                            libSettings.filterIncludeCategoryIds.isNotEmpty() ||
-                            libSettings.filterExcludeCategoryIds.isNotEmpty() ||
-                            libSettings.filterGroupsOnly ||
-                            libSettings.filterLocalEpubsOnly
-                    }
-                    val scrollerSortMode = remember(libSettings.sortOption) {
-                        when (libSettings.sortOption) {
-                            LibrarySortOption.ALPHA -> "TITLE"
-                            LibrarySortOption.COMMUNITY_RATING, LibrarySortOption.MY_RATING -> "RATING"
-                            else -> "RECENT"
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                    ) {
-                        // Top Header: Directly replaced by Option A MultiSelectTopBar during Multi-Select!
-                        if (isLibraryMultiSelect) {
-                            MultiSelectTopBar(
-                                selectedCount = selectedLibraryIds.size,
-                                totalCount = activeTabFilteredItems.size,
-                                onSelectAll = {
-                                    selectedLibraryIds = activeTabFilteredItems.map { it.id }.toSet()
-                                },
-                                onInvertSelection = {
-                                    val currentIds = activeTabFilteredItems.map { it.id }.toSet()
-                                    selectedLibraryIds = (selectedLibraryIds - currentIds) + (currentIds - selectedLibraryIds)
-                                },
-                                onClearSelection = {
-                                    selectedLibraryIds = emptySet()
-                                },
-                                onExitMultiSelect = {
-                                    isLibraryMultiSelect = false
-                                    selectedLibraryIds = emptySet()
-                                }
-                            )
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "Library",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 24.sp,
-                                        color = TextPrimary,
-                                        letterSpacing = (-0.5).sp
-                                    )
-                                    Text(
-                                        text = "${uiState.allMediaSummaries.size} titles tracked",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary,
-                                        letterSpacing = 0.2.sp
-                                    )
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val upd = availableUpdate
-                                    if (upd != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .height(36.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(AccentGold.copy(alpha = 0.16f))
-                                                .clickable { showUpdateSheet = true }
-                                                .padding(horizontal = 10.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.SystemUpdate,
-                                                    contentDescription = "Update Available",
-                                                    tint = AccentGold,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = if (upd.isBuilding) "Building b${upd.buildRunNumber}" else "v${upd.version}",
-                                                    color = AccentGold,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(DarkSurfaceElevated)
-                                            .clickable {
-                                                if (uiState.selectedMediaType == MediaType.FANFICTION) {
-                                                    fanficImportInitialTab = 0
-                                                    fanficImportInitialUrl = ""
-                                                    showFanficImportSheet = true
-                                                } else {
-                                                    customEntryInitTitle = ""
-                                                    customEntryInitType = if (uiState.selectedMediaType == MediaType.ALL) MediaType.NOVEL else uiState.selectedMediaType
-                                                    showCustomEntrySheet = true
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Add Custom Entry",
-                                            tint = AccentGold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(if (hasActiveChimanewFilters) AccentGold.copy(alpha = 0.18f) else DarkSurfaceElevated)
-                                            .clickable { showLibraryFilterSheet = true },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Tune,
-                                            contentDescription = "Library Settings",
-                                            tint = AccentGold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSearchVisible) AccentGold.copy(alpha = 0.2f) else DarkSurfaceElevated)
-                                            .clickable {
-                                                val nextVisible = !isSearchVisible
-                                                if (!nextVisible) {
-                                                    focusManager.clearFocus(force = true)
-                                                    searchQuery = ""
-                                                } else {
-                                                    searchFocusTrigger++
-                                                }
-                                                isSearchVisible = nextVisible
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
-                                            contentDescription = "Search",
-                                            tint = if (isSearchVisible) AccentGold else TextPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Isolated In-Library Search Field (cursor taps only recompose this bar, never the Library grid)
-                        AnimatedVisibility(visible = isSearchVisible && !isLibraryMultiSelect) {
-                            IsolatedLibrarySearchBar(
-                                externalQuery = searchQuery,
-                                focusRequester = searchFocusRequester,
-                                onQueryChange = { searchQuery = it }
-                            )
-                        }
-
-                        // Dynamic Chimanew Underline Group Tabs (driven by LibraryGroupMode)
-                        val tabCounts by produceState(
-                            initialValue = if (!libSettings.showTabItemCounts) emptyMap()
-                            else unsearchedItemsByTabKey.mapValues { it.value.size },
-                            libSettings.showTabItemCounts,
-                            debouncedSearchQuery,
-                            libraryBaseKey,
-                            unsearchedItemsByTabKey.size
-                        ) {
-                            value = if (!libSettings.showTabItemCounts) {
-                                emptyMap()
-                            } else if (debouncedSearchQuery.isBlank()) {
-                                unsearchedItemsByTabKey.mapValues { it.value.size }
-                            } else {
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                    dynamicTabs.associate { tab ->
-                                        tab.key to computeLibraryTabItems(
-                                            allSummaries = uiState.allMediaSummaries,
-                                            tab = tab,
-                                            selectedStatus = uiState.selectedStatus,
-                                            searchQuery = debouncedSearchQuery,
-                                            libSettings = libSettings,
-                                            categoryAssignments = categoryAssignments,
-                                            fanficNsfwMode = fanficNsfwMode,
-                                            selectedMangaSubtype = selectedMangaSubtype,
-                                            selectedNovelSubtype = selectedNovelSubtype,
-                                            selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                            selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                            selectedGamePlatform = selectedGamePlatform,
-                                            selectedGameCompletion = selectedGameCompletion,
-                                            selectedBookFormat = selectedBookFormat,
-                                            selectedBookCategory = selectedBookCategory,
-                                            selectedComicPublisher = selectedComicPublisher,
-                                            selectedComicFormat = selectedComicFormat,
-                                            selectedFanficSites = selectedFanficSites,
-                                            selectedFanficRating = selectedFanficRating,
-                                            selectedFanficStatus = selectedFanficStatus,
-                                            selectedFanficMinWords = selectedFanficMinWords,
-                                            fanficCrossoverOnly = fanficCrossoverOnly,
-                                            fanficTagFilter = fanficTagFilter,
-                                            sort = false,
-                                            randomShuffleNonce = randomShuffleNonce
-                                        ).size
-                                    }
-                                }
-                            }
-                        }
-
-                        if (libSettings.showCategoryTabs && dynamicTabs.size > 1) {
-                            ChimanewLibraryGroupTabRow(
-                                tabs = dynamicTabs,
-                                selectedPage = pagerState.currentPage.coerceIn(0, dynamicTabs.lastIndex),
-                                showCounts = libSettings.showTabItemCounts,
-                                countsByKey = tabCounts,
-                                onTabSelected = { idx ->
-                                    dynamicTabs.getOrNull(idx)?.key?.let { savedLibraryTabKey = it }
-                                    if (idx != pagerState.currentPage) {
-                                        coroutineScope.launch {
-                                            pagerState.animateScrollToPage(
-                                                page = idx,
-                                                animationSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
-
-                        if (libSettings.groupMode != LibraryGroupMode.BY_STATUS && !isLibraryMultiSelect) {
-                            StatusFilterChips(
-                                selectedStatus = uiState.selectedStatus,
-                                onStatusSelected = { viewModel.selectStatus(it) },
-                                mediaType = activeMediaTabType,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        // Compact dismissible pills ONLY when contextual category sub-filters are active
-                        AnimatedVisibility(visible = activeSubFilterPills.isNotEmpty() && !isLibraryMultiSelect) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 3.dp)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                activeSubFilterPills.forEach { (label, onClear) ->
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(AccentGold.copy(alpha = 0.16f))
-                                            .clickable(onClick = onClear)
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AccentGold
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Remove filter",
-                                            tint = AccentGold,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "Clear",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextSecondary,
-                                    modifier = Modifier
-                                        .clickable {
-                                            when (activeMediaTabType) {
-                                                MediaType.MANGA -> selectedMangaSubtype = "ALL"
-                                                MediaType.NOVEL -> selectedNovelSubtype = "ALL"
-                                                MediaType.VISUAL_NOVEL -> {
-                                                    selectedVnOriginSubtype = "ALL"
-                                                    selectedVnLengthSubtype = "ALL"
-                                                }
-                                                MediaType.GAME -> {
-                                                    selectedGamePlatform = "ALL"
-                                                    selectedGameCompletion = "ALL"
-                                                }
-                                                MediaType.BOOK -> {
-                                                    selectedBookFormat = "ALL"
-                                                    selectedBookCategory = "ALL"
-                                                }
-                                                MediaType.COMIC -> {
-                                                    selectedComicPublisher = "ALL"
-                                                    selectedComicFormat = "ALL"
-                                                }
-                                                MediaType.FANFICTION -> {
-                                                    selectedFanficSitesRaw = ""
-                                                    selectedFanficRating = "ALL"
-                                                    selectedFanficStatus = "ALL"
-                                                    selectedFanficMinWords = 0
-                                                    fanficCrossoverOnly = false
-                                                    fanficTagFilter = ""
-                                                }
-                                                else -> activeSubFilterPills.forEach { it.second() }
-                                            }
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Main Content: Horizontal Pager across dynamic tabs
-                        if (uiState.isLoading) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = AccentGold,
-                                    modifier = Modifier.size(32.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            }
-                        } else {
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                val isLandscapeScreen = maxWidth >= 600.dp
-                                val resolvedCols = when {
-                                    posterStyle.isLandscape -> if (isLandscapeScreen) 2 else 1
-                                    isLandscapeScreen -> libSettings.landscapeColumns.coerceIn(4, 8)
-                                    libSettings.portraitColumns > 0 -> libSettings.portraitColumns.coerceIn(2, 6)
-                                    else -> (maxWidth / posterStyle.widthDp.dp).toInt().coerceAtLeast(2)
-                                }
-                                val isDense = resolvedCols >= 4 && !posterStyle.isLandscape
-                                val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
-                                val groupIdsByMediaId = remember(allLibraryGroupMemberships) {
-                                    allLibraryGroupMemberships
-                                        .groupBy({ it.mediaId }, { it.groupId })
-                                        .mapValues { it.value.toSet() }
-                                }
-                                val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
-                                    allLibraryGroupMemberships
-                                        .groupBy { it.groupId }
-                                        .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs })) }
-                                }
-                                val summaryById = remember(uiState.allMediaSummaries) {
-                                    uiState.allMediaSummaries.associateBy { it.id }
-                                }
-
-                                HorizontalPager(
-                                    state = pagerState,
-                                    beyondViewportPageCount = if (perfSettings.prefetchAdjacentTabs) 1 else 0,
-                                    key = { idx -> dynamicTabs.getOrNull(idx)?.key ?: "page_$idx" },
-                                    modifier = Modifier.fillMaxSize()
-                                ) { pageIndex ->
-                                    val pageTab = dynamicTabs.getOrNull(pageIndex) ?: LibraryGroupTab("ALL", "All")
-                                    val pageGridState = remember(pageTab.key) {
-                                        tabGridStates.getOrPut(pageTab.key) { androidx.compose.foundation.lazy.grid.LazyGridState() }
-                                    }
-                                    val pageListState = remember(pageTab.key) {
-                                        tabListStates.getOrPut(pageTab.key) { LazyListState() }
-                                    }
-                                    val displayedItems = if (debouncedSearchQuery.isBlank()) {
-                                        unsearchedItemsByTabKey[pageTab.key]
-                                            ?: viewModel.cachedLibraryUnsearchedItems[pageTab.key]
-                                            ?: remember(pageTab.key, libraryBaseKey) {
-                                            computeLibraryTabItems(
-                                                allSummaries = uiState.allMediaSummaries,
-                                                tab = pageTab,
-                                                selectedStatus = uiState.selectedStatus,
-                                                searchQuery = "",
-                                                libSettings = libSettings,
-                                                categoryAssignments = categoryAssignments,
-                                                fanficNsfwMode = fanficNsfwMode,
-                                                selectedMangaSubtype = selectedMangaSubtype,
-                                                selectedNovelSubtype = selectedNovelSubtype,
-                                                selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                                selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                                selectedGamePlatform = selectedGamePlatform,
-                                                selectedGameCompletion = selectedGameCompletion,
-                                                selectedBookFormat = selectedBookFormat,
-                                                selectedBookCategory = selectedBookCategory,
-                                                selectedComicPublisher = selectedComicPublisher,
-                                                selectedComicFormat = selectedComicFormat,
-                                                selectedFanficSites = selectedFanficSites,
-                                                selectedFanficRating = selectedFanficRating,
-                                                selectedFanficStatus = selectedFanficStatus,
-                                                selectedFanficMinWords = selectedFanficMinWords,
-                                                fanficCrossoverOnly = fanficCrossoverOnly,
-                                                fanficTagFilter = fanficTagFilter,
-                                                randomShuffleNonce = randomShuffleNonce
-                                            )
-                                        }
-                                    } else {
-                                        remember(pageTab.key, debouncedSearchQuery, libraryBaseKey) {
-                                            computeLibraryTabItems(
-                                                allSummaries = uiState.allMediaSummaries,
-                                                tab = pageTab,
-                                                selectedStatus = uiState.selectedStatus,
-                                                searchQuery = debouncedSearchQuery,
-                                                libSettings = libSettings,
-                                                categoryAssignments = categoryAssignments,
-                                                fanficNsfwMode = fanficNsfwMode,
-                                                selectedMangaSubtype = selectedMangaSubtype,
-                                                selectedNovelSubtype = selectedNovelSubtype,
-                                                selectedVnOriginSubtype = selectedVnOriginSubtype,
-                                                selectedVnLengthSubtype = selectedVnLengthSubtype,
-                                                selectedGamePlatform = selectedGamePlatform,
-                                                selectedGameCompletion = selectedGameCompletion,
-                                                selectedBookFormat = selectedBookFormat,
-                                                selectedBookCategory = selectedBookCategory,
-                                                selectedComicPublisher = selectedComicPublisher,
-                                                selectedComicFormat = selectedComicFormat,
-                                                selectedFanficSites = selectedFanficSites,
-                                                selectedFanficRating = selectedFanficRating,
-                                                selectedFanficStatus = selectedFanficStatus,
-                                                selectedFanficMinWords = selectedFanficMinWords,
-                                                fanficCrossoverOnly = fanficCrossoverOnly,
-                                                fanficTagFilter = fanficTagFilter,
-                                                randomShuffleNonce = randomShuffleNonce
-                                            )
-                                        }
-                                    }
-
-                                    val (pageGroupModels, pageLooseItems) = remember(
-                                        displayedItems,
-                                        allLibraryGroups,
-                                        orderedMembersByGroupId,
-                                        groupIdsByMediaId,
-                                        summaryById,
-                                        debouncedSearchQuery,
-                                        libSettings.filterGroupsOnly,
-                                        pageTab.key
-                                    ) {
-                                        val isAllTab = pageTab.key == "ALL"
-                                        val q = debouncedSearchQuery.trim().lowercase()
-                                        val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
-
-                                        val models = allLibraryGroups.mapNotNull { g ->
-                                            val members = orderedMembersByGroupId[g.id].orEmpty()
-                                            val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
-                                            val showInTab = if (q.isNotEmpty()) {
-                                                g.name.lowercase().contains(q) && (isAllTab || matchingMembersInTab.isNotEmpty())
-                                            } else {
-                                                matchingMembersInTab.isNotEmpty() || (isAllTab && members.isEmpty())
-                                            }
-                                            if (!showInTab) {
-                                                null
-                                            } else {
-                                                val orderedCoverMembers = (if (matchingMembersInTab.isNotEmpty() && !isAllTab) matchingMembersInTab else members)
-                                                val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(4)
-                                                val previewItems = previewSummaries.map { s ->
-                                                    com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
-                                                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
-                                                        title = s.title,
-                                                        author = s.bookAuthor,
-                                                        mediaType = s.mediaType,
-                                                        isCustomEntry = s.isCustomEntry,
-                                                        localEpubUri = s.localEpubUri,
-                                                        platform = s.platform,
-                                                        fanficFandom = s.fanficPrimaryFandom,
-                                                        fanficSiteCode = s.fanficSourceSite,
-                                                        fanficRating = s.fanficRating,
-                                                        fanficWordCount = s.fanficWordCount,
-                                                        fanficIsCrossover = s.fanficIsCrossover
-                                                    )
-                                                }
-                                                val previewCovers = previewItems.mapNotNull { it.coverUrl }
-                                                val countForTab = if (isAllTab) members.size else matchingMembersInTab.size
-                                                LibraryGroupCardModel(
-                                                    groupId = g.id,
-                                                    name = g.name,
-                                                    itemCount = countForTab,
-                                                    previewCoverUrls = previewCovers,
-                                                    updatedAtMs = g.updatedAtMs,
-                                                    previewItems = previewItems
-                                                )
-                                            }
-                                        }
-
-                                        val loose = when {
-                                            libSettings.filterGroupsOnly -> emptyList()
-                                            q.isNotEmpty() -> displayedItems
-                                            else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
-                                        }
-                                        models to loose
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (!perfSettings.disableCardAnimations) {
-                                                    Modifier.graphicsLayer {
-                                                        val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
-                                                        val kinematicScale = (1f - (kotlin.math.abs(pageOffset) * 0.035f)).coerceIn(0.965f, 1f)
-                                                        scaleX = kinematicScale
-                                                        scaleY = kinematicScale
-                                                    }
-                                                } else Modifier
-                                            )
-                                    ) {
-                                        if (pageGroupModels.isEmpty() && pageLooseItems.isEmpty()) {
-                                            Box(
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.padding(horizontal = 32.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.VideoLibrary,
-                                                        contentDescription = null,
-                                                        tint = TextMuted,
-                                                        modifier = Modifier.size(48.dp)
-                                                    )
-                                                    Text(
-                                                        text = when {
-                                                            searchQuery.isNotEmpty() -> "No results matching \"$searchQuery\""
-                                                            libSettings.filterGroupsOnly -> "No groups match this view"
-                                                            uiState.allMediaSummaries.isEmpty() -> "Your library is empty"
-                                                            else -> "No items in ${pageTab.label}"
-                                                        },
-                                                        color = TextPrimary.copy(alpha = 0.85f),
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    if (searchQuery.isEmpty() && uiState.allMediaSummaries.isEmpty()) {
-                                                        Text(
-                                                            text = "Add titles from Discover or import from a tracker in Settings",
-                                                            color = TextMuted,
-                                                            fontSize = 12.5.sp,
-                                                            textAlign = TextAlign.Center
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else if (libSettings.displayMode == LibraryDisplayMode.LIST) {
-                                            Box(modifier = Modifier.fillMaxSize()) {
-                                                LazyColumn(
-                                                    state = pageListState,
-                                                    contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 6.dp, bottom = if (isLibraryMultiSelect) 128.dp else 112.dp),
-                                                    modifier = Modifier.fillMaxSize()
-                                                ) {
-                                                    if (pageGroupModels.isNotEmpty()) {
-                                                        items(
-                                                            items = pageGroupModels,
-                                                            key = { "lib_grp_list_${it.groupId}" },
-                                                            contentType = { "library_group_row" }
-                                                        ) { grp ->
-                                                            LibraryGroupListRow(
-                                                                group = grp,
-                                                                style = libSettings.groupCardStyle,
-                                                                onClick = {
-                                                                focusManager.clearFocus(force = true)
-                                                                onOpenGroupDetail(grp.groupId)
-                                                            }
-                                                            )
-                                                        }
-                                                    }
-                                                    items(
-                                                        items = pageLooseItems,
-                                                        key = { "lib_list_${it.id}" },
-                                                        contentType = { "library_list_row" }
-                                                    ) { item ->
-                                                        val isItemSelected = item.id in selectedLibraryIds
-                                                        LibraryListRow(
-                                                            item = item,
-                                                            showQuickProgressButton = libSettings.showQuickContinue && !isLibraryMultiSelect,
-                                                            showRemainingBadge = libSettings.showRemainingBadge,
-                                                            showTypeBadge = libSettings.showTypeBadge,
-                                                            showScoreBadge = libSettings.showScoreBadge,
-                                                            isSelectionMode = isLibraryMultiSelect,
-                                                            isSelected = isItemSelected,
-                                                            groupBadgeLabel = if (debouncedSearchQuery.isNotBlank()) {
-                                                                groupIdsByMediaId[item.id]
-                                                                    ?.mapNotNull { gid -> groupById[gid]?.name }
-                                                                    ?.takeIf { it.isNotEmpty() }
-                                                                    ?.joinToString(" • ")
-                                                            } else null,
-                                                            onClick = {
-                                                                if (isLibraryMultiSelect) {
-                                                                    selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
-                                                                } else {
-                                                                    focusManager.clearFocus(force = true)
-                                                                    AppLogger.i("HomeScreen", "Tapped list item: ${item.title} (id: ${item.id})")
-                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
-                                                                    onItemClick(item.id)
-                                                                }
-                                                            },
-                                                            onLongClick = {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                isLibraryMultiSelect = true
-                                                                selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
-                                                            },
-                                                            onQuickProgress = {
-                                                                AppLogger.i("HomeScreen", "+ progress tapped for: ${item.title}")
-                                                                viewModel.incrementProgress(item)
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                                LibraryFastScroller(
-                                                    items = pageLooseItems,
-                                                    sortMode = scrollerSortMode,
-                                                    listState = pageListState,
-                                                    columnsCount = 1
-                                                )
-                                            }
-                                        } else {
-                                            Box(modifier = Modifier.fillMaxSize()) {
-                                                LazyVerticalGrid(
-                                                    state = pageGridState,
-                                                    columns = GridCells.Fixed(resolvedCols),
-                                                    contentPadding = PaddingValues(
-                                                        start = if (isDense) 12.dp else 14.dp,
-                                                        end = if (isDense) 14.dp else 16.dp,
-                                                        top = 6.dp,
-                                                        bottom = if (isLibraryMultiSelect) 128.dp else 112.dp
-                                                    ),
-                                                    horizontalArrangement = Arrangement.spacedBy(if (isDense) 7.dp else 10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
-                                                    modifier = Modifier.fillMaxSize()
-                                                ) {
-                                                    if (pageGroupModels.isNotEmpty()) {
-                                                        itemsIndexed(
-                                                            items = pageGroupModels,
-                                                            key = { _, grp -> "lib_grp_grid_${grp.groupId}" },
-                                                            contentType = { _, _ -> "library_group_card" }
-                                                        ) { _, grp ->
-                                                            LibraryGroupGridCard(
-                                                                group = grp,
-                                                                style = libSettings.groupCardStyle,
-                                                                onClick = {
-                                                                focusManager.clearFocus(force = true)
-                                                                onOpenGroupDetail(grp.groupId)
-                                                            }
-                                                            )
-                                                        }
-                                                    }
-                                                    itemsIndexed(
-                                                        items = pageLooseItems,
-                                                        key = { _, item -> item.id },
-                                                        contentType = { _, _ -> "library_grid_card" }
-                                                    ) { _, item ->
-                                                        val isItemSelected = item.id in selectedLibraryIds
-                                                        MediaCard(
-                                                            item = item,
-                                                            isSelectionMode = isLibraryMultiSelect,
-                                                            isSelected = isItemSelected,
-                                                            cornerRadiusDp = if (isDense) minOf(posterStyle.cornerRadiusDp, 8) else posterStyle.cornerRadiusDp,
-                                                            isLandscape = posterStyle.isLandscape,
-                                                            hideLabels = posterStyle.hideLabels,
-                                                            cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
-                                                            cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
-                                                            cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
-                                                            cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
-                                                            badgeText = if (debouncedSearchQuery.isNotBlank()) {
-                                                                groupIdsByMediaId[item.id]
-                                                                    ?.mapNotNull { gid -> groupById[gid]?.name }
-                                                                    ?.takeIf { it.isNotEmpty() }
-                                                                    ?.joinToString(" • ")
-                                                            } else null,
-                                                            showQuickProgressButton = libSettings.showQuickContinue && !isLibraryMultiSelect,
-                                                            showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
-                                                            displayMode = libSettings.displayMode,
-                                                            showRemainingBadge = libSettings.showRemainingBadge,
-                                                            showTypeBadge = libSettings.showTypeBadge,
-                                                            showScoreBadge = libSettings.showScoreBadge,
-                                                            isDenseGrid = isDense,
-                                                            onCardClick = {
-                                                                if (isLibraryMultiSelect) {
-                                                                    selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
-                                                                } else {
-                                                                    focusManager.clearFocus(force = true)
-                                                                    AppLogger.i("HomeScreen", "Tapped card: ${item.title} (id: ${item.id})")
-                                                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
-                                                                    onItemClick(item.id)
-                                                                }
-                                                            },
-                                                            onCardLongClick = {
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                isLibraryMultiSelect = true
-                                                                selectedLibraryIds = if (isItemSelected) selectedLibraryIds - item.id else selectedLibraryIds + item.id
-                                                            },
-                                                            onQuickProgress = {
-                                                                AppLogger.i("HomeScreen", "+1 progress tapped for: ${item.title}")
-                                                                viewModel.incrementProgress(item)
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                                LibraryFastScroller(
-                                                    items = pageLooseItems,
-                                                    sortMode = scrollerSortMode,
-                                                    gridState = pageGridState,
-                                                    columnsCount = resolvedCols
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    LibraryTabScaffoldContent(
+                        viewModel = viewModel,
+                        uiState = uiState,
+                        dynamicTabs = dynamicTabs,
+                        pagerState = pagerState,
+                        libSettings = libSettings,
+                        posterStyle = posterStyle,
+                        perfSettings = perfSettings,
+                        categoryAssignments = categoryAssignments,
+                        allLibraryGroups = allLibraryGroups,
+                        allLibraryGroupMemberships = allLibraryGroupMemberships,
+                        fanficNsfwMode = fanficNsfwMode,
+                        libFilters = libFilters,
+                        modalState = modalState,
+                        tabGridStates = tabGridStates,
+                        tabListStates = tabListStates,
+                        searchFocusRequester = searchFocusRequester,
+                        onItemClick = onItemClick,
+                        onOpenGroupDetail = onOpenGroupDetail
+                    )
                 }
 
                 NavDestination.DISCOVER -> {
@@ -1677,7 +759,7 @@ fun HomeScreen(
                         onAddMedia = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
                                 if (promptCategoriesOnAdd || promptGroupOnAdd) {
-                                    pendingOrganizeAdded = Triple(newId, searchItem.title, false)
+                                    modalState.pendingOrganizeAdded = Triple(newId, searchItem.title, false)
                                 }
                             }
                         },
@@ -1686,20 +768,20 @@ fun HomeScreen(
                                 val askCat = promptCategoriesInQueue
                                 val askGrp = promptGroupInQueue
                                 if (askCat || askGrp) {
-                                    pendingOrganizeAdded = Triple(newId, searchItem.title, true)
+                                    modalState.pendingOrganizeAdded = Triple(newId, searchItem.title, true)
                                 }
                             }
                         },
                         onCreateCustomEntry = { initialTitle, suggestedType ->
-                            customEntryInitTitle = initialTitle
-                            customEntryInitType = suggestedType
-                            showCustomEntrySheet = true
+                            modalState.customEntryInitTitle = initialTitle
+                            modalState.customEntryInitType = suggestedType
+                            modalState.showCustomEntrySheet = true
                         },
-                        onOpenCustomizer = { showDiscoverCustomizerSheet = true },
+                        onOpenCustomizer = { modalState.showDiscoverCustomizerSheet = true },
                         onOpenFanficImport = { url, tab ->
-                            fanficImportInitialUrl = url
-                            fanficImportInitialTab = tab
-                            showFanficImportSheet = true
+                            modalState.fanficImportInitialUrl = url
+                            modalState.fanficImportInitialTab = tab
+                            modalState.showFanficImportSheet = true
                         },
                         modifier = Modifier.statusBarsPadding(),
                         homeViewModel = viewModel
@@ -1707,7 +789,7 @@ fun HomeScreen(
                 }
 
                 NavDestination.HISTORY -> {
-                    val watchedTimestamps90d by viewModel.watchedTimestamps90d.collectAsState()
+                    val historyTimestamps by viewModel.watchedTimestamps90d.collectAsState()
                     HistoryView(
                         allMedia = uiState.allMediaSummaries,
                         onItemClick = onItemClick,
@@ -1728,10 +810,10 @@ fun HomeScreen(
                         },
                         onBatchRemoveFromHistory = { ids -> viewModel.batchRemoveFromHistory(ids) },
                         onBatchDeleteItems = { ids -> viewModel.batchDeleteItems(ids) },
-                        watchedTimestamps90d = watchedTimestamps90d,
+                        watchedTimestamps90d = historyTimestamps,
                         visibleFilterTabs = visibleFilterTabs,
-                        onOpenHeatmap = { showActivityHeatmapSheet = true },
-                        onMultiSelectChanged = { isHistoryMultiSelect = it }
+                        onOpenHeatmap = { modalState.showActivityHeatmapSheet = true },
+                        onMultiSelectChanged = { modalState.isHistoryMultiSelect = it }
                     )
                 }
 
@@ -1743,8 +825,8 @@ fun HomeScreen(
                                 Toast.makeText(context, "Checking for updates...", Toast.LENGTH_SHORT).show()
                                 val release = AppUpdateChecker().checkForUpdate(context)
                                 if (release != null) {
-                                    availableUpdate = release
-                                    showUpdateSheet = true
+                                    modalState.availableUpdate = release
+                                    modalState.showUpdateSheet = true
                                     if (release.isBuilding) {
                                         Toast.makeText(
                                             context,
@@ -1761,7 +843,7 @@ fun HomeScreen(
                                 }
                             }
                         },
-                        onOpenDiagnostics = { showDiagnostics = true },
+                        onOpenDiagnostics = { modalState.showDiagnostics = true },
                         onNavigateToArtworkPriority = onNavigateToArtworkPriority,
                         onNavigateToVisualPresentation = onNavigateToVisualPresentation,
                         onNavigateToDetailsPageLayout = onNavigateToDetailsPageLayout,
@@ -1770,12 +852,12 @@ fun HomeScreen(
                         onNavigateToLocalBooks = onNavigateToLocalBooks,
                         onNavigateToChimanewBridge = onNavigateToChimanewBridge,
                         onNavigateToCatalogAddons = onNavigateToCatalogAddons,
-                        onOpenHomeCustomizer = { showHomeCustomizerSheet = true },
-                        onOpenDiscoverCustomizer = { showDiscoverCustomizerSheet = true },
+                        onOpenHomeCustomizer = { modalState.showHomeCustomizerSheet = true },
+                        onOpenDiscoverCustomizer = { modalState.showDiscoverCustomizerSheet = true },
                         onOpenFanficSites = {
-                            fanficImportInitialUrl = ""
-                            fanficImportInitialTab = 1
-                            showFanficImportSheet = true
+                            modalState.fanficImportInitialUrl = ""
+                            modalState.fanficImportInitialTab = 1
+                            modalState.showFanficImportSheet = true
                         },
                         onOpenOnboarding = onOpenOnboarding,
                         onOpenAboutLicenses = onOpenAboutLicenses
@@ -1784,15 +866,13 @@ fun HomeScreen(
             }
         }
 
-        // Floating Liquid Glass Navigation Dock (automatically hidden when flush Multi-Select bottom bar is active)
-        val hideNavForMultiSelect = (isLibraryMultiSelect && currentNavDestination == NavDestination.LIBRARY) ||
-            (isHistoryMultiSelect && currentNavDestination == NavDestination.HISTORY)
+        // Floating Liquid Glass Navigation Dock
+        val hideNavForMultiSelect = (modalState.isLibraryMultiSelect && modalState.currentNavDestination == NavDestination.LIBRARY) ||
+            (modalState.isHistoryMultiSelect && modalState.currentNavDestination == NavDestination.HISTORY)
         if (!hideNavForMultiSelect) {
             OmniFloatingNavBar(
-                selectedDestination = currentNavDestination,
-                onDestinationSelected = { destination ->
-                    currentNavDestination = destination
-                },
+                selectedDestination = modalState.currentNavDestination,
+                onDestinationSelected = { destination -> modalState.currentNavDestination = destination },
                 scrollState = navScrollState,
                 hazeState = if (enableLiveNavBlur) hazeState else null,
                 pauseLiveBlur = isActiveLibraryScrolling,
@@ -1800,35 +880,21 @@ fun HomeScreen(
                     if (destination == NavDestination.LIBRARY) {
                         val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
                         val activeGridState = activeKey?.let { tabGridStates[it] }
-                        coroutineScope.launch {
-                            activeGridState?.animateScrollToItem(0)
-                        }
-                        val nextVisible = !isSearchVisible
+                        coroutineScope.launch { activeGridState?.animateScrollToItem(0) }
+                        val nextVisible = !modalState.isSearchVisible
                         if (!nextVisible) {
                             focusManager.clearFocus(force = true)
-                            searchQuery = ""
+                            modalState.searchQuery = ""
                         } else {
-                            searchFocusTrigger++
+                            modalState.searchFocusTrigger++
                         }
-                        isSearchVisible = nextVisible
+                        modalState.isSearchVisible = nextVisible
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
 
-        // Live Diagnostics & System Logs Sheet
-        if (showDiagnostics) {
-            DiagnosticsSheet(
-                onDismiss = { showDiagnostics = false },
-                onUpdateFound = {
-                    availableUpdate = it
-                    showUpdateSheet = true
-                }
-            )
-        }
-
-        // Floating Undo Progress Toast
         AnimatedVisibility(
             visible = undoEvent != null,
             enter = fadeIn(animationSpec = tween(160)) + slideInVertically(initialOffsetY = { it / 2 }),
@@ -1882,342 +948,83 @@ fun HomeScreen(
             }
         }
 
-        // In-App One-Tap Update Bottom Sheet
-        if (showUpdateSheet && availableUpdate != null) {
-            UpdateBottomSheet(
-                release = availableUpdate!!,
-                onDismiss = { showUpdateSheet = false },
-                onUpdateStateChanged = { availableUpdate = it }
-            )
+        val singleSelectedType = remember(modalState.selectedLibraryIds, uiState.allMediaSummaries) {
+            if (modalState.selectedLibraryIds.size != 1) null
+            else uiState.allMediaSummaries.firstOrNull { it.id in modalState.selectedLibraryIds }?.mediaType
         }
 
-        if (showHomeCustomizerSheet) {
-            HomeCustomizerSheet(
-                preferenceManager = prefManager,
-                onDismiss = { showHomeCustomizerSheet = false },
-                customCategories = allCategories,
-                onOpenManageCategories = {
-                    showHomeCustomizerSheet = false
-                    onNavigateToManageCategories()
-                }
-            )
-        }
-
-        if (showDiscoverCustomizerSheet) {
-            DiscoverCustomizerSheet(
-                preferenceManager = prefManager,
-                onDismiss = { showDiscoverCustomizerSheet = false }
-            )
-        }
-
-        if (showActivityHeatmapSheet) {
-            ActivityHeatmapSheet(
-                watchedTimestamps90d = watchedTimestamps90d,
-                allMedia = uiState.allMediaSummaries,
-                onDismiss = { showActivityHeatmapSheet = false }
-            )
-        }
-
-        if (showLibraryFilterSheet) {
-            val activeSheetTab = dynamicTabs.getOrNull(pagerState.currentPage)
-            val activeSheetMediaTab = activeSheetTab?.mediaTypeFilter
-            ChimanewLibrarySheet(
-                settings = libSettings,
-                selectedStatus = uiState.selectedStatus,
-                categories = allCategories,
-                fanfictionEnabled = fanfictionEnabled,
-                visibleMediaTypes = visibleMediaTypes,
-                subFilters = LibraryCategorySubFilters(
-                    activeMediaTabType = activeSheetMediaTab,
-                    isNovelTabSplit = activeSheetTab?.novelSubtypeFilter != null,
-                    mangaSubtype = selectedMangaSubtype,
-                    onMangaSubtype = { selectedMangaSubtype = it },
-                    novelSubtype = selectedNovelSubtype,
-                    onNovelSubtype = { selectedNovelSubtype = it },
-                    vnOrigin = selectedVnOriginSubtype,
-                    onVnOrigin = { selectedVnOriginSubtype = it },
-                    vnLength = selectedVnLengthSubtype,
-                    onVnLength = { selectedVnLengthSubtype = it },
-                    gamePlatform = selectedGamePlatform,
-                    onGamePlatform = { selectedGamePlatform = it },
-                    gameCompletion = selectedGameCompletion,
-                    onGameCompletion = { selectedGameCompletion = it },
-                    bookFormat = selectedBookFormat,
-                    onBookFormat = { selectedBookFormat = it },
-                    bookCategory = selectedBookCategory,
-                    onBookCategory = { selectedBookCategory = it },
-                    comicPublisher = selectedComicPublisher,
-                    onComicPublisher = { selectedComicPublisher = it },
-                    comicFormat = selectedComicFormat,
-                    onComicFormat = { selectedComicFormat = it },
-                    fanficSites = selectedFanficSites,
-                    onToggleFanficSite = { site ->
-                        val next = if (site in selectedFanficSites) {
-                            selectedFanficSites - site
-                        } else {
-                            selectedFanficSites + site
-                        }
-                        selectedFanficSitesRaw = next.joinToString(",")
-                    },
-                    onClearFanficSites = { selectedFanficSitesRaw = "" },
-                    fanficRating = selectedFanficRating,
-                    onFanficRating = { selectedFanficRating = it },
-                    fanficStatus = selectedFanficStatus,
-                    onFanficStatus = { selectedFanficStatus = it },
-                    fanficMinWords = selectedFanficMinWords,
-                    onFanficMinWords = { selectedFanficMinWords = it },
-                    fanficCrossoverOnly = fanficCrossoverOnly,
-                    onFanficCrossoverToggle = { fanficCrossoverOnly = !fanficCrossoverOnly },
-                    fanficTagFilter = fanficTagFilter,
-                    onFanficTagFilter = { fanficTagFilter = it },
-                    onOpenFanficImport = {
-                        showLibraryFilterSheet = false
-                        fanficImportInitialTab = 0
-                        fanficImportInitialUrl = ""
-                        showFanficImportSheet = true
-                    }
-                ),
-                onSelectStatus = { viewModel.selectStatus(it) },
-                onToggleTriStateFilter = { key, next ->
-                    coroutineScope.launch { prefManager.setChimanewTriStateFilter(key, next) }
-                },
-                onSetFilterMediaTypes = { types ->
-                    coroutineScope.launch { prefManager.setChimanewFilterMediaTypes(types) }
-                },
-                onSetFilterTrackers = { trackers ->
-                    coroutineScope.launch { prefManager.setChimanewFilterTrackers(trackers) }
-                },
-                onSetCategoryFilterSets = { inc, exc ->
-                    coroutineScope.launch { prefManager.setChimanewFilterCategorySets(inc, exc) }
-                },
-                onSelectSort = { opt, asc ->
-                    if (opt == LibrarySortOption.RANDOM) {
-                        randomShuffleNonce++
-                    }
-                    coroutineScope.launch { prefManager.setChimanewSort(opt, asc) }
-                },
-                onSelectDisplayMode = { mode ->
-                    coroutineScope.launch { prefManager.setChimanewDisplayMode(mode) }
-                },
-                onSetPortraitColumns = { cols ->
-                    coroutineScope.launch { prefManager.setChimanewPortraitColumns(cols) }
-                },
-                onSetLandscapeColumns = { cols ->
-                    coroutineScope.launch { prefManager.setChimanewLandscapeColumns(cols) }
-                },
-                onToggleOverlay = { key, enabled ->
-                    coroutineScope.launch { prefManager.setChimanewOverlayToggle(key, enabled) }
-                },
-                onSelectGroupMode = { mode ->
-                    coroutineScope.launch { prefManager.setChimanewGroupMode(mode) }
-                },
-                onToggleGroupsOnly = { enabled ->
-                    coroutineScope.launch { prefManager.setFilterGroupsOnly(enabled) }
-                },
-                onToggleLocalEpubsOnly = { enabled ->
-                    coroutineScope.launch { prefManager.setFilterLocalEpubsOnly(enabled) }
-                },
-                onSelectGroupCardStyle = { style ->
-                    coroutineScope.launch { prefManager.setLibraryGroupCardStyle(style) }
-                },
-                onToggleShowGroupMediumLabels = { enabled ->
-                    coroutineScope.launch { prefManager.setShowGroupMediumLabels(enabled) }
-                },
-                promptCategoriesOnAdd = promptCategoriesOnAdd,
-                onTogglePromptCategoriesOnAdd = { enabled ->
-                    coroutineScope.launch { prefManager.setPromptCategoriesOnAdd(enabled) }
-                },
-                promptGroupOnAdd = promptGroupOnAdd,
-                onTogglePromptGroupOnAdd = { enabled ->
-                    coroutineScope.launch { prefManager.setPromptGroupOnAdd(enabled) }
-                },
-                promptCategoriesInQueue = promptCategoriesInQueue,
-                onTogglePromptCategoriesInQueue = { enabled ->
-                    coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
-                },
-                promptGroupInQueue = promptGroupInQueue,
-                onTogglePromptGroupInQueue = { enabled ->
-                    coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) }
-                },
-                onOpenManageCategories = {
-                    onNavigateToManageCategories()
-                },
-                activeTab = librarySheetActiveTab,
-                onTabChange = { librarySheetActiveTab = it },
-                groupGlobalDefaults = groupGlobalDefaults,
-                onUpdateGroupGlobalDefaults = { transform ->
-                    coroutineScope.launch { prefManager.updateGroupGlobalDefaults(transform) }
-                },
-                onResetFilters = {
-                    viewModel.selectStatus(com.omnitrack.app.data.model.TrackingStatus.ALL)
-                    selectedMangaSubtype = "ALL"
-                    selectedNovelSubtype = "ALL"
-                    selectedVnOriginSubtype = "ALL"
-                    selectedVnLengthSubtype = "ALL"
-                    selectedGamePlatform = "ALL"
-                    selectedGameCompletion = "ALL"
-                    selectedBookFormat = "ALL"
-                    selectedBookCategory = "ALL"
-                    selectedComicPublisher = "ALL"
-                    selectedComicFormat = "ALL"
-                    selectedFanficSitesRaw = ""
-                    selectedFanficRating = "ALL"
-                    selectedFanficStatus = "ALL"
-                    selectedFanficMinWords = 0
-                    fanficCrossoverOnly = false
-                    fanficTagFilter = ""
-                    coroutineScope.launch { prefManager.resetChimanewLibraryFilters() }
-                },
-                onDismiss = { showLibraryFilterSheet = false }
-            )
-        }
-
-        if (showMultiSelectCategoriesSheet && selectedLibraryIds.isNotEmpty()) {
-            MultiSelectCategoriesSheet(
-                selectedMediaIds = selectedLibraryIds,
-                categories = allCategories,
-                categoryAssignments = categoryAssignments,
-                onCreateCategory = { name -> viewModel.createCategory(name) },
-                onApplyChanges = { addIds, removeIds ->
-                    val targetIds = selectedLibraryIds
-                    coroutineScope.launch {
-                        prefManager.assignCategoriesToMediaBatch(targetIds, addIds, removeIds)
-                    }
-                    Toast.makeText(context, "Updated categories for ${targetIds.size} items", Toast.LENGTH_SHORT).show()
-                },
-                onOpenManageCategories = {
-                    showMultiSelectCategoriesSheet = false
-                    onNavigateToManageCategories()
-                },
-                onDismiss = { showMultiSelectCategoriesSheet = false }
-            )
-        }
-
-        if (showCustomEntrySheet) {
-            CustomEntryEditorSheet(
-                existingItem = null,
-                initialTitle = customEntryInitTitle,
-                initialMediaType = customEntryInitType,
-                availableCategories = allCategories,
-                linkableSeries = uiState.allMediaSummaries,
-                visibleMediaTypes = visibleMediaTypes,
-                initialCategoryIds = libSettings.defaultCategoryId?.let { setOf(it) } ?: emptySet(),
-                onCreateCategory = { name, onCreated ->
-                    viewModel.createCategory(name, onCreated)
-                },
-                onSaveFull = { entity, catIds, vnRoutes ->
-                    showCustomEntrySheet = false
-                    viewModel.createCustomMediaEntry(
-                        entity = entity,
-                        categoryIds = catIds,
-                        prefManager = prefManager,
-                        vnRoutes = vnRoutes
-                    ) { newId ->
-                        if (newId > 0L) onItemClick(newId)
-                    }
-                },
-                onSaveWithCategories = { entity, catIds ->
-                    showCustomEntrySheet = false
-                    viewModel.createCustomMediaEntry(
-                        entity = entity,
-                        categoryIds = catIds,
-                        prefManager = prefManager
-                    ) { newId ->
-                        if (newId > 0L) onItemClick(newId)
-                    }
-                },
-                onSave = { entity ->
-                    showCustomEntrySheet = false
-                    viewModel.createCustomMediaEntry(entity, prefManager = prefManager) { newId ->
-                        if (newId > 0L) onItemClick(newId)
-                    }
-                },
-                onDismiss = { showCustomEntrySheet = false }
-            )
-        }
-
-        val singleSelectedType = remember(selectedLibraryIds, uiState.allMediaSummaries) {
-            if (selectedLibraryIds.size != 1) null
-            else uiState.allMediaSummaries.firstOrNull { it.id in selectedLibraryIds }?.mediaType
-        }
-
-        // Flush #000000 Option A Hairline Multi-Select Bottom Bar for Library
         AnimatedVisibility(
-            visible = isLibraryMultiSelect && currentNavDestination == NavDestination.LIBRARY,
+            visible = modalState.isLibraryMultiSelect && modalState.currentNavDestination == NavDestination.LIBRARY,
             enter = fadeIn(animationSpec = tween(160)) + slideInVertically(initialOffsetY = { it / 2 }),
             exit = fadeOut(animationSpec = tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             MultiSelectBottomActionDock(
-                selectedCount = selectedLibraryIds.size,
+                selectedCount = modalState.selectedLibraryIds.size,
                 singleMediaType = singleSelectedType,
-                onOpenCategories = {
-                    showMultiSelectCategoriesSheet = true
-                },
-                onMoveToGroup = {
-                    showBatchGroupSheet = true
-                },
+                onOpenCategories = { modalState.showMultiSelectCategoriesSheet = true },
+                onMoveToGroup = { modalState.showBatchGroupSheet = true },
                 onOpenDetails = {
-                    val singleId = selectedLibraryIds.firstOrNull()
-                    if (singleId != null && selectedLibraryIds.size == 1) {
-                        isLibraryMultiSelect = false
-                        selectedLibraryIds = emptySet()
+                    val singleId = modalState.selectedLibraryIds.firstOrNull()
+                    if (singleId != null && modalState.selectedLibraryIds.size == 1) {
+                        modalState.isLibraryMultiSelect = false
+                        modalState.selectedLibraryIds = emptySet()
                         onItemClick(singleId)
                     }
                 },
                 onCustomizeArtwork = {
-                    val singleId = selectedLibraryIds.firstOrNull()
-                    if (singleId != null && selectedLibraryIds.size == 1) {
-                        isLibraryMultiSelect = false
-                        selectedLibraryIds = emptySet()
-                        artworkPickerMediaId = singleId
+                    val singleId = modalState.selectedLibraryIds.firstOrNull()
+                    if (singleId != null && modalState.selectedLibraryIds.size == 1) {
+                        modalState.isLibraryMultiSelect = false
+                        modalState.selectedLibraryIds = emptySet()
+                        modalState.artworkPickerMediaId = singleId
                     }
                 },
                 onMarkCompleted = {
-                    val ids = selectedLibraryIds
+                    val ids = modalState.selectedLibraryIds
                     viewModel.batchMarkCompleted(ids)
                     Toast.makeText(context, "Marked ${ids.size} items completed", Toast.LENGTH_SHORT).show()
-                    isLibraryMultiSelect = false
-                    selectedLibraryIds = emptySet()
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
                 },
                 onMarkUnread = {
-                    val ids = selectedLibraryIds
+                    val ids = modalState.selectedLibraryIds
                     viewModel.batchMarkUnread(ids)
                     Toast.makeText(context, "Reset ${ids.size} items to unread (0)", Toast.LENGTH_SHORT).show()
-                    isLibraryMultiSelect = false
-                    selectedLibraryIds = emptySet()
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
                 },
                 onIncrementProgress = {
-                    val ids = selectedLibraryIds
+                    val ids = modalState.selectedLibraryIds
                     val targets = uiState.allMediaSummaries.filter { it.id in ids }
                     viewModel.batchIncrementProgress(targets)
                     Toast.makeText(context, "Incremented progress on ${targets.size} items", Toast.LENGTH_SHORT).show()
                 },
                 onSetStatus = { st ->
-                    val ids = selectedLibraryIds
+                    val ids = modalState.selectedLibraryIds
                     viewModel.batchSetStatus(ids, st)
                     Toast.makeText(context, "Updated ${ids.size} items to ${st.labelFor(singleSelectedType)}", Toast.LENGTH_SHORT).show()
-                    isLibraryMultiSelect = false
-                    selectedLibraryIds = emptySet()
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
                 },
                 onSyncTrackers = {
-                    val ids = selectedLibraryIds
+                    val ids = modalState.selectedLibraryIds
                     Toast.makeText(context, "Syncing ${ids.size} items...", Toast.LENGTH_SHORT).show()
                     viewModel.batchSyncToTrackers(ids) { count ->
                         Toast.makeText(context, "Synced $count / ${ids.size} items to trackers", Toast.LENGTH_SHORT).show()
                     }
-                    isLibraryMultiSelect = false
-                    selectedLibraryIds = emptySet()
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
                 },
                 onUnlinkOnlineMetadata = if (uiState.allMediaSummaries.any {
-                        it.id in selectedLibraryIds &&
+                        it.id in modalState.selectedLibraryIds &&
                             (it.mediaType == MediaType.NOVEL ||
                                 it.mediaType == MediaType.BOOK ||
                                 it.platform.equals("Local EPUB", ignoreCase = true))
                     }
                 ) {
                     {
-                        val ids = selectedLibraryIds
+                        val ids = modalState.selectedLibraryIds
                         viewModel.batchUnlinkOnlineMetadata(ids) { count ->
                             val msg = if (count > 0) {
                                 "Unlinked online metadata from $count ${if (count == 1) "entry" else "entries"}"
@@ -2226,221 +1033,1470 @@ fun HomeScreen(
                             }
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
-                        isLibraryMultiSelect = false
-                        selectedLibraryIds = emptySet()
+                        modalState.isLibraryMultiSelect = false
+                        modalState.selectedLibraryIds = emptySet()
                     }
                 } else null,
                 onDeleteSelected = {
-                    if (selectedLibraryIds.isNotEmpty()) {
-                        showBatchDeleteConfirm = true
+                    if (modalState.selectedLibraryIds.isNotEmpty()) {
+                        modalState.showBatchDeleteConfirm = true
                     }
                 }
             )
         }
 
-        val targetArtMediaId = artworkPickerMediaId
-        if (targetArtMediaId != null) {
-            val artItemState by remember(targetArtMediaId) {
-                viewModel.observeMediaById(targetArtMediaId)
-            }.collectAsState(initial = null)
-            val artItem = artItemState
-            if (artItem != null) {
-                val losslessCover = remember(artItem.customCoverPath, artItem.coverUrl) {
-                    LosslessCoverMapper.toLosslessUrl(artItem.customCoverPath ?: artItem.coverUrl)
+        HomeScreenPrimaryModalsHost(
+            viewModel = viewModel,
+            prefManager = prefManager,
+            uiState = uiState,
+            allCategories = allCategories,
+            categoryAssignments = categoryAssignments,
+            libSettings = libSettings,
+            groupGlobalDefaults = groupGlobalDefaults,
+            dynamicTabs = dynamicTabs,
+            pagerState = pagerState,
+            fanfictionEnabled = fanfictionEnabled,
+            visibleMediaTypes = visibleMediaTypes,
+            watchedTimestamps90d = watchedTimestamps90d,
+            promptCategoriesOnAdd = promptCategoriesOnAdd,
+            promptGroupOnAdd = promptGroupOnAdd,
+            promptCategoriesInQueue = promptCategoriesInQueue,
+            promptGroupInQueue = promptGroupInQueue,
+            libFilters = libFilters,
+            modalState = modalState,
+            onNavigateToManageCategories = onNavigateToManageCategories
+        )
+
+        HomeScreenSecondaryModalsHost(
+            viewModel = viewModel,
+            prefManager = prefManager,
+            uiState = uiState,
+            allCategories = allCategories,
+            categoryAssignments = categoryAssignments,
+            allLibraryGroups = allLibraryGroups,
+            allLibraryGroupMemberships = allLibraryGroupMemberships,
+            libSettings = libSettings,
+            visibleMediaTypes = visibleMediaTypes,
+            promptCategoriesOnAdd = promptCategoriesOnAdd,
+            promptGroupOnAdd = promptGroupOnAdd,
+            promptCategoriesInQueue = promptCategoriesInQueue,
+            promptGroupInQueue = promptGroupInQueue,
+            modalState = modalState,
+            onNavigateToManageCategories = onNavigateToManageCategories,
+            onItemClick = onItemClick
+        )
+        }
+    }
+}
+
+@Composable
+private fun LibraryTabScaffoldContent(
+    viewModel: HomeViewModel,
+    uiState: HomeUiState,
+    dynamicTabs: List<LibraryGroupTab>,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    libSettings: ChimanewLibrarySettings,
+    posterStyle: PosterCardStyle,
+    perfSettings: com.omnitrack.app.data.preferences.PerformanceSettings,
+    categoryAssignments: Map<Long, Set<Long>>,
+    allLibraryGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    allLibraryGroupMemberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
+    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode,
+    libFilters: HomeLibraryFilterState,
+    modalState: HomeScreenUiModalState,
+    tabGridStates: MutableMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>,
+    tabListStates: MutableMap<String, LazyListState>,
+    searchFocusRequester: FocusRequester,
+    onItemClick: (Long) -> Unit,
+    onOpenGroupDetail: (Long) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
+
+    val libraryBaseKey = remember(
+        dynamicTabs,
+        uiState.allMediaSummaries,
+        uiState.selectedStatus,
+        libSettings,
+        categoryAssignments,
+        libFilters.selectedMangaSubtype,
+        libFilters.selectedNovelSubtype,
+        libFilters.selectedVnOriginSubtype,
+        libFilters.selectedVnLengthSubtype,
+        libFilters.selectedGamePlatform,
+        libFilters.selectedGameCompletion,
+        libFilters.selectedBookFormat,
+        libFilters.selectedBookCategory,
+        libFilters.selectedComicPublisher,
+        libFilters.selectedComicFormat,
+        libFilters.selectedFanficSitesRaw,
+        libFilters.selectedFanficRating,
+        libFilters.selectedFanficStatus,
+        libFilters.selectedFanficMinWords,
+        libFilters.fanficCrossoverOnly,
+        libFilters.fanficTagFilter,
+        fanficNsfwMode,
+        libFilters.randomShuffleNonce
+    ) {
+        listOf<Any?>(
+            dynamicTabs,
+            uiState.allMediaSummaries,
+            uiState.selectedStatus,
+            libSettings,
+            categoryAssignments,
+            libFilters.selectedMangaSubtype,
+            libFilters.selectedNovelSubtype,
+            libFilters.selectedVnOriginSubtype,
+            libFilters.selectedVnLengthSubtype,
+            libFilters.selectedGamePlatform,
+            libFilters.selectedGameCompletion,
+            libFilters.selectedBookFormat,
+            libFilters.selectedBookCategory,
+            libFilters.selectedComicPublisher,
+            libFilters.selectedComicFormat,
+            libFilters.selectedFanficSitesRaw,
+            libFilters.selectedFanficRating,
+            libFilters.selectedFanficStatus,
+            libFilters.selectedFanficMinWords,
+            libFilters.fanficCrossoverOnly,
+            libFilters.fanficTagFilter,
+            fanficNsfwMode,
+            libFilters.randomShuffleNonce
+        )
+    }
+
+    val unsearchedItemsByTabKey = remember {
+        mutableStateMapOf<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>().apply {
+            if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey) {
+                putAll(viewModel.cachedLibraryUnsearchedItems)
+            }
+        }
+    }
+    LaunchedEffect(libraryBaseKey) {
+        if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey &&
+            viewModel.cachedLibraryUnsearchedItems.keys.containsAll(dynamicTabs.map { it.key })
+        ) {
+            if (unsearchedItemsByTabKey.isEmpty()) {
+                unsearchedItemsByTabKey.putAll(viewModel.cachedLibraryUnsearchedItems)
+            }
+            return@LaunchedEffect
+        }
+        val activeIdx = pagerState.currentPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+        val orderedTabs = buildList {
+            dynamicTabs.getOrNull(activeIdx)?.let(::add)
+            dynamicTabs.getOrNull(activeIdx - 1)?.let(::add)
+            dynamicTabs.getOrNull(activeIdx + 1)?.let(::add)
+            dynamicTabs.forEachIndexed { idx, t ->
+                if (idx != activeIdx && idx != activeIdx - 1 && idx != activeIdx + 1) add(t)
+            }
+        }
+        val computed = HashMap<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>(orderedTabs.size)
+        val activeKeySet = dynamicTabs.mapTo(HashSet()) { it.key }
+        for (tab in orderedTabs) {
+            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                computeLibraryTabItems(
+                    allSummaries = uiState.allMediaSummaries,
+                    tab = tab,
+                    selectedStatus = uiState.selectedStatus,
+                    searchQuery = "",
+                    libSettings = libSettings,
+                    categoryAssignments = categoryAssignments,
+                    fanficNsfwMode = fanficNsfwMode,
+                    selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                    selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                    selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                    selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                    selectedGamePlatform = libFilters.selectedGamePlatform,
+                    selectedGameCompletion = libFilters.selectedGameCompletion,
+                    selectedBookFormat = libFilters.selectedBookFormat,
+                    selectedBookCategory = libFilters.selectedBookCategory,
+                    selectedComicPublisher = libFilters.selectedComicPublisher,
+                    selectedComicFormat = libFilters.selectedComicFormat,
+                    selectedFanficSites = libFilters.selectedFanficSites,
+                    selectedFanficRating = libFilters.selectedFanficRating,
+                    selectedFanficStatus = libFilters.selectedFanficStatus,
+                    selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                    fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                    fanficTagFilter = libFilters.fanficTagFilter,
+                    randomShuffleNonce = libFilters.randomShuffleNonce
+                )
+            }
+            computed[tab.key] = list
+            unsearchedItemsByTabKey[tab.key] = list
+        }
+        unsearchedItemsByTabKey.keys.toList().forEach { k ->
+            if (k !in activeKeySet) unsearchedItemsByTabKey.remove(k)
+        }
+        viewModel.cachedLibraryUnsearchedKey = libraryBaseKey
+        viewModel.cachedLibraryUnsearchedItems = computed
+    }
+
+    val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+    val activeTab = dynamicTabs.getOrNull(settledTabIndex)
+    val sortScrollKey = Triple(libSettings.sortOption, libSettings.sortAscending, libFilters.randomShuffleNonce)
+    var lastAppliedSortScrollKey by remember { mutableStateOf(sortScrollKey) }
+    LaunchedEffect(sortScrollKey) {
+        if (lastAppliedSortScrollKey != sortScrollKey) {
+            lastAppliedSortScrollKey = sortScrollKey
+            activeTab?.key?.let { k ->
+                tabGridStates[k]?.scrollToItem(0)
+                tabListStates[k]?.scrollToItem(0)
+            }
+        }
+    }
+
+    val activeTabFilteredItems = remember(activeTab?.key, modalState.debouncedSearchQuery, libraryBaseKey, unsearchedItemsByTabKey[activeTab?.key]) {
+        if (activeTab == null) {
+            emptyList()
+        } else if (modalState.debouncedSearchQuery.isBlank()) {
+            unsearchedItemsByTabKey[activeTab.key]
+                ?: viewModel.cachedLibraryUnsearchedItems[activeTab.key]
+                ?: computeLibraryTabItems(
+                    allSummaries = uiState.allMediaSummaries,
+                    tab = activeTab,
+                    selectedStatus = uiState.selectedStatus,
+                    searchQuery = "",
+                    libSettings = libSettings,
+                    categoryAssignments = categoryAssignments,
+                    fanficNsfwMode = fanficNsfwMode,
+                    selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                    selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                    selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                    selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                    selectedGamePlatform = libFilters.selectedGamePlatform,
+                    selectedGameCompletion = libFilters.selectedGameCompletion,
+                    selectedBookFormat = libFilters.selectedBookFormat,
+                    selectedBookCategory = libFilters.selectedBookCategory,
+                    selectedComicPublisher = libFilters.selectedComicPublisher,
+                    selectedComicFormat = libFilters.selectedComicFormat,
+                    selectedFanficSites = libFilters.selectedFanficSites,
+                    selectedFanficRating = libFilters.selectedFanficRating,
+                    selectedFanficStatus = libFilters.selectedFanficStatus,
+                    selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                    fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                    fanficTagFilter = libFilters.fanficTagFilter,
+                    randomShuffleNonce = libFilters.randomShuffleNonce
+                )
+        } else {
+            computeLibraryTabItems(
+                allSummaries = uiState.allMediaSummaries,
+                tab = activeTab,
+                selectedStatus = uiState.selectedStatus,
+                searchQuery = modalState.debouncedSearchQuery,
+                libSettings = libSettings,
+                categoryAssignments = categoryAssignments,
+                fanficNsfwMode = fanficNsfwMode,
+                selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                selectedGamePlatform = libFilters.selectedGamePlatform,
+                selectedGameCompletion = libFilters.selectedGameCompletion,
+                selectedBookFormat = libFilters.selectedBookFormat,
+                selectedBookCategory = libFilters.selectedBookCategory,
+                selectedComicPublisher = libFilters.selectedComicPublisher,
+                selectedComicFormat = libFilters.selectedComicFormat,
+                selectedFanficSites = libFilters.selectedFanficSites,
+                selectedFanficRating = libFilters.selectedFanficRating,
+                selectedFanficStatus = libFilters.selectedFanficStatus,
+                selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                fanficTagFilter = libFilters.fanficTagFilter,
+                randomShuffleNonce = libFilters.randomShuffleNonce
+            )
+        }
+    }
+
+    val activeMediaTabType = activeTab?.mediaTypeFilter
+    val activeNovelTabSplit = activeTab?.novelSubtypeFilter != null
+    val activeSubFilterPills = remember(
+        activeMediaTabType,
+        activeNovelTabSplit,
+        libFilters.selectedMangaSubtype,
+        libFilters.selectedNovelSubtype,
+        libFilters.selectedVnOriginSubtype,
+        libFilters.selectedVnLengthSubtype,
+        libFilters.selectedGamePlatform,
+        libFilters.selectedGameCompletion,
+        libFilters.selectedBookFormat,
+        libFilters.selectedBookCategory,
+        libFilters.selectedComicPublisher,
+        libFilters.selectedComicFormat,
+        libFilters.selectedFanficSitesRaw,
+        libFilters.selectedFanficRating,
+        libFilters.selectedFanficStatus,
+        libFilters.selectedFanficMinWords,
+        libFilters.fanficCrossoverOnly,
+        libFilters.fanficTagFilter
+    ) {
+        buildList<Pair<String, () -> Unit>> {
+            when (activeMediaTabType) {
+                MediaType.MANGA -> {
+                    if (libFilters.selectedMangaSubtype != "ALL") add(libFilters.selectedMangaSubtype.lowercase().replaceFirstChar { it.uppercase() } to { libFilters.selectedMangaSubtype = "ALL" })
                 }
-                ArtworkPickerBottomSheet(
-                    title = if (artItem.mediaType == MediaType.FANFICTION) {
-                        artItem.fanficPrimaryFandom?.takeIf { it.isNotBlank() } ?: artItem.title
-                    } else artItem.title,
-                    mediaType = artItem.mediaType,
-                    currentCoverUrl = losslessCover,
-                    currentBannerUrl = artItem.bannerUrl,
-                    currentCustomBannerPath = artItem.customBannerPath,
-                    mediaId = artItem.id,
-                    currentRole = artItem.artworkRole,
-                    anilistId = artItem.anilistId,
-                    malId = artItem.malId,
-                    mangadexId = artItem.mangadexId,
-                    nativeTitle = artItem.nativeTitle,
-                    originCountry = artItem.originCountry,
-                    defaultCoverUrl = artItem.coverUrl,
-                    vndbId = artItem.vndbId,
-                    steamAppId = artItem.steamAppId,
-                    openLibraryId = artItem.openLibraryId,
-                    bookAuthor = artItem.bookAuthor,
-                    initialExcludedSources = remember(artItem.excludedArtSources) {
-                        artItem.excludedArtSources
-                            ?.split(",")
-                            ?.map { it.trim().uppercase() }
-                            ?.filter { it.isNotBlank() }
-                            ?.toSet()
-                            ?: emptySet()
-                    },
-                    onExcludedSourcesChanged = { excluded ->
-                        viewModel.updateItemExcludedArtSources(artItem.id, excluded)
-                    },
-                    currentBannerFocalX = artItem.bannerFocalX,
-                    currentBannerFocalY = artItem.bannerFocalY,
-                    currentBannerZoom = artItem.bannerZoom,
-                    onBannerFramingChanged = { fx, fy, z ->
-                        viewModel.updateItemBannerFraming(artItem.id, fx, fy, z)
-                    },
-                    onDismiss = { artworkPickerMediaId = null },
-                    onCoverSelected = { newUrl ->
-                        if (newUrl.startsWith("/") || newUrl.startsWith("file:") || newUrl.startsWith("content:")) {
-                            viewModel.updateItemCustomCoverPath(artItem.id, newUrl)
-                        } else {
-                            viewModel.updateItemCover(artItem.id, newUrl)
+                MediaType.NOVEL -> {
+                    if (!activeNovelTabSplit && libFilters.selectedNovelSubtype != "ALL") {
+                        add((if (libFilters.selectedNovelSubtype == "LIGHT_NOVEL") "Light Novel" else "Web Novel") to { libFilters.selectedNovelSubtype = "ALL" })
+                    }
+                }
+                MediaType.VISUAL_NOVEL -> {
+                    if (libFilters.selectedVnOriginSubtype != "ALL") add(libFilters.selectedVnOriginSubtype to { libFilters.selectedVnOriginSubtype = "ALL" })
+                    if (libFilters.selectedVnLengthSubtype != "ALL") add(libFilters.selectedVnLengthSubtype to { libFilters.selectedVnLengthSubtype = "ALL" })
+                }
+                MediaType.GAME -> {
+                    if (libFilters.selectedGamePlatform != "ALL") add(libFilters.selectedGamePlatform to { libFilters.selectedGamePlatform = "ALL" })
+                    if (libFilters.selectedGameCompletion != "ALL") add(libFilters.selectedGameCompletion to { libFilters.selectedGameCompletion = "ALL" })
+                }
+                MediaType.BOOK -> {
+                    if (libFilters.selectedBookFormat != "ALL") add(libFilters.selectedBookFormat to { libFilters.selectedBookFormat = "ALL" })
+                    if (libFilters.selectedBookCategory != "ALL") add(libFilters.selectedBookCategory to { libFilters.selectedBookCategory = "ALL" })
+                }
+                MediaType.COMIC -> {
+                    if (libFilters.selectedComicPublisher != "ALL") add(libFilters.selectedComicPublisher to { libFilters.selectedComicPublisher = "ALL" })
+                    if (libFilters.selectedComicFormat != "ALL") add(libFilters.selectedComicFormat.replace("_", " ") to { libFilters.selectedComicFormat = "ALL" })
+                }
+                MediaType.FANFICTION -> {
+                    libFilters.selectedFanficSites.sorted().forEach { site ->
+                        add(site to { libFilters.selectedFanficSitesRaw = (libFilters.selectedFanficSites - site).joinToString(",") })
+                    }
+                    if (libFilters.selectedFanficRating != "ALL") add("Rated ${libFilters.selectedFanficRating}" to { libFilters.selectedFanficRating = "ALL" })
+                    if (libFilters.selectedFanficStatus != "ALL") add(libFilters.selectedFanficStatus to { libFilters.selectedFanficStatus = "ALL" })
+                    if (libFilters.selectedFanficMinWords > 0) add("${libFilters.selectedFanficMinWords / 1000}k+ words" to { libFilters.selectedFanficMinWords = 0 })
+                    if (libFilters.fanficCrossoverOnly) add("Crossovers" to { libFilters.fanficCrossoverOnly = false })
+                    if (libFilters.fanficTagFilter.isNotBlank()) add("#${libFilters.fanficTagFilter.trim()}" to { libFilters.fanficTagFilter = "" })
+                }
+                else -> Unit
+            }
+        }
+    }
+    val hasActiveChimanewFilters = remember(libSettings, uiState.selectedStatus, activeSubFilterPills) {
+        uiState.selectedStatus != TrackingStatus.ALL ||
+            activeSubFilterPills.isNotEmpty() ||
+            libSettings.filterStarted != TriStateFilter.OFF ||
+            libSettings.filterCompleted != TriStateFilter.OFF ||
+            libSettings.filterUnread != TriStateFilter.OFF ||
+            libSettings.filterRated != TriStateFilter.OFF ||
+            libSettings.filterFavorite != TriStateFilter.OFF ||
+            libSettings.filterMediaTypes.isNotEmpty() ||
+            libSettings.filterTrackers.isNotEmpty() ||
+            libSettings.filterIncludeCategoryIds.isNotEmpty() ||
+            libSettings.filterExcludeCategoryIds.isNotEmpty() ||
+            libSettings.filterGroupsOnly ||
+            libSettings.filterLocalEpubsOnly
+    }
+    val scrollerSortMode = remember(libSettings.sortOption) {
+        when (libSettings.sortOption) {
+            LibrarySortOption.ALPHA -> "TITLE"
+            LibrarySortOption.COMMUNITY_RATING, LibrarySortOption.MY_RATING -> "RATING"
+            else -> "RECENT"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        if (modalState.isLibraryMultiSelect) {
+            MultiSelectTopBar(
+                selectedCount = modalState.selectedLibraryIds.size,
+                totalCount = activeTabFilteredItems.size,
+                onSelectAll = { modalState.selectedLibraryIds = activeTabFilteredItems.map { it.id }.toSet() },
+                onInvertSelection = {
+                    val currentIds = activeTabFilteredItems.map { it.id }.toSet()
+                    modalState.selectedLibraryIds = (modalState.selectedLibraryIds - currentIds) + (currentIds - modalState.selectedLibraryIds)
+                },
+                onClearSelection = { modalState.selectedLibraryIds = emptySet() },
+                onExitMultiSelect = {
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
+                }
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Library",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        color = TextPrimary,
+                        letterSpacing = (-0.5).sp
+                    )
+                    Text(
+                        text = "${uiState.allMediaSummaries.size} titles tracked",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                        letterSpacing = 0.2.sp
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val upd = modalState.availableUpdate
+                    if (upd != null) {
+                        Box(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AccentGold.copy(alpha = 0.16f))
+                                .clickable { modalState.showUpdateSheet = true }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = "Update Available", tint = AccentGold, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (upd.isBuilding) "Building b${upd.buildRunNumber}" else "v${upd.version}",
+                                    color = AccentGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                    },
-                    onBannerSelected = { newBanner ->
-                        if (newBanner == "NONE") {
-                            viewModel.toggleItemDisableBanner(artItem.id)
-                        } else if (newBanner.startsWith("/") || newBanner.startsWith("file:")) {
-                            viewModel.updateItemCustomBannerPath(artItem.id, newBanner)
-                        } else {
-                            viewModel.updateItemBanner(artItem.id, newBanner)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurfaceElevated)
+                            .clickable {
+                                if (uiState.selectedMediaType == MediaType.FANFICTION) {
+                                    modalState.fanficImportInitialTab = 0
+                                    modalState.fanficImportInitialUrl = ""
+                                    modalState.showFanficImportSheet = true
+                                } else {
+                                    modalState.customEntryInitTitle = ""
+                                    modalState.customEntryInitType = if (uiState.selectedMediaType == MediaType.ALL) MediaType.NOVEL else uiState.selectedMediaType
+                                    modalState.showCustomEntrySheet = true
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(imageVector = Icons.Default.Add, contentDescription = "Add Custom Entry", tint = AccentGold, modifier = Modifier.size(18.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (hasActiveChimanewFilters) AccentGold.copy(alpha = 0.18f) else DarkSurfaceElevated)
+                            .clickable { modalState.showLibraryFilterSheet = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(imageVector = Icons.Default.Tune, contentDescription = "Library Settings", tint = AccentGold, modifier = Modifier.size(18.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (modalState.isSearchVisible) AccentGold.copy(alpha = 0.2f) else DarkSurfaceElevated)
+                            .clickable {
+                                val nextVisible = !modalState.isSearchVisible
+                                if (!nextVisible) {
+                                    focusManager.clearFocus(force = true)
+                                    modalState.searchQuery = ""
+                                } else {
+                                    modalState.searchFocusTrigger++
+                                }
+                                modalState.isSearchVisible = nextVisible
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (modalState.isSearchVisible) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = if (modalState.isSearchVisible) AccentGold else TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = modalState.isSearchVisible && !modalState.isLibraryMultiSelect) {
+            IsolatedLibrarySearchBar(
+                externalQuery = modalState.searchQuery,
+                focusRequester = searchFocusRequester,
+                onQueryChange = { modalState.searchQuery = it }
+            )
+        }
+
+        val tabCounts by produceState(
+            initialValue = if (!libSettings.showTabItemCounts) emptyMap() else unsearchedItemsByTabKey.mapValues { it.value.size },
+            libSettings.showTabItemCounts,
+            modalState.debouncedSearchQuery,
+            libraryBaseKey,
+            unsearchedItemsByTabKey.size
+        ) {
+            value = if (!libSettings.showTabItemCounts) {
+                emptyMap()
+            } else if (modalState.debouncedSearchQuery.isBlank()) {
+                unsearchedItemsByTabKey.mapValues { it.value.size }
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    dynamicTabs.associate { tab ->
+                        tab.key to computeLibraryTabItems(
+                            allSummaries = uiState.allMediaSummaries,
+                            tab = tab,
+                            selectedStatus = uiState.selectedStatus,
+                            searchQuery = modalState.debouncedSearchQuery,
+                            libSettings = libSettings,
+                            categoryAssignments = categoryAssignments,
+                            fanficNsfwMode = fanficNsfwMode,
+                            selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                            selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                            selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                            selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                            selectedGamePlatform = libFilters.selectedGamePlatform,
+                            selectedGameCompletion = libFilters.selectedGameCompletion,
+                            selectedBookFormat = libFilters.selectedBookFormat,
+                            selectedBookCategory = libFilters.selectedBookCategory,
+                            selectedComicPublisher = libFilters.selectedComicPublisher,
+                            selectedComicFormat = libFilters.selectedComicFormat,
+                            selectedFanficSites = libFilters.selectedFanficSites,
+                            selectedFanficRating = libFilters.selectedFanficRating,
+                            selectedFanficStatus = libFilters.selectedFanficStatus,
+                            selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                            fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                            fanficTagFilter = libFilters.fanficTagFilter,
+                            sort = false,
+                            randomShuffleNonce = libFilters.randomShuffleNonce
+                        ).size
+                    }
+                }
+            }
+        }
+
+        if (libSettings.showCategoryTabs && dynamicTabs.size > 1) {
+            ChimanewLibraryGroupTabRow(
+                tabs = dynamicTabs,
+                selectedPage = pagerState.currentPage.coerceIn(0, dynamicTabs.lastIndex),
+                showCounts = libSettings.showTabItemCounts,
+                countsByKey = tabCounts,
+                onTabSelected = { idx ->
+                    dynamicTabs.getOrNull(idx)?.key?.let { modalState.savedLibraryTabKey = it }
+                    if (idx != pagerState.currentPage) {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(
+                                page = idx,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
                         }
-                    },
-                    onResetCover = { viewModel.resetItemCover(artItem.id) },
-                    onResetBanner = { viewModel.resetItemBanner(artItem.id) },
-                    onRoleSelected = { newRole -> viewModel.updateItemArtworkRole(artItem.id, newRole) }
+                    }
+                }
+            )
+        }
+
+        if (libSettings.groupMode != LibraryGroupMode.BY_STATUS && !modalState.isLibraryMultiSelect) {
+            StatusFilterChips(
+                selectedStatus = uiState.selectedStatus,
+                onStatusSelected = { viewModel.selectStatus(it) },
+                mediaType = activeMediaTabType,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = activeSubFilterPills.isNotEmpty() && !modalState.isLibraryMultiSelect) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                activeSubFilterPills.forEach { (label, onClear) ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AccentGold.copy(alpha = 0.16f))
+                            .clickable(onClick = onClear)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(text = label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Remove filter", tint = AccentGold, modifier = Modifier.size(12.dp))
+                    }
+                }
+                Text(
+                    text = "Clear",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    modifier = Modifier
+                        .clickable {
+                            when (activeMediaTabType) {
+                                MediaType.MANGA -> libFilters.selectedMangaSubtype = "ALL"
+                                MediaType.NOVEL -> libFilters.selectedNovelSubtype = "ALL"
+                                MediaType.VISUAL_NOVEL -> {
+                                    libFilters.selectedVnOriginSubtype = "ALL"
+                                    libFilters.selectedVnLengthSubtype = "ALL"
+                                }
+                                MediaType.GAME -> {
+                                    libFilters.selectedGamePlatform = "ALL"
+                                    libFilters.selectedGameCompletion = "ALL"
+                                }
+                                MediaType.BOOK -> {
+                                    libFilters.selectedBookFormat = "ALL"
+                                    libFilters.selectedBookCategory = "ALL"
+                                }
+                                MediaType.COMIC -> {
+                                    libFilters.selectedComicPublisher = "ALL"
+                                    libFilters.selectedComicFormat = "ALL"
+                                }
+                                MediaType.FANFICTION -> {
+                                    libFilters.selectedFanficSitesRaw = ""
+                                    libFilters.selectedFanficRating = "ALL"
+                                    libFilters.selectedFanficStatus = "ALL"
+                                    libFilters.selectedFanficMinWords = 0
+                                    libFilters.fanficCrossoverOnly = false
+                                    libFilters.fanficTagFilter = ""
+                                }
+                                else -> activeSubFilterPills.forEach { it.second() }
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
             }
         }
 
-        if (showBatchDeleteConfirm) {
-            AlertDialog(
-                onDismissRequest = { showBatchDeleteConfirm = false },
-                containerColor = AmoledBlack,
-                title = {
-                    Text("Delete ${selectedLibraryIds.size} Selected Items?", color = TextPrimary, fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    Text(
-                        text = "This permanently removes the selected entries and their local notes/history from your OmniTrack Library.",
-                        fontSize = 13.sp,
-                        color = TextSecondary
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val ids = selectedLibraryIds
-                            showBatchDeleteConfirm = false
-                            viewModel.batchDeleteItems(ids)
-                            Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
-                            isLibraryMultiSelect = false
-                            selectedLibraryIds = emptySet()
-                        }
-                    ) {
-                        Text("Delete All", color = androidx.compose.ui.graphics.Color(0xFFF87171), fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showBatchDeleteConfirm = false }) {
-                        Text("Cancel", color = TextSecondary)
-                    }
-                }
-            )
-        }
+        Spacer(modifier = Modifier.height(6.dp))
 
-        if (showFanficImportSheet) {
-            com.omnitrack.app.ui.components.FanficImportSheet(
-                initialTab = fanficImportInitialTab,
-                initialUrl = fanficImportInitialUrl,
-                onDismiss = {
-                    showFanficImportSheet = false
-                    fanficImportInitialUrl = ""
-                },
-                onOpenDetail = { id ->
-                    showFanficImportSheet = false
-                    fanficImportInitialUrl = ""
-                    onItemClick(id)
-                }
-            )
-        }
-
-        if (showBatchGroupSheet && selectedLibraryIds.isNotEmpty()) {
-            val batchTargetIds = selectedLibraryIds.toList()
-            val commonGroupIds = remember(batchTargetIds, allLibraryGroupMemberships) {
-                val map = allLibraryGroupMemberships.groupBy({ it.mediaId }, { it.groupId })
-                    .mapValues { it.value.toSet() }
-                batchTargetIds.map { map[it].orEmpty() }
-                    .reduceOrNull { acc, set -> acc.intersect(set) }
-                    ?: emptySet()
+        if (uiState.isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = AccentGold, modifier = Modifier.size(32.dp), strokeWidth = 2.dp)
             }
-            AddToLibraryOrganizeSheet(
-                entryTitle = "${batchTargetIds.size} selected entries",
-                showCategoriesSection = false,
-                showGroupSection = true,
-                categories = emptyList(),
-                initialCategoryIds = emptySet(),
-                groups = allLibraryGroups,
-                initialGroupIds = commonGroupIds,
-                dismissLabel = "Cancel",
-                onCreateCategory = { _, _ -> },
-                onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                onConfirm = { _, chosenGroupIds ->
-                    val addIds = chosenGroupIds - commonGroupIds
-                    val removeIds = if (chosenGroupIds.isEmpty()) {
-                        allLibraryGroups.map { it.id }.toSet()
-                    } else {
-                        commonGroupIds - chosenGroupIds
-                    }
-                    viewModel.updateBatchMediaGroups(batchTargetIds, addIds, removeIds)
-                    Toast.makeText(
-                        context,
-                        if (chosenGroupIds.isEmpty()) "Removed ${batchTargetIds.size} entries from groups"
-                        else "Updated groups for ${batchTargetIds.size} entries",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    showBatchGroupSheet = false
-                    isLibraryMultiSelect = false
-                    selectedLibraryIds = emptySet()
-                },
-                onDismiss = { showBatchGroupSheet = false }
-            )
-        }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isLandscapeScreen = maxWidth >= 600.dp
+                val resolvedCols = when {
+                    posterStyle.isLandscape -> if (isLandscapeScreen) 2 else 1
+                    isLandscapeScreen -> libSettings.landscapeColumns.coerceIn(4, 8)
+                    libSettings.portraitColumns > 0 -> libSettings.portraitColumns.coerceIn(2, 6)
+                    else -> (maxWidth / posterStyle.widthDp.dp).toInt().coerceAtLeast(2)
+                }
+                val isDense = resolvedCols >= 4 && !posterStyle.isLandscape
+                val groupById = remember(allLibraryGroups) { allLibraryGroups.associateBy { it.id } }
+                val groupIdsByMediaId = remember(allLibraryGroupMemberships) {
+                    allLibraryGroupMemberships.groupBy({ it.mediaId }, { it.groupId }).mapValues { it.value.toSet() }
+                }
+                val orderedMembersByGroupId = remember(allLibraryGroupMemberships) {
+                    allLibraryGroupMemberships.groupBy { it.groupId }
+                        .mapValues { (_, list) -> list.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs })) }
+                }
+                val summaryById = remember(uiState.allMediaSummaries) {
+                    uiState.allMediaSummaries.associateBy { it.id }
+                }
 
-        pendingOrganizeAdded?.let { (addedMediaId, addedTitle, isFromQueue) ->
-            val showCats = if (isFromQueue) promptCategoriesInQueue else promptCategoriesOnAdd
-            val showGrps = if (isFromQueue) promptGroupInQueue else promptGroupOnAdd
-            AddToLibraryOrganizeSheet(
-                entryTitle = addedTitle,
-                showCategoriesSection = showCats,
-                showGroupSection = showGrps,
-                categories = allCategories,
-                initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
-                groups = allLibraryGroups,
-                initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
-                dismissLabel = "Skip",
-                isFromDiscoveryQueue = isFromQueue,
-                promptCategoriesInQueue = promptCategoriesInQueue,
-                promptGroupInQueue = promptGroupInQueue,
-                onTogglePromptCategoriesInQueue = if (isFromQueue) { enabled ->
-                    coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
-                } else null,
-                onTogglePromptGroupInQueue = if (isFromQueue) { enabled ->
-                    coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) }
-                } else null,
-                onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
-                onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
-                onConfirm = { chosenCats, chosenGroupIds ->
-                    if (showCats) {
-                        coroutineScope.launch {
-                            prefManager.setMediaCategories(addedMediaId, chosenCats)
-                        }
-                    }
-                    if (showGrps) {
-                        viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
-                    }
-                    pendingOrganizeAdded = null
-                },
-                onDismiss = { pendingOrganizeAdded = null }
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = if (perfSettings.prefetchAdjacentTabs) 1 else 0,
+                    key = { idx -> dynamicTabs.getOrNull(idx)?.key ?: "page_$idx" },
+                    modifier = Modifier.fillMaxSize()
+                ) { pageIndex ->
+                    val pageTab = dynamicTabs.getOrNull(pageIndex) ?: LibraryGroupTab("ALL", "All")
+                    LibraryPagerPageContent(
+                        pageIndex = pageIndex,
+                        pageTab = pageTab,
+                        libraryBaseKey = libraryBaseKey,
+                        unsearchedItemsByTabKey = unsearchedItemsByTabKey,
+                        viewModel = viewModel,
+                        uiState = uiState,
+                        libSettings = libSettings,
+                        posterStyle = posterStyle,
+                        perfSettings = perfSettings,
+                        categoryAssignments = categoryAssignments,
+                        allLibraryGroups = allLibraryGroups,
+                        groupById = groupById,
+                        groupIdsByMediaId = groupIdsByMediaId,
+                        orderedMembersByGroupId = orderedMembersByGroupId,
+                        summaryById = summaryById,
+                        fanficNsfwMode = fanficNsfwMode,
+                        libFilters = libFilters,
+                        modalState = modalState,
+                        pagerState = pagerState,
+                        resolvedCols = resolvedCols,
+                        isDense = isDense,
+                        scrollerSortMode = scrollerSortMode,
+                        tabGridStates = tabGridStates,
+                        tabListStates = tabListStates,
+                        onItemClick = onItemClick,
+                        onOpenGroupDetail = onOpenGroupDetail
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryPagerPageContent(
+    pageIndex: Int,
+    pageTab: LibraryGroupTab,
+    libraryBaseKey: List<Any?>,
+    unsearchedItemsByTabKey: Map<String, List<com.omnitrack.app.data.db.dto.MediaCardSummary>>,
+    viewModel: HomeViewModel,
+    uiState: HomeUiState,
+    libSettings: ChimanewLibrarySettings,
+    posterStyle: PosterCardStyle,
+    perfSettings: com.omnitrack.app.data.preferences.PerformanceSettings,
+    categoryAssignments: Map<Long, Set<Long>>,
+    allLibraryGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    groupById: Map<Long, com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    groupIdsByMediaId: Map<Long, Set<Long>>,
+    orderedMembersByGroupId: Map<Long, List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>>,
+    summaryById: Map<Long, com.omnitrack.app.data.db.dto.MediaCardSummary>,
+    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode,
+    libFilters: HomeLibraryFilterState,
+    modalState: HomeScreenUiModalState,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    resolvedCols: Int,
+    isDense: Boolean,
+    scrollerSortMode: String,
+    tabGridStates: MutableMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>,
+    tabListStates: MutableMap<String, LazyListState>,
+    onItemClick: (Long) -> Unit,
+    onOpenGroupDetail: (Long) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
+    val pageGridState = remember(pageTab.key) {
+        tabGridStates.getOrPut(pageTab.key) { androidx.compose.foundation.lazy.grid.LazyGridState() }
+    }
+    val pageListState = remember(pageTab.key) {
+        tabListStates.getOrPut(pageTab.key) { LazyListState() }
+    }
+    val displayedItems = if (modalState.debouncedSearchQuery.isBlank()) {
+        unsearchedItemsByTabKey[pageTab.key]
+            ?: viewModel.cachedLibraryUnsearchedItems[pageTab.key]
+            ?: remember(pageTab.key, libraryBaseKey) {
+                computeLibraryTabItems(
+                    allSummaries = uiState.allMediaSummaries,
+                    tab = pageTab,
+                    selectedStatus = uiState.selectedStatus,
+                    searchQuery = "",
+                    libSettings = libSettings,
+                    categoryAssignments = categoryAssignments,
+                    fanficNsfwMode = fanficNsfwMode,
+                    selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                    selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                    selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                    selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                    selectedGamePlatform = libFilters.selectedGamePlatform,
+                    selectedGameCompletion = libFilters.selectedGameCompletion,
+                    selectedBookFormat = libFilters.selectedBookFormat,
+                    selectedBookCategory = libFilters.selectedBookCategory,
+                    selectedComicPublisher = libFilters.selectedComicPublisher,
+                    selectedComicFormat = libFilters.selectedComicFormat,
+                    selectedFanficSites = libFilters.selectedFanficSites,
+                    selectedFanficRating = libFilters.selectedFanficRating,
+                    selectedFanficStatus = libFilters.selectedFanficStatus,
+                    selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                    fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                    fanficTagFilter = libFilters.fanficTagFilter,
+                    randomShuffleNonce = libFilters.randomShuffleNonce
+                )
+            }
+    } else {
+        remember(pageTab.key, modalState.debouncedSearchQuery, libraryBaseKey) {
+            computeLibraryTabItems(
+                allSummaries = uiState.allMediaSummaries,
+                tab = pageTab,
+                selectedStatus = uiState.selectedStatus,
+                searchQuery = modalState.debouncedSearchQuery,
+                libSettings = libSettings,
+                categoryAssignments = categoryAssignments,
+                fanficNsfwMode = fanficNsfwMode,
+                selectedMangaSubtype = libFilters.selectedMangaSubtype,
+                selectedNovelSubtype = libFilters.selectedNovelSubtype,
+                selectedVnOriginSubtype = libFilters.selectedVnOriginSubtype,
+                selectedVnLengthSubtype = libFilters.selectedVnLengthSubtype,
+                selectedGamePlatform = libFilters.selectedGamePlatform,
+                selectedGameCompletion = libFilters.selectedGameCompletion,
+                selectedBookFormat = libFilters.selectedBookFormat,
+                selectedBookCategory = libFilters.selectedBookCategory,
+                selectedComicPublisher = libFilters.selectedComicPublisher,
+                selectedComicFormat = libFilters.selectedComicFormat,
+                selectedFanficSites = libFilters.selectedFanficSites,
+                selectedFanficRating = libFilters.selectedFanficRating,
+                selectedFanficStatus = libFilters.selectedFanficStatus,
+                selectedFanficMinWords = libFilters.selectedFanficMinWords,
+                fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                fanficTagFilter = libFilters.fanficTagFilter,
+                randomShuffleNonce = libFilters.randomShuffleNonce
             )
         }
     }
+
+    val (pageGroupModels, pageLooseItems) = remember(
+        displayedItems,
+        allLibraryGroups,
+        orderedMembersByGroupId,
+        groupIdsByMediaId,
+        summaryById,
+        modalState.debouncedSearchQuery,
+        libSettings.filterGroupsOnly,
+        pageTab.key
+    ) {
+        val isAllTab = pageTab.key == "ALL"
+        val q = modalState.debouncedSearchQuery.trim().lowercase()
+        val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
+
+        val models = allLibraryGroups.mapNotNull { g ->
+            val members = orderedMembersByGroupId[g.id].orEmpty()
+            val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
+            val showInTab = if (q.isNotEmpty()) {
+                g.name.lowercase().contains(q) && (isAllTab || matchingMembersInTab.isNotEmpty())
+            } else {
+                matchingMembersInTab.isNotEmpty() || (isAllTab && members.isEmpty())
+            }
+            if (!showInTab) {
+                null
+            } else {
+                val orderedCoverMembers = (if (matchingMembersInTab.isNotEmpty() && !isAllTab) matchingMembersInTab else members)
+                val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(4)
+                val previewItems = previewSummaries.map { s ->
+                    com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
+                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
+                        title = s.title,
+                        author = s.bookAuthor,
+                        mediaType = s.mediaType,
+                        isCustomEntry = s.isCustomEntry,
+                        localEpubUri = s.localEpubUri,
+                        platform = s.platform,
+                        fanficFandom = s.fanficPrimaryFandom,
+                        fanficSiteCode = s.fanficSourceSite,
+                        fanficRating = s.fanficRating,
+                        fanficWordCount = s.fanficWordCount,
+                        fanficIsCrossover = s.fanficIsCrossover
+                    )
+                }
+                val previewCovers = previewItems.mapNotNull { it.coverUrl }
+                val countForTab = if (isAllTab) members.size else matchingMembersInTab.size
+                LibraryGroupCardModel(
+                    groupId = g.id,
+                    name = g.name,
+                    itemCount = countForTab,
+                    previewCoverUrls = previewCovers,
+                    updatedAtMs = g.updatedAtMs,
+                    previewItems = previewItems
+                )
+            }
+        }
+
+        val loose = when {
+            libSettings.filterGroupsOnly -> emptyList()
+            q.isNotEmpty() -> displayedItems
+            else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
+        }
+        models to loose
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (!perfSettings.disableCardAnimations) {
+                    Modifier.graphicsLayer {
+                        val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+                        val kinematicScale = (1f - (abs(pageOffset) * 0.035f)).coerceIn(0.965f, 1f)
+                        scaleX = kinematicScale
+                        scaleY = kinematicScale
+                    }
+                } else Modifier
+            )
+    ) {
+        if (pageGroupModels.isEmpty() && pageLooseItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Icon(imageVector = Icons.Outlined.VideoLibrary, contentDescription = null, tint = TextMuted, modifier = Modifier.size(48.dp))
+                    Text(
+                        text = when {
+                            modalState.searchQuery.isNotEmpty() -> "No results matching \"${modalState.searchQuery}\""
+                            libSettings.filterGroupsOnly -> "No groups match this view"
+                            uiState.allMediaSummaries.isEmpty() -> "Your library is empty"
+                            else -> "No items in ${pageTab.label}"
+                        },
+                        color = TextPrimary.copy(alpha = 0.85f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (modalState.searchQuery.isEmpty() && uiState.allMediaSummaries.isEmpty()) {
+                        Text(
+                            text = "Add titles from Discover or import from a tracker in Settings",
+                            color = TextMuted,
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        } else if (libSettings.displayMode == LibraryDisplayMode.LIST) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = pageListState,
+                    contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 6.dp, bottom = if (modalState.isLibraryMultiSelect) 128.dp else 112.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (pageGroupModels.isNotEmpty()) {
+                        items(items = pageGroupModels, key = { "lib_grp_list_${it.groupId}" }, contentType = { "library_group_row" }) { grp ->
+                            LibraryGroupListRow(
+                                group = grp,
+                                style = libSettings.groupCardStyle,
+                                onClick = {
+                                    focusManager.clearFocus(force = true)
+                                    onOpenGroupDetail(grp.groupId)
+                                }
+                            )
+                        }
+                    }
+                    items(items = pageLooseItems, key = { "lib_list_${it.id}" }, contentType = { "library_list_row" }) { item ->
+                        val isItemSelected = item.id in modalState.selectedLibraryIds
+                        LibraryListRow(
+                            item = item,
+                            showQuickProgressButton = libSettings.showQuickContinue && !modalState.isLibraryMultiSelect,
+                            showRemainingBadge = libSettings.showRemainingBadge,
+                            showTypeBadge = libSettings.showTypeBadge,
+                            showScoreBadge = libSettings.showScoreBadge,
+                            isSelectionMode = modalState.isLibraryMultiSelect,
+                            isSelected = isItemSelected,
+                            groupBadgeLabel = if (modalState.debouncedSearchQuery.isNotBlank()) {
+                                groupIdsByMediaId[item.id]?.mapNotNull { gid -> groupById[gid]?.name }?.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+                            } else null,
+                            onClick = {
+                                if (modalState.isLibraryMultiSelect) {
+                                    modalState.selectedLibraryIds = if (isItemSelected) modalState.selectedLibraryIds - item.id else modalState.selectedLibraryIds + item.id
+                                } else {
+                                    focusManager.clearFocus(force = true)
+                                    AppLogger.i("HomeScreen", "Tapped list item: ${item.title} (id: ${item.id})")
+                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
+                                    onItemClick(item.id)
+                                }
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                modalState.isLibraryMultiSelect = true
+                                modalState.selectedLibraryIds = if (isItemSelected) modalState.selectedLibraryIds - item.id else modalState.selectedLibraryIds + item.id
+                            },
+                            onQuickProgress = {
+                                AppLogger.i("HomeScreen", "+ progress tapped for: ${item.title}")
+                                viewModel.incrementProgress(item)
+                            }
+                        )
+                    }
+                }
+                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, listState = pageListState, columnsCount = 1)
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    state = pageGridState,
+                    columns = GridCells.Fixed(resolvedCols),
+                    contentPadding = PaddingValues(
+                        start = if (isDense) 12.dp else 14.dp,
+                        end = if (isDense) 14.dp else 16.dp,
+                        top = 6.dp,
+                        bottom = if (modalState.isLibraryMultiSelect) 128.dp else 112.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (isDense) 7.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (pageGroupModels.isNotEmpty()) {
+                        itemsIndexed(items = pageGroupModels, key = { _, grp -> "lib_grp_grid_${grp.groupId}" }, contentType = { _, _ -> "library_group_card" }) { _, grp ->
+                            LibraryGroupGridCard(
+                                group = grp,
+                                style = libSettings.groupCardStyle,
+                                onClick = {
+                                    focusManager.clearFocus(force = true)
+                                    onOpenGroupDetail(grp.groupId)
+                                }
+                            )
+                        }
+                    }
+                    itemsIndexed(items = pageLooseItems, key = { _, item -> item.id }, contentType = { _, _ -> "library_grid_card" }) { _, item ->
+                        val isItemSelected = item.id in modalState.selectedLibraryIds
+                        MediaCard(
+                            item = item,
+                            isSelectionMode = modalState.isLibraryMultiSelect,
+                            isSelected = isItemSelected,
+                            cornerRadiusDp = if (isDense) minOf(posterStyle.cornerRadiusDp, 8) else posterStyle.cornerRadiusDp,
+                            isLandscape = posterStyle.isLandscape,
+                            hideLabels = posterStyle.hideLabels,
+                            cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
+                            cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
+                            cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
+                            cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
+                            badgeText = if (modalState.debouncedSearchQuery.isNotBlank()) {
+                                groupIdsByMediaId[item.id]?.mapNotNull { gid -> groupById[gid]?.name }?.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+                            } else null,
+                            showQuickProgressButton = libSettings.showQuickContinue && !modalState.isLibraryMultiSelect,
+                            showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
+                            displayMode = libSettings.displayMode,
+                            showRemainingBadge = libSettings.showRemainingBadge,
+                            showTypeBadge = libSettings.showTypeBadge,
+                            showScoreBadge = libSettings.showScoreBadge,
+                            isDenseGrid = isDense,
+                            onCardClick = {
+                                if (modalState.isLibraryMultiSelect) {
+                                    modalState.selectedLibraryIds = if (isItemSelected) modalState.selectedLibraryIds - item.id else modalState.selectedLibraryIds + item.id
+                                } else {
+                                    focusManager.clearFocus(force = true)
+                                    AppLogger.i("HomeScreen", "Tapped card: ${item.title} (id: ${item.id})")
+                                    com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(pageLooseItems.map { it.id })
+                                    onItemClick(item.id)
+                                }
+                            },
+                            onCardLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                modalState.isLibraryMultiSelect = true
+                                modalState.selectedLibraryIds = if (isItemSelected) modalState.selectedLibraryIds - item.id else modalState.selectedLibraryIds + item.id
+                            },
+                            onQuickProgress = {
+                                AppLogger.i("HomeScreen", "+1 progress tapped for: ${item.title}")
+                                viewModel.incrementProgress(item)
+                            }
+                        )
+                    }
+                }
+                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, gridState = pageGridState, columnsCount = resolvedCols)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreenPrimaryModalsHost(
+    viewModel: HomeViewModel,
+    prefManager: PreferenceManager,
+    uiState: HomeUiState,
+    allCategories: List<com.omnitrack.app.data.db.entity.CategoryEntity>,
+    categoryAssignments: Map<Long, Set<Long>>,
+    libSettings: ChimanewLibrarySettings,
+    groupGlobalDefaults: com.omnitrack.app.data.preferences.GroupViewSettings,
+    dynamicTabs: List<LibraryGroupTab>,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    fanfictionEnabled: Boolean,
+    visibleMediaTypes: List<MediaType>,
+    watchedTimestamps90d: List<Long>,
+    promptCategoriesOnAdd: Boolean,
+    promptGroupOnAdd: Boolean,
+    promptCategoriesInQueue: Boolean,
+    promptGroupInQueue: Boolean,
+    libFilters: HomeLibraryFilterState,
+    modalState: HomeScreenUiModalState,
+    onNavigateToManageCategories: () -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+
+    if (modalState.showDiagnostics) {
+        DiagnosticsSheet(
+            onDismiss = { modalState.showDiagnostics = false },
+            onUpdateFound = {
+                modalState.availableUpdate = it
+                modalState.showUpdateSheet = true
+            }
+        )
+    }
+
+    if (modalState.showUpdateSheet && modalState.availableUpdate != null) {
+        UpdateBottomSheet(
+            release = modalState.availableUpdate!!,
+            onDismiss = { modalState.showUpdateSheet = false },
+            onUpdateStateChanged = { modalState.availableUpdate = it }
+        )
+    }
+
+    if (modalState.showHomeCustomizerSheet) {
+        HomeCustomizerSheet(
+            preferenceManager = prefManager,
+            onDismiss = { modalState.showHomeCustomizerSheet = false },
+            customCategories = allCategories,
+            onOpenManageCategories = {
+                modalState.showHomeCustomizerSheet = false
+                onNavigateToManageCategories()
+            }
+        )
+    }
+
+    if (modalState.showDiscoverCustomizerSheet) {
+        DiscoverCustomizerSheet(
+            preferenceManager = prefManager,
+            onDismiss = { modalState.showDiscoverCustomizerSheet = false }
+        )
+    }
+
+    if (modalState.showActivityHeatmapSheet) {
+        ActivityHeatmapSheet(
+            watchedTimestamps90d = watchedTimestamps90d,
+            allMedia = uiState.allMediaSummaries,
+            onDismiss = { modalState.showActivityHeatmapSheet = false }
+        )
+    }
+
+    if (modalState.showLibraryFilterSheet) {
+        val activeSheetTab = dynamicTabs.getOrNull(pagerState.currentPage)
+        val activeSheetMediaTab = activeSheetTab?.mediaTypeFilter
+        ChimanewLibrarySheet(
+            settings = libSettings,
+            selectedStatus = uiState.selectedStatus,
+            categories = allCategories,
+            fanfictionEnabled = fanfictionEnabled,
+            visibleMediaTypes = visibleMediaTypes,
+            subFilters = LibraryCategorySubFilters(
+                activeMediaTabType = activeSheetMediaTab,
+                isNovelTabSplit = activeSheetTab?.novelSubtypeFilter != null,
+                mangaSubtype = libFilters.selectedMangaSubtype,
+                onMangaSubtype = { libFilters.selectedMangaSubtype = it },
+                novelSubtype = libFilters.selectedNovelSubtype,
+                onNovelSubtype = { libFilters.selectedNovelSubtype = it },
+                vnOrigin = libFilters.selectedVnOriginSubtype,
+                onVnOrigin = { libFilters.selectedVnOriginSubtype = it },
+                vnLength = libFilters.selectedVnLengthSubtype,
+                onVnLength = { libFilters.selectedVnLengthSubtype = it },
+                gamePlatform = libFilters.selectedGamePlatform,
+                onGamePlatform = { libFilters.selectedGamePlatform = it },
+                gameCompletion = libFilters.selectedGameCompletion,
+                onGameCompletion = { libFilters.selectedGameCompletion = it },
+                bookFormat = libFilters.selectedBookFormat,
+                onBookFormat = { libFilters.selectedBookFormat = it },
+                bookCategory = libFilters.selectedBookCategory,
+                onBookCategory = { libFilters.selectedBookCategory = it },
+                comicPublisher = libFilters.selectedComicPublisher,
+                onComicPublisher = { libFilters.selectedComicPublisher = it },
+                comicFormat = libFilters.selectedComicFormat,
+                onComicFormat = { libFilters.selectedComicFormat = it },
+                fanficSites = libFilters.selectedFanficSites,
+                onToggleFanficSite = { site ->
+                    val next = if (site in libFilters.selectedFanficSites) libFilters.selectedFanficSites - site else libFilters.selectedFanficSites + site
+                    libFilters.selectedFanficSitesRaw = next.joinToString(",")
+                },
+                onClearFanficSites = { libFilters.selectedFanficSitesRaw = "" },
+                fanficRating = libFilters.selectedFanficRating,
+                onFanficRating = { libFilters.selectedFanficRating = it },
+                fanficStatus = libFilters.selectedFanficStatus,
+                onFanficStatus = { libFilters.selectedFanficStatus = it },
+                fanficMinWords = libFilters.selectedFanficMinWords,
+                onFanficMinWords = { libFilters.selectedFanficMinWords = it },
+                fanficCrossoverOnly = libFilters.fanficCrossoverOnly,
+                onFanficCrossoverToggle = { libFilters.fanficCrossoverOnly = !libFilters.fanficCrossoverOnly },
+                fanficTagFilter = libFilters.fanficTagFilter,
+                onFanficTagFilter = { libFilters.fanficTagFilter = it },
+                onOpenFanficImport = {
+                    modalState.showLibraryFilterSheet = false
+                    modalState.fanficImportInitialTab = 0
+                    modalState.fanficImportInitialUrl = ""
+                    modalState.showFanficImportSheet = true
+                }
+            ),
+            onSelectStatus = { viewModel.selectStatus(it) },
+            onToggleTriStateFilter = { key, next -> coroutineScope.launch { prefManager.setChimanewTriStateFilter(key, next) } },
+            onSetFilterMediaTypes = { types -> coroutineScope.launch { prefManager.setChimanewFilterMediaTypes(types) } },
+            onSetFilterTrackers = { trackers -> coroutineScope.launch { prefManager.setChimanewFilterTrackers(trackers) } },
+            onSetCategoryFilterSets = { inc, exc -> coroutineScope.launch { prefManager.setChimanewFilterCategorySets(inc, exc) } },
+            onSelectSort = { opt, asc ->
+                if (opt == LibrarySortOption.RANDOM) {
+                    libFilters.randomShuffleNonce++
+                }
+                coroutineScope.launch { prefManager.setChimanewSort(opt, asc) }
+            },
+            onSelectDisplayMode = { mode -> coroutineScope.launch { prefManager.setChimanewDisplayMode(mode) } },
+            onSetPortraitColumns = { cols -> coroutineScope.launch { prefManager.setChimanewPortraitColumns(cols) } },
+            onSetLandscapeColumns = { cols -> coroutineScope.launch { prefManager.setChimanewLandscapeColumns(cols) } },
+            onToggleOverlay = { key, enabled -> coroutineScope.launch { prefManager.setChimanewOverlayToggle(key, enabled) } },
+            onSelectGroupMode = { mode -> coroutineScope.launch { prefManager.setChimanewGroupMode(mode) } },
+            onToggleGroupsOnly = { enabled -> coroutineScope.launch { prefManager.setFilterGroupsOnly(enabled) } },
+            onToggleLocalEpubsOnly = { enabled -> coroutineScope.launch { prefManager.setFilterLocalEpubsOnly(enabled) } },
+            onSelectGroupCardStyle = { style -> coroutineScope.launch { prefManager.setLibraryGroupCardStyle(style) } },
+            onToggleShowGroupMediumLabels = { enabled -> coroutineScope.launch { prefManager.setShowGroupMediumLabels(enabled) } },
+            promptCategoriesOnAdd = promptCategoriesOnAdd,
+            onTogglePromptCategoriesOnAdd = { enabled -> coroutineScope.launch { prefManager.setPromptCategoriesOnAdd(enabled) } },
+            promptGroupOnAdd = promptGroupOnAdd,
+            onTogglePromptGroupOnAdd = { enabled -> coroutineScope.launch { prefManager.setPromptGroupOnAdd(enabled) } },
+            promptCategoriesInQueue = promptCategoriesInQueue,
+            onTogglePromptCategoriesInQueue = { enabled -> coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) } },
+            promptGroupInQueue = promptGroupInQueue,
+            onTogglePromptGroupInQueue = { enabled -> coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) } },
+            onOpenManageCategories = onNavigateToManageCategories,
+            activeTab = modalState.librarySheetActiveTab,
+            onTabChange = { modalState.librarySheetActiveTab = it },
+            groupGlobalDefaults = groupGlobalDefaults,
+            onUpdateGroupGlobalDefaults = { transform -> coroutineScope.launch { prefManager.updateGroupGlobalDefaults(transform) } },
+            onResetFilters = {
+                viewModel.selectStatus(TrackingStatus.ALL)
+                libFilters.resetAll()
+                coroutineScope.launch { prefManager.resetChimanewLibraryFilters() }
+            },
+            onDismiss = { modalState.showLibraryFilterSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreenSecondaryModalsHost(
+    viewModel: HomeViewModel,
+    prefManager: PreferenceManager,
+    uiState: HomeUiState,
+    allCategories: List<com.omnitrack.app.data.db.entity.CategoryEntity>,
+    categoryAssignments: Map<Long, Set<Long>>,
+    allLibraryGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    allLibraryGroupMemberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
+    libSettings: ChimanewLibrarySettings,
+    visibleMediaTypes: List<MediaType>,
+    promptCategoriesOnAdd: Boolean,
+    promptGroupOnAdd: Boolean,
+    promptCategoriesInQueue: Boolean,
+    promptGroupInQueue: Boolean,
+    modalState: HomeScreenUiModalState,
+    onNavigateToManageCategories: () -> Unit,
+    onItemClick: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    if (modalState.showMultiSelectCategoriesSheet && modalState.selectedLibraryIds.isNotEmpty()) {
+        MultiSelectCategoriesSheet(
+            selectedMediaIds = modalState.selectedLibraryIds,
+            categories = allCategories,
+            categoryAssignments = categoryAssignments,
+            onCreateCategory = { name -> viewModel.createCategory(name) },
+            onApplyChanges = { addIds, removeIds ->
+                val targetIds = modalState.selectedLibraryIds
+                coroutineScope.launch { prefManager.assignCategoriesToMediaBatch(targetIds, addIds, removeIds) }
+                Toast.makeText(context, "Updated categories for ${targetIds.size} items", Toast.LENGTH_SHORT).show()
+            },
+            onOpenManageCategories = {
+                modalState.showMultiSelectCategoriesSheet = false
+                onNavigateToManageCategories()
+            },
+            onDismiss = { modalState.showMultiSelectCategoriesSheet = false }
+        )
+    }
+
+    if (modalState.showCustomEntrySheet) {
+        CustomEntryEditorSheet(
+            existingItem = null,
+            initialTitle = modalState.customEntryInitTitle,
+            initialMediaType = modalState.customEntryInitType,
+            availableCategories = allCategories,
+            linkableSeries = uiState.allMediaSummaries,
+            visibleMediaTypes = visibleMediaTypes,
+            initialCategoryIds = libSettings.defaultCategoryId?.let { setOf(it) } ?: emptySet(),
+            onCreateCategory = { name, onCreated -> viewModel.createCategory(name, onCreated) },
+            onSaveFull = { entity, catIds, vnRoutes ->
+                modalState.showCustomEntrySheet = false
+                viewModel.createCustomMediaEntry(entity = entity, categoryIds = catIds, prefManager = prefManager, vnRoutes = vnRoutes) { newId ->
+                    if (newId > 0L) onItemClick(newId)
+                }
+            },
+            onSaveWithCategories = { entity, catIds ->
+                modalState.showCustomEntrySheet = false
+                viewModel.createCustomMediaEntry(entity = entity, categoryIds = catIds, prefManager = prefManager) { newId ->
+                    if (newId > 0L) onItemClick(newId)
+                }
+            },
+            onSave = { entity ->
+                modalState.showCustomEntrySheet = false
+                viewModel.createCustomMediaEntry(entity, prefManager = prefManager) { newId ->
+                    if (newId > 0L) onItemClick(newId)
+                }
+            },
+            onDismiss = { modalState.showCustomEntrySheet = false }
+        )
+    }
+
+    val targetArtMediaId = modalState.artworkPickerMediaId
+    if (targetArtMediaId != null) {
+        val artItemState by remember(targetArtMediaId) { viewModel.observeMediaById(targetArtMediaId) }.collectAsState(initial = null)
+        val artItem = artItemState
+        if (artItem != null) {
+            val losslessCover = remember(artItem.customCoverPath, artItem.coverUrl) {
+                LosslessCoverMapper.toLosslessUrl(artItem.customCoverPath ?: artItem.coverUrl)
+            }
+            ArtworkPickerBottomSheet(
+                title = if (artItem.mediaType == MediaType.FANFICTION) {
+                    artItem.fanficPrimaryFandom?.takeIf { it.isNotBlank() } ?: artItem.title
+                } else artItem.title,
+                mediaType = artItem.mediaType,
+                currentCoverUrl = losslessCover,
+                currentBannerUrl = artItem.bannerUrl,
+                currentCustomBannerPath = artItem.customBannerPath,
+                mediaId = artItem.id,
+                currentRole = artItem.artworkRole,
+                anilistId = artItem.anilistId,
+                malId = artItem.malId,
+                mangadexId = artItem.mangadexId,
+                nativeTitle = artItem.nativeTitle,
+                originCountry = artItem.originCountry,
+                defaultCoverUrl = artItem.coverUrl,
+                vndbId = artItem.vndbId,
+                steamAppId = artItem.steamAppId,
+                openLibraryId = artItem.openLibraryId,
+                bookAuthor = artItem.bookAuthor,
+                initialExcludedSources = remember(artItem.excludedArtSources) {
+                    artItem.excludedArtSources?.split(",")?.map { it.trim().uppercase() }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+                },
+                onExcludedSourcesChanged = { excluded -> viewModel.updateItemExcludedArtSources(artItem.id, excluded) },
+                currentBannerFocalX = artItem.bannerFocalX,
+                currentBannerFocalY = artItem.bannerFocalY,
+                currentBannerZoom = artItem.bannerZoom,
+                onBannerFramingChanged = { fx, fy, z -> viewModel.updateItemBannerFraming(artItem.id, fx, fy, z) },
+                onDismiss = { modalState.artworkPickerMediaId = null },
+                onCoverSelected = { newUrl ->
+                    if (newUrl.startsWith("/") || newUrl.startsWith("file:") || newUrl.startsWith("content:")) {
+                        viewModel.updateItemCustomCoverPath(artItem.id, newUrl)
+                    } else {
+                        viewModel.updateItemCover(artItem.id, newUrl)
+                    }
+                },
+                onBannerSelected = { newBanner ->
+                    if (newBanner == "NONE") {
+                        viewModel.toggleItemDisableBanner(artItem.id)
+                    } else if (newBanner.startsWith("/") || newBanner.startsWith("file:")) {
+                        viewModel.updateItemCustomBannerPath(artItem.id, newBanner)
+                    } else {
+                        viewModel.updateItemBanner(artItem.id, newBanner)
+                    }
+                },
+                onResetCover = { viewModel.resetItemCover(artItem.id) },
+                onResetBanner = { viewModel.resetItemBanner(artItem.id) },
+                onRoleSelected = { newRole -> viewModel.updateItemArtworkRole(artItem.id, newRole) }
+            )
+        }
+    }
+
+    if (modalState.showBatchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { modalState.showBatchDeleteConfirm = false },
+            containerColor = AmoledBlack,
+            title = { Text("Delete ${modalState.selectedLibraryIds.size} Selected Items?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "This permanently removes the selected entries and their local notes/history from your OmniTrack Library.",
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ids = modalState.selectedLibraryIds
+                        modalState.showBatchDeleteConfirm = false
+                        viewModel.batchDeleteItems(ids)
+                        Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
+                        modalState.isLibraryMultiSelect = false
+                        modalState.selectedLibraryIds = emptySet()
+                    }
+                ) {
+                    Text("Delete All", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { modalState.showBatchDeleteConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (modalState.showFanficImportSheet) {
+        com.omnitrack.app.ui.components.FanficImportSheet(
+            initialTab = modalState.fanficImportInitialTab,
+            initialUrl = modalState.fanficImportInitialUrl,
+            onDismiss = {
+                modalState.showFanficImportSheet = false
+                modalState.fanficImportInitialUrl = ""
+            },
+            onOpenDetail = { id ->
+                modalState.showFanficImportSheet = false
+                modalState.fanficImportInitialUrl = ""
+                onItemClick(id)
+            }
+        )
+    }
+
+    if (modalState.showBatchGroupSheet && modalState.selectedLibraryIds.isNotEmpty()) {
+        val batchTargetIds = modalState.selectedLibraryIds.toList()
+        val commonGroupIds = remember(batchTargetIds, allLibraryGroupMemberships) {
+            val map = allLibraryGroupMemberships.groupBy({ it.mediaId }, { it.groupId }).mapValues { it.value.toSet() }
+            batchTargetIds.map { map[it].orEmpty() }.reduceOrNull { acc, set -> acc.intersect(set) } ?: emptySet()
+        }
+        AddToLibraryOrganizeSheet(
+            entryTitle = "${batchTargetIds.size} selected entries",
+            showCategoriesSection = false,
+            showGroupSection = true,
+            categories = emptyList(),
+            initialCategoryIds = emptySet(),
+            groups = allLibraryGroups,
+            initialGroupIds = commonGroupIds,
+            dismissLabel = "Cancel",
+            onCreateCategory = { _, _ -> },
+            onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+            onConfirm = { _, chosenGroupIds ->
+                val addIds = chosenGroupIds - commonGroupIds
+                val removeIds = if (chosenGroupIds.isEmpty()) allLibraryGroups.map { it.id }.toSet() else commonGroupIds - chosenGroupIds
+                viewModel.updateBatchMediaGroups(batchTargetIds, addIds, removeIds)
+                Toast.makeText(
+                    context,
+                    if (chosenGroupIds.isEmpty()) "Removed ${batchTargetIds.size} entries from groups" else "Updated groups for ${batchTargetIds.size} entries",
+                    Toast.LENGTH_SHORT
+                ).show()
+                modalState.showBatchGroupSheet = false
+                modalState.isLibraryMultiSelect = false
+                modalState.selectedLibraryIds = emptySet()
+            },
+            onDismiss = { modalState.showBatchGroupSheet = false }
+        )
+    }
+
+    modalState.pendingOrganizeAdded?.let { (addedMediaId, addedTitle, isFromQueue) ->
+        val showCats = if (isFromQueue) promptCategoriesInQueue else promptCategoriesOnAdd
+        val showGrps = if (isFromQueue) promptGroupInQueue else promptGroupOnAdd
+        AddToLibraryOrganizeSheet(
+            entryTitle = addedTitle,
+            showCategoriesSection = showCats,
+            showGroupSection = showGrps,
+            categories = allCategories,
+            initialCategoryIds = categoryAssignments[addedMediaId].orEmpty(),
+            groups = allLibraryGroups,
+            initialGroupIds = allLibraryGroupMemberships.filter { it.mediaId == addedMediaId }.map { it.groupId }.toSet(),
+            dismissLabel = "Skip",
+            isFromDiscoveryQueue = isFromQueue,
+            promptCategoriesInQueue = promptCategoriesInQueue,
+            promptGroupInQueue = promptGroupInQueue,
+            onTogglePromptCategoriesInQueue = if (isFromQueue) { enabled -> coroutineScope.launch { prefManager.setPromptCategoriesInQueue(enabled) } } else null,
+            onTogglePromptGroupInQueue = if (isFromQueue) { enabled -> coroutineScope.launch { prefManager.setPromptGroupInQueue(enabled) } } else null,
+            onCreateCategory = { name, cb -> viewModel.createCategory(name, cb) },
+            onCreateGroup = { name, cb -> viewModel.createLibraryGroup(name, cb) },
+            onConfirm = { chosenCats, chosenGroupIds ->
+                if (showCats) coroutineScope.launch { prefManager.setMediaCategories(addedMediaId, chosenCats) }
+                if (showGrps) viewModel.setMediaGroups(addedMediaId, chosenGroupIds)
+                modalState.pendingOrganizeAdded = null
+            },
+            onDismiss = { modalState.pendingOrganizeAdded = null }
+        )
     }
 }
 

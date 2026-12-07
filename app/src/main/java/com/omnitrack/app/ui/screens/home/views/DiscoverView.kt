@@ -141,7 +141,85 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.Immutable
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.collections.immutable.toImmutableSet
 import java.util.concurrent.atomic.AtomicLong
+
+@Immutable
+private data class DiscoverSubFilterState(
+    val manga: String = "ALL",
+    val novel: String = "ALL",
+    val vnOrigin: String = "ALL",
+    val vnLength: String = "ALL",
+    val gamePlatform: String = "ALL",
+    val bookFormat: String = "ALL",
+    val bookCategory: String? = null,
+    val comicPublisher: String = "ALL",
+    val comicFormat: String = "ALL",
+    val fanficRating: String = "ALL",
+    val fanficStatus: String = "ALL",
+    val fanficCrossoverOnly: Boolean = false
+)
+
+private fun filterDiscoverItemsBySubfilters(
+    items: List<SearchResultItem>,
+    targetType: MediaType,
+    fanfictionEnabled: Boolean,
+    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode,
+    subFilters: DiscoverSubFilterState
+): List<SearchResultItem> {
+    val nsfwSafe = items.filterNot { item ->
+        item.mediaType == MediaType.FANFICTION &&
+            (!fanfictionEnabled || com.omnitrack.app.ui.components.shouldHideFanficItem(item.fanficRating, fanficNsfwMode))
+    }
+    return when {
+        targetType == MediaType.MANGA && subFilters.manga != "ALL" -> nsfwSafe.filter {
+            com.omnitrack.app.ui.screens.home.inferMangaSubtype(it.originCountry, it.nativeTitle) == subFilters.manga
+        }
+        targetType == MediaType.NOVEL && subFilters.novel != "ALL" -> nsfwSafe.filter {
+            com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                it.platform, it.originCountry, it.anilistId, it.malId, it.totalProgress, it.title
+            ) == subFilters.novel
+        }
+        targetType == MediaType.VISUAL_NOVEL -> nsfwSafe.filter {
+            (subFilters.vnOrigin == "ALL" || com.omnitrack.app.data.model.inferVnOriginGroup(it.originCountry, it.nativeTitle) == subFilters.vnOrigin) &&
+                (subFilters.vnLength == "ALL" || com.omnitrack.app.data.model.inferVnLengthGroup(it.runtimeMinutes) == subFilters.vnLength)
+        }
+        targetType == MediaType.GAME && subFilters.gamePlatform != "ALL" -> nsfwSafe.filter {
+            val groups = com.omnitrack.app.data.model.normalizeGamePlatformGroup(it.platform, null)
+            groups.isEmpty() || subFilters.gamePlatform in groups
+        }
+        targetType == MediaType.BOOK -> nsfwSafe.filter { item ->
+            val fmtOk = subFilters.bookFormat == "ALL" ||
+                com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) == subFilters.bookFormat
+            val catOk = subFilters.bookCategory == null ||
+                subFilters.bookCategory == "ALL" ||
+                com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, item.synopsis) == subFilters.bookCategory
+            fmtOk && catOk
+        }
+        targetType == MediaType.COMIC -> nsfwSafe.filter { item ->
+            val pubOk = subFilters.comicPublisher == "ALL" ||
+                com.omnitrack.app.data.model.normalizeComicPublisherGroup(item.comicPublisher, item.platform) == subFilters.comicPublisher
+            val fmtOk = subFilters.comicFormat == "ALL" ||
+                com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat) == subFilters.comicFormat
+            pubOk && fmtOk
+        }
+        targetType == MediaType.FANFICTION -> nsfwSafe.filter { item ->
+            val ratingOk = subFilters.fanficRating == "ALL" ||
+                com.omnitrack.app.data.model.FanficRating.fromRaw(item.fanficRating).code == subFilters.fanficRating
+            val statusOk = subFilters.fanficStatus == "ALL" ||
+                com.omnitrack.app.data.model.FanficWorkStatus.fromRaw(item.fanficWorkStatus).name == subFilters.fanficStatus
+            val xoOk = !subFilters.fanficCrossoverOnly || item.fanficIsCrossover
+            ratingOk && statusOk && xoOk
+        }
+        else -> nsfwSafe
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -293,18 +371,7 @@ fun DiscoverView(
     var localLastEffectiveFilter by remember { mutableStateOf(homeViewModel?.discoverLastEffectiveFilter) }
     val searchGenRef = remember { AtomicLong(0L) }
 
-    var selectedMangaSubFilter by remember { mutableStateOf("ALL") }
-    var selectedNovelSubFilter by remember { mutableStateOf("ALL") }
-    var selectedVnOriginSubFilter by remember { mutableStateOf("ALL") }
-    var selectedVnLengthSubFilter by remember { mutableStateOf("ALL") }
-    var selectedGamePlatformSubFilter by remember { mutableStateOf("ALL") }
-    var selectedBookFormatSubFilter by remember { mutableStateOf("ALL") }
-    var selectedBookCategorySubFilter by remember { mutableStateOf<String?>(null) }
-    var selectedComicPublisherSubFilter by remember { mutableStateOf("ALL") }
-    var selectedComicFormatSubFilter by remember { mutableStateOf("ALL") }
-    var selectedFanficRatingSubFilter by remember { mutableStateOf("ALL") }
-    var selectedFanficStatusSubFilter by remember { mutableStateOf("ALL") }
-    var selectedFanficCrossoverOnly by remember { mutableStateOf(false) }
+    var subFilters by remember { mutableStateOf(DiscoverSubFilterState()) }
 
     // Hoisted parallel Discover category shelf loading (skips disabled shelves/categories)
     LaunchedEffect(
@@ -584,60 +651,219 @@ fun DiscoverView(
         }
     }
 
-    fun filterBySubfilters(items: List<SearchResultItem>, targetType: MediaType): List<SearchResultItem> {
-        val nsfwSafe = items.filterNot { item ->
-            item.mediaType == MediaType.FANFICTION &&
-                (!fanfictionEnabled || com.omnitrack.app.ui.components.shouldHideFanficItem(item.fanficRating, fanficNsfwMode))
-        }
-        return when {
-            targetType == MediaType.MANGA && selectedMangaSubFilter != "ALL" -> nsfwSafe.filter {
-                com.omnitrack.app.ui.screens.home.inferMangaSubtype(it.originCountry, it.nativeTitle) == selectedMangaSubFilter
-            }
-            targetType == MediaType.NOVEL && selectedNovelSubFilter != "ALL" -> nsfwSafe.filter {
-                com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                    it.platform, it.originCountry, it.anilistId, it.malId, it.totalProgress, it.title
-                ) == selectedNovelSubFilter
-            }
-            targetType == MediaType.VISUAL_NOVEL -> nsfwSafe.filter {
-                (selectedVnOriginSubFilter == "ALL" || com.omnitrack.app.data.model.inferVnOriginGroup(it.originCountry, it.nativeTitle) == selectedVnOriginSubFilter) &&
-                    (selectedVnLengthSubFilter == "ALL" || com.omnitrack.app.data.model.inferVnLengthGroup(it.runtimeMinutes) == selectedVnLengthSubFilter)
-            }
-            targetType == MediaType.GAME && selectedGamePlatformSubFilter != "ALL" -> nsfwSafe.filter {
-                val groups = com.omnitrack.app.data.model.normalizeGamePlatformGroup(it.platform, null)
-                groups.isEmpty() || selectedGamePlatformSubFilter in groups
-            }
-            targetType == MediaType.BOOK -> nsfwSafe.filter { item ->
-                val fmtOk = selectedBookFormatSubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) == selectedBookFormatSubFilter
-                val catOk = selectedBookCategorySubFilter == null ||
-                    selectedBookCategorySubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, item.synopsis) == selectedBookCategorySubFilter
-                fmtOk && catOk
-            }
-            targetType == MediaType.COMIC -> nsfwSafe.filter { item ->
-                val pubOk = selectedComicPublisherSubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.normalizeComicPublisherGroup(item.comicPublisher, item.platform) == selectedComicPublisherSubFilter
-                val fmtOk = selectedComicFormatSubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat) == selectedComicFormatSubFilter
-                pubOk && fmtOk
-            }
-            targetType == MediaType.FANFICTION -> nsfwSafe.filter { item ->
-                val ratingOk = selectedFanficRatingSubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.FanficRating.fromRaw(item.fanficRating).code == selectedFanficRatingSubFilter
-                val statusOk = selectedFanficStatusSubFilter == "ALL" ||
-                    com.omnitrack.app.data.model.FanficWorkStatus.fromRaw(item.fanficWorkStatus).name == selectedFanficStatusSubFilter
-                val xoOk = !selectedFanficCrossoverOnly || item.fanficIsCrossover
-                ratingOk && statusOk && xoOk
-            }
-            else -> nsfwSafe
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(AmoledBlack)
     ) {
+        DiscoverSearchHeaderAndFilters(
+            onBack = onBack,
+            discoverSettings = discoverSettings,
+            hasHomeViewModel = homeViewModel != null,
+            fanfictionEnabled = fanfictionEnabled,
+            searchQuery = searchQuery,
+            useAiSearch = useAiSearch,
+            activeGeminiModel = activeGeminiModel,
+            geminiKey = geminiKey,
+            openRouterKey = openRouterKey,
+            visibleCategories = visibleCategories.toImmutableList(),
+            selectedFilter = selectedFilter,
+            subFilters = subFilters,
+            aiResolutionBanner = aiResolutionBanner,
+            onQueryChange = { queryFlow.value = it },
+            onSelectFilter = { filterFlow.value = it },
+            onUpdateSubFilters = { subFilters = it },
+            onToggleAiSearch = { nextAi ->
+                useAiFlow.value = nextAi
+                scope.launch { prefManager.updateAiSemanticSearchEnabled(nextAi) }
+                if (nextAi && geminiKey.isBlank() && openRouterKey.isBlank()) {
+                    bannerFlow.value = "AI Smart Mode (Local) \u2014 Add a Gemini or OpenRouter key in Settings for full AI"
+                } else if (!nextAi) {
+                    bannerFlow.value = null
+                }
+            },
+            onOpenModelPicker = { showModelPickerSheet = true },
+            onOpenSwipeQueue = { showSwipeQueueSheet = true },
+            onOpenFanficImport = onOpenFanficImport,
+            onOpenCustomizer = onOpenCustomizer
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val visibleResults = remember(
+            searchResults,
+            selectedFilter,
+            subFilters,
+            fanfictionEnabled,
+            fanficNsfwMode
+        ) {
+            val base = if (selectedFilter == MediaType.ALL) searchResults else searchResults.filter { it.mediaType == selectedFilter }
+            filterDiscoverItemsBySubfilters(base, selectedFilter, fanfictionEnabled, fanficNsfwMode, subFilters)
+        }
+
+        val topSearchResultKey = remember(visibleResults) {
+            visibleResults.firstOrNull()?.let { "${it.sourceProvider}_${it.mediaType.name}_${it.title}" }
+        }
+        var lastDiscoverScrollQueryKey by remember { mutableStateOf("") }
+        LaunchedEffect(searchQuery.trim(), selectedFilter, topSearchResultKey) {
+            val trimmed = searchQuery.trim()
+            if (trimmed.length >= 2 && visibleResults.isNotEmpty()) {
+                val queryKey = "$trimmed|${selectedFilter.name}"
+                val queryChanged = queryKey != lastDiscoverScrollQueryKey
+                if (queryChanged || isSearching || gridState.firstVisibleItemIndex <= 3) {
+                    runCatching { gridState.scrollToItem(0) }
+                }
+                lastDiscoverScrollQueryKey = queryKey
+            }
+        }
+
+        val detectedFanficUrl = remember(searchQuery, fanfictionEnabled) {
+            val extracted = com.omnitrack.app.data.model.extractFirstFanficUrl(searchQuery) ?: return@remember null
+            val site = com.omnitrack.app.data.model.FanficSite.fromUrl(extracted)
+            if (site == com.omnitrack.app.data.model.FanficSite.WATTPAD || fanfictionEnabled) extracted else null
+        }
+        if (detectedFanficUrl != null) {
+            val detectedSite = com.omnitrack.app.data.model.FanficSite.fromUrl(detectedFanficUrl)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AccentGold.copy(alpha = 0.16f))
+                    .clickable { onOpenFanficImport(detectedFanficUrl, 0) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${detectedSite.displayName} link detected",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap to fetch metadata, chapters & track in OmniTrack",
+                        color = AccentGold,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Import", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        if (searchQuery.trim().length >= 2) {
+            DiscoverSearchResultsSection(
+                isSearching = isSearching,
+                visibleResults = visibleResults.toImmutableList(),
+                allMedia = allMedia.toImmutableList(),
+                searchQuery = searchQuery,
+                selectedFilter = selectedFilter,
+                posterStyle = posterStyle,
+                discoverSettings = discoverSettings,
+                gridState = gridState,
+                onItemClick = onItemClick,
+                onAddMedia = onAddMedia,
+                onCreateCustomEntry = onCreateCustomEntry
+            )
+        } else {
+            DiscoverBrowseFeedSection(
+                allMedia = allMedia.toImmutableList(),
+                selectedFilter = selectedFilter,
+                subFilters = subFilters,
+                discoverSettings = discoverSettings,
+                fanfictionEnabled = fanfictionEnabled,
+                fanficNsfwMode = fanficNsfwMode,
+                tmdbKey = tmdbKey,
+                watchRegionPref = watchRegionPref,
+                preferredTitleLang = preferredTitleLang,
+                showHeroTitleLogos = showHeroTitleLogos,
+                discoverShelves = discoverShelves.toImmutableMap(),
+                visibleDiscoverAddonRails = visibleDiscoverAddonRails.toImmutableList(),
+                heroClearLogos = heroClearLogos.toImmutableMap(),
+                inFlightHeroLogoKeys = inFlightHeroLogoKeys.toImmutableSet(),
+                resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys.toImmutableSet(),
+                streamingProviders = streamingProviders.toImmutableList(),
+                selectedStreamingProviderId = selectedStreamingProviderId,
+                streamingServiceTitles = streamingServiceTitles.toImmutableList(),
+                isLoadingStreamingTitles = isLoadingStreamingTitles,
+                top10TodayItems = top10TodayItems.toImmutableList(),
+                tasteMatchedSeed = tasteMatchedSeed,
+                tasteMatchedItems = tasteMatchedItems.toImmutableList(),
+                selectedCuratedRowKey = selectedCuratedRowKey,
+                curatedRowItems = curatedRowItems.toImmutableList(),
+                isLoadingCuratedRow = isLoadingCuratedRow,
+                dailyCriticsPick = dailyCriticsPick,
+                dailyCriticsPicksByMedia = dailyCriticsPicksByMedia.toImmutableMap(),
+                gridState = gridState,
+                homeViewModel = homeViewModel,
+                onSelectQueryChip = { queryFlow.value = it },
+                onHideShelf = { shelfId -> scope.launch { prefManager.setDiscoverShelfEnabled(shelfId, false) } },
+                onSelectRegionPref = { chosen -> scope.launch { prefManager.setWatchProviderRegion(chosen) } },
+                onItemClick = onItemClick,
+                onAddMedia = onAddMedia,
+                onOpenCustomizer = onOpenCustomizer
+            )
+        }
+
+        DiscoverModalsHost(
+            showModelPickerSheet = showModelPickerSheet,
+            onDismissModelPicker = { showModelPickerSheet = false },
+            geminiModel = geminiModel,
+            customGeminiModel = customGeminiModel,
+            useCustomGeminiModel = useCustomGeminiModel,
+            onSelectPresetModel = { modelId ->
+                scope.launch {
+                    prefManager.updateUseCustomGeminiModel(false)
+                    prefManager.updateGeminiModel(modelId)
+                }
+            },
+            onSelectCustomModelMode = { scope.launch { prefManager.updateUseCustomGeminiModel(true) } },
+            onCustomModelChange = { valTrim -> scope.launch { prefManager.updateCustomGeminiModel(valTrim) } },
+            showSwipeQueueSheet = showSwipeQueueSheet,
+            onDismissSwipeQueue = { showSwipeQueueSheet = false },
+            homeViewModel = homeViewModel,
+            prefManager = prefManager,
+            allMedia = allMedia.toImmutableList(),
+            top10TodayItems = top10TodayItems.toImmutableList(),
+            tasteMatchedItems = tasteMatchedItems.toImmutableList(),
+            curatedRowItems = curatedRowItems.toImmutableList(),
+            streamingServiceTitles = streamingServiceTitles.toImmutableList(),
+            discoverShelves = discoverShelves.toImmutableMap(),
+            skippedSwipeKeys = skippedSwipeKeys.toImmutableSet(),
+            onAddFromQueue = onAddFromQueue ?: onAddMedia,
+            onItemClick = onItemClick
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DiscoverSearchHeaderAndFilters(
+    onBack: (() -> Unit)?,
+    discoverSettings: DiscoverCustomizationSettings,
+    hasHomeViewModel: Boolean,
+    fanfictionEnabled: Boolean,
+    searchQuery: String,
+    useAiSearch: Boolean,
+    activeGeminiModel: String,
+    geminiKey: String,
+    openRouterKey: String,
+    visibleCategories: ImmutableList<MediaType>,
+    selectedFilter: MediaType,
+    subFilters: DiscoverSubFilterState,
+    aiResolutionBanner: String?,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (MediaType) -> Unit,
+    onUpdateSubFilters: (DiscoverSubFilterState) -> Unit,
+    onToggleAiSearch: (Boolean) -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onOpenSwipeQueue: () -> Unit,
+    onOpenFanficImport: (String, Int) -> Unit,
+    onOpenCustomizer: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         // Editorial Header + Back button (when pushed from Details title tap) + Customize button
         Row(
             modifier = Modifier
@@ -673,13 +899,13 @@ fun DiscoverView(
                     color = TextSecondary
                 )
             }
-            if (discoverSettings.showSwipeQueueButton && homeViewModel != null) {
+            if (discoverSettings.showSwipeQueueButton && hasHomeViewModel) {
                 Row(
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { showSwipeQueueSheet = true }
+                        .clickable(onClick = onOpenSwipeQueue)
                         .padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -754,7 +980,7 @@ fun DiscoverView(
             )
             BasicTextField(
                 value = searchQuery,
-                onValueChange = { queryFlow.value = it },
+                onValueChange = onQueryChange,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
@@ -791,17 +1017,8 @@ fun DiscoverView(
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (useAiSearch) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
                         .combinedClickable(
-                            onClick = {
-                                val nextAi = !useAiSearch
-                                useAiFlow.value = nextAi
-                                scope.launch { prefManager.updateAiSemanticSearchEnabled(nextAi) }
-                                if (nextAi && geminiKey.isBlank() && openRouterKey.isBlank()) {
-                                    bannerFlow.value = "AI Smart Mode (Local) \u2014 Add a Gemini or OpenRouter key in Settings for full AI"
-                                } else if (!nextAi) {
-                                    bannerFlow.value = null
-                                }
-                            },
-                            onLongClick = { showModelPickerSheet = true }
+                            onClick = { onToggleAiSearch(!useAiSearch) },
+                            onLongClick = onOpenModelPicker
                         )
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -826,7 +1043,7 @@ fun DiscoverView(
                         modifier = Modifier
                             .size(14.dp)
                             .clip(CircleShape)
-                            .clickable { showModelPickerSheet = true }
+                            .clickable(onClick = onOpenModelPicker)
                     )
                 }
             }
@@ -838,7 +1055,7 @@ fun DiscoverView(
                     tint = TextSecondary,
                     modifier = Modifier
                         .size(16.dp)
-                        .clickable { queryFlow.value = "" }
+                        .clickable { onQueryChange("") }
                 )
             }
         }
@@ -857,7 +1074,7 @@ fun DiscoverView(
                 Column(
                     modifier = Modifier
                         .width(IntrinsicSize.Max)
-                        .clickable { filterFlow.value = type },
+                        .clickable { onSelectFilter(type) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -891,11 +1108,11 @@ fun DiscoverView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf("ALL" to "All", "MANGA" to "Manga", "MANHWA" to "Manhwa", "MANHUA" to "Manhua").forEach { (key, label) ->
-                        val isSubSelected = selectedMangaSubFilter == key
+                        val isSubSelected = subFilters.manga == key
                         Column(
                             modifier = Modifier
                                 .width(IntrinsicSize.Max)
-                                .clickable { selectedMangaSubFilter = key },
+                                .clickable { onUpdateSubFilters(subFilters.copy(manga = key)) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -927,11 +1144,11 @@ fun DiscoverView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf("ALL" to "All", "LIGHT_NOVEL" to "Light Novel", "WEB_NOVEL" to "Web Novel").forEach { (key, label) ->
-                        val isSubSelected = selectedNovelSubFilter == key
+                        val isSubSelected = subFilters.novel == key
                         Column(
                             modifier = Modifier
                                 .width(IntrinsicSize.Max)
-                                .clickable { selectedNovelSubFilter = key },
+                                .clickable { onUpdateSubFilters(subFilters.copy(novel = key)) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -954,39 +1171,39 @@ fun DiscoverView(
 
             if (selectedFilter == MediaType.VISUAL_NOVEL) {
                 com.omnitrack.app.ui.screens.home.VnUnderlineFilterBar(
-                    selectedOrigin = selectedVnOriginSubFilter,
-                    selectedLength = selectedVnLengthSubFilter,
-                    onOriginSelected = { selectedVnOriginSubFilter = it },
-                    onLengthSelected = { selectedVnLengthSubFilter = it },
+                    selectedOrigin = subFilters.vnOrigin,
+                    selectedLength = subFilters.vnLength,
+                    onOriginSelected = { onUpdateSubFilters(subFilters.copy(vnOrigin = it)) },
+                    onLengthSelected = { onUpdateSubFilters(subFilters.copy(vnLength = it)) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
 
             if (selectedFilter == MediaType.GAME) {
                 com.omnitrack.app.ui.screens.home.GameUnderlineFilterBar(
-                    selectedPlatform = selectedGamePlatformSubFilter,
+                    selectedPlatform = subFilters.gamePlatform,
                     selectedCompletion = null,
-                    onPlatformSelected = { selectedGamePlatformSubFilter = it },
+                    onPlatformSelected = { onUpdateSubFilters(subFilters.copy(gamePlatform = it)) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
 
             if (selectedFilter == MediaType.BOOK) {
                 com.omnitrack.app.ui.screens.home.BookUnderlineFilterBar(
-                    selectedFormat = selectedBookFormatSubFilter,
-                    selectedCategory = selectedBookCategorySubFilter,
-                    onFormatSelected = { selectedBookFormatSubFilter = it },
-                    onCategorySelected = { selectedBookCategorySubFilter = it },
+                    selectedFormat = subFilters.bookFormat,
+                    selectedCategory = subFilters.bookCategory,
+                    onFormatSelected = { onUpdateSubFilters(subFilters.copy(bookFormat = it)) },
+                    onCategorySelected = { onUpdateSubFilters(subFilters.copy(bookCategory = it)) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
 
             if (selectedFilter == MediaType.COMIC) {
                 com.omnitrack.app.ui.screens.home.ComicUnderlineFilterBar(
-                    selectedPublisher = selectedComicPublisherSubFilter,
-                    selectedFormat = selectedComicFormatSubFilter,
-                    onPublisherSelected = { selectedComicPublisherSubFilter = it },
-                    onFormatSelected = { selectedComicFormatSubFilter = it },
+                    selectedPublisher = subFilters.comicPublisher,
+                    selectedFormat = subFilters.comicFormat,
+                    onPublisherSelected = { onUpdateSubFilters(subFilters.copy(comicPublisher = it)) },
+                    onFormatSelected = { onUpdateSubFilters(subFilters.copy(comicFormat = it)) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
@@ -1014,24 +1231,24 @@ fun DiscoverView(
                         Text("Import URL / Sites", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentGold)
                     }
                     listOf("ALL" to "Any Rating", "G" to "G", "T" to "T", "M" to "M", "E" to "E").forEach { (k, lbl) ->
-                        val sel = selectedFanficRatingSubFilter == k
+                        val sel = subFilters.fanficRating == k
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (sel) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
-                                .clickable { selectedFanficRatingSubFilter = k }
+                                .clickable { onUpdateSubFilters(subFilters.copy(fanficRating = k)) }
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) AccentGold else TextSecondary)
                         }
                     }
                     listOf("ALL" to "Any Status", "COMPLETE" to "Complete", "ONGOING" to "Ongoing").forEach { (k, lbl) ->
-                        val sel = selectedFanficStatusSubFilter == k
+                        val sel = subFilters.fanficStatus == k
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (sel) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
-                                .clickable { selectedFanficStatusSubFilter = k }
+                                .clickable { onUpdateSubFilters(subFilters.copy(fanficStatus = k)) }
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             Text(lbl, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) AccentGold else TextSecondary)
@@ -1040,11 +1257,11 @@ fun DiscoverView(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (selectedFanficCrossoverOnly) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
-                            .clickable { selectedFanficCrossoverOnly = !selectedFanficCrossoverOnly }
+                            .background(if (subFilters.fanficCrossoverOnly) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                            .clickable { onUpdateSubFilters(subFilters.copy(fanficCrossoverOnly = !subFilters.fanficCrossoverOnly)) }
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
-                        Text("Crossovers", fontSize = 11.sp, fontWeight = if (selectedFanficCrossoverOnly) FontWeight.Bold else FontWeight.Medium, color = if (selectedFanficCrossoverOnly) AccentGold else TextSecondary)
+                        Text("Crossovers", fontSize = 11.sp, fontWeight = if (subFilters.fanficCrossoverOnly) FontWeight.Bold else FontWeight.Medium, color = if (subFilters.fanficCrossoverOnly) AccentGold else TextSecondary)
                     }
                 }
             }
@@ -1052,9 +1269,8 @@ fun DiscoverView(
 
         // AI Resolution / Error Banner
         if (aiResolutionBanner != null && discoverSettings.showAiToggle) {
-            val rawBanner = aiResolutionBanner!!
-            val isErrorBanner = rawBanner.startsWith("ERR::")
-            val displayBanner = if (isErrorBanner) rawBanner.removePrefix("ERR::") else rawBanner
+            val isErrorBanner = aiResolutionBanner.startsWith("ERR::")
+            val displayBanner = if (isErrorBanner) aiResolutionBanner.removePrefix("ERR::") else aiResolutionBanner
             val bannerBg = if (isErrorBanner) Color(0xFFEF4444).copy(alpha = 0.12f) else AccentGold.copy(alpha = 0.12f)
             val bannerFg = if (isErrorBanner) Color(0xFFFCA5A5) else AccentGold
             Spacer(modifier = Modifier.height(8.dp))
@@ -1084,1065 +1300,1128 @@ fun DiscoverView(
                 )
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        val visibleResults = remember(
-            searchResults,
-            selectedFilter,
-            selectedMangaSubFilter,
-            selectedNovelSubFilter,
-            selectedVnOriginSubFilter,
-            selectedVnLengthSubFilter,
-            selectedGamePlatformSubFilter,
-            selectedBookFormatSubFilter,
-            selectedBookCategorySubFilter,
-            selectedComicPublisherSubFilter,
-            selectedComicFormatSubFilter,
-            selectedFanficRatingSubFilter,
-            selectedFanficStatusSubFilter,
-            selectedFanficCrossoverOnly,
-            fanficNsfwMode
-        ) {
-            val base = if (selectedFilter == MediaType.ALL) searchResults else searchResults.filter { it.mediaType == selectedFilter }
-            filterBySubfilters(base, selectedFilter)
-        }
-
-        val topSearchResultKey = remember(visibleResults) {
-            visibleResults.firstOrNull()?.let { "${it.sourceProvider}_${it.mediaType.name}_${it.title}" }
-        }
-        var lastDiscoverScrollQueryKey by remember { mutableStateOf("") }
-        LaunchedEffect(searchQuery.trim(), selectedFilter, topSearchResultKey) {
-            val trimmed = searchQuery.trim()
-            if (trimmed.length >= 2 && visibleResults.isNotEmpty()) {
-                val queryKey = "$trimmed|${selectedFilter.name}"
-                val queryChanged = queryKey != lastDiscoverScrollQueryKey
-                if (queryChanged || isSearching || gridState.firstVisibleItemIndex <= 3) {
-                    runCatching { gridState.scrollToItem(0) }
-                }
-                lastDiscoverScrollQueryKey = queryKey
+@Composable
+private fun DiscoverSearchResultsSection(
+    isSearching: Boolean,
+    visibleResults: ImmutableList<SearchResultItem>,
+    allMedia: ImmutableList<MediaCardSummary>,
+    searchQuery: String,
+    selectedFilter: MediaType,
+    posterStyle: PosterCardStyle,
+    discoverSettings: DiscoverCustomizationSettings,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    onItemClick: (Long) -> Unit,
+    onAddMedia: (SearchResultItem) -> Unit,
+    onCreateCustomEntry: (String, MediaType) -> Unit
+) {
+    when {
+        isSearching && visibleResults.isEmpty() -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp)
             }
         }
-
-        val detectedFanficUrl = remember(searchQuery, fanfictionEnabled) {
-            val extracted = com.omnitrack.app.data.model.extractFirstFanficUrl(searchQuery) ?: return@remember null
-            val site = com.omnitrack.app.data.model.FanficSite.fromUrl(extracted)
-            if (site == com.omnitrack.app.data.model.FanficSite.WATTPAD || fanfictionEnabled) extracted else null
-        }
-        if (detectedFanficUrl != null) {
-            val detectedSite = com.omnitrack.app.data.model.FanficSite.fromUrl(detectedFanficUrl)
+        visibleResults.isNotEmpty() -> {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AccentGold.copy(alpha = 0.16f))
-                    .clickable { onOpenFanficImport(detectedFanficUrl, 0) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${detectedSite.displayName} link detected",
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Tap to fetch metadata, chapters & track in OmniTrack",
+                Text(
+                    text = "Results (${visibleResults.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary
+                )
+                if (isSearching) {
+                    CircularProgressIndicator(
                         color = AccentGold,
-                        fontSize = 11.5.sp
+                        strokeWidth = 1.8.dp,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
-                Text("Import", color = AccentGold, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-
-        if (searchQuery.trim().length >= 2) {
-            when {
-                isSearching && visibleResults.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp)
-                    }
-                }
-                visibleResults.isNotEmpty() -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Results (${visibleResults.size})",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextSecondary
-                        )
-                        if (isSearching) {
-                            CircularProgressIndicator(
-                                color = AccentGold,
-                                strokeWidth = 1.8.dp,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val isPhone = maxWidth < 600.dp
-                        val discoverColumns = if (posterStyle.isLandscape) {
-                            if (isPhone) GridCells.Fixed(1) else GridCells.Adaptive(minSize = 340.dp)
-                        } else {
-                            GridCells.Adaptive(minSize = posterStyle.widthDp.dp)
-                        }
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = discoverColumns,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(
-                                visibleResults,
-                                key = {
-                                    "${it.sourceProvider}_${it.mediaType}_${it.platform ?: ""}_${it.title}_${it.anilistId ?: it.bangumiId ?: it.malId ?: it.tmdbId ?: it.igdbId ?: it.steamAppId ?: it.vndbId ?: it.openLibraryId ?: it.hardcoverId ?: it.comicVineId ?: it.metronId ?: 0L}"
-                                },
-                                contentType = { "discover_grid_card" }
-                            ) { item ->
-                                val itemNovelSub = if (item.mediaType == MediaType.NOVEL) {
-                                    com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                                        item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title
-                                    )
-                                } else null
-
-                                val existingInLibrary = allMedia.firstOrNull { summary ->
-                                    summary.mediaType == item.mediaType && (
-                                        (item.fanficWorkId != null && summary.fanficWorkId == item.fanficWorkId) ||
-                                            (item.fanficSourceUrl != null && summary.fanficSourceUrl.equals(item.fanficSourceUrl, ignoreCase = true)) ||
-                                            (item.anilistId != null && summary.anilistId == item.anilistId) ||
-                                            (item.malId != null && summary.malId == item.malId) ||
-                                            (item.tmdbId != null && summary.tmdbId == item.tmdbId) ||
-                                            (item.vndbId != null && summary.vndbId?.equals(item.vndbId, ignoreCase = true) == true) ||
-                                            (item.steamAppId != null && summary.steamAppId == item.steamAppId) ||
-                                            (item.comicVineId != null && summary.comicVineId == item.comicVineId) ||
-                                            (item.metronId != null && summary.metronId == item.metronId) ||
-                                            (item.openLibraryId != null && summary.openLibraryId == item.openLibraryId) ||
-                                            summary.title.equals(item.title, ignoreCase = true) ||
-                                            (item.nativeTitle != null && summary.nativeTitle.equals(item.nativeTitle, ignoreCase = true))
-                                        ) && (
-                                        itemNovelSub == null ||
-                                            com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                                                summary.platform, summary.originCountry, summary.anilistId, summary.malId, summary.totalProgress, summary.title
-                                            ) == itemNovelSub
-                                        )
-                                }
-
-                                val summary = existingInLibrary ?: MediaCardSummary(
-                                    id = 0L,
-                                    title = item.title,
-                                    nativeTitle = item.nativeTitle,
-                                    coverUrl = item.coverUrl,
-                                    bannerUrl = item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) },
-                                    mediaType = item.mediaType,
-                                    status = TrackingStatus.PLAN_TO_TRACK,
-                                    currentProgress = 0.0,
-                                    totalProgress = item.totalProgress?.toDouble(),
-                                    userRating = item.communityScore,
-                                    customCoverPath = null,
-                                    customBannerPath = null,
-                                    artworkRole = "DEFAULT",
-                                    imdbId = item.imdbId,
-                                    tmdbId = item.tmdbId,
-                                    anilistId = item.anilistId,
-                                    malId = item.malId,
-                                    originCountry = item.originCountry,
-                                    platform = item.platform,
-                                    runtimeMinutes = item.runtimeMinutes,
-                                    steamAppId = item.steamAppId,
-                                    vndbId = item.vndbId,
-                                    hardcoverId = item.hardcoverId,
-                                    bangumiId = item.bangumiId,
-                                    igdbId = item.igdbId,
-                                    openLibraryId = item.openLibraryId,
-                                    bookAuthor = item.bookAuthor,
-                                    bookFormat = item.bookFormat,
-                                    comicVineId = item.comicVineId,
-                                    metronId = item.metronId,
-                                    comicPublisher = item.comicPublisher,
-                                    comicFormat = item.comicFormat,
-                                    fanficSourceSite = item.fanficSourceSite,
-                                    fanficSourceUrl = item.fanficSourceUrl,
-                                    fanficWorkId = item.fanficWorkId,
-                                    fanficPrimaryFandom = item.fanficPrimaryFandom,
-                                    fanficWordCount = item.fanficWordCount,
-                                    fanficRating = item.fanficRating,
-                                    fanficWorkStatus = item.fanficWorkStatus,
-                                    fanficIsCrossover = item.fanficIsCrossover,
-                                    fanficTagsSearch = item.fanficTagsSearch,
-                                    lastUpdated = System.currentTimeMillis()
-                                )
-
-                                val cardBadgeText = when {
-                                    existingInLibrary != null -> "IN LIBRARY"
-                                    itemNovelSub != null -> {
-                                        val tag = if (itemNovelSub == "LIGHT_NOVEL") "LN" else "WN"
-                                        "$tag \u00B7 ${item.sourceProvider}"
-                                    }
-                                    else -> item.sourceProvider
-                                }
-
-                                MediaCard(
-                                    item = summary,
-                                    cornerRadiusDp = posterStyle.cornerRadiusDp,
-                                    isLandscape = posterStyle.isLandscape,
-                                    hideLabels = posterStyle.hideLabels,
-                                    cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
-                                    cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
-                                    cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
-                                    cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
-                                    badgeText = cardBadgeText,
-                                    badgeColor = AccentGold,
-                                    isDiscoverCard = true,
-                                    showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
-                                    onCardClick = {
-                                        if (existingInLibrary != null) {
-                                            onItemClick(existingInLibrary.id)
-                                        } else {
-                                            EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
-                                            onItemClick(-1L)
-                                        }
-                                    },
-                                    onQuickProgress = {
-                                        if (existingInLibrary != null) {
-                                            onItemClick(existingInLibrary.id)
-                                        } else {
-                                            onAddMedia(item)
-                                        }
-                                    }
-                                )
-                            }
-                            if (discoverSettings.showCustomEntryCard) {
-                                item(
-                                    key = "discover_custom_entry_footer",
-                                    span = { GridItemSpan(maxLineSpan) }
-                                ) {
-                                    DiscoverCustomEntryCard(
-                                        query = searchQuery.trim(),
-                                        suggestedType = if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter,
-                                        onClick = {
-                                            onCreateCustomEntry(
-                                                searchQuery.trim(),
-                                                if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "No media found matching \"${searchQuery.trim()}\"",
-                                fontSize = 13.5.sp,
-                                color = TextPrimary
-                            )
-                            if (discoverSettings.showCustomEntryCard) {
-                                DiscoverCustomEntryCard(
-                                    query = searchQuery.trim(),
-                                    suggestedType = if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter,
-                                    onClick = {
-                                        onCreateCustomEntry(
-                                            searchQuery.trim(),
-                                            if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            val browseListState = rememberLazyListState()
-            LaunchedEffect(selectedFilter, discoverSettings.layoutStyle) {
-                browseListState.scrollToItem(0)
-                gridState.scrollToItem(0)
             }
 
-            // Polished Browse Mode with Layout A / B / C, Infinite Shelves & Customize Filtering
-            val activeDefs: List<DiscoverShelfDef> = remember(
-                selectedFilter,
-                discoverSettings.disabledCategories,
-                discoverSettings.disabledShelves,
-                discoverSettings.shelfOrders,
-                selectedMangaSubFilter,
-                selectedNovelSubFilter
-            ) {
-                val filtered = DiscoverShelfCatalog.shelvesForCategory(selectedFilter).filter { def ->
-                    if (def.id in discoverSettings.disabledShelves) return@filter false
-                    if (selectedFilter == MediaType.ALL) {
-                        val mappedCat = when (def.id) {
-                            "ALL:anime_trending" -> MediaType.ANIME
-                            "ALL:manga_trending" -> MediaType.MANGA
-                            "ALL:comic_trending" -> MediaType.COMIC
-                            "ALL:novel_webnovels" -> MediaType.NOVEL
-                            "ALL:show_trending" -> MediaType.SHOW
-                            "ALL:movie_trending" -> MediaType.MOVIE
-                            "ALL:book_trending" -> MediaType.BOOK
-                            "ALL:game_trending" -> MediaType.GAME
-                            "ALL:vn_popular" -> MediaType.VISUAL_NOVEL
-                            "ALL:fanfic_trending" -> MediaType.FANFICTION
-                            else -> null
-                        }
-                        if (mappedCat == MediaType.FANFICTION && !fanfictionEnabled) {
-                            return@filter false
-                        }
-                        if (mappedCat != null && mappedCat.name in discoverSettings.disabledCategories) {
-                            return@filter false
-                        }
-                    }
-                    if (selectedFilter == MediaType.MANGA && selectedMangaSubFilter == "MANHWA" && def.id == "MANGA:top_rated") {
-                        return@filter false
-                    }
-                    if (selectedFilter == MediaType.NOVEL) {
-                        when (selectedNovelSubFilter) {
-                            "WEB_NOVEL" -> if (def.id !in setOf("NOVEL:top_webnovels", "NOVEL:progression_webnovels", "NOVEL:wattpad_webnovels")) return@filter false
-                            "LIGHT_NOVEL" -> if (def.id !in setOf("NOVEL:trending_ln", "NOVEL:top_rated_ln")) return@filter false
-                        }
-                    }
-                    true
-                }
-                val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
-                if (savedOrder.isEmpty()) {
-                    filtered
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isPhone = maxWidth < 600.dp
+                val discoverColumns = if (posterStyle.isLandscape) {
+                    if (isPhone) GridCells.Fixed(1) else GridCells.Adaptive(minSize = 340.dp)
                 } else {
-                    val orderIndex = savedOrder.withIndex().associate { (idx, id) -> id to idx }
-                    filtered.withIndex()
-                        .sortedWith(compareBy<IndexedValue<DiscoverShelfDef>> { orderIndex[it.value.id] ?: Int.MAX_VALUE }.thenBy { it.index })
-                        .map { it.value }
+                    GridCells.Adaptive(minSize = posterStyle.widthDp.dp)
                 }
-            }
-
-            val orderedDiscoverShelves = remember(activeDefs, visibleDiscoverAddonRails, discoverSettings.shelfOrders, selectedFilter) {
-                val combined: List<DiscoverOrderedShelf> =
-                    activeDefs.map { DiscoverOrderedShelf.Native(it) } +
-                        visibleDiscoverAddonRails.map { DiscoverOrderedShelf.Addon(it) }
-                val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
-                if (savedOrder.isEmpty()) combined
-                else {
-                    val rank = savedOrder.withIndex().associate { (i, id) -> id to i }
-                    combined.withIndex()
-                        .sortedWith(compareBy<IndexedValue<DiscoverOrderedShelf>> { rank[it.value.shelfId] ?: Int.MAX_VALUE }.thenBy { it.index })
-                        .map { it.value }
-                }
-            }
-
-            val heroPool = remember(activeDefs, discoverShelves, allMedia) {
-                val raw = activeDefs.flatMap { def ->
-                    discoverShelves[def.id]?.items?.take(4).orEmpty()
-                }.distinctBy { "${it.mediaType}_${it.title.lowercase()}" }
-                val withBanner = raw.filter { item ->
-                    findLibraryMatch(allMedia, item)?.let { ArtworkModelResolver.preferredBanner(it) != null }
-                        ?: (!item.bannerUrl.isNullOrBlank() &&
-                            item.bannerUrl != item.coverUrl &&
-                            !ArtworkModelResolver.isAutoScreenshotUrl(item.bannerUrl))
-                }
-                val withoutBanner = raw.filterNot { item -> item in withBanner }
-                (withBanner + withoutBanner).take(6)
-            }
-            val isAnyActiveShelfLoading = remember(activeDefs, discoverShelves) {
-                activeDefs.any { discoverShelves[it.id] == null || discoverShelves[it.id]?.isLoading == true }
-            }
-            val filterCacheKey = "${selectedFilter.name}_${selectedMangaSubFilter}_${selectedNovelSubFilter}"
-            var settledHeroPool by remember(filterCacheKey) { mutableStateOf(heroPool) }
-            LaunchedEffect(heroPool, filterCacheKey) {
-                if (heroPool.isNotEmpty()) {
-                    settledHeroPool = heroPool
-                }
-            }
-            val displayHeroPool = heroPool.ifEmpty { settledHeroPool }
-            LaunchedEffect(displayHeroPool, showHeroTitleLogos) {
-                if (showHeroTitleLogos && displayHeroPool.isNotEmpty() && homeViewModel != null) {
-                    val pairs = displayHeroPool.map { item ->
-                        "T_${item.mediaType.name}_${item.title.lowercase()}" to item.toMediaItemEntity()
-                    }
-                    homeViewModel.resolveHeroClearLogos(pairs)
-                }
-            }
-            LaunchedEffect(selectedFilter, displayHeroPool.isNotEmpty()) {
-                if (displayHeroPool.isNotEmpty() && browseListState.firstVisibleItemIndex <= 1) {
-                    browseListState.scrollToItem(0)
-                }
-            }
-
-            val categorySpotlight = remember(
-                allMedia,
-                selectedFilter,
-                selectedMangaSubFilter,
-                selectedNovelSubFilter,
-                selectedVnOriginSubFilter,
-                selectedVnLengthSubFilter
-            ) {
-                val byType = if (selectedFilter == MediaType.ALL) {
-                    allMedia
-                } else {
-                    allMedia.filter { it.mediaType == selectedFilter }
-                }
-                when {
-                    selectedFilter == MediaType.MANGA && selectedMangaSubFilter != "ALL" -> byType.filter {
-                        com.omnitrack.app.ui.screens.home.inferMangaSubtype(it.originCountry, it.nativeTitle) == selectedMangaSubFilter
-                    }
-                    selectedFilter == MediaType.NOVEL && selectedNovelSubFilter != "ALL" -> byType.filter {
-                        com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                            it.platform, it.originCountry, it.anilistId, it.malId, it.totalProgress, it.title, it.fanficSourceSite
-                        ) == selectedNovelSubFilter
-                    }
-                    selectedFilter == MediaType.VISUAL_NOVEL -> byType.filter {
-                        (selectedVnOriginSubFilter == "ALL" || com.omnitrack.app.data.model.inferVnOriginGroup(it.originCountry, it.nativeTitle) == selectedVnOriginSubFilter) &&
-                            (selectedVnLengthSubFilter == "ALL" || com.omnitrack.app.data.model.inferVnLengthGroup(it.runtimeMinutes) == selectedVnLengthSubFilter)
-                    }
-                    else -> byType
-                }.take(16)
-            }
-
-            val quickChips = when (selectedFilter) {
-                MediaType.ANIME -> listOf("Frieren", "Dandadan", "Bleach", "Solo Leveling", "Steins;Gate")
-                MediaType.MANGA -> listOf("Berserk", "Vagabond", "One Piece", "Omniscient Reader", "Kagurabachi")
-                MediaType.COMIC -> listOf("Batman", "Invincible", "Saga", "Ultimate Spider-Man", "Hellboy")
-                MediaType.NOVEL -> listOf("The Hundred Reigns", "Shadow Slave", "Lord of the Mysteries", "The Perfect Run", "Mother of Learning", "86")
-                MediaType.BOOK -> listOf("Dune", "The Iliad", "Meditations", "Project Hail Mary", "The Hobbit")
-                MediaType.SHOW -> listOf("Severance", "Andor", "Breaking Bad", "Arcane", "Shogun")
-                MediaType.MOVIE -> listOf("Dune", "Oppenheimer", "Interstellar", "Spider-Verse", "Parasite")
-                MediaType.GAME -> listOf("Elden Ring", "Baldur's Gate 3", "Hades II", "Hollow Knight", "Disco Elysium")
-                MediaType.VISUAL_NOVEL -> listOf("Steins;Gate", "Clannad", "The House in Fata Morgana", "Umineko", "Muv-Luv")
-                MediaType.FANFICTION -> listOf("Worm", "Harry Potter", "Naruto", "My Hero Academia", "One Piece", "Crossover")
-                else -> listOf("The Hundred Reigns", "Audiobook", "Invincible", "Dune", "Frieren", "Elden Ring")
-            }
-
-            LazyColumn(
-                state = browseListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 114.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                if (tmdbKey.isBlank() && (selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW)) {
-                    item(key = "discover_tmdb_byok_prompt") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(DarkSurfaceElevated)
-                                .border(1.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = AccentGold,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "TMDb API Key Needed",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Add your free personal TMDb API key in Settings → API Keys & Integrations to load ${selectedFilter.displayName} shelves and metadata.",
-                                    fontSize = 11.5.sp,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-                // Top Spotlight or Hero Carousel based on Layout A / B / C setting
-                if (discoverSettings.showSpotlightBanner &&
-                    discoverSettings.layoutStyle != DiscoverLayoutStyle.MINIMAL_RAILS &&
-                    (displayHeroPool.isNotEmpty() || isAnyActiveShelfLoading)
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = discoverColumns,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    item(key = "discover_top_showcase") {
-                        val showcaseKey = Triple(displayHeroPool.isEmpty(), discoverSettings.layoutStyle, filterCacheKey)
-                        Crossfade(
-                            targetState = showcaseKey,
-                            animationSpec = tween(durationMillis = 300),
-                            label = "discoverShowcaseCrossfade"
-                        ) { (isEmptyPool, activeLayoutStyle, _) ->
-                            if (isEmptyPool) {
-                                DiscoverHeroSkeletonBanner()
-                            } else {
-                                when (activeLayoutStyle) {
-                                    DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT -> {
-                                        val lead = displayHeroPool.first()
-                                        val match = findLibraryMatch(allMedia, lead)
-                                        val logoKey = "T_${lead.mediaType.name}_${lead.title.lowercase()}"
-                                            val leadLogoUrl = if (!showHeroTitleLogos) null else (
-                                            heroClearLogos[logoKey]
-                                                ?: match?.clearartUrl?.takeIf {
-                                                    it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
-                                                }
-                                        )
-                                        val leadEligible = (lead.mediaType == MediaType.MOVIE || lead.mediaType == MediaType.SHOW || lead.mediaType == MediaType.ANIME) &&
-                                            ((lead.tmdbId ?: 0L) > 0L || (lead.anilistId ?: 0L) > 0L)
-                                        val isResolvingLeadLogo = showHeroTitleLogos && leadLogoUrl.isNullOrBlank() && homeViewModel != null &&
-                                            (logoKey in inFlightHeroLogoKeys || (leadEligible && logoKey !in resolvedEmptyHeroLogoKeys))
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                        ) {
-                                            DiscoverSpotlightBanner(
-                                                item = lead,
-                                                libraryMatch = match,
-                                                heroClearLogoUrl = leadLogoUrl,
-                                                showHeroTitleLogos = showHeroTitleLogos,
-                                                isResolvingLogo = isResolvingLeadLogo,
-                                                dimBanner = discoverSettings.dimHeroBanner,
-                                                bannerBlurDp = discoverSettings.resolveBannerBlurDp(lead.mediaType),
-                                                onDetails = {
-                                                    if (match != null) {
-                                                        onItemClick(match.id)
-                                                    } else {
-                                                        EphemeralPreviewHolder.previewItem = lead.toMediaItemEntity()
-                                                        onItemClick(-1L)
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    }
-                                    DiscoverLayoutStyle.HERO_CAROUSEL -> {
-                                        DiscoverHeroCarousel(
-                                            items = displayHeroPool,
-                                            allMedia = allMedia,
-                                            heroClearLogos = heroClearLogos,
-                                            inFlightHeroLogoKeys = inFlightHeroLogoKeys,
-                                            resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys,
-                                            hasHeroLogoResolver = homeViewModel != null,
-                                            showHeroTitleLogos = showHeroTitleLogos,
-                                            preferredTitleLang = preferredTitleLang,
-                                            categoryKey = filterCacheKey,
-                                            dimBanner = discoverSettings.dimHeroBanner,
-                                            resolveBlurDp = { type -> discoverSettings.resolveBannerBlurDp(type) },
-                                            onItemClick = onItemClick
-                                        )
-                                    }
-                                    DiscoverLayoutStyle.MINIMAL_RAILS -> Unit
-                                }
-                            }
-                        }
-                    }
-                }
+                    items(
+                        visibleResults,
+                        key = {
+                            "${it.sourceProvider}_${it.mediaType}_${it.platform ?: ""}_${it.title}_${it.anilistId ?: it.bangumiId ?: it.malId ?: it.tmdbId ?: it.igdbId ?: it.steamAppId ?: it.vndbId ?: it.openLibraryId ?: it.hardcoverId ?: it.comicVineId ?: it.metronId ?: 0L}"
+                        },
+                        contentType = { "discover_grid_card" }
+                    ) { item ->
+                        val itemNovelSub = if (item.mediaType == MediaType.NOVEL) {
+                            com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                                item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title
+                            )
+                        } else null
 
-                // Quick-Search Chips (Option A flat 6dp)
-                if (discoverSettings.showQuickSearchChips) {
-                    item(key = "discover_quick_chips") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            lazyRowItemsIndexed(quickChips, key = { idx, ch -> "qchip_${idx}_$ch" }) { _, chip ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.05f))
-                                        .clickable { queryFlow.value = chip }
-                                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = chip,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                }
-                            }
+                        val existingInLibrary = allMedia.firstOrNull { summary ->
+                            summary.mediaType == item.mediaType && (
+                                (item.fanficWorkId != null && summary.fanficWorkId == item.fanficWorkId) ||
+                                    (item.fanficSourceUrl != null && summary.fanficSourceUrl.equals(item.fanficSourceUrl, ignoreCase = true)) ||
+                                    (item.anilistId != null && summary.anilistId == item.anilistId) ||
+                                    (item.malId != null && summary.malId == item.malId) ||
+                                    (item.tmdbId != null && summary.tmdbId == item.tmdbId) ||
+                                    (item.vndbId != null && summary.vndbId?.equals(item.vndbId, ignoreCase = true) == true) ||
+                                    (item.steamAppId != null && summary.steamAppId == item.steamAppId) ||
+                                    (item.comicVineId != null && summary.comicVineId == item.comicVineId) ||
+                                    (item.metronId != null && summary.metronId == item.metronId) ||
+                                    (item.openLibraryId != null && summary.openLibraryId == item.openLibraryId) ||
+                                    summary.title.equals(item.title, ignoreCase = true) ||
+                                    (item.nativeTitle != null && summary.nativeTitle.equals(item.nativeTitle, ignoreCase = true))
+                                ) && (
+                                itemNovelSub == null ||
+                                    com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                                        summary.platform, summary.originCountry, summary.anilistId, summary.malId, summary.totalProgress, summary.title
+                                    ) == itemNovelSub
+                                )
                         }
-                    }
-                }
 
-                // Daily Critics' Pick editorial card (medium-aware when switching Discover categories)
-                val activeCriticsPick = dailyCriticsPicksByMedia[selectedFilter]
-                    ?: if (selectedFilter == MediaType.ALL) dailyCriticsPick else null
-                if (discoverSettings.showDailyCriticsPick && activeCriticsPick != null) {
-                    item(key = "discover_daily_critics_pick_${selectedFilter.name}") {
-                        val libMatch = findLibraryMatch(allMedia, activeCriticsPick)
-                        DailyCriticsPickCard(
-                            item = activeCriticsPick,
-                            libraryMatch = libMatch,
-                            mediumLabel = if (selectedFilter == MediaType.ALL) null else selectedFilter.displayName,
-                            onOpenDetails = {
-                                if (libMatch != null) {
-                                    onItemClick(libMatch.id)
+                        val summary = existingInLibrary ?: MediaCardSummary(
+                            id = 0L,
+                            title = item.title,
+                            nativeTitle = item.nativeTitle,
+                            coverUrl = item.coverUrl,
+                            bannerUrl = item.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) },
+                            mediaType = item.mediaType,
+                            status = TrackingStatus.PLAN_TO_TRACK,
+                            currentProgress = 0.0,
+                            totalProgress = item.totalProgress?.toDouble(),
+                            userRating = item.communityScore,
+                            customCoverPath = null,
+                            customBannerPath = null,
+                            artworkRole = "DEFAULT",
+                            imdbId = item.imdbId,
+                            tmdbId = item.tmdbId,
+                            anilistId = item.anilistId,
+                            malId = item.malId,
+                            originCountry = item.originCountry,
+                            platform = item.platform,
+                            runtimeMinutes = item.runtimeMinutes,
+                            steamAppId = item.steamAppId,
+                            vndbId = item.vndbId,
+                            hardcoverId = item.hardcoverId,
+                            bangumiId = item.bangumiId,
+                            igdbId = item.igdbId,
+                            openLibraryId = item.openLibraryId,
+                            bookAuthor = item.bookAuthor,
+                            bookFormat = item.bookFormat,
+                            comicVineId = item.comicVineId,
+                            metronId = item.metronId,
+                            comicPublisher = item.comicPublisher,
+                            comicFormat = item.comicFormat,
+                            fanficSourceSite = item.fanficSourceSite,
+                            fanficSourceUrl = item.fanficSourceUrl,
+                            fanficWorkId = item.fanficWorkId,
+                            fanficPrimaryFandom = item.fanficPrimaryFandom,
+                            fanficWordCount = item.fanficWordCount,
+                            fanficRating = item.fanficRating,
+                            fanficWorkStatus = item.fanficWorkStatus,
+                            fanficIsCrossover = item.fanficIsCrossover,
+                            fanficTagsSearch = item.fanficTagsSearch,
+                            lastUpdated = System.currentTimeMillis()
+                        )
+
+                        val cardBadgeText = when {
+                            existingInLibrary != null -> "IN LIBRARY"
+                            itemNovelSub != null -> {
+                                val tag = if (itemNovelSub == "LIGHT_NOVEL") "LN" else "WN"
+                                "$tag \u00B7 ${item.sourceProvider}"
+                            }
+                            else -> item.sourceProvider
+                        }
+
+                        MediaCard(
+                            item = summary,
+                            cornerRadiusDp = posterStyle.cornerRadiusDp,
+                            isLandscape = posterStyle.isLandscape,
+                            hideLabels = posterStyle.hideLabels,
+                            cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
+                            cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
+                            cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
+                            cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
+                            badgeText = cardBadgeText,
+                            badgeColor = AccentGold,
+                            isDiscoverCard = true,
+                            showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
+                            onCardClick = {
+                                if (existingInLibrary != null) {
+                                    onItemClick(existingInLibrary.id)
                                 } else {
-                                    EphemeralPreviewHolder.previewItem = activeCriticsPick.toMediaItemEntity()
+                                    EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
                                     onItemClick(-1L)
                                 }
                             },
-                            onAddToLibrary = { onAddMedia(activeCriticsPick) }
+                            onQuickProgress = {
+                                if (existingInLibrary != null) {
+                                    onItemClick(existingInLibrary.id)
+                                } else {
+                                    onAddMedia(item)
+                                }
+                            }
+                        )
+                    }
+                    if (discoverSettings.showCustomEntryCard) {
+                        item(
+                            key = "discover_custom_entry_footer",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            DiscoverCustomEntryCard(
+                                query = searchQuery.trim(),
+                                suggestedType = if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter,
+                                onClick = {
+                                    onCreateCustomEntry(
+                                        searchQuery.trim(),
+                                        if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        else -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "No media found matching \"${searchQuery.trim()}\"",
+                        fontSize = 13.5.sp,
+                        color = TextPrimary
+                    )
+                    if (discoverSettings.showCustomEntryCard) {
+                        DiscoverCustomEntryCard(
+                            query = searchQuery.trim(),
+                            suggestedType = if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter,
+                            onClick = {
+                                onCreateCustomEntry(
+                                    searchQuery.trim(),
+                                    if (selectedFilter == MediaType.ALL) MediaType.NOVEL else selectedFilter
+                                )
+                            }
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Browse by Streaming Service logo rail + live catalog shelf
-                val showStreamingBar = discoverSettings.showStreamingServices &&
-                    (selectedFilter == MediaType.ALL || selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW || selectedFilter == MediaType.ANIME)
-                if (showStreamingBar && (streamingProviders.isNotEmpty() || streamingServiceTitles.isNotEmpty())) {
-                    item(key = "discover_streaming_services") {
-                        StreamingServiceDiscoverSection(
-                            providers = streamingProviders,
-                            selectedProviderId = selectedStreamingProviderId,
-                            regionPref = watchRegionPref,
-                            titles = streamingServiceTitles,
-                            isLoadingTitles = isLoadingStreamingTitles,
-                            allMedia = allMedia,
-                            onSelectProvider = { provId ->
-                                homeViewModel?.selectStreamingProvider(provId, watchRegionPref, selectedFilter, tmdbKey)
-                            },
-                            onSelectRegionPref = { chosen ->
-                                scope.launch { prefManager.setWatchProviderRegion(chosen) }
-                            },
-                            onItemClick = onItemClick
-                        )
-                    }
+@Composable
+private fun DiscoverBrowseFeedSection(
+    allMedia: ImmutableList<MediaCardSummary>,
+    selectedFilter: MediaType,
+    subFilters: DiscoverSubFilterState,
+    discoverSettings: DiscoverCustomizationSettings,
+    fanfictionEnabled: Boolean,
+    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode,
+    tmdbKey: String,
+    watchRegionPref: String,
+    preferredTitleLang: PreferredTitleLanguage,
+    showHeroTitleLogos: Boolean,
+    discoverShelves: ImmutableMap<String, DiscoverShelfState>,
+    visibleDiscoverAddonRails: ImmutableList<com.omnitrack.app.data.addons.AddonCatalogRail>,
+    heroClearLogos: ImmutableMap<String, String>,
+    inFlightHeroLogoKeys: ImmutableSet<String>,
+    resolvedEmptyHeroLogoKeys: ImmutableSet<String>,
+    streamingProviders: ImmutableList<com.omnitrack.app.data.search.StreamingProviderChip>,
+    selectedStreamingProviderId: Int?,
+    streamingServiceTitles: ImmutableList<SearchResultItem>,
+    isLoadingStreamingTitles: Boolean,
+    top10TodayItems: ImmutableList<SearchResultItem>,
+    tasteMatchedSeed: MediaCardSummary?,
+    tasteMatchedItems: ImmutableList<SearchResultItem>,
+    selectedCuratedRowKey: String,
+    curatedRowItems: ImmutableList<SearchResultItem>,
+    isLoadingCuratedRow: Boolean,
+    dailyCriticsPick: SearchResultItem?,
+    dailyCriticsPicksByMedia: ImmutableMap<MediaType, SearchResultItem>,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    homeViewModel: HomeViewModel?,
+    onSelectQueryChip: (String) -> Unit,
+    onHideShelf: (String) -> Unit,
+    onSelectRegionPref: (String) -> Unit,
+    onItemClick: (Long) -> Unit,
+    onAddMedia: (SearchResultItem) -> Unit,
+    onOpenCustomizer: () -> Unit
+) {
+    val browseListState = rememberLazyListState()
+    LaunchedEffect(selectedFilter, discoverSettings.layoutStyle) {
+        browseListState.scrollToItem(0)
+        gridState.scrollToItem(0)
+    }
+
+    val activeDefs: List<DiscoverShelfDef> = remember(
+        selectedFilter,
+        discoverSettings.disabledCategories,
+        discoverSettings.disabledShelves,
+        discoverSettings.shelfOrders,
+        subFilters.manga,
+        subFilters.novel
+    ) {
+        val filtered = DiscoverShelfCatalog.shelvesForCategory(selectedFilter).filter { def ->
+            if (def.id in discoverSettings.disabledShelves) return@filter false
+            if (selectedFilter == MediaType.ALL) {
+                val mappedCat = when (def.id) {
+                    "ALL:anime_trending" -> MediaType.ANIME
+                    "ALL:manga_trending" -> MediaType.MANGA
+                    "ALL:comic_trending" -> MediaType.COMIC
+                    "ALL:novel_webnovels" -> MediaType.NOVEL
+                    "ALL:show_trending" -> MediaType.SHOW
+                    "ALL:movie_trending" -> MediaType.MOVIE
+                    "ALL:book_trending" -> MediaType.BOOK
+                    "ALL:game_trending" -> MediaType.GAME
+                    "ALL:vn_popular" -> MediaType.VISUAL_NOVEL
+                    "ALL:fanfic_trending" -> MediaType.FANFICTION
+                    else -> null
                 }
-
-                // Top 10 Today oversized editorial numbered row
-                if (discoverSettings.showTop10Today && top10TodayItems.isNotEmpty()) {
-                    item(key = "discover_top_10_today") {
-                        Top10TodayDiscoverSection(
-                            items = top10TodayItems,
-                            allMedia = allMedia,
-                            onItemClick = onItemClick
-                        )
-                    }
+                if (mappedCat == MediaType.FANFICTION && !fanfictionEnabled) {
+                    return@filter false
                 }
-
-                // Taste-Matched "Because You Liked X"
-                if (discoverSettings.showTasteMatched && tasteMatchedSeed != null && tasteMatchedItems.isNotEmpty()) {
-                    item(key = "discover_taste_matched") {
-                        TasteMatchedDiscoverSection(
-                            seed = tasteMatchedSeed,
-                            items = tasteMatchedItems,
-                            allMedia = allMedia,
-                            onItemClick = onItemClick
-                        )
-                    }
+                if (mappedCat != null && mappedCat.name in discoverSettings.disabledCategories) {
+                    return@filter false
                 }
-
-                // Curated Filter Rows (Under 90 Min, Hidden Gems, Limited Series, By Decade)
-                val showCurated = discoverSettings.showCuratedRows &&
-                    (selectedFilter == MediaType.ALL || selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW)
-                if (showCurated) {
-                    item(key = "discover_curated_filter_rows") {
-                        CuratedFilterDiscoverSection(
-                            selectedRowKey = selectedCuratedRowKey,
-                            items = curatedRowItems,
-                            isLoading = isLoadingCuratedRow,
-                            allMedia = allMedia,
-                            onSelectRow = { rowKey ->
-                                homeViewModel?.selectCuratedRow(rowKey, tmdbKey)
-                            },
-                            onItemClick = onItemClick
-                        )
-                    }
+            }
+            if (selectedFilter == MediaType.MANGA && subFilters.manga == "MANHWA" && def.id == "MANGA:top_rated") {
+                return@filter false
+            }
+            if (selectedFilter == MediaType.NOVEL) {
+                when (subFilters.novel) {
+                    "WEB_NOVEL" -> if (def.id !in setOf("NOVEL:top_webnovels", "NOVEL:progression_webnovels", "NOVEL:wattpad_webnovels")) return@filter false
+                    "LIGHT_NOVEL" -> if (def.id !in setOf("NOVEL:trending_ln", "NOVEL:top_rated_ln")) return@filter false
                 }
+            }
+            true
+        }
+        val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
+        if (savedOrder.isEmpty()) {
+            filtered
+        } else {
+            val orderIndex = savedOrder.withIndex().associate { (idx, id) -> id to idx }
+            filtered.withIndex()
+                .sortedWith(compareBy<IndexedValue<DiscoverShelfDef>> { orderIndex[it.value.id] ?: Int.MAX_VALUE }.thenBy { it.index })
+                .map { it.value }
+        }
+    }
 
-                if (orderedDiscoverShelves.isEmpty()) {
-                    item(key = "discover_all_disabled") {
-                        Column(
+    val orderedDiscoverShelves = remember(activeDefs, visibleDiscoverAddonRails, discoverSettings.shelfOrders, selectedFilter) {
+        val combined: List<DiscoverOrderedShelf> =
+            activeDefs.map { DiscoverOrderedShelf.Native(it) } +
+                visibleDiscoverAddonRails.map { DiscoverOrderedShelf.Addon(it) }
+        val savedOrder = discoverSettings.shelfOrders[selectedFilter.name].orEmpty()
+        if (savedOrder.isEmpty()) combined
+        else {
+            val rank = savedOrder.withIndex().associate { (i, id) -> id to i }
+            combined.withIndex()
+                .sortedWith(compareBy<IndexedValue<DiscoverOrderedShelf>> { rank[it.value.shelfId] ?: Int.MAX_VALUE }.thenBy { it.index })
+                .map { it.value }
+        }
+    }
+
+    val heroPool = remember(activeDefs, discoverShelves, allMedia) {
+        val raw = activeDefs.flatMap { def ->
+            discoverShelves[def.id]?.items?.take(4).orEmpty()
+        }.distinctBy { "${it.mediaType}_${it.title.lowercase()}" }
+        val withBanner = raw.filter { item ->
+            findLibraryMatch(allMedia, item)?.let { ArtworkModelResolver.preferredBanner(it) != null }
+                ?: (!item.bannerUrl.isNullOrBlank() &&
+                    item.bannerUrl != item.coverUrl &&
+                    !ArtworkModelResolver.isAutoScreenshotUrl(item.bannerUrl))
+        }
+        val withoutBanner = raw.filterNot { item -> item in withBanner }
+        (withBanner + withoutBanner).take(6)
+    }
+    val isAnyActiveShelfLoading = remember(activeDefs, discoverShelves) {
+        activeDefs.any { discoverShelves[it.id] == null || discoverShelves[it.id]?.isLoading == true }
+    }
+    val filterCacheKey = "${selectedFilter.name}_${subFilters.manga}_${subFilters.novel}"
+    var settledHeroPool by remember(filterCacheKey) { mutableStateOf(heroPool) }
+    LaunchedEffect(heroPool, filterCacheKey) {
+        if (heroPool.isNotEmpty()) {
+            settledHeroPool = heroPool
+        }
+    }
+    val displayHeroPool = heroPool.ifEmpty { settledHeroPool }
+    LaunchedEffect(displayHeroPool, showHeroTitleLogos) {
+        if (showHeroTitleLogos && displayHeroPool.isNotEmpty() && homeViewModel != null) {
+            val pairs = displayHeroPool.map { item ->
+                "T_${item.mediaType.name}_${item.title.lowercase()}" to item.toMediaItemEntity()
+            }
+            homeViewModel.resolveHeroClearLogos(pairs)
+        }
+    }
+    LaunchedEffect(selectedFilter, displayHeroPool.isNotEmpty()) {
+        if (displayHeroPool.isNotEmpty() && browseListState.firstVisibleItemIndex <= 1) {
+            browseListState.scrollToItem(0)
+        }
+    }
+
+    val categorySpotlight = remember(
+        allMedia,
+        selectedFilter,
+        subFilters.manga,
+        subFilters.novel,
+        subFilters.vnOrigin,
+        subFilters.vnLength
+    ) {
+        val byType = if (selectedFilter == MediaType.ALL) {
+            allMedia
+        } else {
+            allMedia.filter { it.mediaType == selectedFilter }
+        }
+        when {
+            selectedFilter == MediaType.MANGA && subFilters.manga != "ALL" -> byType.filter {
+                com.omnitrack.app.ui.screens.home.inferMangaSubtype(it.originCountry, it.nativeTitle) == subFilters.manga
+            }
+            selectedFilter == MediaType.NOVEL && subFilters.novel != "ALL" -> byType.filter {
+                com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                    it.platform, it.originCountry, it.anilistId, it.malId, it.totalProgress, it.title, it.fanficSourceSite
+                ) == subFilters.novel
+            }
+            selectedFilter == MediaType.VISUAL_NOVEL -> byType.filter {
+                (subFilters.vnOrigin == "ALL" || com.omnitrack.app.data.model.inferVnOriginGroup(it.originCountry, it.nativeTitle) == subFilters.vnOrigin) &&
+                    (subFilters.vnLength == "ALL" || com.omnitrack.app.data.model.inferVnLengthGroup(it.runtimeMinutes) == subFilters.vnLength)
+            }
+            else -> byType
+        }.take(16)
+    }
+
+    val quickChips = when (selectedFilter) {
+        MediaType.ANIME -> listOf("Frieren", "Dandadan", "Bleach", "Solo Leveling", "Steins;Gate")
+        MediaType.MANGA -> listOf("Berserk", "Vagabond", "One Piece", "Omniscient Reader", "Kagurabachi")
+        MediaType.COMIC -> listOf("Batman", "Invincible", "Saga", "Ultimate Spider-Man", "Hellboy")
+        MediaType.NOVEL -> listOf("The Hundred Reigns", "Shadow Slave", "Lord of the Mysteries", "The Perfect Run", "Mother of Learning", "86")
+        MediaType.BOOK -> listOf("Dune", "The Iliad", "Meditations", "Project Hail Mary", "The Hobbit")
+        MediaType.SHOW -> listOf("Severance", "Andor", "Breaking Bad", "Arcane", "Shogun")
+        MediaType.MOVIE -> listOf("Dune", "Oppenheimer", "Interstellar", "Spider-Verse", "Parasite")
+        MediaType.GAME -> listOf("Elden Ring", "Baldur's Gate 3", "Hades II", "Hollow Knight", "Disco Elysium")
+        MediaType.VISUAL_NOVEL -> listOf("Steins;Gate", "Clannad", "The House in Fata Morgana", "Umineko", "Muv-Luv")
+        MediaType.FANFICTION -> listOf("Worm", "Harry Potter", "Naruto", "My Hero Academia", "One Piece", "Crossover")
+        else -> listOf("The Hundred Reigns", "Audiobook", "Invincible", "Dune", "Frieren", "Elden Ring")
+    }
+
+    LazyColumn(
+        state = browseListState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 114.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        if (tmdbKey.isBlank() && (selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW)) {
+            item(key = "discover_tmdb_byok_prompt") {
+                DiscoverTmdbByokPromptRow(selectedFilter = selectedFilter)
+            }
+        }
+        if (discoverSettings.showSpotlightBanner &&
+            discoverSettings.layoutStyle != DiscoverLayoutStyle.MINIMAL_RAILS &&
+            (displayHeroPool.isNotEmpty() || isAnyActiveShelfLoading)
+        ) {
+            item(key = "discover_top_showcase") {
+                DiscoverTopShowcaseItem(
+                    displayHeroPool = displayHeroPool,
+                    allMedia = allMedia,
+                    discoverSettings = discoverSettings,
+                    filterCacheKey = filterCacheKey,
+                    heroClearLogos = heroClearLogos,
+                    inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                    resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys,
+                    hasHeroLogoResolver = homeViewModel != null,
+                    showHeroTitleLogos = showHeroTitleLogos,
+                    preferredTitleLang = preferredTitleLang,
+                    onItemClick = onItemClick
+                )
+            }
+        }
+
+        if (discoverSettings.showQuickSearchChips) {
+            item(key = "discover_quick_chips") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    lazyRowItemsIndexed(quickChips, key = { idx, ch -> "qchip_${idx}_$ch" }) { _, chip ->
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .clickable { onSelectQueryChip(chip) }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "All shelves are hidden in this category.",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = chip,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = TextPrimary
                             )
-                            Text(
-                                text = "Customize Discover",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentGold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AccentGold.copy(alpha = 0.14f))
-                                    .clickable(onClick = onOpenCustomizer)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Curated & Infinitely Paginated Horizontal Poster Rails + Catalog Addon Rails (unified order)
-                orderedDiscoverShelves.forEach { orderedEntry ->
-                    when (orderedEntry) {
-                        is DiscoverOrderedShelf.Native -> {
-                            val def = orderedEntry.def
-                            val state = discoverShelves[def.id]
-                            val rawItems = state?.items.orEmpty()
-                            val filteredItems = filterBySubfilters(rawItems, if (def.category == MediaType.ALL) selectedFilter else def.category)
-                            val isAudiobooks = def.id == "BOOK:audiobooks"
-
-                            if (state == null || (state.isLoading && rawItems.isEmpty())) {
-                                item(key = "skel_${def.id}") {
-                                    DiscoverShelfSkeletonRow(
-                                        title = def.title,
-                                        isSquare = isAudiobooks,
-                                        onHideShelf = {
-                                            scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
-                                        }
-                                    )
-                                }
-                            } else if (filteredItems.isNotEmpty()) {
-                                item(key = "shelf_${def.id}") {
-                                    val rowState = rememberLazyListState()
-                                    LaunchedEffect(rowState, filteredItems.size, state.hasMore, state.isLoading) {
-                                        snapshotFlow {
-                                            rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                        }.collect { lastIdx ->
-                                            if (state.hasMore && !state.isLoading && lastIdx >= (filteredItems.lastIndex - 3).coerceAtLeast(0)) {
-                                                homeViewModel?.loadMoreDiscoverShelf(def.id, tmdbKey)
-                                            }
-                                        }
-                                    }
-
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = def.title,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimary,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Default.VisibilityOff,
-                                                contentDescription = "Hide Shelf",
-                                                tint = TextSecondary.copy(alpha = 0.55f),
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clickable {
-                                                        scope.launch { prefManager.setDiscoverShelfEnabled(def.id, false) }
-                                                    }
-                                            )
-                                        }
-
-                                        LazyRow(
-                                            state = rowState,
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            lazyRowItemsIndexed(
-                                                items = filteredItems,
-                                                key = { idx, item ->
-                                                    "${def.id}_${idx}_${item.mediaType}_${item.sourceProvider}_${item.anilistId ?: item.vndbId ?: item.tmdbId ?: item.steamAppId ?: item.openLibraryId ?: item.comicVineId ?: item.metronId ?: item.title}"
-                                                }
-                                            ) { _, item ->
-                                                val inLib = findLibraryMatch(allMedia, item)
-                                                NuvioRailPosterCard(
-                                                    title = item.title,
-                                                    coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
-                                                    fallbackCoverUrl = item.coverUrl,
-                                                    healMediaId = inLib?.id,
-                                                    externalHealRequest = if (inLib == null && item.mediaType != MediaType.FANFICTION) {
-                                                        item.toExternalCoverHealRequest(item.coverUrl)
-                                                    } else null,
-                                                    subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
-                                                    rating = item.communityScore,
-                                                    inLibraryBadge = inLib != null,
-                                                    isFanfic = item.mediaType == MediaType.FANFICTION,
-                                                    fanficAuthor = item.bookAuthor,
-                                                    fanficFandom = item.fanficPrimaryFandom,
-                                                    fanficSiteCode = item.fanficSourceSite,
-                                                    fanficRating = item.fanficRating,
-                                                    fanficWordCount = item.fanficWordCount,
-                                                    fanficIsCrossover = item.fanficIsCrossover,
-                                                    onClick = {
-                                                        if (inLib != null) {
-                                                            onItemClick(inLib.id)
-                                                        } else {
-                                                            EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
-                                                            onItemClick(-1L)
-                                                        }
-                                                    },
-                                                    cardWidth = 114.dp,
-                                                    cardHeight = if (isAudiobooks) 114.dp else androidx.compose.ui.unit.Dp.Unspecified
-                                                )
-                                            }
-
-                                            if (state.isLoading) {
-                                                item(key = "tail_load_${def.id}") {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(48.dp)
-                                                            .height(if (isAudiobooks) 114.dp else 171.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        CircularProgressIndicator(
-                                                            color = AccentGold,
-                                                            strokeWidth = 2.dp,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        is DiscoverOrderedShelf.Addon -> {
-                            val rail = orderedEntry.rail
-                            item(key = "discover_${rail.railId}") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = rail.title,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = rail.addonName,
-                                                fontSize = 11.5.sp,
-                                                color = TextSecondary.copy(alpha = 0.72f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Default.VisibilityOff,
-                                            contentDescription = "Hide Shelf",
-                                            tint = TextSecondary.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clickable {
-                                                    scope.launch { prefManager.setDiscoverShelfEnabled(rail.railId, false) }
-                                                }
-                                        )
-                                    }
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        lazyRowItemsIndexed(
-                                            items = rail.items,
-                                            key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
-                                        ) { _, item ->
-                                            val inLib = findLibraryMatch(allMedia, item)
-                                            NuvioRailPosterCard(
-                                                title = item.title,
-                                                coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
-                                                fallbackCoverUrl = item.coverUrl,
-                                                healMediaId = inLib?.id,
-                                                subtitle = item.releaseYear ?: item.mediaType.displayName,
-                                                rating = item.communityScore,
-                                                inLibraryBadge = inLib != null,
-                                                onClick = {
-                                                    if (inLib != null) {
-                                                        onItemClick(inLib.id)
-                                                    } else {
-                                                        com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder.previewItem =
-                                                            item.toMediaItemEntity()
-                                                        onItemClick(-1L)
-                                                    }
-                                                },
-                                                cardWidth = 114.dp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // "In Your Library" Rail (respects showInYourLibraryShelf)
-                if (discoverSettings.showInYourLibraryShelf && categorySpotlight.isNotEmpty()) {
-                    item(key = "discover_lib_spotlight") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = if (selectedFilter == MediaType.ALL) "In Your Library" else "In Your ${selectedFilter.displayName} Library",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                lazyRowItemsIndexed(categorySpotlight, key = { idx, s -> "lib_spot_${idx}_${s.id}" }) { _, summary ->
-                                    NuvioRailPosterCard(
-                                        title = summary.title,
-                                        coverUrl = ArtworkModelResolver.preferredCover(summary),
-                                        fallbackCoverUrl = summary.coverUrl,
-                                        healMediaId = summary.id,
-                                        subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
-                                        rating = summary.userRating ?: summary.communityScore,
-                                        isFanfic = summary.mediaType == MediaType.FANFICTION,
-                                        fanficAuthor = summary.bookAuthor,
-                                        fanficFandom = summary.fanficPrimaryFandom,
-                                        fanficSiteCode = summary.fanficSourceSite,
-                                        fanficRating = summary.fanficRating,
-                                        fanficWordCount = summary.fanficWordCount,
-                                        fanficIsCrossover = summary.fanficIsCrossover,
-                                        onClick = {
-                                            ActiveSiblingHolder.setSiblings(categorySpotlight.map { it.id })
-                                            onItemClick(summary.id)
-                                        },
-                                        cardWidth = 114.dp
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
         }
 
-        if (showModelPickerSheet) {
-            ModalBottomSheet(
-                onDismissRequest = { showModelPickerSheet = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = AmoledBlack
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        val activeCriticsPick = dailyCriticsPicksByMedia[selectedFilter]
+            ?: if (selectedFilter == MediaType.ALL) dailyCriticsPick else null
+        if (discoverSettings.showDailyCriticsPick && activeCriticsPick != null) {
+            item(key = "discover_daily_critics_pick_${selectedFilter.name}") {
+                val libMatch = findLibraryMatch(allMedia, activeCriticsPick)
+                DailyCriticsPickCard(
+                    item = activeCriticsPick,
+                    libraryMatch = libMatch,
+                    mediumLabel = if (selectedFilter == MediaType.ALL) null else selectedFilter.displayName,
+                    onOpenDetails = {
+                        if (libMatch != null) {
+                            onItemClick(libMatch.id)
+                        } else {
+                            EphemeralPreviewHolder.previewItem = activeCriticsPick.toMediaItemEntity()
+                            onItemClick(-1L)
+                        }
+                    },
+                    onAddToLibrary = { onAddMedia(activeCriticsPick) }
+                )
+            }
+        }
+
+        val showStreamingBar = discoverSettings.showStreamingServices &&
+            (selectedFilter == MediaType.ALL || selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW || selectedFilter == MediaType.ANIME)
+        if (showStreamingBar && (streamingProviders.isNotEmpty() || streamingServiceTitles.isNotEmpty())) {
+            item(key = "discover_streaming_services") {
+                StreamingServiceDiscoverSection(
+                    providers = streamingProviders,
+                    selectedProviderId = selectedStreamingProviderId,
+                    regionPref = watchRegionPref,
+                    titles = streamingServiceTitles,
+                    isLoadingTitles = isLoadingStreamingTitles,
+                    allMedia = allMedia,
+                    onSelectProvider = { provId ->
+                        homeViewModel?.selectStreamingProvider(provId, watchRegionPref, selectedFilter, tmdbKey)
+                    },
+                    onSelectRegionPref = onSelectRegionPref,
+                    onItemClick = onItemClick
+                )
+            }
+        }
+
+        if (discoverSettings.showTop10Today && top10TodayItems.isNotEmpty()) {
+            item(key = "discover_top_10_today") {
+                Top10TodayDiscoverSection(
+                    items = top10TodayItems,
+                    allMedia = allMedia,
+                    onItemClick = onItemClick
+                )
+            }
+        }
+
+        if (discoverSettings.showTasteMatched && tasteMatchedSeed != null && tasteMatchedItems.isNotEmpty()) {
+            item(key = "discover_taste_matched") {
+                TasteMatchedDiscoverSection(
+                    seed = tasteMatchedSeed,
+                    items = tasteMatchedItems,
+                    allMedia = allMedia,
+                    onItemClick = onItemClick
+                )
+            }
+        }
+
+        val showCurated = discoverSettings.showCuratedRows &&
+            (selectedFilter == MediaType.ALL || selectedFilter == MediaType.MOVIE || selectedFilter == MediaType.SHOW)
+        if (showCurated) {
+            item(key = "discover_curated_filter_rows") {
+                CuratedFilterDiscoverSection(
+                    selectedRowKey = selectedCuratedRowKey,
+                    items = curatedRowItems,
+                    isLoading = isLoadingCuratedRow,
+                    allMedia = allMedia,
+                    onSelectRow = { rowKey -> homeViewModel?.selectCuratedRow(rowKey, tmdbKey) },
+                    onItemClick = onItemClick
+                )
+            }
+        }
+
+        if (orderedDiscoverShelves.isEmpty()) {
+            item(key = "discover_all_disabled") {
+                DiscoverAllShelvesDisabledEmptyState(onOpenCustomizer = onOpenCustomizer)
+            }
+        }
+
+        orderedDiscoverShelves.forEach { orderedEntry ->
+            when (orderedEntry) {
+                is DiscoverOrderedShelf.Native -> {
+                    val def = orderedEntry.def
+                    val state = discoverShelves[def.id]
+                    val rawItems = state?.items.orEmpty()
+                    val filteredItems = filterDiscoverItemsBySubfilters(
+                        rawItems,
+                        if (def.category == MediaType.ALL) selectedFilter else def.category,
+                        fanfictionEnabled,
+                        fanficNsfwMode,
+                        subFilters
+                    )
+                    val isAudiobooks = def.id == "BOOK:audiobooks"
+
+                    if (state == null || (state.isLoading && rawItems.isEmpty())) {
+                        item(key = "skel_${def.id}") {
+                            DiscoverShelfSkeletonRow(
+                                title = def.title,
+                                isSquare = isAudiobooks,
+                                onHideShelf = { onHideShelf(def.id) }
+                            )
+                        }
+                    } else if (filteredItems.isNotEmpty()) {
+                        item(key = "shelf_${def.id}") {
+                            DiscoverNativeShelfRow(
+                                def = def,
+                                filteredItems = filteredItems.toImmutableList(),
+                                state = state,
+                                isAudiobooks = isAudiobooks,
+                                allMedia = allMedia,
+                                onLoadMore = { homeViewModel?.loadMoreDiscoverShelf(def.id, tmdbKey) },
+                                onHideShelf = { onHideShelf(def.id) },
+                                onItemClick = onItemClick
+                            )
+                        }
+                    }
+                }
+                is DiscoverOrderedShelf.Addon -> {
+                    val rail = orderedEntry.rail
+                    item(key = "discover_${rail.railId}") {
+                        DiscoverAddonShelfRow(
+                            rail = rail,
+                            allMedia = allMedia,
+                            onHideShelf = { onHideShelf(rail.railId) },
+                            onItemClick = onItemClick
+                        )
+                    }
+                }
+            }
+        }
+
+        if (discoverSettings.showInYourLibraryShelf && categorySpotlight.isNotEmpty()) {
+            item(key = "discover_lib_spotlight") {
+                DiscoverLibrarySpotlightSection(
+                    selectedFilter = selectedFilter,
+                    categorySpotlight = categorySpotlight.toImmutableList(),
+                    onItemClick = onItemClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverTmdbByokPromptRow(selectedFilter: MediaType) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(DarkSurfaceElevated)
+            .border(1.dp, AccentGold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = AccentGold,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "TMDb API Key Needed",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            Text(
+                text = "Add your free personal TMDb API key in Settings → API Keys & Integrations to load ${selectedFilter.displayName} shelves and metadata.",
+                fontSize = 11.5.sp,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverTopShowcaseItem(
+    displayHeroPool: List<SearchResultItem>,
+    allMedia: ImmutableList<MediaCardSummary>,
+    discoverSettings: DiscoverCustomizationSettings,
+    filterCacheKey: String,
+    heroClearLogos: ImmutableMap<String, String>,
+    inFlightHeroLogoKeys: ImmutableSet<String>,
+    resolvedEmptyHeroLogoKeys: ImmutableSet<String>,
+    hasHeroLogoResolver: Boolean,
+    showHeroTitleLogos: Boolean,
+    preferredTitleLang: PreferredTitleLanguage,
+    onItemClick: (Long) -> Unit
+) {
+    val showcaseKey = Triple(displayHeroPool.isEmpty(), discoverSettings.layoutStyle, filterCacheKey)
+    Crossfade(
+        targetState = showcaseKey,
+        animationSpec = tween(durationMillis = 300),
+        label = "discoverShowcaseCrossfade"
+    ) { (isEmptyPool, activeLayoutStyle, _) ->
+        if (isEmptyPool) {
+            DiscoverHeroSkeletonBanner()
+        } else {
+            when (activeLayoutStyle) {
+                DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT -> {
+                    val lead = displayHeroPool.first()
+                    val match = findLibraryMatch(allMedia, lead)
+                    val logoKey = "T_${lead.mediaType.name}_${lead.title.lowercase()}"
+                    val leadLogoUrl = if (!showHeroTitleLogos) null else (
+                        heroClearLogos[logoKey]
+                            ?: match?.clearartUrl?.takeIf {
+                                it.isNotBlank() && (!it.contains("thetvdb.com") || preferredTitleLang == PreferredTitleLanguage.NATIVE)
+                            }
+                    )
+                    val leadEligible = (lead.mediaType == MediaType.MOVIE || lead.mediaType == MediaType.SHOW || lead.mediaType == MediaType.ANIME) &&
+                        ((lead.tmdbId ?: 0L) > 0L || (lead.anilistId ?: 0L) > 0L)
+                    val isResolvingLeadLogo = showHeroTitleLogos && leadLogoUrl.isNullOrBlank() && hasHeroLogoResolver &&
+                        (logoKey in inFlightHeroLogoKeys || (leadEligible && logoKey !in resolvedEmptyHeroLogoKeys))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = AccentGold,
+                        DiscoverSpotlightBanner(
+                            item = lead,
+                            libraryMatch = match,
+                            heroClearLogoUrl = leadLogoUrl,
+                            showHeroTitleLogos = showHeroTitleLogos,
+                            isResolvingLogo = isResolvingLeadLogo,
+                            dimBanner = discoverSettings.dimHeroBanner,
+                            bannerBlurDp = discoverSettings.resolveBannerBlurDp(lead.mediaType),
+                            onDetails = {
+                                if (match != null) {
+                                    onItemClick(match.id)
+                                } else {
+                                    EphemeralPreviewHolder.previewItem = lead.toMediaItemEntity()
+                                    onItemClick(-1L)
+                                }
+                            }
+                        )
+                    }
+                }
+                DiscoverLayoutStyle.HERO_CAROUSEL -> {
+                    DiscoverHeroCarousel(
+                        items = displayHeroPool,
+                        allMedia = allMedia,
+                        heroClearLogos = heroClearLogos,
+                        inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                        resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys,
+                        hasHeroLogoResolver = hasHeroLogoResolver,
+                        showHeroTitleLogos = showHeroTitleLogos,
+                        preferredTitleLang = preferredTitleLang,
+                        categoryKey = filterCacheKey,
+                        dimBanner = discoverSettings.dimHeroBanner,
+                        resolveBlurDp = { type -> discoverSettings.resolveBannerBlurDp(type) },
+                        onItemClick = onItemClick
+                    )
+                }
+                DiscoverLayoutStyle.MINIMAL_RAILS -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverAllShelvesDisabledEmptyState(onOpenCustomizer: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "All shelves are hidden in this category.",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+        Text(
+            text = "Customize Discover",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = AccentGold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(AccentGold.copy(alpha = 0.14f))
+                .clickable(onClick = onOpenCustomizer)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun DiscoverNativeShelfRow(
+    def: DiscoverShelfDef,
+    filteredItems: ImmutableList<SearchResultItem>,
+    state: DiscoverShelfState,
+    isAudiobooks: Boolean,
+    allMedia: ImmutableList<MediaCardSummary>,
+    onLoadMore: () -> Unit,
+    onHideShelf: () -> Unit,
+    onItemClick: (Long) -> Unit
+) {
+    val rowState = rememberLazyListState()
+    LaunchedEffect(rowState, filteredItems.size, state.hasMore, state.isLoading) {
+        snapshotFlow {
+            rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }.collect { lastIdx ->
+            if (state.hasMore && !state.isLoading && lastIdx >= (filteredItems.lastIndex - 3).coerceAtLeast(0)) {
+                onLoadMore()
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = def.title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Default.VisibilityOff,
+                contentDescription = "Hide Shelf",
+                tint = TextSecondary.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable(onClick = onHideShelf)
+            )
+        }
+
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            lazyRowItemsIndexed(
+                items = filteredItems,
+                key = { idx, item ->
+                    "${def.id}_${idx}_${item.mediaType}_${item.sourceProvider}_${item.anilistId ?: item.vndbId ?: item.tmdbId ?: item.steamAppId ?: item.openLibraryId ?: item.comicVineId ?: item.metronId ?: item.title}"
+                }
+            ) { _, item ->
+                val inLib = findLibraryMatch(allMedia, item)
+                NuvioRailPosterCard(
+                    title = item.title,
+                    coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                    fallbackCoverUrl = item.coverUrl,
+                    healMediaId = inLib?.id,
+                    externalHealRequest = if (inLib == null && item.mediaType != MediaType.FANFICTION) {
+                        item.toExternalCoverHealRequest(item.coverUrl)
+                    } else null,
+                    subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
+                    rating = item.communityScore,
+                    inLibraryBadge = inLib != null,
+                    isFanfic = item.mediaType == MediaType.FANFICTION,
+                    fanficAuthor = item.bookAuthor,
+                    fanficFandom = item.fanficPrimaryFandom,
+                    fanficSiteCode = item.fanficSourceSite,
+                    fanficRating = item.fanficRating,
+                    fanficWordCount = item.fanficWordCount,
+                    fanficIsCrossover = item.fanficIsCrossover,
+                    onClick = {
+                        if (inLib != null) {
+                            onItemClick(inLib.id)
+                        } else {
+                            EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
+                            onItemClick(-1L)
+                        }
+                    },
+                    cardWidth = 114.dp,
+                    cardHeight = if (isAudiobooks) 114.dp else androidx.compose.ui.unit.Dp.Unspecified
+                )
+            }
+
+            if (state.isLoading) {
+                item(key = "tail_load_${def.id}") {
+                    Box(
+                        modifier = Modifier
+                            .width(48.dp)
+                            .height(if (isAudiobooks) 114.dp else 171.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentGold,
+                            strokeWidth = 2.dp,
                             modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = "Search AI Model",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
                     }
-                    GeminiModelSelectorSection(
-                        geminiModel = geminiModel,
-                        customGeminiModel = customGeminiModel,
-                        useCustomGeminiModel = useCustomGeminiModel,
-                        onSelectPreset = { modelId ->
-                            scope.launch {
-                                prefManager.updateUseCustomGeminiModel(false)
-                                prefManager.updateGeminiModel(modelId)
-                            }
-                        },
-                        onSelectCustomMode = {
-                            scope.launch { prefManager.updateUseCustomGeminiModel(true) }
-                        },
-                        onCustomModelChange = { valTrim ->
-                            scope.launch { prefManager.updateCustomGeminiModel(valTrim) }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
-        if (showSwipeQueueSheet && homeViewModel != null) {
-            val queue = remember(
-                allMedia,
-                top10TodayItems,
-                tasteMatchedItems,
-                curatedRowItems,
-                streamingServiceTitles,
-                discoverShelves,
-                skippedSwipeKeys
+    }
+}
+
+@Composable
+private fun DiscoverAddonShelfRow(
+    rail: com.omnitrack.app.data.addons.AddonCatalogRail,
+    allMedia: ImmutableList<MediaCardSummary>,
+    onHideShelf: () -> Unit,
+    onItemClick: (Long) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                homeViewModel.buildSwipeQueue(allMedia)
+                Text(
+                    text = rail.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = rail.addonName,
+                    fontSize = 11.5.sp,
+                    color = TextSecondary.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            val queuePromptCats by prefManager.promptCategoriesInQueue.collectAsState(
-                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptCategoriesInQueue
-            )
-            val queuePromptGrps by prefManager.promptGroupInQueue.collectAsState(
-                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptGroupInQueue
-            )
-            SwipeDiscoveryQueueSheet(
-                queueItems = queue,
-                onAddPlanToWatch = { picked ->
-                    (onAddFromQueue ?: onAddMedia)(picked)
-                    homeViewModel.skipSwipeQueueItem(picked)
-                },
-                onSkip = { skipped ->
-                    homeViewModel.skipSwipeQueueItem(skipped)
-                },
-                onUndoSkip = { restored ->
-                    homeViewModel.unskipSwipeQueueItem(restored)
-                },
-                onUndoAdd = { undone ->
-                    homeViewModel.undoAddSwipeQueueItem(undone)
-                },
-                promptCategoriesInQueue = queuePromptCats,
-                promptGroupInQueue = queuePromptGrps,
-                onTogglePromptCategoriesInQueue = { enabled ->
-                    scope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
-                },
-                onTogglePromptGroupInQueue = { enabled ->
-                    scope.launch { prefManager.setPromptGroupInQueue(enabled) }
-                },
-                onOpenDetails = { picked ->
-                    val inLib = findLibraryMatch(allMedia, picked)
-                    if (inLib != null) {
-                        onItemClick(inLib.id)
-                    } else {
-                        EphemeralPreviewHolder.previewItem = picked.toMediaItemEntity()
-                        onItemClick(-1L)
-                    }
-                },
-                onDismiss = { showSwipeQueueSheet = false }
+            Icon(
+                imageVector = Icons.Default.VisibilityOff,
+                contentDescription = "Hide Shelf",
+                tint = TextSecondary.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable(onClick = onHideShelf)
             )
         }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            lazyRowItemsIndexed(
+                items = rail.items,
+                key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
+            ) { _, item ->
+                val inLib = findLibraryMatch(allMedia, item)
+                NuvioRailPosterCard(
+                    title = item.title,
+                    coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                    fallbackCoverUrl = item.coverUrl,
+                    healMediaId = inLib?.id,
+                    subtitle = item.releaseYear ?: item.mediaType.displayName,
+                    rating = item.communityScore,
+                    inLibraryBadge = inLib != null,
+                    onClick = {
+                        if (inLib != null) {
+                            onItemClick(inLib.id)
+                        } else {
+                            EphemeralPreviewHolder.previewItem = item.toMediaItemEntity()
+                            onItemClick(-1L)
+                        }
+                    },
+                    cardWidth = 114.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverLibrarySpotlightSection(
+    selectedFilter: MediaType,
+    categorySpotlight: ImmutableList<MediaCardSummary>,
+    onItemClick: (Long) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = if (selectedFilter == MediaType.ALL) "In Your Library" else "In Your ${selectedFilter.displayName} Library",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            lazyRowItemsIndexed(categorySpotlight, key = { idx, s -> "lib_spot_${idx}_${s.id}" }) { _, summary ->
+                NuvioRailPosterCard(
+                    title = summary.title,
+                    coverUrl = ArtworkModelResolver.preferredCover(summary),
+                    fallbackCoverUrl = summary.coverUrl,
+                    healMediaId = summary.id,
+                    subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
+                    rating = summary.userRating ?: summary.communityScore,
+                    isFanfic = summary.mediaType == MediaType.FANFICTION,
+                    fanficAuthor = summary.bookAuthor,
+                    fanficFandom = summary.fanficPrimaryFandom,
+                    fanficSiteCode = summary.fanficSourceSite,
+                    fanficRating = summary.fanficRating,
+                    fanficWordCount = summary.fanficWordCount,
+                    fanficIsCrossover = summary.fanficIsCrossover,
+                    onClick = {
+                        ActiveSiblingHolder.setSiblings(categorySpotlight.map { it.id })
+                        onItemClick(summary.id)
+                    },
+                    cardWidth = 114.dp
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoverModalsHost(
+    showModelPickerSheet: Boolean,
+    onDismissModelPicker: () -> Unit,
+    geminiModel: String,
+    customGeminiModel: String,
+    useCustomGeminiModel: Boolean,
+    onSelectPresetModel: (String) -> Unit,
+    onSelectCustomModelMode: () -> Unit,
+    onCustomModelChange: (String) -> Unit,
+    showSwipeQueueSheet: Boolean,
+    onDismissSwipeQueue: () -> Unit,
+    homeViewModel: HomeViewModel?,
+    prefManager: PreferenceManager,
+    allMedia: ImmutableList<MediaCardSummary>,
+    top10TodayItems: ImmutableList<SearchResultItem>,
+    tasteMatchedItems: ImmutableList<SearchResultItem>,
+    curatedRowItems: ImmutableList<SearchResultItem>,
+    streamingServiceTitles: ImmutableList<SearchResultItem>,
+    discoverShelves: ImmutableMap<String, DiscoverShelfState>,
+    skippedSwipeKeys: ImmutableSet<String>,
+    onAddFromQueue: (SearchResultItem) -> Unit,
+    onItemClick: (Long) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    if (showModelPickerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = onDismissModelPicker,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = AmoledBlack
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Search AI Model",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                }
+                GeminiModelSelectorSection(
+                    geminiModel = geminiModel,
+                    customGeminiModel = customGeminiModel,
+                    useCustomGeminiModel = useCustomGeminiModel,
+                    onSelectPreset = onSelectPresetModel,
+                    onSelectCustomMode = onSelectCustomModelMode,
+                    onCustomModelChange = onCustomModelChange
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+    if (showSwipeQueueSheet && homeViewModel != null) {
+        val queue = remember(
+            allMedia,
+            top10TodayItems,
+            tasteMatchedItems,
+            curatedRowItems,
+            streamingServiceTitles,
+            discoverShelves,
+            skippedSwipeKeys
+        ) {
+            homeViewModel.buildSwipeQueue(allMedia)
+        }
+        val queuePromptCats by prefManager.promptCategoriesInQueue.collectAsState(
+            initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptCategoriesInQueue
+        )
+        val queuePromptGrps by prefManager.promptGroupInQueue.collectAsState(
+            initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptGroupInQueue
+        )
+        SwipeDiscoveryQueueSheet(
+            queueItems = queue,
+            onAddPlanToWatch = { picked ->
+                onAddFromQueue(picked)
+                homeViewModel.skipSwipeQueueItem(picked)
+            },
+            onSkip = { skipped -> homeViewModel.skipSwipeQueueItem(skipped) },
+            onUndoSkip = { restored -> homeViewModel.unskipSwipeQueueItem(restored) },
+            onUndoAdd = { undone -> homeViewModel.undoAddSwipeQueueItem(undone) },
+            promptCategoriesInQueue = queuePromptCats,
+            promptGroupInQueue = queuePromptGrps,
+            onTogglePromptCategoriesInQueue = { enabled ->
+                scope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
+            },
+            onTogglePromptGroupInQueue = { enabled ->
+                scope.launch { prefManager.setPromptGroupInQueue(enabled) }
+            },
+            onOpenDetails = { picked ->
+                val inLib = findLibraryMatch(allMedia, picked)
+                if (inLib != null) {
+                    onItemClick(inLib.id)
+                } else {
+                    EphemeralPreviewHolder.previewItem = picked.toMediaItemEntity()
+                    onItemClick(-1L)
+                }
+            },
+            onDismiss = onDismissSwipeQueue
+        )
     }
 }
 

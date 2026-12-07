@@ -61,8 +61,8 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         com.omnitrack.app.updater.AppUpdateNotifier.createNotificationChannel(this)
 
         val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        // Launch CoverCache & Coil DiskCache index warmup immediately in parallel so concurrent
-        // home card loads never block behind first-touch DiskLruCache.initialize().
+        // Launch CoverCache, Coil DiskCache, and OkHttp DiskLruCache index warmup immediately in
+        // parallel so concurrent home loads never block behind first-touch DiskLruCache.initialize().
         appScope.launch {
             coverCache
             runCatching {
@@ -71,9 +71,16 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
         }
         appScope.launch {
+            runCatching {
+                com.omnitrack.app.data.network.NetworkClient
+                    .getClient(this@OmniTrackApplication)
+                    .cache
+                    ?.initialize()
+            }
+        }
+        appScope.launch {
             // Asynchronously warm up SQLite database engine and Network client off the main thread
             database.openHelper.writableDatabase
-            com.omnitrack.app.data.network.NetworkClient.getClient(this@OmniTrackApplication)
             runCatching { trackerTokenManager.migrateLegacyTokensToKeystore() }
 
             launch { preferenceManager.customTraktClientId.collect { TrackerAccountVerifier.customTraktClientId = it } }

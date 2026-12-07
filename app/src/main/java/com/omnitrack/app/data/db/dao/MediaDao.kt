@@ -141,6 +141,9 @@ interface MediaDao {
     @Update
     suspend fun updateMedia(item: MediaItemEntity)
 
+    @Update
+    suspend fun updateMediaList(items: List<MediaItemEntity>)
+
     @Delete
     suspend fun deleteMedia(item: MediaItemEntity)
 
