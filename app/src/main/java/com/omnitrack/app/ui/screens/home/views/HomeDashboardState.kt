@@ -10,6 +10,7 @@ import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.model.VnNsfwFilterMode
+import com.omnitrack.app.data.preferences.CachedMultiRatings
 import com.omnitrack.app.data.preferences.CatalogAddonsSettings
 import com.omnitrack.app.data.preferences.ContinueTrackingStyle
 import com.omnitrack.app.data.preferences.HomeHeroSettings
@@ -17,7 +18,6 @@ import com.omnitrack.app.data.preferences.HomeRowItem
 import com.omnitrack.app.data.preferences.HomeRowKey
 import com.omnitrack.app.data.preferences.PosterCardStyle
 import com.omnitrack.app.data.preferences.PreferenceManager
-import com.omnitrack.app.data.search.CachedMultiRatings
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.data.search.StreamingProviderChip
 import kotlinx.collections.immutable.ImmutableList

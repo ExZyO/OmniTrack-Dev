@@ -2741,6 +2741,7 @@ private fun HomeTabContent(
         )
     }
 
+    val latestHeroRatingsCache = rememberUpdatedState(heroMultiRatingsCache)
     val dashboardActions = remember(
         viewModel,
         prefManager,
@@ -2792,13 +2793,13 @@ private fun HomeTabContent(
                 )
             },
             onPrefetchLocalHeroRatings = { heroItem ->
-                val cached = viewModel.heroMultiRatingsCache.value[
+                val cached = latestHeroRatingsCache.value[
                     heroRatingsCacheKey(heroItem.id, heroItem.mediaType, heroItem.title)
                 ]
                 viewModel.prefetchLocalHeroRatings(heroItem, cached, prefManager)
             },
             onPrefetchSearchHeroRatings = { searchItem ->
-                val cached = viewModel.heroMultiRatingsCache.value[
+                val cached = latestHeroRatingsCache.value[
                     heroRatingsCacheKey(null, searchItem.mediaType, searchItem.title)
                 ]
                 viewModel.prefetchSearchHeroRatings(searchItem, cached, prefManager)
