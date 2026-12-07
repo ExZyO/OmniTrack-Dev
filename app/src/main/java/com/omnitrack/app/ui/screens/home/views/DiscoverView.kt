@@ -2187,9 +2187,16 @@ private fun DiscoverHeroSkeletonBanner() {
     )
 }
 
-private fun buildSpotlightCandidates(vararg rawUrls: String?): List<Any> = buildList {
+private fun buildSpotlightCandidates(
+    vararg rawUrls: String?,
+    isBanner: Boolean = false
+): List<Any> = buildList {
     for (raw in rawUrls) {
-        val model = ArtworkModelResolver.toCoilModel(raw)
+        val model = if (isBanner) {
+            ArtworkModelResolver.toHeroBackdropModel(raw)
+        } else {
+            ArtworkModelResolver.toCoilModel(raw, preferGridThumbnail = true)
+        }
         if (model != null && !contains(model)) add(model)
         val trimmed = raw?.trim()?.takeIf {
             it.startsWith("http://", ignoreCase = true) ||
@@ -2267,18 +2274,30 @@ private fun DiscoverSpotlightBanner(
             libraryMatch?.let { ArtworkModelResolver.preferredBanner(it) },
             item.bannerUrl?.takeIf {
                 it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
-            }
+            },
+            isBanner = true
         )
     }
     var bannerAttempt by remember(bannerCandidates) { mutableIntStateOf(0) }
     val bannerModel = bannerCandidates.getOrNull(bannerAttempt)
 
-    val bannerRequest = remember(bannerModel, context) {
-        bannerModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
-    }
-    val coverRequest = remember(coverModel, context) {
-        coverModel?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
-    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val spotlightBannerW = (context.resources.displayMetrics.widthPixels).coerceIn(720, 1280)
+    val spotlightBannerH = with(density) { 224.dp.roundToPx() }.coerceIn(400, 900)
+    val bannerRequest = com.omnitrack.app.ui.components.rememberBoundedArtworkRequest(
+        model = bannerModel,
+        widthPx = spotlightBannerW,
+        heightPx = spotlightBannerH,
+        scale = coil3.size.Scale.FILL,
+        crossfade = false
+    )
+    val coverRequest = com.omnitrack.app.ui.components.rememberBoundedArtworkRequest(
+        model = coverModel,
+        widthPx = with(density) { 72.dp.roundToPx() }.coerceIn(160, 320),
+        heightPx = with(density) { 108.dp.roundToPx() }.coerceIn(240, 480),
+        scale = coil3.size.Scale.FILL,
+        crossfade = false
+    )
     LaunchedEffect(itemKey, libraryMatch?.id, coverRequest, healedCover) {
         if (coverRequest == null && healedCover == null && item.mediaType != MediaType.FANFICTION) {
             triggerCoverHeal(null)
@@ -2549,14 +2568,19 @@ private fun DiscoverHeroCarousel(
                 )
             ).distinct()
         val imageLoader = SingletonImageLoader.get(context)
+        val spotlightBannerW = context.resources.displayMetrics.widthPixels.coerceIn(720, 1280)
+        val spotlightBannerH = (224f * context.resources.displayMetrics.density).toInt().coerceIn(400, 900)
+        val spotlightCoverW = (72f * context.resources.displayMetrics.density).toInt().coerceIn(160, 320)
+        val spotlightCoverH = (108f * context.resources.displayMetrics.density).toInt().coerceIn(240, 480)
         targetIndices.forEach { idx ->
             val item = items.getOrNull(idx) ?: return@forEach
             val match = findLibraryMatch(allMedia, item)
             val bannerDisabled = match != null && ArtworkModelResolver.isBannerDisabled(match)
             val coverModel = ArtworkModelResolver.toCoilModel(
-                match?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl
+                match?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
+                preferGridThumbnail = true
             )
-            val bannerModel = if (bannerDisabled) null else ArtworkModelResolver.toCoilModel(
+            val bannerModel = if (bannerDisabled) null else ArtworkModelResolver.toHeroBackdropModel(
                 match?.let { ArtworkModelResolver.preferredBanner(it) }
                     ?: item.bannerUrl?.takeIf {
                         it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
@@ -2571,26 +2595,38 @@ private fun DiscoverHeroCarousel(
             )
             bannerModel?.let { model ->
                 imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(model)
-                        .crossfade(false)
-                        .build()
+                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                        context = context,
+                        model = model,
+                        widthPx = spotlightBannerW,
+                        heightPx = spotlightBannerH,
+                        scale = coil3.size.Scale.FILL,
+                        crossfade = false
+                    )
                 )
             }
             coverModel?.let { model ->
                 imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(model)
-                        .crossfade(false)
-                        .build()
+                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                        context = context,
+                        model = model,
+                        widthPx = spotlightCoverW,
+                        heightPx = spotlightCoverH,
+                        scale = coil3.size.Scale.FILL,
+                        crossfade = false
+                    )
                 )
             }
             carouselLogoUrl?.let { url ->
                 imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .build()
+                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                        context = context,
+                        model = url,
+                        widthPx = 720,
+                        heightPx = 180,
+                        scale = coil3.size.Scale.FIT,
+                        crossfade = false
+                    )
                 )
             }
         }

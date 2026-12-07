@@ -122,10 +122,17 @@ private fun findDiscoverLibraryMatch(
     nativeTitle = item.nativeTitle
 )
 
-private fun buildArtworkCandidates(vararg rawUrls: String?): List<Any> = buildList {
+private fun buildArtworkCandidates(
+    vararg rawUrls: String?,
+    isBanner: Boolean = false
+): List<Any> = buildList {
     for (raw in rawUrls) {
-        val lossless = ArtworkModelResolver.toCoilModel(raw)
-        if (lossless != null && !contains(lossless)) add(lossless)
+        val model = if (isBanner) {
+            ArtworkModelResolver.toHeroBackdropModel(raw)
+        } else {
+            ArtworkModelResolver.toCoilModel(raw, preferGridThumbnail = true)
+        }
+        if (model != null && !contains(model)) add(model)
         val trimmed = raw?.trim()?.takeIf {
             it.startsWith("http://", ignoreCase = true) ||
                 it.startsWith("https://", ignoreCase = true)
@@ -189,13 +196,23 @@ fun DailyCriticsPickCard(
                 item.bannerUrl?.takeIf { it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it) },
                 healedCover,
                 preferredLibCover,
-                item.coverUrl
+                item.coverUrl,
+                isBanner = true
             )
         }
         var backdropAttempt by remember(backdropCandidates) { mutableIntStateOf(0) }
         val backdrop = backdropCandidates.getOrNull(backdropAttempt)
-        AsyncImage(
+        val backdropW = context.resources.displayMetrics.widthPixels.coerceIn(720, 1280)
+        val backdropH = (176f * context.resources.displayMetrics.density).toInt().coerceIn(320, 720)
+        val backdropRequest = com.omnitrack.app.ui.components.rememberBoundedArtworkRequest(
             model = backdrop,
+            widthPx = backdropW,
+            heightPx = backdropH,
+            scale = coil3.size.Scale.FILL,
+            crossfade = false
+        )
+        AsyncImage(
+            model = backdropRequest ?: backdrop,
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             onError = {
@@ -223,8 +240,15 @@ fun DailyCriticsPickCard(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            AsyncImage(
+            val coverRequest = com.omnitrack.app.ui.components.rememberBoundedArtworkRequest(
                 model = coverModel,
+                widthPx = 220,
+                heightPx = 330,
+                scale = coil3.size.Scale.FILL,
+                crossfade = false
+            )
+            AsyncImage(
+                model = coverRequest ?: coverModel,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 onError = {

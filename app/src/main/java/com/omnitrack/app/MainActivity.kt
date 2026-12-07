@@ -169,24 +169,35 @@ class MainActivity : ComponentActivity() {
                         runCatching {
                             val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()
                             val loader = coil3.SingletonImageLoader.get(applicationContext)
-                            val dm = resources.displayMetrics
-                            val targetW = dm.widthPixels.coerceAtLeast(720)
-                            val targetH = (404f * dm.density).toInt().coerceAtLeast(600)
+                            val (targetW, targetH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(applicationContext)
                             if (heroBanner.isNotBlank()) {
-                                val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(heroBanner) ?: heroBanner
+                                val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toHeroBackdropModel(heroBanner) ?: heroBanner
                                 loader.execute(
-                                    coil3.request.ImageRequest.Builder(applicationContext)
-                                        .data(model)
-                                        .size(targetW, targetH)
-                                        .memoryCacheKey("hero_slide_0:$heroBanner")
-                                        .build()
+                                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                                        context = applicationContext,
+                                        model = model,
+                                        widthPx = targetW,
+                                        heightPx = targetH,
+                                        scale = coil3.size.Scale.FILL,
+                                        allowHardware = true,
+                                        crossfade = false,
+                                        memoryCacheKey = "hero_slide_0:$heroBanner"
+                                    )
                                 )
                             }
                             if (heroLogo.isNotBlank()) {
+                                val logoW = (targetW * 0.72f).toInt().coerceIn(320, 1080)
+                                val logoH = (110f * resources.displayMetrics.density).toInt().coerceIn(120, 360)
                                 loader.execute(
-                                    coil3.request.ImageRequest.Builder(applicationContext)
-                                        .data(heroLogo)
-                                        .build()
+                                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                                        context = applicationContext,
+                                        model = heroLogo,
+                                        widthPx = logoW,
+                                        heightPx = logoH,
+                                        scale = coil3.size.Scale.FIT,
+                                        allowHardware = true,
+                                        crossfade = false
+                                    )
                                 )
                             }
                         }

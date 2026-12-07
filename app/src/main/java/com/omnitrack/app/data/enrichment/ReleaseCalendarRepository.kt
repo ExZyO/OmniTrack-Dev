@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.enrichment
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.network.NetworkClient
@@ -43,6 +44,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@Immutable
 @Serializable
 data class CalendarReleaseItem(
     val id: String,

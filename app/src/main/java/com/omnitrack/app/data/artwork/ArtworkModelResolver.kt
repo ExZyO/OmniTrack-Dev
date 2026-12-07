@@ -67,6 +67,21 @@ object ArtworkModelResolver {
         }
     }
 
+    /**
+     * Resolves Home/Discover Hero backdrop models capped cleanly at HD width (`w1280` on TMDb)
+     * so mobile carousels never pull 4K `/original/` bitmaps while Details stays untouched.
+     */
+    fun toHeroBackdropModel(pathOrUrl: String?): Any? {
+        val raw = pathOrUrl?.trim()?.takeIf { isUsableArtworkPath(it) } ?: return null
+        return when {
+            raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) ->
+                LosslessCoverMapper.toHeroBackdropUrl(raw)
+            raw.startsWith("content://", ignoreCase = true) || raw.startsWith("file://", ignoreCase = true) ->
+                raw
+            else -> File(raw)
+        }
+    }
+
     fun preferredCover(summary: MediaCardSummary): String {
         summary.customCoverPath?.takeIf { isUsableArtworkPath(it) }?.let { return it }
         if (summary.artworkRole == "BANNER_AS_COVER") {

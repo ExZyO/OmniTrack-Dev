@@ -113,6 +113,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Scale
 import com.omnitrack.app.R
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.artwork.CoverAutoHealManager
@@ -140,6 +141,9 @@ import com.omnitrack.app.data.preferences.heroRatingsCacheKey
 import com.omnitrack.app.data.search.SearchResultItem
 import com.omnitrack.app.ui.components.EditorialTypographicCover
 import com.omnitrack.app.ui.components.FanficTypographicCover
+import com.omnitrack.app.ui.components.buildBoundedArtworkRequest
+import com.omnitrack.app.ui.components.computeHeroBannerBoundsPx
+import com.omnitrack.app.ui.components.rememberBoundedArtworkRequest
 import com.omnitrack.app.ui.components.resolveEditorialCoverBadge
 import com.omnitrack.app.ui.components.shouldUseEditorialCoverFallback
 import com.omnitrack.app.ui.components.focusedAlignment
@@ -165,7 +169,6 @@ import com.omnitrack.app.ui.components.homeHeroPagerGesture
 import com.omnitrack.app.ui.screens.detail.EphemeralPreviewHolder
 import com.omnitrack.app.ui.screens.detail.components.allowedRatingSourcesFor
 import com.omnitrack.app.ui.screens.detail.components.formatSmartRating
-import com.omnitrack.app.ui.screens.home.HomeViewModel
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceCard
@@ -175,7 +178,6 @@ import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -222,50 +224,54 @@ private fun HomeHeroSlide.toLogoLookupPair(): Pair<String, MediaItemEntity>? = w
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeDashboardView(
-    allMedia: List<MediaCardSummary>,
-    trendingItems: List<SearchResultItem>,
-    calendarReleases: List<CalendarReleaseItem>,
-    watchedTimestamps90d: List<Long>,
-    homeRows: List<HomeRowItem>,
-    heroSettings: HomeHeroSettings,
-    continueTrackingStyle: ContinueTrackingStyle,
-    categoryDiscoverShelves: Map<HomeRowKey, List<SearchResultItem>>,
-    hasUpdateAvailable: Boolean,
-    onItemClick: (Long) -> Unit,
-    onPreviewSearchItem: (SearchResultItem) -> Unit,
-    onQuickProgress: (MediaCardSummary) -> Unit,
-    onMarkCompleted: (MediaCardSummary) -> Unit,
-    onSetStatus: (MediaCardSummary, TrackingStatus) -> Unit,
-    onAddSearchItem: (SearchResultItem) -> Unit,
-    onAddFromQueue: ((SearchResultItem) -> Unit)? = null,
-    onRequestDiscoverShelf: (HomeRowKey) -> Unit,
-    onLoadMoreDiscoverShelf: (HomeRowKey) -> Unit = {},
-    onOpenCalendar: () -> Unit,
-    onOpenCustomizer: () -> Unit,
-    onOpenHeatmap: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onOpenUpdate: () -> Unit,
-    onNavigateToLibraryCategory: (MediaType) -> Unit,
-    onNavigateToDiscover: () -> Unit,
-    onNavigateToHistory: () -> Unit,
-    modifier: Modifier = Modifier,
+    state: HomeDashboardUiState,
+    highlights: HomeDiscoverHighlightsState,
+    actions: HomeDashboardActions,
     homeListState: LazyListState = rememberLazyListState(),
-    posterStyle: PosterCardStyle = PosterCardStyle(),
-    isInitialLoading: Boolean = false,
-    isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {},
-    fanfictionEnabled: Boolean = true,
-    visibleFilterTabs: List<MediaType> = MediaType.filterTabs,
-    fanficNsfwMode: com.omnitrack.app.data.model.VnNsfwFilterMode = com.omnitrack.app.data.model.VnNsfwFilterMode.BLUR_TAP,
-    customCategories: List<CategoryEntity> = emptyList(),
-    categoryAssignments: Map<Long, Set<Long>> = emptyMap(),
-    onNavigateToCustomCategory: (Long) -> Unit = {},
-    heroMultiRatingsCache: Map<String, CachedMultiRatings> = emptyMap(),
-    onPrefetchLocalHeroRatings: (MediaCardSummary) -> Unit = {},
-    onPrefetchSearchHeroRatings: (SearchResultItem) -> Unit = {},
-    homeViewModel: HomeViewModel? = null,
-    tmdbApiKey: String = ""
+    modifier: Modifier = Modifier
 ) {
+    val allMedia = state.allMedia
+    val trendingItems = state.trendingItems
+    val calendarReleases = state.calendarReleases
+    val watchedTimestamps90d = state.watchedTimestamps90d
+    val homeRows = state.homeRows
+    val heroSettings = state.heroSettings
+    val continueTrackingStyle = state.continueTrackingStyle
+    val categoryDiscoverShelves = state.categoryDiscoverShelves
+    val hasUpdateAvailable = state.hasUpdateAvailable
+    val posterStyle = state.posterStyle
+    val isInitialLoading = state.isInitialLoading
+    val isRefreshing = state.isRefreshing
+    val fanfictionEnabled = state.fanfictionEnabled
+    val visibleFilterTabs = state.visibleFilterTabs
+    val fanficNsfwMode = state.fanficNsfwMode
+    val customCategories = state.customCategories
+    val categoryAssignments = state.categoryAssignments
+    val heroMultiRatingsCache = state.heroMultiRatingsCache
+    val tmdbApiKey = state.tmdbApiKey
+
+    val onItemClick = actions.onItemClick
+    val onPreviewSearchItem = actions.onPreviewSearchItem
+    val onQuickProgress = actions.onQuickProgress
+    val onMarkCompleted = actions.onMarkCompleted
+    val onSetStatus = actions.onSetStatus
+    val onAddSearchItem = actions.onAddSearchItem
+    val onAddFromQueue = actions.onAddFromQueue
+    val onRequestDiscoverShelf = actions.onRequestDiscoverShelf
+    val onLoadMoreDiscoverShelf = actions.onLoadMoreDiscoverShelf
+    val onOpenCalendar = actions.onOpenCalendar
+    val onOpenCustomizer = actions.onOpenCustomizer
+    val onOpenHeatmap = actions.onOpenHeatmap
+    val onOpenSearch = actions.onOpenSearch
+    val onOpenUpdate = actions.onOpenUpdate
+    val onNavigateToLibraryCategory = actions.onNavigateToLibraryCategory
+    val onNavigateToCustomCategory = actions.onNavigateToCustomCategory
+    val onNavigateToDiscover = actions.onNavigateToDiscover
+    val onNavigateToHistory = actions.onNavigateToHistory
+    val onRefresh = actions.onRefresh
+    val onPrefetchLocalHeroRatings = actions.onPrefetchLocalHeroRatings
+    val onPrefetchSearchHeroRatings = actions.onPrefetchSearchHeroRatings
+
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val perf = LocalPerformanceSettings.current
@@ -273,29 +279,13 @@ fun HomeDashboardView(
     val heroPrefManager = remember(heroContext) {
         (heroContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
     }
-    val hiddenRatingSourcesMap by remember(heroPrefManager) {
-        heroPrefManager?.hiddenRatingSourcesMap ?: kotlinx.coroutines.flow.flowOf(emptyMap())
-    }.collectAsState(initial = emptyMap())
-    val homeAddonRails by remember(homeViewModel) {
-        homeViewModel?.addonRails ?: kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-    val catalogAddonsSettings by remember(heroPrefManager) {
-        heroPrefManager?.catalogAddonsSettings ?: kotlinx.coroutines.flow.flowOf(
-            com.omnitrack.app.data.preferences.CatalogAddonsSettings()
-        )
-    }.collectAsState(initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings())
-    val showHeroTitleLogos by remember(heroPrefManager) {
-        heroPrefManager?.showHeroTitleLogos ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedShowHeroTitleLogos)
-    }.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
-    val heroClearLogos by remember(homeViewModel) {
-        homeViewModel?.heroClearLogos ?: MutableStateFlow(emptyMap())
-    }.collectAsState()
-    val inFlightHeroLogoKeys by remember(homeViewModel) {
-        homeViewModel?.inFlightHeroLogoKeys ?: MutableStateFlow(emptySet())
-    }.collectAsState()
-    val resolvedEmptyHeroLogoKeys by remember(homeViewModel) {
-        homeViewModel?.resolvedEmptyHeroLogoKeys ?: MutableStateFlow(emptySet())
-    }.collectAsState()
+    val hiddenRatingSourcesMap = highlights.hiddenRatingSourcesMap
+    val homeAddonRails = highlights.addonRails
+    val catalogAddonsSettings = highlights.catalogAddonsSettings
+    val showHeroTitleLogos = highlights.showHeroTitleLogos
+    val heroClearLogos = highlights.heroClearLogos
+    val inFlightHeroLogoKeys = highlights.inFlightHeroLogoKeys
+    val resolvedEmptyHeroLogoKeys = highlights.resolvedEmptyHeroLogoKeys
     var heroRefreshNonce by remember { mutableIntStateOf(0) }
     var appliedRefreshNonce by remember { mutableIntStateOf(0) }
     val heroRefreshAlpha = remember { Animatable(1f) }
@@ -335,45 +325,19 @@ fun HomeDashboardView(
     var actionSheetItem by remember { mutableStateOf<MediaCardSummary?>(null) }
     var showHomeSwipeQueueSheet by remember { mutableStateOf(false) }
 
-    val watchRegionPref by remember(heroPrefManager) {
-        heroPrefManager?.watchProviderRegion ?: kotlinx.coroutines.flow.flowOf(PreferenceManager.cachedWatchProviderRegion)
-    }.collectAsState(initial = PreferenceManager.cachedWatchProviderRegion)
-    val streamingProviders by remember(homeViewModel) {
-        homeViewModel?.streamingProviders ?: MutableStateFlow(emptyList())
-    }.collectAsState()
-    val selectedStreamingProviderId by remember(homeViewModel) {
-        homeViewModel?.selectedStreamingProviderId ?: MutableStateFlow(null)
-    }.collectAsState()
-    val streamingServiceTitles by remember(homeViewModel) {
-        homeViewModel?.streamingServiceTitles ?: MutableStateFlow(emptyList())
-    }.collectAsState()
-    val isLoadingStreamingTitles by remember(homeViewModel) {
-        homeViewModel?.isLoadingStreamingTitles ?: MutableStateFlow(false)
-    }.collectAsState()
-    val top10TodayItems by remember(homeViewModel) {
-        homeViewModel?.top10TodayItems ?: MutableStateFlow(emptyList())
-    }.collectAsState()
-    val tasteMatchedSeed by remember(homeViewModel) {
-        homeViewModel?.tasteMatchedSeed ?: MutableStateFlow(null)
-    }.collectAsState()
-    val tasteMatchedItems by remember(homeViewModel) {
-        homeViewModel?.tasteMatchedItems ?: MutableStateFlow(emptyList())
-    }.collectAsState()
-    val selectedCuratedRowKey by remember(homeViewModel) {
-        homeViewModel?.selectedCuratedRowKey ?: MutableStateFlow("under_90")
-    }.collectAsState()
-    val curatedRowItems by remember(homeViewModel) {
-        homeViewModel?.curatedRowItems ?: MutableStateFlow(emptyList())
-    }.collectAsState()
-    val isLoadingCuratedRow by remember(homeViewModel) {
-        homeViewModel?.isLoadingCuratedRow ?: MutableStateFlow(false)
-    }.collectAsState()
-    val dailyCriticsPick by remember(homeViewModel) {
-        homeViewModel?.dailyCriticsPick ?: MutableStateFlow(null)
-    }.collectAsState()
-    val skippedSwipeKeys by remember(homeViewModel) {
-        homeViewModel?.skippedSwipeKeys ?: MutableStateFlow(emptySet())
-    }.collectAsState()
+    val watchRegionPref = highlights.watchRegionPref
+    val streamingProviders = highlights.streamingProviders
+    val selectedStreamingProviderId = highlights.selectedStreamingProviderId
+    val streamingServiceTitles = highlights.streamingServiceTitles
+    val isLoadingStreamingTitles = highlights.isLoadingStreamingTitles
+    val top10TodayItems = highlights.top10TodayItems
+    val tasteMatchedSeed = highlights.tasteMatchedSeed
+    val tasteMatchedItems = highlights.tasteMatchedItems
+    val selectedCuratedRowKey = highlights.selectedCuratedRowKey
+    val curatedRowItems = highlights.curatedRowItems
+    val isLoadingCuratedRow = highlights.isLoadingCuratedRow
+    val dailyCriticsPick = highlights.dailyCriticsPick
+    val skippedSwipeKeys = highlights.skippedSwipeKeys
 
     val anyHighlightRowEnabled = remember(homeRows) {
         homeRows.any { row ->
@@ -389,11 +353,7 @@ fun HomeDashboardView(
     }
     LaunchedEffect(anyHighlightRowEnabled, selectedCategory, watchRegionPref, tmdbApiKey, allMedia.size) {
         if (anyHighlightRowEnabled) {
-            homeViewModel?.loadDiscoverHighlights(
-                mediaFilter = selectedCategory,
-                regionPref = watchRegionPref,
-                tmdbApiKey = tmdbApiKey
-            )
+            actions.onLoadDiscoverHighlights(selectedCategory, watchRegionPref, tmdbApiKey)
         }
     }
 
@@ -757,545 +717,31 @@ fun HomeDashboardView(
         ) {
             if (heroSettings.showHero) {
                 item(key = "home_hero_carousel") {
-                    val activeHeroSlides = heroSlidesState.value
-                    val activeHeroSettings = heroSettingsState.value
-                    val activeAllMedia = allMediaState.value
-                    val activeHeroRatingsCache = heroRatingsCacheState.value
-                    val activeIsRefreshing = isRefreshingState.value
-                    val heroHeightDp = when (activeHeroSettings.heroHeightPreset.uppercase()) {
-                        "COMPACT" -> 336.dp
-                        "TALL" -> 472.dp
-                        else -> 404.dp
-                    }
-
-                    if (activeHeroSlides.isNotEmpty()) {
-                        val animateHero = !perf.disableCardAnimations
-                        val density = LocalDensity.current
-                        val heroHeightPx = with(density) { heroHeightDp.toPx() }
-                        val heroScrollPx: () -> Float = {
-                            if (!animateHero) 0f
-                            else if (homeListState.firstVisibleItemIndex > 0) heroHeightPx.coerceAtLeast(1400f)
-                            else homeListState.firstVisibleItemScrollOffset.toFloat()
-                        }
-                        val pullStretchPx: () -> Float = {
-                            if (
-                                !animateHero ||
-                                activeIsRefreshing ||
-                                localRefreshing ||
-                                homeListState.firstVisibleItemIndex > 0 ||
-                                homeListState.firstVisibleItemScrollOffset > 0
-                            ) {
-                                0f
-                            } else {
-                                (pullState.distanceFraction.coerceIn(0f, 1.2f) * 56f * density.density)
-                                    .coerceIn(0f, 72f * density.density)
-                            }
-                        }
-                        val isLooping = activeHeroSlides.size > 1
-                        val virtualCount = if (isLooping) 100_000 else activeHeroSlides.size
-                        val startIndex = remember(activeHeroSlides.size) {
-                            if (isLooping) {
-                                val mid = 50_000
-                                mid - (mid % activeHeroSlides.size)
-                            } else 0
-                        }
-                        val heroKeys = remember(activeHeroSlides) { activeHeroSlides.map { it.slideKey() } }
-                        val pagerState = androidx.compose.runtime.key(isLooping) {
-                            rememberPagerState(
-                                initialPage = startIndex,
-                                pageCount = { virtualCount }
-                            )
-                        }
-                        var isDraggingHero by remember { mutableStateOf(false) }
-                        var lastHeroDragEndMs by remember { mutableLongStateOf(0L) }
-
-                        LaunchedEffect(isLooping, activeHeroSlides.size) {
-                            if (isLooping && pagerState.currentPage < 1000) {
-                                runCatching { pagerState.scrollToPage(startIndex) }
-                            }
-                        }
-
-                        LaunchedEffect(heroKeys, appliedRefreshNonce) {
-                            if (activeHeroSlides.isEmpty()) return@LaunchedEffect
-                            if (appliedRefreshNonce != lastHandledRefreshNonce) {
-                                lastHandledRefreshNonce = appliedRefreshNonce
-                                runCatching { pagerState.scrollToPage(startIndex) }
-                                return@LaunchedEffect
-                            }
-                            if (!isDraggingHero && !pagerState.isScrollInProgress) {
-                                val preservedIdx = lastVisibleHeroKey?.let { key -> heroKeys.indexOf(key) }?.takeIf { it >= 0 }
-                                if (preservedIdx != null) {
-                                    val target = if (isLooping) heroPageForItem(pagerState.currentPage, preservedIdx, activeHeroSlides.size) else preservedIdx
-                                    if (pagerState.currentPage != target) {
-                                        runCatching { pagerState.scrollToPage(target) }
-                                    }
-                                } else {
-                                    val curMod = if (isLooping) pagerState.currentPage % activeHeroSlides.size else 0
-                                    val target = if (isLooping) startIndex + curMod else 0
-                                    if (pagerState.currentPage != target) {
-                                        runCatching { pagerState.scrollToPage(target) }
-                                    }
-                                }
-                            }
-                        }
-
-                        LaunchedEffect(pagerState) {
-                            snapshotFlow {
-                                Triple(isDraggingHero, pagerState.isScrollInProgress, pagerState.currentPageOffsetFraction)
-                            }.collect { (dragging, scrolling, offset) ->
-                                if (!dragging && !scrolling && kotlin.math.abs(offset) > 0.002f) {
-                                    delay(120L)
-                                    if (!isDraggingHero && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.002f) {
-                                        runCatching { pagerState.animateScrollToPage(pagerState.currentPage) }
-                                    }
-                                }
-                            }
-                        }
-
-                        LaunchedEffect(pagerState, activeHeroSlides.size, activeHeroSettings.autoRotate, activeHeroSettings.autoRotateSeconds, lastHeroDragEndMs) {
-                            val sec = activeHeroSettings.autoRotateSeconds
-                            if (!isLooping || !activeHeroSettings.autoRotate || sec <= 0) return@LaunchedEffect
-                            while (isActive) {
-                                delay(sec * 1000L)
-                                if (!isDraggingHero && !pagerState.isScrollInProgress) {
-                                    runCatching { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                                }
-                            }
-                        }
-
-                        val currentActualIndex = if (isLooping) {
-                            pagerState.currentPage % activeHeroSlides.size
-                        } else {
-                            pagerState.currentPage.coerceIn(0, activeHeroSlides.lastIndex)
-                        }
-
-                        LaunchedEffect(activeHeroSlides, showHeroTitleLogos) {
-                            if (!showHeroTitleLogos || activeHeroSlides.isEmpty() || homeViewModel == null) return@LaunchedEffect
-                            val initialPairs = activeHeroSlides.take(5).mapNotNull { it.toLogoLookupPair() }
-                            if (initialPairs.isNotEmpty()) {
-                                homeViewModel.resolveHeroClearLogos(initialPairs)
-                            }
-                        }
-
-                        LaunchedEffect(currentActualIndex, activeHeroSlides, showHeroTitleLogos) {
-                            if (!showHeroTitleLogos || activeHeroSlides.isEmpty() || homeViewModel == null) return@LaunchedEffect
-                            val indices = buildList {
-                                add(currentActualIndex)
-                                if (activeHeroSlides.size > 1) add((currentActualIndex + 1) % activeHeroSlides.size)
-                                if (activeHeroSlides.size > 2) add((currentActualIndex + 2) % activeHeroSlides.size)
-                            }
-                            val lookupPairs = indices.mapNotNull { idx ->
-                                activeHeroSlides.getOrNull(idx)?.toLogoLookupPair()
-                            }
-                            if (lookupPairs.isNotEmpty()) {
-                                homeViewModel.resolveHeroClearLogos(lookupPairs)
-                            }
-                        }
-
-                        LaunchedEffect(currentActualIndex, activeHeroSlides, activeAllMedia, heroClearLogos, showHeroTitleLogos) {
-                            if (activeHeroSlides.isEmpty()) return@LaunchedEffect
-                            val slideCount = activeHeroSlides.size
-                            val targetIndices = (
-                                (0 until minOf(5, slideCount)).toList() +
-                                    listOf(
-                                        currentActualIndex,
-                                        (currentActualIndex + 1) % slideCount,
-                                        (currentActualIndex - 1 + slideCount) % slideCount,
-                                        (currentActualIndex + 2) % slideCount
-                                    )
-                                ).distinct()
-                            val imageLoader = SingletonImageLoader.get(heroContext)
-                            val prefLang = PreferenceManager.cachedPreferredTitleLanguage
-                            targetIndices.forEach { idx ->
-                                val slide = activeHeroSlides.getOrNull(idx) ?: return@forEach
-                                val localItem = when (slide) {
-                                    is HomeHeroSlide.LocalSlide -> slide.item
-                                    is HomeHeroSlide.TrendingSlide -> ArtworkModelResolver.findLibraryMatch(
-                                        library = activeAllMedia,
-                                        mediaType = slide.item.mediaType,
-                                        anilistId = slide.item.anilistId,
-                                        malId = slide.item.malId,
-                                        tmdbId = slide.item.tmdbId,
-                                        imdbId = slide.item.imdbId,
-                                        vndbId = slide.item.vndbId,
-                                        steamAppId = slide.item.steamAppId,
-                                        comicVineId = slide.item.comicVineId,
-                                        metronId = slide.item.metronId,
-                                        openLibraryId = slide.item.openLibraryId,
-                                        fanficWorkId = slide.item.fanficWorkId,
-                                        fanficSourceUrl = slide.item.fanficSourceUrl,
-                                        title = slide.item.title,
-                                        nativeTitle = slide.item.nativeTitle
-                                    )
-                                }
-                                val bannerModel: Any? = if (localItem != null) {
-                                    ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(localItem))
-                                } else {
-                                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.bannerUrl?.takeIf {
-                                        it.isNotBlank() && it != slide.item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
-                                    }?.let { LosslessCoverMapper.toLosslessUrl(it) }
-                                }
-                                val posterModel: Any? = if (localItem != null) {
-                                    ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(localItem))
-                                } else {
-                                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.coverUrl?.let {
-                                        ArtworkModelResolver.toCoilModel(it)
-                                    }
-                                }
-                                val logoUrl = if (!showHeroTitleLogos) null else (
-                                    heroClearLogos[slide.slideKey()]
-                                        ?: localItem?.clearartUrl?.takeIf {
-                                            it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
-                                        }
-                                )
-                                bannerModel?.let { model ->
-                                    imageLoader.enqueue(
-                                        ImageRequest.Builder(heroContext)
-                                            .data(model)
-                                            .crossfade(false)
-                                            .build()
-                                    )
-                                    val hasManualFraming = localItem != null && (
-                                        kotlin.math.abs(localItem.bannerFocalX) > 0.01f ||
-                                            kotlin.math.abs(localItem.bannerFocalY) > 0.01f ||
-                                            kotlin.math.abs(localItem.bannerZoom - 1f) > 0.01f
-                                        )
-                                    if (!hasManualFraming) {
-                                        val focusKey = (model as? String) ?: (model as? File)?.absolutePath
-                                        launch(kotlinx.coroutines.Dispatchers.IO) {
-                                            prefetchBackdropFocus(heroContext, model, focusKey)
-                                        }
-                                    }
-                                }
-                                posterModel?.let { model ->
-                                    imageLoader.enqueue(
-                                        ImageRequest.Builder(heroContext)
-                                            .data(model)
-                                            .crossfade(false)
-                                            .build()
-                                    )
-                                }
-                                logoUrl?.let { url ->
-                                    imageLoader.enqueue(
-                                        ImageRequest.Builder(heroContext)
-                                            .data(url)
-                                            .crossfade(false)
-                                            .build()
-                                    )
-                                }
-                            }
-                        }
-
-                        LaunchedEffect(currentActualIndex, activeHeroSlides, activeHeroSettings.showRatings) {
-                            if (!activeHeroSettings.showRatings || activeHeroSlides.isEmpty()) return@LaunchedEffect
-                            val targetIndices = if (activeHeroSlides.size > 1) {
-                                listOf(currentActualIndex, (currentActualIndex + 1) % activeHeroSlides.size)
-                            } else {
-                                listOf(currentActualIndex)
-                            }
-                            targetIndices.forEach { targetIdx ->
-                                when (val targetSlide = activeHeroSlides.getOrNull(targetIdx)) {
-                                    is HomeHeroSlide.LocalSlide -> onPrefetchLocalHeroRatings(targetSlide.item)
-                                    is HomeHeroSlide.TrendingSlide -> {
-                                        val match = ArtworkModelResolver.findLibraryMatch(
-                                            library = activeAllMedia,
-                                            mediaType = targetSlide.item.mediaType,
-                                            anilistId = targetSlide.item.anilistId,
-                                            malId = targetSlide.item.malId,
-                                            tmdbId = targetSlide.item.tmdbId,
-                                            imdbId = targetSlide.item.imdbId,
-                                            vndbId = targetSlide.item.vndbId,
-                                            steamAppId = targetSlide.item.steamAppId,
-                                            comicVineId = targetSlide.item.comicVineId,
-                                            metronId = targetSlide.item.metronId,
-                                            openLibraryId = targetSlide.item.openLibraryId,
-                                            title = targetSlide.item.title,
-                                            nativeTitle = targetSlide.item.nativeTitle
-                                        )
-                                        if (match != null) onPrefetchLocalHeroRatings(match)
-                                        else onPrefetchSearchHeroRatings(targetSlide.item)
-                                    }
-                                    null -> Unit
-                                }
-                            }
-                        }
-
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    val rAlpha = heroRefreshAlpha.value
-                                    alpha = rAlpha
-                                    val rScale = 0.99f + 0.01f * rAlpha
-                                    scaleX = rScale
-                                    scaleY = rScale
-                                }
-                                .homeHeroPagerGesture(
-                                    pagerState = pagerState,
-                                    itemCount = activeHeroSlides.size,
-                                    coroutineScope = scope,
-                                    onDragStateChanged = { dragging ->
-                                        isDraggingHero = dragging
-                                        if (!dragging) {
-                                            lastHeroDragEndMs = System.currentTimeMillis()
-                                        }
-                                    }
-                                )
-                        ) {
-                            val heroWidthPx = with(density) { maxWidth.toPx() }
-                            val visibleLayers = if (animateHero) {
-                                heroVisibleLayers(pagerState, activeHeroSlides.size)
-                            } else {
-                                listOf(HeroPageLayer(currentActualIndex, 1f, 0f))
-                            }
-                            val activeSlideIndex = visibleLayers.lastOrNull()?.itemIndex ?: currentActualIndex
-                            val activeSlide = activeHeroSlides.getOrNull(activeSlideIndex)
-                            val activeSlideKey = activeSlide?.slideKey()
-                            LaunchedEffect(activeSlideKey) {
-                                if (!activeSlideKey.isNullOrBlank()) {
-                                    lastVisibleHeroKey = activeSlideKey
-                                }
-                            }
-                            val activeLibMatch = remember(activeSlide, activeAllMedia) {
-                                when (activeSlide) {
-                                    is HomeHeroSlide.LocalSlide -> activeSlide.item
-                                    is HomeHeroSlide.TrendingSlide -> ArtworkModelResolver.findLibraryMatch(
-                                        library = activeAllMedia,
-                                        mediaType = activeSlide.item.mediaType,
-                                        anilistId = activeSlide.item.anilistId,
-                                        malId = activeSlide.item.malId,
-                                        tmdbId = activeSlide.item.tmdbId,
-                                        imdbId = activeSlide.item.imdbId,
-                                        vndbId = activeSlide.item.vndbId,
-                                        steamAppId = activeSlide.item.steamAppId,
-                                        comicVineId = activeSlide.item.comicVineId,
-                                        metronId = activeSlide.item.metronId,
-                                        openLibraryId = activeSlide.item.openLibraryId,
-                                        title = activeSlide.item.title,
-                                        nativeTitle = activeSlide.item.nativeTitle
-                                    )
-                                    null -> null
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (animateHero) Modifier.heroStretchHeight(heroHeightDp, pullStretchPx)
-                                        else Modifier.height(heroHeightDp)
-                                    )
-                                    .clipToBounds()
-                                    .clickable(
-                                        enabled = activeSlide != null,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        if (isDraggingHero || System.currentTimeMillis() - lastHeroDragEndMs <= 280L) {
-                                            return@clickable
-                                        }
-                                        if (activeLibMatch != null) {
-                                            onItemClick(activeLibMatch.id)
-                                        } else if (activeSlide is HomeHeroSlide.TrendingSlide) {
-                                            onPreviewSearchItem(activeSlide.item)
-                                        }
-                                    }
-                            ) {
-                                // Invisible state-driver pager (Nuvio pattern: zero sliding card seam)
-                                HorizontalPager(
-                                    state = pagerState,
-                                    userScrollEnabled = false,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer { alpha = 0.01f }
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize())
-                                }
-
-                                // 1. Stacked Backdrops (seamless in-place crossfade + horizontal parallax + vertical scroll motion + pull stretch)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(heroHeightDp)
-                                        .then(if (animateHero) Modifier.heroStretchZoom(pullStretchPx) else Modifier)
-                                ) {
-                                    visibleLayers.forEach { layer ->
-                                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
-                                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
-                                            val resolved = rememberResolvedHomeHeroSlide(
-                                                slide = slide,
-                                                allMedia = activeAllMedia,
-                                                heroMultiRatingsCache = activeHeroRatingsCache,
-                                                heroSettings = activeHeroSettings
-                                            )
-                                            ChimanewHeroBackdropLayer(
-                                                data = resolved,
-                                                heroSettings = activeHeroSettings,
-                                                visibility = layer.visibility,
-                                                pageOffset = layer.offset,
-                                                heroWidthPx = heroWidthPx,
-                                                animateHero = animateHero,
-                                                scrollOffsetPx = heroScrollPx
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 2. Stationary Top Bar Scrim
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(92.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(AmoledBlack.copy(alpha = 0.65f), Color.Transparent)
-                                            )
-                                        )
-                                )
-
-                                // 3. Stationary Bottom Vignette into pure AMOLED black
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0.0f to Color.Transparent,
-                                                0.40f to Color.Transparent,
-                                                0.80f to AmoledBlack.copy(alpha = 0.86f),
-                                                1.0f to AmoledBlack
-                                            )
-                                        )
-                                )
-
-                                // 4. Stacked Foreground Content (seamless in-place crossfade + 18% horizontal parallax)
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth()
-                                        .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
-                                    contentAlignment = Alignment.BottomStart
-                                ) {
-                                    visibleLayers.forEach { layer ->
-                                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
-                                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
-                                            val resolved = rememberResolvedHomeHeroSlide(
-                                                slide = slide,
-                                                allMedia = activeAllMedia,
-                                                heroMultiRatingsCache = activeHeroRatingsCache,
-                                                heroSettings = activeHeroSettings,
-                                                showHeroTitleLogos = showHeroTitleLogos,
-                                                heroClearLogos = heroClearLogos,
-                                                inFlightHeroLogoKeys = inFlightHeroLogoKeys,
-                                                resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
-                                            )
-                                            if (layer.itemIndex == 0) {
-                                                val snapBanner = (resolved.authenticBannerModel ?: resolved.posterModel)?.toString()
-                                                val snapLogo = resolved.heroClearLogoUrl
-                                                LaunchedEffect(snapBanner, snapLogo) {
-                                                    if (!snapBanner.isNullOrBlank()) {
-                                                        heroPrefManager?.saveLastHeroSnapshot(snapBanner, snapLogo)
-                                                    }
-                                                }
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .graphicsLayer {
-                                                        val sPx = heroScrollPx()
-                                                        alpha = layer.visibility * heroScrollForegroundAlpha(sPx, heroHeightPx)
-                                                        translationX = if (animateHero) -layer.offset * heroWidthPx * HERO_CONTENT_PARALLAX else 0f
-                                                        translationY = if (animateHero) -sPx * 0.10f else 0f
-                                                    }
-                                            ) {
-                                                ChimanewHeroForegroundRow(
-                                                    data = resolved,
-                                                    heroSettings = activeHeroSettings,
-                                                    showHeroTitleLogos = showHeroTitleLogos,
-                                                    hiddenSources = hiddenRatingSourcesMap[resolved.ratingKey] ?: emptySet()
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 5. Interactive Indicator Pills
-                                if (isLooping && activeHeroSettings.slideCount > 0 && activeHeroSlides.size <= 15) {
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(bottom = 10.dp)
-                                            .graphicsLayer {
-                                                alpha = heroScrollForegroundAlpha(heroScrollPx(), heroHeightPx)
-                                            },
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        repeat(activeHeroSlides.size) { index ->
-                                            val activeFraction = visibleLayers
-                                                .firstOrNull { it.itemIndex == index }
-                                                ?.visibility ?: 0f
-                                            Box(
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        scope.launch {
-                                                            runCatching {
-                                                                pagerState.animateScrollToPage(
-                                                                    heroPageForItem(pagerState.currentPage, index, activeHeroSlides.size)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                    .width((6f + 14f * activeFraction).dp)
-                                                    .height(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (activeFraction > 0.5f) AccentGold.copy(alpha = 0.45f + 0.55f * activeFraction)
-                                                        else Color.White.copy(alpha = 0.35f + 0.50f * activeFraction)
-                                                    )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (!isInitialLoading && (heroSettings.heroSource != HomeHeroSource.TRENDING || trendingItems.isNotEmpty())) {
-                        EmptyHomeHeroCard(onDiscoverClick = onNavigateToDiscover)
-                    } else {
-                        val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(heroHeightDp)
-                                .background(AmoledBlack)
-                        ) {
-                            if (cachedBanner.isNotBlank()) {
-                                val snapModel = remember(cachedBanner) {
-                                    ArtworkModelResolver.toCoilModel(cachedBanner) ?: cachedBanner
-                                }
-                                AsyncImage(
-                                    model = ImageRequest.Builder(heroContext)
-                                        .data(snapModel)
-                                        .memoryCacheKey("hero_slide_0:$cachedBanner")
-                                        .crossfade(false)
-                                        .build(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0.0f to Color.Black.copy(alpha = 0.25f),
-                                                0.55f to Color.Black.copy(alpha = 0.45f),
-                                                1.0f to AmoledBlack
-                                            )
-                                        )
-                                )
-                            }
-                        }
-                    }
+                    HomeHeroCarouselSection(
+                        activeHeroSlides = heroSlidesState.value,
+                        activeHeroSettings = heroSettingsState.value,
+                        activeAllMedia = allMediaState.value,
+                        activeHeroRatingsCache = heroRatingsCacheState.value,
+                        activeIsRefreshing = isRefreshingState.value,
+                        localRefreshing = localRefreshing,
+                        isInitialLoading = isInitialLoading,
+                        trendingItemsNotEmpty = trendingItems.isNotEmpty(),
+                        showHeroTitleLogos = showHeroTitleLogos,
+                        heroClearLogos = heroClearLogos,
+                        inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                        resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys,
+                        hiddenRatingSourcesMap = hiddenRatingSourcesMap,
+                        appliedRefreshNonce = appliedRefreshNonce,
+                        lastHandledRefreshNonce = lastHandledRefreshNonce,
+                        onUpdateLastHandledRefreshNonce = { lastHandledRefreshNonce = it },
+                        lastVisibleHeroKey = lastVisibleHeroKey,
+                        onUpdateLastVisibleHeroKey = { lastVisibleHeroKey = it },
+                        heroRefreshAlpha = { heroRefreshAlpha.value },
+                        pullDistanceFraction = { pullState.distanceFraction },
+                        homeListState = homeListState,
+                        heroPrefManager = heroPrefManager,
+                        actions = actions
+                    )
                 }
             } else {
                 item(key = "home_top_inset") {
@@ -1759,24 +1205,22 @@ fun HomeDashboardView(
                     }
 
                     HomeRowKey.DISCOVER_SWIPE_QUEUE -> {
-                        if (homeViewModel != null) {
-                            item(key = "row_discover_swipe_queue") {
-                                val queuePreview = remember(
-                                    allMedia,
-                                    top10TodayItems,
-                                    tasteMatchedItems,
-                                    curatedRowItems,
-                                    streamingServiceTitles,
-                                    skippedSwipeKeys
-                                ) {
-                                    homeViewModel.buildSwipeQueue(allMedia)
-                                }
-                                DiscoveryQueueLauncherCard(
-                                    queueItems = queuePreview,
-                                    onStartSwiping = { showHomeSwipeQueueSheet = true },
-                                    horizontalPadding = 20.dp
-                                )
+                        item(key = "row_discover_swipe_queue") {
+                            val queuePreview = remember(
+                                allMedia,
+                                top10TodayItems,
+                                tasteMatchedItems,
+                                curatedRowItems,
+                                streamingServiceTitles,
+                                skippedSwipeKeys
+                            ) {
+                                actions.onBuildSwipeQueue(allMedia)
                             }
+                            DiscoveryQueueLauncherCard(
+                                queueItems = queuePreview,
+                                onStartSwiping = { showHomeSwipeQueueSheet = true },
+                                horizontalPadding = 20.dp
+                            )
                         }
                     }
 
@@ -1795,10 +1239,10 @@ fun HomeDashboardView(
                                     isLoadingTitles = isLoadingStreamingTitles,
                                     allMedia = allMedia,
                                     onSelectProvider = { provId ->
-                                        homeViewModel?.selectStreamingProvider(provId, watchRegionPref, selectedCategory, tmdbApiKey)
+                                        actions.onSelectStreamingProvider(provId, watchRegionPref, selectedCategory, tmdbApiKey)
                                     },
                                     onSelectRegionPref = { chosen ->
-                                        scope.launch { heroPrefManager?.setWatchProviderRegion(chosen) }
+                                        actions.onSelectWatchRegion(chosen)
                                     },
                                     onItemClick = onItemClick,
                                     horizontalPadding = 20.dp
@@ -1819,7 +1263,7 @@ fun HomeDashboardView(
                                     isLoading = isLoadingCuratedRow,
                                     allMedia = allMedia,
                                     onSelectRow = { rowKey ->
-                                        homeViewModel?.selectCuratedRow(rowKey, tmdbApiKey)
+                                        actions.onSelectCuratedRow(rowKey, tmdbApiKey)
                                     },
                                     onItemClick = onItemClick,
                                     horizontalPadding = 20.dp
@@ -2018,8 +1462,15 @@ fun HomeDashboardView(
         val sheetTarget = actionSheetItem
         if (sheetTarget != null) {
             val coverThumb = remember(sheetTarget.customCoverPath, sheetTarget.customBannerPath, sheetTarget.artworkRole, sheetTarget.coverUrl, sheetTarget.bannerUrl) {
-                ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(sheetTarget))
+                ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(sheetTarget), preferGridThumbnail = true)
             }
+            val sheetThumbReq = rememberBoundedArtworkRequest(
+                model = coverThumb,
+                widthPx = 160,
+                heightPx = 240,
+                scale = Scale.FILL,
+                crossfade = false
+            )
             ModalBottomSheet(
                 onDismissRequest = { actionSheetItem = null },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -2056,7 +1507,7 @@ fun HomeDashboardView(
                         ) {
                             if (coverThumb != null) {
                                 AsyncImage(
-                                    model = coverThumb,
+                                    model = sheetThumbReq ?: coverThumb,
                                     contentDescription = sheetTarget.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -2155,7 +1606,7 @@ fun HomeDashboardView(
             }
         }
 
-        if (showHomeSwipeQueueSheet && homeViewModel != null) {
+        if (showHomeSwipeQueueSheet) {
             val homeQueue = remember(
                 allMedia,
                 top10TodayItems,
@@ -2164,41 +1615,26 @@ fun HomeDashboardView(
                 streamingServiceTitles,
                 skippedSwipeKeys
             ) {
-                homeViewModel.buildSwipeQueue(allMedia)
+                actions.onBuildSwipeQueue(allMedia)
             }
-            val homeQueueContext = androidx.compose.ui.platform.LocalContext.current
-            val homePrefManager = remember(homeQueueContext) {
-                (homeQueueContext.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
-            }
-            val homeQueueScope = rememberCoroutineScope()
-            val homeQueuePromptCats by homePrefManager.promptCategoriesInQueue.collectAsState(
-                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptCategoriesInQueue
-            )
-            val homeQueuePromptGrps by homePrefManager.promptGroupInQueue.collectAsState(
-                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedPromptGroupInQueue
-            )
             SwipeDiscoveryQueueSheet(
                 queueItems = homeQueue,
                 onAddPlanToWatch = { picked ->
                     (onAddFromQueue ?: onAddSearchItem)(picked)
-                    homeViewModel.skipSwipeQueueItem(picked)
+                    actions.onSkipSwipeQueueItem(picked)
                 },
                 onSkip = { skipped ->
-                    homeViewModel.skipSwipeQueueItem(skipped)
+                    actions.onSkipSwipeQueueItem(skipped)
                 },
                 onUndoSkip = { restored ->
-                    homeViewModel.unskipSwipeQueueItem(restored)
+                    actions.onUnskipSwipeQueueItem(restored)
                 },
-                promptCategoriesInQueue = homeQueuePromptCats,
-                promptGroupInQueue = homeQueuePromptGrps,
-                onTogglePromptCategoriesInQueue = { enabled ->
-                    homeQueueScope.launch { homePrefManager.setPromptCategoriesInQueue(enabled) }
-                },
-                onTogglePromptGroupInQueue = { enabled ->
-                    homeQueueScope.launch { homePrefManager.setPromptGroupInQueue(enabled) }
-                },
+                promptCategoriesInQueue = highlights.promptCategoriesInQueue,
+                promptGroupInQueue = highlights.promptGroupInQueue,
+                onTogglePromptCategoriesInQueue = actions.onTogglePromptCategoriesInQueue,
+                onTogglePromptGroupInQueue = actions.onTogglePromptGroupInQueue,
                 onUndoAdd = { undone ->
-                    homeViewModel.undoAddSwipeQueueItem(undone)
+                    actions.onUndoAddSwipeQueueItem(undone)
                 },
                 onOpenDetails = { picked ->
                     val inLib = ArtworkModelResolver.findLibraryMatch(
@@ -2327,6 +1763,596 @@ private data class ResolvedHomeHeroSlide(
     val externalHealRequest: ExternalCoverHealRequest? = null
 )
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeHeroCarouselSection(
+    activeHeroSlides: List<HomeHeroSlide>,
+    activeHeroSettings: HomeHeroSettings,
+    activeAllMedia: List<MediaCardSummary>,
+    activeHeroRatingsCache: Map<String, CachedMultiRatings>,
+    activeIsRefreshing: Boolean,
+    localRefreshing: Boolean,
+    isInitialLoading: Boolean,
+    trendingItemsNotEmpty: Boolean,
+    showHeroTitleLogos: Boolean,
+    heroClearLogos: Map<String, String>,
+    inFlightHeroLogoKeys: Set<String>,
+    resolvedEmptyHeroLogoKeys: Set<String>,
+    hiddenRatingSourcesMap: Map<String, Set<String>>,
+    appliedRefreshNonce: Int,
+    lastHandledRefreshNonce: Int,
+    onUpdateLastHandledRefreshNonce: (Int) -> Unit,
+    lastVisibleHeroKey: String?,
+    onUpdateLastVisibleHeroKey: (String) -> Unit,
+    heroRefreshAlpha: () -> Float,
+    pullDistanceFraction: () -> Float,
+    homeListState: LazyListState,
+    heroPrefManager: PreferenceManager?,
+    actions: HomeDashboardActions
+) {
+    val perf = LocalPerformanceSettings.current
+    val scope = rememberCoroutineScope()
+    val heroContext = LocalContext.current
+    val density = LocalDensity.current
+    val heroHeightDpInt = when (activeHeroSettings.heroHeightPreset.uppercase()) {
+        "COMPACT" -> 336
+        "TALL" -> 472
+        else -> 404
+    }
+    val heroHeightDp = heroHeightDpInt.dp
+    val (heroBannerW, heroBannerH) = remember(heroContext, heroHeightDpInt) {
+        computeHeroBannerBoundsPx(heroContext, heroHeightDpInt)
+    }
+    val heroPosterW = with(density) { 114.dp.roundToPx() }.coerceIn(200, 480)
+    val heroPosterH = with(density) { 170.dp.roundToPx() }.coerceIn(300, 720)
+
+    if (activeHeroSlides.isNotEmpty()) {
+        val animateHero = !perf.disableCardAnimations
+        val heroHeightPx = with(density) { heroHeightDp.toPx() }
+        val heroScrollPx: () -> Float = {
+            if (!animateHero) 0f
+            else if (homeListState.firstVisibleItemIndex > 0) heroHeightPx.coerceAtLeast(1400f)
+            else homeListState.firstVisibleItemScrollOffset.toFloat()
+        }
+        val pullStretchPx: () -> Float = {
+            if (
+                !animateHero ||
+                activeIsRefreshing ||
+                localRefreshing ||
+                homeListState.firstVisibleItemIndex > 0 ||
+                homeListState.firstVisibleItemScrollOffset > 0
+            ) {
+                0f
+            } else {
+                (pullDistanceFraction().coerceIn(0f, 1.2f) * 56f * density.density)
+                    .coerceIn(0f, 72f * density.density)
+            }
+        }
+        val isLooping = activeHeroSlides.size > 1
+        val virtualCount = if (isLooping) 100_000 else activeHeroSlides.size
+        val startIndex = remember(activeHeroSlides.size) {
+            if (isLooping) {
+                val mid = 50_000
+                mid - (mid % activeHeroSlides.size)
+            } else 0
+        }
+        val heroKeys = remember(activeHeroSlides) { activeHeroSlides.map { it.slideKey() } }
+        val pagerState = androidx.compose.runtime.key(isLooping) {
+            rememberPagerState(
+                initialPage = startIndex,
+                pageCount = { virtualCount }
+            )
+        }
+        var isDraggingHero by remember { mutableStateOf(false) }
+        var lastHeroDragEndMs by remember { mutableLongStateOf(0L) }
+
+        LaunchedEffect(isLooping, activeHeroSlides.size) {
+            if (isLooping && pagerState.currentPage < 1000) {
+                runCatching { pagerState.scrollToPage(startIndex) }
+            }
+        }
+
+        LaunchedEffect(heroKeys, appliedRefreshNonce) {
+            if (activeHeroSlides.isEmpty()) return@LaunchedEffect
+            if (appliedRefreshNonce != lastHandledRefreshNonce) {
+                onUpdateLastHandledRefreshNonce(appliedRefreshNonce)
+                runCatching { pagerState.scrollToPage(startIndex) }
+                return@LaunchedEffect
+            }
+            if (!isDraggingHero && !pagerState.isScrollInProgress) {
+                val preservedIdx = lastVisibleHeroKey?.let { key -> heroKeys.indexOf(key) }?.takeIf { it >= 0 }
+                if (preservedIdx != null) {
+                    val target = if (isLooping) heroPageForItem(pagerState.currentPage, preservedIdx, activeHeroSlides.size) else preservedIdx
+                    if (pagerState.currentPage != target) {
+                        runCatching { pagerState.scrollToPage(target) }
+                    }
+                } else {
+                    val curMod = if (isLooping) pagerState.currentPage % activeHeroSlides.size else 0
+                    val target = if (isLooping) startIndex + curMod else 0
+                    if (pagerState.currentPage != target) {
+                        runCatching { pagerState.scrollToPage(target) }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(pagerState) {
+            snapshotFlow {
+                Triple(isDraggingHero, pagerState.isScrollInProgress, pagerState.currentPageOffsetFraction)
+            }.collect { (dragging, scrolling, offset) ->
+                if (!dragging && !scrolling && kotlin.math.abs(offset) > 0.002f) {
+                    delay(120L)
+                    if (!isDraggingHero && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.002f) {
+                        runCatching { pagerState.animateScrollToPage(pagerState.currentPage) }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(pagerState, activeHeroSlides.size, activeHeroSettings.autoRotate, activeHeroSettings.autoRotateSeconds, lastHeroDragEndMs) {
+            val sec = activeHeroSettings.autoRotateSeconds
+            if (!isLooping || !activeHeroSettings.autoRotate || sec <= 0) return@LaunchedEffect
+            while (isActive) {
+                delay(sec * 1000L)
+                if (!isDraggingHero && !pagerState.isScrollInProgress) {
+                    runCatching { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                }
+            }
+        }
+
+        val currentActualIndex = if (isLooping) {
+            pagerState.currentPage % activeHeroSlides.size
+        } else {
+            pagerState.currentPage.coerceIn(0, activeHeroSlides.lastIndex)
+        }
+
+        LaunchedEffect(activeHeroSlides, showHeroTitleLogos) {
+            if (!showHeroTitleLogos || activeHeroSlides.isEmpty()) return@LaunchedEffect
+            val initialPairs = activeHeroSlides.take(5).mapNotNull { it.toLogoLookupPair() }
+            if (initialPairs.isNotEmpty()) {
+                actions.onResolveHeroClearLogos(initialPairs)
+            }
+        }
+
+        LaunchedEffect(currentActualIndex, activeHeroSlides, showHeroTitleLogos) {
+            if (!showHeroTitleLogos || activeHeroSlides.isEmpty()) return@LaunchedEffect
+            val indices = buildList {
+                add(currentActualIndex)
+                if (activeHeroSlides.size > 1) add((currentActualIndex + 1) % activeHeroSlides.size)
+                if (activeHeroSlides.size > 2) add((currentActualIndex + 2) % activeHeroSlides.size)
+            }
+            val lookupPairs = indices.mapNotNull { idx ->
+                activeHeroSlides.getOrNull(idx)?.toLogoLookupPair()
+            }
+            if (lookupPairs.isNotEmpty()) {
+                actions.onResolveHeroClearLogos(lookupPairs)
+            }
+        }
+
+        LaunchedEffect(currentActualIndex, activeHeroSlides, activeAllMedia, heroClearLogos, showHeroTitleLogos, heroBannerW, heroBannerH) {
+            if (activeHeroSlides.isEmpty()) return@LaunchedEffect
+            val slideCount = activeHeroSlides.size
+            val targetIndices = (
+                (0 until minOf(5, slideCount)).toList() +
+                    listOf(
+                        currentActualIndex,
+                        (currentActualIndex + 1) % slideCount,
+                        (currentActualIndex - 1 + slideCount) % slideCount,
+                        (currentActualIndex + 2) % slideCount
+                    )
+                ).distinct()
+            val imageLoader = SingletonImageLoader.get(heroContext)
+            val prefLang = PreferenceManager.cachedPreferredTitleLanguage
+            val logoW = (heroBannerW * 0.72f).roundToInt().coerceIn(320, 1080)
+            val logoH = with(density) { 110.dp.roundToPx() }.coerceIn(120, 360)
+            targetIndices.forEach { idx ->
+                val slide = activeHeroSlides.getOrNull(idx) ?: return@forEach
+                val localItem = when (slide) {
+                    is HomeHeroSlide.LocalSlide -> slide.item
+                    is HomeHeroSlide.TrendingSlide -> ArtworkModelResolver.findLibraryMatch(
+                        library = activeAllMedia,
+                        mediaType = slide.item.mediaType,
+                        anilistId = slide.item.anilistId,
+                        malId = slide.item.malId,
+                        tmdbId = slide.item.tmdbId,
+                        imdbId = slide.item.imdbId,
+                        vndbId = slide.item.vndbId,
+                        steamAppId = slide.item.steamAppId,
+                        comicVineId = slide.item.comicVineId,
+                        metronId = slide.item.metronId,
+                        openLibraryId = slide.item.openLibraryId,
+                        fanficWorkId = slide.item.fanficWorkId,
+                        fanficSourceUrl = slide.item.fanficSourceUrl,
+                        title = slide.item.title,
+                        nativeTitle = slide.item.nativeTitle
+                    )
+                }
+                val bannerModel: Any? = if (localItem != null) {
+                    ArtworkModelResolver.toHeroBackdropModel(ArtworkModelResolver.preferredBanner(localItem))
+                } else {
+                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.bannerUrl?.takeIf {
+                        it.isNotBlank() && it != slide.item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
+                    }?.let { LosslessCoverMapper.toHeroBackdropUrl(it) }
+                }
+                val posterModel: Any? = if (localItem != null) {
+                    ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(localItem), preferGridThumbnail = true)
+                } else {
+                    (slide as? HomeHeroSlide.TrendingSlide)?.item?.coverUrl?.let {
+                        ArtworkModelResolver.toCoilModel(it, preferGridThumbnail = true)
+                    }
+                }
+                val logoUrl = if (!showHeroTitleLogos) null else (
+                    heroClearLogos[slide.slideKey()]
+                        ?: localItem?.clearartUrl?.takeIf {
+                            it.isNotBlank() && (!it.contains("thetvdb.com") || prefLang == PreferredTitleLanguage.NATIVE)
+                        }
+                )
+                bannerModel?.let { model ->
+                    imageLoader.enqueue(
+                        buildBoundedArtworkRequest(
+                            context = heroContext,
+                            model = model,
+                            widthPx = heroBannerW,
+                            heightPx = heroBannerH,
+                            scale = Scale.FILL,
+                            allowHardware = perf.hardwareBitmaps,
+                            crossfade = false
+                        )
+                    )
+                    val hasManualFraming = localItem != null && (
+                        kotlin.math.abs(localItem.bannerFocalX) > 0.01f ||
+                            kotlin.math.abs(localItem.bannerFocalY) > 0.01f ||
+                            kotlin.math.abs(localItem.bannerZoom - 1f) > 0.01f
+                        )
+                    if (!hasManualFraming) {
+                        val focusKey = (model as? String) ?: (model as? File)?.absolutePath
+                        launch(kotlinx.coroutines.Dispatchers.IO) {
+                            prefetchBackdropFocus(heroContext, model, focusKey)
+                        }
+                    }
+                }
+                posterModel?.let { model ->
+                    imageLoader.enqueue(
+                        buildBoundedArtworkRequest(
+                            context = heroContext,
+                            model = model,
+                            widthPx = heroPosterW,
+                            heightPx = heroPosterH,
+                            scale = Scale.FILL,
+                            allowHardware = perf.hardwareBitmaps,
+                            crossfade = false
+                        )
+                    )
+                }
+                logoUrl?.let { url ->
+                    imageLoader.enqueue(
+                        buildBoundedArtworkRequest(
+                            context = heroContext,
+                            model = url,
+                            widthPx = logoW,
+                            heightPx = logoH,
+                            scale = Scale.FIT,
+                            allowHardware = perf.hardwareBitmaps,
+                            crossfade = false
+                        )
+                    )
+                }
+            }
+        }
+
+        LaunchedEffect(currentActualIndex, activeHeroSlides, activeHeroSettings.showRatings) {
+            if (!activeHeroSettings.showRatings || activeHeroSlides.isEmpty()) return@LaunchedEffect
+            val targetIndices = if (activeHeroSlides.size > 1) {
+                listOf(currentActualIndex, (currentActualIndex + 1) % activeHeroSlides.size)
+            } else {
+                listOf(currentActualIndex)
+            }
+            targetIndices.forEach { targetIdx ->
+                when (val targetSlide = activeHeroSlides.getOrNull(targetIdx)) {
+                    is HomeHeroSlide.LocalSlide -> actions.onPrefetchLocalHeroRatings(targetSlide.item)
+                    is HomeHeroSlide.TrendingSlide -> {
+                        val match = ArtworkModelResolver.findLibraryMatch(
+                            library = activeAllMedia,
+                            mediaType = targetSlide.item.mediaType,
+                            anilistId = targetSlide.item.anilistId,
+                            malId = targetSlide.item.malId,
+                            tmdbId = targetSlide.item.tmdbId,
+                            imdbId = targetSlide.item.imdbId,
+                            vndbId = targetSlide.item.vndbId,
+                            steamAppId = targetSlide.item.steamAppId,
+                            comicVineId = targetSlide.item.comicVineId,
+                            metronId = targetSlide.item.metronId,
+                            openLibraryId = targetSlide.item.openLibraryId,
+                            title = targetSlide.item.title,
+                            nativeTitle = targetSlide.item.nativeTitle
+                        )
+                        if (match != null) actions.onPrefetchLocalHeroRatings(match)
+                        else actions.onPrefetchSearchHeroRatings(targetSlide.item)
+                    }
+                    null -> Unit
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val rAlpha = heroRefreshAlpha()
+                    alpha = rAlpha
+                    val rScale = 0.99f + 0.01f * rAlpha
+                    scaleX = rScale
+                    scaleY = rScale
+                }
+                .homeHeroPagerGesture(
+                    pagerState = pagerState,
+                    itemCount = activeHeroSlides.size,
+                    coroutineScope = scope,
+                    onDragStateChanged = { dragging ->
+                        isDraggingHero = dragging
+                        if (!dragging) {
+                            lastHeroDragEndMs = System.currentTimeMillis()
+                        }
+                    }
+                )
+        ) {
+            val heroWidthPx = with(density) { maxWidth.toPx() }
+            val visibleLayers = if (animateHero) {
+                heroVisibleLayers(pagerState, activeHeroSlides.size)
+            } else {
+                listOf(HeroPageLayer(currentActualIndex, 1f, 0f))
+            }
+            val activeSlideIndex = visibleLayers.lastOrNull()?.itemIndex ?: currentActualIndex
+            val activeSlide = activeHeroSlides.getOrNull(activeSlideIndex)
+            val activeSlideKey = activeSlide?.slideKey()
+            LaunchedEffect(activeSlideKey) {
+                if (!activeSlideKey.isNullOrBlank()) {
+                    onUpdateLastVisibleHeroKey(activeSlideKey)
+                }
+            }
+            val activeLibMatch = remember(activeSlide, activeAllMedia) {
+                when (activeSlide) {
+                    is HomeHeroSlide.LocalSlide -> activeSlide.item
+                    is HomeHeroSlide.TrendingSlide -> ArtworkModelResolver.findLibraryMatch(
+                        library = activeAllMedia,
+                        mediaType = activeSlide.item.mediaType,
+                        anilistId = activeSlide.item.anilistId,
+                        malId = activeSlide.item.malId,
+                        tmdbId = activeSlide.item.tmdbId,
+                        imdbId = activeSlide.item.imdbId,
+                        vndbId = activeSlide.item.vndbId,
+                        steamAppId = activeSlide.item.steamAppId,
+                        comicVineId = activeSlide.item.comicVineId,
+                        metronId = activeSlide.item.metronId,
+                        openLibraryId = activeSlide.item.openLibraryId,
+                        title = activeSlide.item.title,
+                        nativeTitle = activeSlide.item.nativeTitle
+                    )
+                    null -> null
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (animateHero) Modifier.heroStretchHeight(heroHeightDp, pullStretchPx)
+                        else Modifier.height(heroHeightDp)
+                    )
+                    .clipToBounds()
+                    .clickable(
+                        enabled = activeSlide != null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (isDraggingHero || System.currentTimeMillis() - lastHeroDragEndMs <= 280L) {
+                            return@clickable
+                        }
+                        if (activeLibMatch != null) {
+                            actions.onItemClick(activeLibMatch.id)
+                        } else if (activeSlide is HomeHeroSlide.TrendingSlide) {
+                            actions.onPreviewSearchItem(activeSlide.item)
+                        }
+                    }
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = false,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0.01f }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize())
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeightDp)
+                        .then(if (animateHero) Modifier.heroStretchZoom(pullStretchPx) else Modifier)
+                ) {
+                    visibleLayers.forEach { layer ->
+                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
+                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
+                            val resolved = rememberResolvedHomeHeroSlide(
+                                slide = slide,
+                                allMedia = activeAllMedia,
+                                heroMultiRatingsCache = activeHeroRatingsCache,
+                                heroSettings = activeHeroSettings
+                            )
+                            ChimanewHeroBackdropLayer(
+                                data = resolved,
+                                heroSettings = activeHeroSettings,
+                                visibility = layer.visibility,
+                                pageOffset = layer.offset,
+                                heroWidthPx = heroWidthPx,
+                                heroBannerW = heroBannerW,
+                                heroBannerH = heroBannerH,
+                                animateHero = animateHero,
+                                scrollOffsetPx = heroScrollPx
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(AmoledBlack.copy(alpha = 0.65f), Color.Transparent)
+                            )
+                        )
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.40f to Color.Transparent,
+                                0.80f to AmoledBlack.copy(alpha = 0.86f),
+                                1.0f to AmoledBlack
+                            )
+                        )
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    visibleLayers.forEach { layer ->
+                        val slide = activeHeroSlides.getOrNull(layer.itemIndex) ?: return@forEach
+                        androidx.compose.runtime.key("${layer.itemIndex}_${slide.slideKey()}") {
+                            val resolved = rememberResolvedHomeHeroSlide(
+                                slide = slide,
+                                allMedia = activeAllMedia,
+                                heroMultiRatingsCache = activeHeroRatingsCache,
+                                heroSettings = activeHeroSettings,
+                                showHeroTitleLogos = showHeroTitleLogos,
+                                heroClearLogos = heroClearLogos,
+                                inFlightHeroLogoKeys = inFlightHeroLogoKeys,
+                                resolvedEmptyHeroLogoKeys = resolvedEmptyHeroLogoKeys
+                            )
+                            if (layer.itemIndex == 0) {
+                                val snapBanner = (resolved.authenticBannerModel ?: resolved.posterModel)?.toString()
+                                val snapLogo = resolved.heroClearLogoUrl
+                                LaunchedEffect(snapBanner, snapLogo) {
+                                    if (!snapBanner.isNullOrBlank()) {
+                                        heroPrefManager?.saveLastHeroSnapshot(snapBanner, snapLogo)
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        val sPx = heroScrollPx()
+                                        alpha = layer.visibility * heroScrollForegroundAlpha(sPx, heroHeightPx)
+                                        translationX = if (animateHero) -layer.offset * heroWidthPx * HERO_CONTENT_PARALLAX else 0f
+                                        translationY = if (animateHero) -sPx * 0.10f else 0f
+                                    }
+                            ) {
+                                ChimanewHeroForegroundRow(
+                                    data = resolved,
+                                    heroSettings = activeHeroSettings,
+                                    showHeroTitleLogos = showHeroTitleLogos,
+                                    hiddenSources = hiddenRatingSourcesMap[resolved.ratingKey] ?: emptySet()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLooping && activeHeroSettings.slideCount > 0 && activeHeroSlides.size <= 15) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp)
+                            .graphicsLayer {
+                                alpha = heroScrollForegroundAlpha(heroScrollPx(), heroHeightPx)
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(activeHeroSlides.size) { index ->
+                            val activeFraction = visibleLayers
+                                .firstOrNull { it.itemIndex == index }
+                                ?.visibility ?: 0f
+                            Box(
+                                modifier = Modifier
+                                    .clickable {
+                                        scope.launch {
+                                            runCatching {
+                                                pagerState.animateScrollToPage(
+                                                    heroPageForItem(pagerState.currentPage, index, activeHeroSlides.size)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    .width((6f + 14f * activeFraction).dp)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (activeFraction > 0.5f) AccentGold.copy(alpha = 0.45f + 0.55f * activeFraction)
+                                        else Color.White.copy(alpha = 0.35f + 0.50f * activeFraction)
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (!isInitialLoading && (activeHeroSettings.heroSource != HomeHeroSource.TRENDING || trendingItemsNotEmpty)) {
+        EmptyHomeHeroCard(onDiscoverClick = actions.onNavigateToDiscover)
+    } else {
+        val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heroHeightDp)
+                .background(AmoledBlack)
+        ) {
+            if (cachedBanner.isNotBlank()) {
+                val snapModel = remember(cachedBanner) {
+                    ArtworkModelResolver.toHeroBackdropModel(cachedBanner) ?: cachedBanner
+                }
+                val snapRequest = rememberBoundedArtworkRequest(
+                    model = snapModel,
+                    widthPx = heroBannerW,
+                    heightPx = heroBannerH,
+                    scale = Scale.FILL,
+                    allowHardware = perf.hardwareBitmaps,
+                    crossfade = false,
+                    memoryCacheKey = "hero_slide_0:$cachedBanner"
+                )
+                AsyncImage(
+                    model = snapRequest ?: snapModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.25f),
+                                0.55f to Color.Black.copy(alpha = 0.45f),
+                                1.0f to AmoledBlack
+                            )
+                        )
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun rememberResolvedHomeHeroSlide(
     slide: HomeHeroSlide,
@@ -2368,11 +2394,11 @@ private fun rememberResolvedHomeHeroSlide(
             itemKey = CoverAutoHealManager.itemKeyForSummary(localItem)
         )
         val coverModel: Any? = remember(healedCover, localItem.customCoverPath, localItem.customBannerPath, localItem.artworkRole, localItem.coverUrl, localItem.bannerUrl) {
-            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it) ?: it }
-                ?: ArtworkModelResolver.toCoilModel(preferredCoverUrl)
+            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it, preferGridThumbnail = true) ?: it }
+                ?: ArtworkModelResolver.toCoilModel(preferredCoverUrl, preferGridThumbnail = true)
         }
         val authenticBannerModel = remember(localItem.customBannerPath, localItem.bannerUrl, localItem.artworkRole, localItem.customCoverPath, localItem.coverUrl) {
-            ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(localItem))
+            ArtworkModelResolver.toHeroBackdropModel(ArtworkModelResolver.preferredBanner(localItem))
         }
         val remainingCount = remember(localItem.totalProgress, localItem.currentProgress, localItem.mediaType) {
             val tot = localItem.totalProgress?.toInt() ?: 0
@@ -2470,13 +2496,13 @@ private fun rememberResolvedHomeHeroSlide(
             itemKey = CoverAutoHealManager.itemKeyForSearchItem(item)
         )
         val coverModel: Any? = remember(healedCover, item.coverUrl) {
-            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it) ?: it }
-                ?: ArtworkModelResolver.toCoilModel(item.coverUrl)
+            healedCover?.takeIf { it.isNotBlank() }?.let { ArtworkModelResolver.toCoilModel(it, preferGridThumbnail = true) ?: it }
+                ?: ArtworkModelResolver.toCoilModel(item.coverUrl, preferGridThumbnail = true)
         }
         val authenticBannerModel = remember(item.bannerUrl, item.coverUrl) {
             item.bannerUrl?.takeIf {
                 it.isNotBlank() && it != item.coverUrl && !ArtworkModelResolver.isAutoScreenshotUrl(it)
-            }?.let { LosslessCoverMapper.toLosslessUrl(it) }
+            }?.let { LosslessCoverMapper.toHeroBackdropUrl(it) }
         }
         val progressHint = remember(item) {
             listOfNotNull(item.releaseYear, item.bookAuthor).joinToString(" \u00B7 ")
@@ -2542,10 +2568,13 @@ private fun ChimanewHeroBackdropLayer(
     visibility: Float,
     pageOffset: Float,
     heroWidthPx: Float,
+    heroBannerW: Int,
+    heroBannerH: Int,
     animateHero: Boolean,
     scrollOffsetPx: () -> Float
 ) {
     val context = LocalContext.current
+    val perf = LocalPerformanceSettings.current
     val overscanScale = if (animateHero) heroBackgroundOverscan(pageOffset) else 1f
     if (data.authenticBannerModel != null) {
         val baseAlpha = if (heroSettings.dimBanner) 0.56f else 0.94f
@@ -2555,17 +2584,17 @@ private fun ChimanewHeroBackdropLayer(
         val focusKey = (data.authenticBannerModel as? String) ?: (data.authenticBannerModel as? File)?.absolutePath
         val focusState = rememberBackdropFocusState(cacheKey = focusKey, enabled = !hasManualFraming)
         val rawBannerUrl = (data.authenticBannerModel as? String)?.trim()
-        val bannerRequest = remember(data.authenticBannerModel, rawBannerUrl, context) {
-            ImageRequest.Builder(context)
-                .data(data.authenticBannerModel)
-                .apply {
-                    if (!rawBannerUrl.isNullOrBlank() && rawBannerUrl == PreferenceManager.cachedLastHeroBannerUrl) {
-                        memoryCacheKey("hero_slide_0:$rawBannerUrl")
-                    }
-                }
-                .crossfade(false)
-                .build()
-        }
+        val bannerRequest = rememberBoundedArtworkRequest(
+            model = data.authenticBannerModel,
+            widthPx = heroBannerW,
+            heightPx = heroBannerH,
+            scale = Scale.FILL,
+            allowHardware = perf.hardwareBitmaps,
+            crossfade = false,
+            memoryCacheKey = if (!rawBannerUrl.isNullOrBlank() && rawBannerUrl == PreferenceManager.cachedLastHeroBannerUrl) {
+                "hero_slide_0:$rawBannerUrl"
+            } else null
+        )
         val effectiveAlignment = if (hasManualFraming) {
             BiasAlignment(data.bannerFocalX.coerceIn(-1f, 1f), data.bannerFocalY.coerceIn(-1f, 1f))
         } else {
@@ -2599,14 +2628,16 @@ private fun ChimanewHeroBackdropLayer(
         )
     } else if ((heroSettings.allowCroppedFallback || data.forceCoverBackdrop) && data.posterModel != null) {
         val baseAlpha = if (heroSettings.dimBanner) 0.56f else 0.94f
-        val fallbackBannerRequest = remember(data.posterModel, context) {
-            ImageRequest.Builder(context)
-                .data(data.posterModel)
-                .crossfade(false)
-                .build()
-        }
+        val fallbackBannerRequest = rememberBoundedArtworkRequest(
+            model = data.posterModel,
+            widthPx = heroBannerW,
+            heightPx = heroBannerH,
+            scale = Scale.FILL,
+            allowHardware = perf.hardwareBitmaps,
+            crossfade = false
+        )
         AsyncImage(
-            model = fallbackBannerRequest,
+            model = fallbackBannerRequest ?: data.posterModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
@@ -2743,14 +2774,19 @@ private fun ChimanewHeroForegroundRow(
                     }
                 }
                 if (posterModel != null) {
-                    val posterRequest = remember(posterModel, context) {
-                        ImageRequest.Builder(context)
-                            .data(posterModel)
-                            .crossfade(false)
-                            .build()
-                    }
+                    val density = LocalDensity.current
+                    val heroPosterW = with(density) { 114.dp.roundToPx() }.coerceIn(200, 480)
+                    val heroPosterH = with(density) { 170.dp.roundToPx() }.coerceIn(300, 720)
+                    val posterRequest = rememberBoundedArtworkRequest(
+                        model = posterModel,
+                        widthPx = heroPosterW,
+                        heightPx = heroPosterH,
+                        scale = Scale.FILL,
+                        allowHardware = LocalPerformanceSettings.current.hardwareBitmaps,
+                        crossfade = false
+                    )
                     AsyncImage(
-                        model = posterRequest,
+                        model = posterRequest ?: posterModel,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
@@ -3674,11 +3710,12 @@ private fun ContinueTrackingCard(
     onQuickProgress: () -> Unit
 ) {
     val perf = LocalPerformanceSettings.current
+    val density = LocalDensity.current
     val coverModel = remember(item.customCoverPath, item.customBannerPath, item.artworkRole, item.coverUrl, item.bannerUrl) {
-        ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(item))
+        ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(item), preferGridThumbnail = true)
     }
     val bannerModel = remember(item.customBannerPath, item.bannerUrl, item.artworkRole, item.customCoverPath, item.coverUrl) {
-        ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredBanner(item))
+        ArtworkModelResolver.toHeroBackdropModel(ArtworkModelResolver.preferredBanner(item))
     }
     val hasWideBanner = bannerModel != null
     val progressLabel = remember(item) { formatConciseProgress(item) }
@@ -3715,9 +3752,19 @@ private fun ContinueTrackingCard(
                         )
                 ) {
                     val cardArtModel = bannerModel ?: coverModel
+                    val cardW = with(density) { cardWidth.roundToPx() }.coerceIn(360, 960)
+                    val cardH = (cardW * 9f / 16f).roundToInt().coerceIn(200, 540)
+                    val cardArtRequest = rememberBoundedArtworkRequest(
+                        model = cardArtModel,
+                        widthPx = cardW,
+                        heightPx = cardH,
+                        scale = Scale.FILL,
+                        allowHardware = perf.hardwareBitmaps,
+                        crossfade = !perf.disableCardAnimations
+                    )
                     if (cardArtModel != null) {
                         AsyncImage(
-                            model = cardArtModel,
+                            model = cardArtRequest ?: cardArtModel,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             alignment = if (hasWideBanner) BiasAlignment(item.bannerFocalX, item.bannerFocalY) else Alignment.Center,
@@ -3846,9 +3893,19 @@ private fun ContinueTrackingCard(
                                 enabled = applyDepth
                             )
                     ) {
+                        val thumbW = with(density) { wideThumbW.roundToPx() }.coerceIn(140, 360)
+                        val thumbH = with(density) { wideThumbH.roundToPx() }.coerceIn(200, 540)
+                        val wideRequest = rememberBoundedArtworkRequest(
+                            model = coverModel,
+                            widthPx = thumbW,
+                            heightPx = thumbH,
+                            scale = Scale.FILL,
+                            allowHardware = perf.hardwareBitmaps,
+                            crossfade = !perf.disableCardAnimations
+                        )
                         if (coverModel != null) {
                             AsyncImage(
-                                model = coverModel,
+                                model = wideRequest ?: coverModel,
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
                                 alignment = Alignment.TopCenter,
@@ -4013,9 +4070,19 @@ private fun ContinueTrackingCard(
                             if (!applyDepth) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.08f), posterShape) else Modifier
                         )
                 ) {
+                    val pW = with(density) { posterWidthDp.roundToPx() }.coerceIn(220, 540)
+                    val pH = (pW * 1.5f).roundToInt().coerceIn(330, 810)
+                    val posterRequest = rememberBoundedArtworkRequest(
+                        model = coverModel,
+                        widthPx = pW,
+                        heightPx = pH,
+                        scale = Scale.FILL,
+                        allowHardware = perf.hardwareBitmaps,
+                        crossfade = !perf.disableCardAnimations
+                    )
                     if (coverModel != null) {
                         AsyncImage(
-                            model = coverModel,
+                            model = posterRequest ?: coverModel,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
@@ -4184,8 +4251,18 @@ private fun UpNextCalendarCard(
             contentAlignment = Alignment.Center
         ) {
             if (activeCoverUrl.isNotBlank() && !coverFailed) {
+                val upNextModel = remember(activeCoverUrl) {
+                    ArtworkModelResolver.toCoilModel(activeCoverUrl, preferGridThumbnail = true)
+                }
+                val upNextRequest = rememberBoundedArtworkRequest(
+                    model = upNextModel,
+                    widthPx = 160,
+                    heightPx = 240,
+                    scale = Scale.FILL,
+                    crossfade = false
+                )
                 AsyncImage(
-                    model = remember(activeCoverUrl) { ArtworkModelResolver.toCoilModel(activeCoverUrl) },
+                    model = upNextRequest ?: upNextModel,
                     contentDescription = release.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -4277,8 +4354,18 @@ private fun UpNextCompactRow(
             contentAlignment = Alignment.Center
         ) {
             if (activeCoverUrl.isNotBlank() && !coverFailed) {
+                val upNextModel = remember(activeCoverUrl) {
+                    ArtworkModelResolver.toCoilModel(activeCoverUrl, preferGridThumbnail = true)
+                }
+                val upNextRequest = rememberBoundedArtworkRequest(
+                    model = upNextModel,
+                    widthPx = 160,
+                    heightPx = 240,
+                    scale = Scale.FILL,
+                    crossfade = false
+                )
                 AsyncImage(
-                    model = remember(activeCoverUrl) { ArtworkModelResolver.toCoilModel(activeCoverUrl) },
+                    model = upNextRequest ?: upNextModel,
                     contentDescription = release.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

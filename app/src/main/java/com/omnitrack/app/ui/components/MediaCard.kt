@@ -58,6 +58,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
+import coil3.size.Scale
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -277,6 +278,7 @@ fun MediaCard(
                         else -> 600 to 900
                     }
                     size(wPx, hPx)
+                    scale(Scale.FILL)
                     precision(Precision.INEXACT)
                 }
             }
@@ -491,8 +493,16 @@ fun MediaCard(
                         .align(Alignment.BottomStart)
                         .padding(start = 10.dp, bottom = 10.dp, end = 44.dp)
                 ) {
-                    AsyncImage(
+                    val clearlogoRequest = rememberBoundedArtworkRequest(
                         model = item.clearartUrl,
+                        widthPx = 360,
+                        heightPx = 120,
+                        scale = Scale.FIT,
+                        allowHardware = perf.hardwareBitmaps,
+                        crossfade = false
+                    )
+                    AsyncImage(
+                        model = clearlogoRequest ?: item.clearartUrl,
                         contentDescription = item.title,
                         modifier = Modifier
                             .fillMaxWidth(0.70f)

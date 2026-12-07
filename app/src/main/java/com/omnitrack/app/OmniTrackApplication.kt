@@ -61,6 +61,15 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         com.omnitrack.app.updater.AppUpdateNotifier.createNotificationChannel(this)
 
         val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // Launch CoverCache & Coil DiskCache index warmup immediately in parallel so concurrent
+        // home card loads never block behind first-touch DiskLruCache.initialize().
+        appScope.launch {
+            coverCache
+            runCatching {
+                val loader = coil3.SingletonImageLoader.get(this@OmniTrackApplication)
+                loader.diskCache?.openSnapshot("__omnitrack_diskcache_warmup__")?.close()
+            }
+        }
         appScope.launch {
             // Asynchronously warm up SQLite database engine and Network client off the main thread
             database.openHelper.writableDatabase

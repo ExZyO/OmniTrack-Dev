@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.search
 
+import androidx.compose.runtime.Immutable
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.model.MediaType
@@ -39,6 +40,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+@Immutable
 data class StreamingProviderChip(
     val providerId: Int,
     val name: String,

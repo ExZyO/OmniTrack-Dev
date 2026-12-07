@@ -1,0 +1,44 @@
+# OmniTrack Baseline Profile (Profgen Human-Readable Format)
+# Pre-compiles hot startup, Room, Coil 3 decoding, and Home/Library/Discover Compose paths.
+
+# Application & Activity Startup
+HSPLcom/omnitrack/app/OmniTrackApplication;->**(**)**
+HSPLcom/omnitrack/app/OmniTrackApplication$**;->**(**)**
+HSPLcom/omnitrack/app/MainActivity**;->**(**)**
+Lcom/omnitrack/app/OmniTrackApplication;
+Lcom/omnitrack/app/MainActivity;
+
+# Room Database & Hot Queries
+HSPLcom/omnitrack/app/data/db/OmniTrackDatabase**;->**(**)**
+HSPLcom/omnitrack/app/data/db/dao/MediaDao**;->**(**)**
+HSPLcom/omnitrack/app/data/repository/MediaRepository**;->**(**)**
+HSPLcom/omnitrack/app/data/preferences/PreferenceManager**;->**(**)**
+
+# Artwork Resolution, CoverCache & Downsampling
+HSPLcom/omnitrack/app/data/cache/CoverCache**;->**(**)**
+HSPLcom/omnitrack/app/data/coil/CoverCacheMapper**;->**(**)**
+HSPLcom/omnitrack/app/data/artwork/ArtworkModelResolver**;->**(**)**
+HSPLcom/omnitrack/app/data/artwork/LosslessCoverMapper**;->**(**)**
+HSPLcom/omnitrack/app/data/artwork/CoverAutoHealManager**;->**(**)**
+
+# Home, Library, Discover & Card Rendering
+HSPLcom/omnitrack/app/ui/screens/home/HomeViewModel**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/home/HomeScreenKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboardViewKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboardStateKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/home/views/DiscoverViewKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/components/MediaCardKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/components/NuvioRailPosterCardKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/components/ArtworkRequestHelperKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/components/LibraryGroupComponentsKt**;->**(**)**
+
+# Coil 3 Image Loading & Decoding Hot Paths
+HSPLcoil3/RealImageLoader**;->**(**)**
+HSPLcoil3/disk/**;->**(**)**
+HSPLcoil3/decode/**;->**(**)**
+HSPLcoil3/compose/**;->**(**)**
+HSPLcoil3/intercept/**;->**(**)**
+
+# Compose Lazy Scrolling & Pager Hot Paths
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/foundation/pager/**;->**(**)**

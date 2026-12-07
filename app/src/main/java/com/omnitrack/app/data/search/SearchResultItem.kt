@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.search
 
+import androidx.compose.runtime.Immutable
 import com.omnitrack.app.data.artwork.CoverAutoHealManager
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -9,6 +10,7 @@ import com.omnitrack.app.data.model.TrackingStatus
 /**
  * Universal search result item returned by OmniSearch across all 7 media verticals.
  */
+@Immutable
 data class SearchResultItem(
     val title: String,
     val nativeTitle: String? = null,

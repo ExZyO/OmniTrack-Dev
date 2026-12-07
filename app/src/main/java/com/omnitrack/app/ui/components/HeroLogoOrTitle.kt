@@ -65,14 +65,18 @@ fun HeroLogoOrTitle(
         when {
             showLogo && activeLogoUrl != null -> {
                 val context = LocalContext.current
-                val request = remember(activeLogoUrl, context) {
-                    ImageRequest.Builder(context)
-                        .data(activeLogoUrl)
-                        .crossfade(false)
-                        .build()
-                }
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val logoW = 720
+                val logoH = with(density) { maxLogoHeight.roundToPx() }.coerceIn(120, 360)
+                val request = rememberBoundedArtworkRequest(
+                    model = activeLogoUrl,
+                    widthPx = logoW,
+                    heightPx = logoH,
+                    scale = coil3.size.Scale.FIT,
+                    crossfade = false
+                )
                 AsyncImage(
-                    model = request,
+                    model = request ?: activeLogoUrl,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     alignment = alignment,

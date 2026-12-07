@@ -111,6 +111,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
+import coil3.size.Scale
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.enrichment.CalendarReleaseItem
 import com.omnitrack.app.data.model.MediaType
@@ -158,6 +159,12 @@ import com.omnitrack.app.ui.screens.home.views.ChimanewLibrarySheet
 import com.omnitrack.app.ui.screens.home.views.DiscoverCustomizerSheet
 import com.omnitrack.app.ui.screens.home.views.DiscoverView
 import com.omnitrack.app.ui.screens.home.views.HistoryView
+import com.omnitrack.app.ui.screens.home.views.HomeDashboardActions
+import com.omnitrack.app.ui.screens.home.views.HomeDashboardUiState
+import com.omnitrack.app.ui.screens.home.views.HomeDiscoverHighlightsState
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.collections.immutable.toImmutableSet
 import com.omnitrack.app.ui.screens.home.views.HomeCustomizerSheet
 import com.omnitrack.app.ui.screens.home.views.HomeDashboardView
 import com.omnitrack.app.ui.screens.home.views.LibraryCategorySubFilters
@@ -2577,71 +2584,254 @@ private fun HomeTabContent(
     onAddSearchResult: (SearchResultItem) -> Unit = { viewModel.addMediaFromSearch(it) },
     onAddFromQueue: ((SearchResultItem) -> Unit)? = null
 ) {
+    val scope = rememberCoroutineScope()
+
+    val hiddenRatingSourcesMap by prefManager.hiddenRatingSourcesMap.collectAsState(initial = emptyMap())
+    val homeAddonRails by viewModel.addonRails.collectAsState()
+    val catalogAddonsSettings by prefManager.catalogAddonsSettings.collectAsState(
+        initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
+    )
+    val showHeroTitleLogos by prefManager.showHeroTitleLogos.collectAsState(
+        initial = PreferenceManager.cachedShowHeroTitleLogos
+    )
+    val heroClearLogos by viewModel.heroClearLogos.collectAsState()
+    val inFlightHeroLogoKeys by viewModel.inFlightHeroLogoKeys.collectAsState()
+    val resolvedEmptyHeroLogoKeys by viewModel.resolvedEmptyHeroLogoKeys.collectAsState()
+    val watchRegionPref by prefManager.watchProviderRegion.collectAsState(
+        initial = PreferenceManager.cachedWatchProviderRegion
+    )
+    val streamingProviders by viewModel.streamingProviders.collectAsState()
+    val selectedStreamingProviderId by viewModel.selectedStreamingProviderId.collectAsState()
+    val streamingServiceTitles by viewModel.streamingServiceTitles.collectAsState()
+    val isLoadingStreamingTitles by viewModel.isLoadingStreamingTitles.collectAsState()
+    val top10TodayItems by viewModel.top10TodayItems.collectAsState()
+    val tasteMatchedSeed by viewModel.tasteMatchedSeed.collectAsState()
+    val tasteMatchedItems by viewModel.tasteMatchedItems.collectAsState()
+    val selectedCuratedRowKey by viewModel.selectedCuratedRowKey.collectAsState()
+    val curatedRowItems by viewModel.curatedRowItems.collectAsState()
+    val isLoadingCuratedRow by viewModel.isLoadingCuratedRow.collectAsState()
+    val dailyCriticsPick by viewModel.dailyCriticsPick.collectAsState()
+    val skippedSwipeKeys by viewModel.skippedSwipeKeys.collectAsState()
+    val promptCategoriesInQueue by prefManager.promptCategoriesInQueue.collectAsState(
+        initial = PreferenceManager.cachedPromptCategoriesInQueue
+    )
+    val promptGroupInQueue by prefManager.promptGroupInQueue.collectAsState(
+        initial = PreferenceManager.cachedPromptGroupInQueue
+    )
+
+    val immAllMedia = remember(allMedia) { allMedia.toImmutableList() }
+    val immTrending = remember(trendingItems) { trendingItems.toImmutableList() }
+    val immCalendar = remember(calendarReleases) { calendarReleases.toImmutableList() }
+    val immTimestamps = remember(watchedTimestamps90d) { watchedTimestamps90d.toImmutableList() }
+    val immHomeRows = remember(homeRows) { homeRows.toImmutableList() }
+    val immDiscoverShelves = remember(categoryDiscoverShelves) {
+        categoryDiscoverShelves.mapValues { it.value.toImmutableList() }.toImmutableMap()
+    }
+    val immVisibleTabs = remember(visibleFilterTabs) { visibleFilterTabs.toImmutableList() }
+    val immCategories = remember(allCategories) { allCategories.toImmutableList() }
+    val immCategoryAssignments = remember(categoryAssignments) {
+        categoryAssignments.mapValues { it.value.toImmutableSet() }.toImmutableMap()
+    }
+    val immHeroRatingsCache = remember(heroMultiRatingsCache) { heroMultiRatingsCache.toImmutableMap() }
+
+    val dashboardUiState = remember(
+        immAllMedia,
+        immTrending,
+        immCalendar,
+        immTimestamps,
+        immHomeRows,
+        immDiscoverShelves,
+        immVisibleTabs,
+        immCategories,
+        immCategoryAssignments,
+        immHeroRatingsCache,
+        heroSettings,
+        continueTrackingStyle,
+        posterStyle,
+        hasUpdateAvailable,
+        isInitialLoading,
+        fanfictionEnabled,
+        fanficNsfwMode,
+        tmdbKey
+    ) {
+        HomeDashboardUiState(
+            allMedia = immAllMedia,
+            trendingItems = immTrending,
+            calendarReleases = immCalendar,
+            watchedTimestamps90d = immTimestamps,
+            homeRows = immHomeRows,
+            categoryDiscoverShelves = immDiscoverShelves,
+            visibleFilterTabs = immVisibleTabs,
+            customCategories = immCategories,
+            categoryAssignments = immCategoryAssignments,
+            heroMultiRatingsCache = immHeroRatingsCache,
+            heroSettings = heroSettings,
+            continueTrackingStyle = continueTrackingStyle,
+            posterStyle = posterStyle,
+            hasUpdateAvailable = hasUpdateAvailable,
+            isInitialLoading = isInitialLoading,
+            isRefreshing = false,
+            fanfictionEnabled = fanfictionEnabled,
+            fanficNsfwMode = fanficNsfwMode,
+            tmdbApiKey = tmdbKey
+        )
+    }
+
+    val immAddonRails = remember(homeAddonRails) { homeAddonRails.toImmutableList() }
+    val immClearLogos = remember(heroClearLogos) { heroClearLogos.toImmutableMap() }
+    val immInFlightLogos = remember(inFlightHeroLogoKeys) { inFlightHeroLogoKeys.toImmutableSet() }
+    val immResolvedEmptyLogos = remember(resolvedEmptyHeroLogoKeys) { resolvedEmptyHeroLogoKeys.toImmutableSet() }
+    val immHiddenRatingSources = remember(hiddenRatingSourcesMap) {
+        hiddenRatingSourcesMap.mapValues { it.value.toImmutableSet() }.toImmutableMap()
+    }
+    val immStreamingProviders = remember(streamingProviders) { streamingProviders.toImmutableList() }
+    val immStreamingTitles = remember(streamingServiceTitles) { streamingServiceTitles.toImmutableList() }
+    val immTop10Today = remember(top10TodayItems) { top10TodayItems.toImmutableList() }
+    val immTasteMatched = remember(tasteMatchedItems) { tasteMatchedItems.toImmutableList() }
+    val immCuratedItems = remember(curatedRowItems) { curatedRowItems.toImmutableList() }
+    val immSkippedSwipeKeys = remember(skippedSwipeKeys) { skippedSwipeKeys.toImmutableSet() }
+
+    val highlightsState = remember(
+        immAddonRails,
+        catalogAddonsSettings,
+        showHeroTitleLogos,
+        immClearLogos,
+        immInFlightLogos,
+        immResolvedEmptyLogos,
+        immHiddenRatingSources,
+        watchRegionPref,
+        immStreamingProviders,
+        selectedStreamingProviderId,
+        immStreamingTitles,
+        isLoadingStreamingTitles,
+        immTop10Today,
+        tasteMatchedSeed,
+        immTasteMatched,
+        selectedCuratedRowKey,
+        immCuratedItems,
+        isLoadingCuratedRow,
+        dailyCriticsPick,
+        immSkippedSwipeKeys,
+        promptCategoriesInQueue,
+        promptGroupInQueue
+    ) {
+        HomeDiscoverHighlightsState(
+            addonRails = immAddonRails,
+            catalogAddonsSettings = catalogAddonsSettings,
+            showHeroTitleLogos = showHeroTitleLogos,
+            heroClearLogos = immClearLogos,
+            inFlightHeroLogoKeys = immInFlightLogos,
+            resolvedEmptyHeroLogoKeys = immResolvedEmptyLogos,
+            hiddenRatingSourcesMap = immHiddenRatingSources,
+            watchRegionPref = watchRegionPref,
+            streamingProviders = immStreamingProviders,
+            selectedStreamingProviderId = selectedStreamingProviderId,
+            streamingServiceTitles = immStreamingTitles,
+            isLoadingStreamingTitles = isLoadingStreamingTitles,
+            top10TodayItems = immTop10Today,
+            tasteMatchedSeed = tasteMatchedSeed,
+            tasteMatchedItems = immTasteMatched,
+            selectedCuratedRowKey = selectedCuratedRowKey,
+            curatedRowItems = immCuratedItems,
+            isLoadingCuratedRow = isLoadingCuratedRow,
+            dailyCriticsPick = dailyCriticsPick,
+            skippedSwipeKeys = immSkippedSwipeKeys,
+            promptCategoriesInQueue = promptCategoriesInQueue,
+            promptGroupInQueue = promptGroupInQueue
+        )
+    }
+
+    val dashboardActions = remember(
+        viewModel,
+        prefManager,
+        tmdbKey,
+        heroSettings,
+        onItemClick,
+        onOpenCalendar,
+        onOpenCustomizer,
+        onOpenHeatmap,
+        onOpenSearch,
+        onOpenUpdate,
+        onNavigateToLibraryCategory,
+        onNavigateToCustomCategory,
+        onNavigateToDiscover,
+        onNavigateToHistory,
+        onAddSearchResult,
+        onAddFromQueue
+    ) {
+        HomeDashboardActions(
+            onItemClick = onItemClick,
+            onPreviewSearchItem = { searchItem ->
+                EphemeralPreviewHolder.previewItem = searchItem.toMediaItemEntity()
+                onItemClick(-1L)
+            },
+            onQuickProgress = { viewModel.incrementProgress(it) },
+            onMarkCompleted = { viewModel.markCompleted(it) },
+            onSetStatus = { summary, status -> viewModel.setMediaStatus(summary, status) },
+            onAddSearchItem = { onAddSearchResult(it) },
+            onAddFromQueue = onAddFromQueue,
+            onRequestDiscoverShelf = { rowKey -> viewModel.loadHomeDiscoverShelf(rowKey, tmdbKey) },
+            onLoadMoreDiscoverShelf = { rowKey -> viewModel.loadMoreHomeDiscoverShelf(rowKey, tmdbKey) },
+            onOpenCalendar = onOpenCalendar,
+            onOpenCustomizer = onOpenCustomizer,
+            onOpenHeatmap = onOpenHeatmap,
+            onOpenSearch = onOpenSearch,
+            onOpenUpdate = onOpenUpdate,
+            onNavigateToLibraryCategory = onNavigateToLibraryCategory,
+            onNavigateToCustomCategory = onNavigateToCustomCategory,
+            onNavigateToDiscover = onNavigateToDiscover,
+            onNavigateToHistory = onNavigateToHistory,
+            onRefresh = {
+                viewModel.loadHomeTrending(force = true)
+                viewModel.loadReleaseCalendar(force = true)
+                viewModel.loadDiscoverHighlights(
+                    mediaFilter = heroSettings.defaultCategory,
+                    regionPref = PreferenceManager.cachedWatchProviderRegion,
+                    tmdbApiKey = tmdbKey,
+                    force = true
+                )
+            },
+            onPrefetchLocalHeroRatings = { heroItem ->
+                val cached = viewModel.heroMultiRatingsCache.value[
+                    heroRatingsCacheKey(heroItem.id, heroItem.mediaType, heroItem.title)
+                ]
+                viewModel.prefetchLocalHeroRatings(heroItem, cached, prefManager)
+            },
+            onPrefetchSearchHeroRatings = { searchItem ->
+                val cached = viewModel.heroMultiRatingsCache.value[
+                    heroRatingsCacheKey(null, searchItem.mediaType, searchItem.title)
+                ]
+                viewModel.prefetchSearchHeroRatings(searchItem, cached, prefManager)
+            },
+            onResolveHeroClearLogos = { pairs -> viewModel.resolveHeroClearLogos(pairs) },
+            onLoadDiscoverHighlights = { mediaFilter, regionPref, key ->
+                viewModel.loadDiscoverHighlights(mediaFilter, regionPref, key)
+            },
+            onBuildSwipeQueue = { items -> viewModel.buildSwipeQueue(items) },
+            onSelectStreamingProvider = { provId, regionPref, cat, key ->
+                viewModel.selectStreamingProvider(provId, regionPref, cat, key)
+            },
+            onSelectWatchRegion = { chosen ->
+                scope.launch { prefManager.setWatchProviderRegion(chosen) }
+            },
+            onSelectCuratedRow = { rowKey, key -> viewModel.selectCuratedRow(rowKey, key) },
+            onSkipSwipeQueueItem = { picked -> viewModel.skipSwipeQueueItem(picked) },
+            onUnskipSwipeQueueItem = { restored -> viewModel.unskipSwipeQueueItem(restored) },
+            onUndoAddSwipeQueueItem = { undone -> viewModel.undoAddSwipeQueueItem(undone) },
+            onTogglePromptCategoriesInQueue = { enabled ->
+                scope.launch { prefManager.setPromptCategoriesInQueue(enabled) }
+            },
+            onTogglePromptGroupInQueue = { enabled ->
+                scope.launch { prefManager.setPromptGroupInQueue(enabled) }
+            }
+        )
+    }
+
     HomeDashboardView(
-        allMedia = allMedia,
-        trendingItems = trendingItems,
-        calendarReleases = calendarReleases,
-        watchedTimestamps90d = watchedTimestamps90d,
-        homeRows = homeRows,
-        heroSettings = heroSettings,
-        continueTrackingStyle = continueTrackingStyle,
-        categoryDiscoverShelves = categoryDiscoverShelves,
-        hasUpdateAvailable = hasUpdateAvailable,
-        onItemClick = onItemClick,
-        onPreviewSearchItem = { searchItem ->
-            EphemeralPreviewHolder.previewItem = searchItem.toMediaItemEntity()
-            onItemClick(-1L)
-        },
-        onQuickProgress = { viewModel.incrementProgress(it) },
-        onMarkCompleted = { viewModel.markCompleted(it) },
-        onSetStatus = { summary, status -> viewModel.setMediaStatus(summary, status) },
-        onAddSearchItem = { onAddSearchResult(it) },
-        onAddFromQueue = onAddFromQueue,
-        onRequestDiscoverShelf = { rowKey ->
-            viewModel.loadHomeDiscoverShelf(rowKey, tmdbKey)
-        },
-        onLoadMoreDiscoverShelf = { rowKey ->
-            viewModel.loadMoreHomeDiscoverShelf(rowKey, tmdbKey)
-        },
-        onOpenCalendar = onOpenCalendar,
-        onOpenCustomizer = onOpenCustomizer,
-        onOpenHeatmap = onOpenHeatmap,
-        onOpenSearch = onOpenSearch,
-        onOpenUpdate = onOpenUpdate,
-        onNavigateToLibraryCategory = onNavigateToLibraryCategory,
-        onNavigateToDiscover = onNavigateToDiscover,
-        onNavigateToHistory = onNavigateToHistory,
-        homeListState = homeListState,
-        posterStyle = posterStyle,
-        isInitialLoading = isInitialLoading,
-        isRefreshing = false,
-        onRefresh = {
-            viewModel.loadHomeTrending(force = true)
-            viewModel.loadReleaseCalendar(force = true)
-            viewModel.loadDiscoverHighlights(
-                mediaFilter = heroSettings.defaultCategory,
-                regionPref = PreferenceManager.cachedWatchProviderRegion,
-                tmdbApiKey = tmdbKey,
-                force = true
-            )
-        },
-        fanfictionEnabled = fanfictionEnabled,
-        visibleFilterTabs = visibleFilterTabs,
-        fanficNsfwMode = fanficNsfwMode,
-        customCategories = allCategories,
-        categoryAssignments = categoryAssignments,
-        onNavigateToCustomCategory = onNavigateToCustomCategory,
-        heroMultiRatingsCache = heroMultiRatingsCache,
-        onPrefetchLocalHeroRatings = { heroItem ->
-            val cached = heroMultiRatingsCache[heroRatingsCacheKey(heroItem.id, heroItem.mediaType, heroItem.title)]
-            viewModel.prefetchLocalHeroRatings(heroItem, cached, prefManager)
-        },
-        onPrefetchSearchHeroRatings = { searchItem ->
-            val cached = heroMultiRatingsCache[heroRatingsCacheKey(null, searchItem.mediaType, searchItem.title)]
-            viewModel.prefetchSearchHeroRatings(searchItem, cached, prefManager)
-        },
-        homeViewModel = viewModel,
-        tmdbApiKey = tmdbKey
+        state = dashboardUiState,
+        highlights = highlightsState,
+        actions = dashboardActions,
+        homeListState = homeListState
     )
 }
 
@@ -3091,15 +3281,12 @@ private fun LibraryListRow(
             ?: if (perf.downsampleGridCovers) LosslessCoverMapper.toGridThumbnailUrl(item.coverUrl)
             else LosslessCoverMapper.toLosslessUrl(item.coverUrl)
     }
-    val rowImageRequest = remember(coverModel, perf.downsampleGridCovers, perf.hardwareBitmaps, perf.disableCardAnimations) {
+    val rowImageRequest = remember(coverModel, perf.hardwareBitmaps, perf.disableCardAnimations) {
         ImageRequest.Builder(context)
             .data(coverModel)
-            .apply {
-                if (perf.downsampleGridCovers) {
-                    size(180, 265)
-                    precision(Precision.INEXACT)
-                }
-            }
+            .size(180, 265)
+            .scale(Scale.FILL)
+            .precision(Precision.INEXACT)
             .allowHardware(perf.hardwareBitmaps)
             .crossfade(!perf.disableCardAnimations)
             .build()

@@ -84,6 +84,7 @@ jobs:
           mkdir -p release-output
           cp app/build/outputs/apk/release/app-release.apk release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk
           cp app/build/outputs/apk/debug/app-debug.apk release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk
+          unzip -l release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk | grep "assets/dexopt/baseline.prof" || (echo "ERROR: baseline.prof missing from release APK!" && exit 1)
           RELEASE_SHA256=$(sha256sum "release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}.apk" | awk '{print $1}')
           DEBUG_SHA256=$(sha256sum "release-output/OmniTrackPlus-${{ steps.release_info.outputs.tag }}-debug.apk" | awk '{print $1}')
           COMMIT_SUBJ=$(git log -1 --pretty=%s)

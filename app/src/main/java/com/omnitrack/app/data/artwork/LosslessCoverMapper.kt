@@ -100,4 +100,19 @@ object LosslessCoverMapper {
         }
         return clean
     }
+
+    /**
+     * Hero-banner-friendly URL normalization: keeps backdrops sharp on Home & Discover
+     * without downloading 4K `/original/` masters on phones. Details & Fullscreen keep `toLosslessUrl`.
+     */
+    fun toHeroBackdropUrl(url: String): String {
+        var clean = url.trim()
+        if (clean.startsWith("http://")) {
+            clean = clean.replaceFirst("http://", "https://")
+        }
+        if (clean.contains("image.tmdb.org/t/p/")) {
+            clean = clean.replace(Regex("/t/p/(?:w(?:92|154|185|300|342|500|780)|original)/"), "/t/p/w1280/")
+        }
+        return clean
+    }
 }

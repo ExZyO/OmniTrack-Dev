@@ -638,8 +638,18 @@ fun ReleaseCalendarScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (activeCoverUrl.isNotBlank() && !coverFailed) {
+                                    val thumbModel = remember(activeCoverUrl) {
+                                        ArtworkModelResolver.toCoilModel(activeCoverUrl, preferGridThumbnail = true)
+                                    }
+                                    val thumbRequest = com.omnitrack.app.ui.components.rememberBoundedArtworkRequest(
+                                        model = thumbModel,
+                                        widthPx = 312,
+                                        heightPx = 180,
+                                        scale = coil3.size.Scale.FILL,
+                                        crossfade = false
+                                    )
                                     AsyncImage(
-                                        model = remember(activeCoverUrl) { ArtworkModelResolver.toCoilModel(activeCoverUrl) },
+                                        model = thumbRequest ?: thumbModel,
                                         contentDescription = item.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier

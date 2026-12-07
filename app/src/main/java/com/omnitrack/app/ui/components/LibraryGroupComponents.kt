@@ -92,11 +92,19 @@ private fun GroupPreviewCoverTile(
     val coilModel = remember(rawCover) {
         ArtworkModelResolver.toCoilModel(rawCover, preferGridThumbnail = true)
     }
+    val thumbSizePx = if (mini) 220 else 360
+    val thumbRequest = rememberBoundedArtworkRequest(
+        model = coilModel,
+        widthPx = thumbSizePx,
+        heightPx = (thumbSizePx * 1.45f).toInt(),
+        scale = coil3.size.Scale.FILL,
+        crossfade = false
+    )
     var loadFailed by remember(coilModel) { mutableStateOf(false) }
 
-    if (coilModel != null && !loadFailed) {
+    if (thumbRequest != null && !loadFailed) {
         AsyncImage(
-            model = coilModel,
+            model = thumbRequest,
             contentDescription = item?.title,
             contentScale = ContentScale.Crop,
             onError = { loadFailed = true },

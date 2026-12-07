@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.addons
 
+import androidx.compose.runtime.Immutable
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
+@Immutable
 data class AddonCatalogRail(
     val railId: String,
     val addonId: String,

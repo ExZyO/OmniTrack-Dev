@@ -36,6 +36,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.size.Precision
+import coil3.size.Scale
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.artwork.CoverAutoHealManager
@@ -160,6 +161,7 @@ fun NuvioRailPosterCard(
                             val wPx = with(density) { cardWidth.roundToPx() }.coerceIn(180, 600)
                             val hPx = with(density) { resolvedHeight.roundToPx() }.coerceIn(220, 800)
                             size(wPx, hPx)
+                            scale(Scale.FILL)
                             precision(Precision.INEXACT)
                         }
                     }

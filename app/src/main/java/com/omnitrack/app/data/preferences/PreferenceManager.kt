@@ -353,6 +353,7 @@ data class InstalledCatalogAddon(
     val catalogs: List<CatalogAddonCatalogDef> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class CatalogAddonsSettings(
     val addons: List<InstalledCatalogAddon> = emptyList(),
@@ -421,6 +422,7 @@ enum class HomeRowKey(val displayName: String, val description: String) {
     DISCOVER_FANFICTION("Popular Fanfiction", "Most-kudosed AO3 works & crossovers")
 }
 
+@Immutable
 @Serializable
 data class HomeRowItem(
     val key: HomeRowKey,
@@ -488,6 +490,7 @@ enum class ContinueTrackingStyle(val displayName: String, val description: Strin
     }
 }
 
+@Immutable
 data class HomeHeroSettings(
     val showHero: Boolean = true,
     val heroSource: HomeHeroSource = HomeHeroSource.CONTINUE,
@@ -633,6 +636,7 @@ enum class TriStateFilter {
     }
 }
 
+@Immutable
 @Serializable
 data class CachedMultiRatings(
     val imdbScore: Float? = null,
