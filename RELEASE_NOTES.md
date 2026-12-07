@@ -2,20 +2,19 @@
 
 **Moon+ Reader Pro sync, External Readers / Local EPUB library, Nuvio quick-launch, and Chimanew integration** are **Beta / Experimental** features. Because they rely on third-party apps, local device storage access, and external backup formats that vary across devices and app versions, they **may not work as expected and may be buggy**. Please create a full `.omnibk` backup before enabling them and **use them at your own risk**.
 
-## What's New in v1.1.2 (User-Friendly)
+## What's New in v1.1.3 (User-Friendly)
 
-- **Buttery-Smooth Home, Library & Discover Scrolling:** Fixed oversized 4K image decoding on small Home Hero, Continue Tracking, Up Next, Group mosaic, Calendar, Library, and Discover cards so scrolling stays smooth without memory spikes or mid-scroll stutters.
-- **Full-Quality Details & Cover Viewer Preserved:** Home and grid cards decode at sharp screen-matched sizes without color banding, while opening any title's Details page or fullscreen cover viewer continues to load full original artwork quality.
-- **Faster App Startup & Mid-Range Device Optimization:** Eliminated startup image-cache stalls and bundled an ahead-of-time optimization profile so Home scrolling, database queries, and artwork loading run smoothly right from install on mid-range and flagship devices alike.
-- **Cleaner Home Layout Updates:** Split and stabilized the Home dashboard layout so updating one shelf or hero slide no longer triggers heavy work across unrelated rows.
+- **Faster Cold Launch & Zero Startup Cache Stalls:** Pre-warmed the network response cache in the background at app startup so initial data and cover requests start right away without stalling behind each other.
+- **Smoother Discover, Details & Home Navigation:** Broke up oversized screen layouts across Home, Discover, Library, and title Details pages so Android compiles and optimizes every major screen cleanly without frame drops or sluggish transitions.
+- **Quiet, Steady Cover Auto-Healing:** Paced automatic Hardcover cover repairs and batched library updates so background artwork fixes no longer hit rate limits or trigger extra refreshes while scrolling.
 
 ## Technical Details
 
-- **Bounded Coil 3 Artwork Sizing (`Scale.FILL` + `Precision.INEXACT`):**
-  - Added `ArtworkRequestHelper` (`buildBoundedArtworkRequest`, `rememberBoundedArtworkRequest`, `computeHeroBannerBoundsPx`) and `LosslessCoverMapper.toHeroBackdropUrl` / `ArtworkModelResolver.toHeroBackdropModel` (`w1280` cap for TMDb Home/Discover backdrops).
-  - Applied unconditional bounded `Scale.FILL` + `Precision.INEXACT` decoding and `preferGridThumbnail = true` across Home Hero pre-warming and layers, `MainActivity` cold-start slide-0 preload, `ContinueTrackingCard` (Card, Wide, and Poster modes), `UpNextCalendarCard`, `UpNextCompactRow`, Continue Action Sheet thumbnail, `LibraryGroupComponents` mosaic tiles, `ReleaseCalendarSheet`, `DiscoverView`, `DiscoverEnhancements`, `MediaCard`, `NuvioRailPosterCard`, and `HomeScreen` list rows, while keeping `DetailScreen` and `FullScreenCoverViewerDialog` on full `/original/` resolution and `Bitmap.Config.HARDWARE`.
-- **Home Dashboard Composable Refactor & Stability:**
-  - Added `kotlinx-collections-immutable` (`0.3.8`) and `HomeDashboardState.kt` (`@Immutable` `HomeDashboardUiState`, `@Immutable` `HomeDiscoverHighlightsState`, `@Stable` `HomeDashboardActions`), annotated nested Home/Discover models with `@Immutable`, removed `HomeViewModel` and `PreferenceManager` from `HomeDashboardView` / `HomeHeroCarouselSection`, and extracted `HomeHeroCarouselSection` with immutable collection types to eliminate mid-scroll 15 MB ART JIT stalls (`t9.b5.j`).
-- **Parallel Startup Cache Warmup & Baseline Profile:**
-  - Warmed up `CoverCache` and Coil's `DiskCache` (`DiskLruCache.initialize()`) in a dedicated parallel `Dispatchers.IO` coroutine in `OmniTrackApplication.onCreate()` to eliminate 120–137 ms startup monitor contention.
-  - Added `androidx.profileinstaller` (`1.4.1`) and `app/src/main/baseline-prof.txt` (`HomeDashboard**;->**(**)**`) covering startup, Room DAOs, `CoverCache`, Coil 3 decoding, and Home/Library/Discover Compose hot paths (verified non-empty `assets/dexopt/baseline.prof` inside the release APK).
+- **Parallel OkHttp `DiskLruCache` Startup Initialization:**
+  - Updated `OmniTrackApplication.onCreate()` to call `NetworkClient.getClient(this@OmniTrackApplication).cache?.initialize()` inside its own parallel `Dispatchers.IO` warmup coroutine wrapped in `runCatching`, eliminating the 228–239 ms monitor contention previously blocking startup worker threads.
+- **Composable Refactoring Under ART's 16,384-Instruction Limit & Baseline Profile Update:**
+  - Extracted top-level `@Composable` sections, `LazyListScope` helpers, state holders, and modal hosts across `DiscoverView` (`26,938` -> split cleanly below threshold), `DetailScreen` (`DetailScreen$14` `20,512` -> `DetailScrollBody`, section builders, headers, and modal hosts), `HomeScreen`, and `HomeDashboardView` so ART and Profgen AOT-compile all hot paths cleanly with zero `Method exceeds compiler instruction limit` warnings.
+  - Added `HSPLcom/omnitrack/app/ui/screens/detail/DetailScreenKt**;->**(**)` to `app/src/main/baseline-prof.txt`.
+- **Hardcover Rate Limiting & Debounced Batch Room Cover Healing:**
+  - Tightened `NetworkPacer` (`hardcoverSemaphore = Semaphore(1)`, `HARDCOVER_MIN_INTERVAL_MS = 1150L`, `notifyHardcoverRateLimited`) and added HTTP `429` `Retry-After` single-retry handling in `HardcoverApiClient.executeGraphQl`.
+  - Added `MediaDao.updateMediaList` / `MediaRepository.updateMediaList` and updated `CoverAutoHealManager` to serialize heals (`healSemaphore = Semaphore(1)` with `250 ms` spacing) and persist updates through a `2,000 ms` debounced `flushPendingDbHeals` Room batch write so background healing does not thrash `allMedia` mid-scroll.
