@@ -2741,7 +2741,7 @@ private fun HomeTabContent(
         )
     }
 
-    val latestHeroRatingsCache = rememberUpdatedState(heroMultiRatingsCache)
+    val latestHeroRatingsCache = androidx.compose.runtime.rememberUpdatedState(heroMultiRatingsCache)
     val dashboardActions = remember(
         viewModel,
         prefManager,
