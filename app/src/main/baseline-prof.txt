@@ -24,8 +24,7 @@ HSPLcom/omnitrack/app/data/artwork/CoverAutoHealManager**;->**(**)**
 # Home, Library, Discover & Card Rendering
 HSPLcom/omnitrack/app/ui/screens/home/HomeViewModel**;->**(**)**
 HSPLcom/omnitrack/app/ui/screens/home/HomeScreenKt**;->**(**)**
-HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboardViewKt**;->**(**)**
-HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboardStateKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/screens/home/views/HomeDashboard**;->**(**)**
 HSPLcom/omnitrack/app/ui/screens/home/views/DiscoverViewKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/MediaCardKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/NuvioRailPosterCardKt**;->**(**)**

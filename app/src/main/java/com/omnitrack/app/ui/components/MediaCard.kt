@@ -266,25 +266,23 @@ fun MediaCard(
 
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
 
-    val cardRequest = remember(activeModel, isLandscape, isDenseGrid, downsampleCovers, perf.hardwareBitmaps, perf.disableCardAnimations) {
+    val cardRequest = remember(activeModel, isLandscape, isDenseGrid, perf.hardwareBitmaps, perf.disableCardAnimations) {
         if (activeModel == null) null
-        else ImageRequest.Builder(context)
-            .data(activeModel)
-            .apply {
-                if (downsampleCovers) {
-                    val (wPx, hPx) = when {
-                        isLandscape -> 800 to 450
-                        isDenseGrid -> 380 to 560
-                        else -> 600 to 900
-                    }
-                    size(wPx, hPx)
-                    scale(Scale.FILL)
-                    precision(Precision.INEXACT)
-                }
+        else {
+            val (wPx, hPx) = when {
+                isLandscape -> 800 to 450
+                isDenseGrid -> 380 to 560
+                else -> 600 to 900
             }
-            .allowHardware(perf.hardwareBitmaps)
-            .crossfade(!perf.disableCardAnimations)
-            .build()
+            ImageRequest.Builder(context)
+                .data(activeModel)
+                .size(wPx, hPx)
+                .scale(Scale.FILL)
+                .precision(Precision.INEXACT)
+                .allowHardware(perf.hardwareBitmaps)
+                .crossfade(!perf.disableCardAnimations)
+                .build()
+        }
     }
 
     Column(

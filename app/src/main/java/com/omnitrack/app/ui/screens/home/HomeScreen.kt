@@ -2824,6 +2824,9 @@ private fun HomeTabContent(
             },
             onTogglePromptGroupInQueue = { enabled ->
                 scope.launch { prefManager.setPromptGroupInQueue(enabled) }
+            },
+            onSaveLastHeroSnapshot = { banner, logo ->
+                scope.launch { prefManager.saveLastHeroSnapshot(banner, logo) }
             }
         )
     }

@@ -109,5 +109,6 @@ class HomeDashboardActions(
     val onUnskipSwipeQueueItem: (SearchResultItem) -> Unit = {},
     val onUndoAddSwipeQueueItem: (SearchResultItem) -> Unit = {},
     val onTogglePromptCategoriesInQueue: (Boolean) -> Unit = {},
-    val onTogglePromptGroupInQueue: (Boolean) -> Unit = {}
+    val onTogglePromptGroupInQueue: (Boolean) -> Unit = {},
+    val onSaveLastHeroSnapshot: (String, String?) -> Unit = { _, _ -> }
 )

@@ -177,6 +177,10 @@ import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextMuted
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -188,6 +192,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@androidx.compose.runtime.Immutable
 private sealed interface HomeHeroSlide {
     data class LocalSlide(val item: MediaCardSummary) : HomeHeroSlide
     data class TrendingSlide(val item: SearchResultItem) : HomeHeroSlide
@@ -276,9 +281,6 @@ fun HomeDashboardView(
     val scope = rememberCoroutineScope()
     val perf = LocalPerformanceSettings.current
     val heroContext = LocalContext.current
-    val heroPrefManager = remember(heroContext) {
-        (heroContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
-    }
     val hiddenRatingSourcesMap = highlights.hiddenRatingSourcesMap
     val homeAddonRails = highlights.addonRails
     val catalogAddonsSettings = highlights.catalogAddonsSettings
@@ -650,7 +652,7 @@ fun HomeDashboardView(
             }
         }
 
-        if (heroSettings.slideCount <= 0) ordered else ordered.take(heroSettings.slideCount.coerceIn(1, 50))
+        (if (heroSettings.slideCount <= 0) ordered else ordered.take(heroSettings.slideCount.coerceIn(1, 50))).toImmutableList()
     }
 
     val statsSnapshot = remember(allMedia, watchedTimestamps90d) {
@@ -739,7 +741,6 @@ fun HomeDashboardView(
                         heroRefreshAlpha = { heroRefreshAlpha.value },
                         pullDistanceFraction = { pullState.distanceFraction },
                         homeListState = homeListState,
-                        heroPrefManager = heroPrefManager,
                         actions = actions
                     )
                 }
@@ -1766,19 +1767,19 @@ private data class ResolvedHomeHeroSlide(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeHeroCarouselSection(
-    activeHeroSlides: List<HomeHeroSlide>,
+    activeHeroSlides: ImmutableList<HomeHeroSlide>,
     activeHeroSettings: HomeHeroSettings,
-    activeAllMedia: List<MediaCardSummary>,
-    activeHeroRatingsCache: Map<String, CachedMultiRatings>,
+    activeAllMedia: ImmutableList<MediaCardSummary>,
+    activeHeroRatingsCache: ImmutableMap<String, CachedMultiRatings>,
     activeIsRefreshing: Boolean,
     localRefreshing: Boolean,
     isInitialLoading: Boolean,
     trendingItemsNotEmpty: Boolean,
     showHeroTitleLogos: Boolean,
-    heroClearLogos: Map<String, String>,
-    inFlightHeroLogoKeys: Set<String>,
-    resolvedEmptyHeroLogoKeys: Set<String>,
-    hiddenRatingSourcesMap: Map<String, Set<String>>,
+    heroClearLogos: ImmutableMap<String, String>,
+    inFlightHeroLogoKeys: ImmutableSet<String>,
+    resolvedEmptyHeroLogoKeys: ImmutableSet<String>,
+    hiddenRatingSourcesMap: ImmutableMap<String, ImmutableSet<String>>,
     appliedRefreshNonce: Int,
     lastHandledRefreshNonce: Int,
     onUpdateLastHandledRefreshNonce: (Int) -> Unit,
@@ -1787,7 +1788,6 @@ private fun HomeHeroCarouselSection(
     heroRefreshAlpha: () -> Float,
     pullDistanceFraction: () -> Float,
     homeListState: LazyListState,
-    heroPrefManager: PreferenceManager?,
     actions: HomeDashboardActions
 ) {
     val perf = LocalPerformanceSettings.current
@@ -2244,7 +2244,7 @@ private fun HomeHeroCarouselSection(
                                 val snapLogo = resolved.heroClearLogoUrl
                                 LaunchedEffect(snapBanner, snapLogo) {
                                     if (!snapBanner.isNullOrBlank()) {
-                                        heroPrefManager?.saveLastHeroSnapshot(snapBanner, snapLogo)
+                                        actions.onSaveLastHeroSnapshot(snapBanner, snapLogo)
                                     }
                                 }
                             }
