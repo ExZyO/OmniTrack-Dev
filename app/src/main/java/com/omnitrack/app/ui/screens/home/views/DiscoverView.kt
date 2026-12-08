@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -400,7 +401,7 @@ fun DiscoverView(
         )
     }
 
-    val gridState = rememberLazyGridState(
+    val gridState = homeViewModel?.discoverGridState ?: rememberLazyGridState(
         initialFirstVisibleItemIndex = homeViewModel?.discoverGridScrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = homeViewModel?.discoverGridScrollOffset ?: 0
     )
@@ -1566,10 +1567,28 @@ private fun DiscoverBrowseFeedSection(
     onAddMedia: (SearchResultItem) -> Unit,
     onOpenCustomizer: () -> Unit
 ) {
-    val browseListState = rememberLazyListState()
+    val browseListState = homeViewModel?.discoverBrowseListState ?: rememberLazyListState()
+    var localLastResetKey by rememberSaveable { mutableStateOf("${selectedFilter.name}|${discoverSettings.layoutStyle.name}") }
     LaunchedEffect(selectedFilter, discoverSettings.layoutStyle) {
-        browseListState.scrollToItem(0)
-        gridState.scrollToItem(0)
+        if (homeViewModel != null) {
+            val prevFilter = homeViewModel.discoverLastResetFilter
+            val prevLayout = homeViewModel.discoverLastResetLayout
+            homeViewModel.discoverLastResetFilter = selectedFilter
+            homeViewModel.discoverLastResetLayout = discoverSettings.layoutStyle
+            if ((prevFilter != null && prevFilter != selectedFilter) ||
+                (prevLayout != null && prevLayout != discoverSettings.layoutStyle)
+            ) {
+                browseListState.scrollToItem(0)
+                gridState.scrollToItem(0)
+            }
+        } else {
+            val nextKey = "${selectedFilter.name}|${discoverSettings.layoutStyle.name}"
+            if (localLastResetKey != nextKey) {
+                localLastResetKey = nextKey
+                browseListState.scrollToItem(0)
+                gridState.scrollToItem(0)
+            }
+        }
     }
 
     val activeDefs: List<DiscoverShelfDef> = remember(

@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home.views
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +117,7 @@ fun SettingsView(
     onOpenFanficSites: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
     onOpenAboutLicenses: () -> Unit = {},
+    scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -328,7 +330,7 @@ fun SettingsView(
             .fillMaxSize()
             .background(AmoledBlack)
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp)
             .padding(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)

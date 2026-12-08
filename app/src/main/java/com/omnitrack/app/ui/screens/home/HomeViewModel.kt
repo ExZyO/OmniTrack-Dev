@@ -1,6 +1,11 @@
 package com.omnitrack.app.ui.screens.home
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.omnitrack.app.ui.components.NavDestination
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -209,9 +214,22 @@ class HomeViewModel(
     var discoverLastEffectiveFilter: MediaType? = null
     var discoverGridScrollIndex: Int = 0
     var discoverGridScrollOffset: Int = 0
+    var discoverLastResetFilter: MediaType? = null
+    var discoverLastResetLayout: Any? = null
 
-    // Hoisted Library & Home scroll states so returning from Details preserves exact scroll position
+    // Hoisted navigation, active tab, & scroll states so Back navigation preserves exact screen and scroll offset everywhere
+    var currentNavDestination by mutableStateOf(NavDestination.HOME)
+    var pendingLibraryTabKey by mutableStateOf<String?>(null)
+    var savedLibraryTabKey by mutableStateOf<String?>(null)
+    var savedLibraryPageIndex by mutableIntStateOf(0)
+    var isLibrarySearchVisible by mutableStateOf(false)
+    var librarySearchQuery by mutableStateOf("")
+    var libraryDebouncedSearchQuery by mutableStateOf("")
     val homeListState = androidx.compose.foundation.lazy.LazyListState()
+    val discoverBrowseListState = androidx.compose.foundation.lazy.LazyListState()
+    val discoverGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
+    val historyListState = androidx.compose.foundation.lazy.LazyListState()
+    val settingsScrollState = androidx.compose.foundation.ScrollState(initial = 0)
     val tabGridStates = mutableMapOf<String, androidx.compose.foundation.lazy.grid.LazyGridState>()
     val tabListStates = mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>()
     var cachedLibraryUnsearchedKey: Any? = null

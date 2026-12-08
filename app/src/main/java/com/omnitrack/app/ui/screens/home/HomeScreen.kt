@@ -80,7 +80,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -266,8 +265,10 @@ private class HomeLibraryFilterState(
 }
 
 @Stable
-private class HomeScreenUiModalState {
-    var currentNavDestination by mutableStateOf(NavDestination.HOME)
+private class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
+    var currentNavDestination: NavDestination
+        get() = viewModel.currentNavDestination
+        set(value) { viewModel.currentNavDestination = value }
     var showDiagnostics by mutableStateOf(false)
     var availableUpdate by mutableStateOf<AppRelease?>(null)
     var showUpdateSheet by mutableStateOf(false)
@@ -282,17 +283,27 @@ private class HomeScreenUiModalState {
     var showCustomEntrySheet by mutableStateOf(false)
     var customEntryInitTitle by mutableStateOf("")
     var customEntryInitType by mutableStateOf(MediaType.NOVEL)
-    var isSearchVisible by mutableStateOf(false)
+    var isSearchVisible: Boolean
+        get() = viewModel.isLibrarySearchVisible
+        set(value) { viewModel.isLibrarySearchVisible = value }
     var searchFocusTrigger by mutableIntStateOf(0)
-    var searchQuery by mutableStateOf("")
-    var debouncedSearchQuery by mutableStateOf("")
+    var searchQuery: String
+        get() = viewModel.librarySearchQuery
+        set(value) { viewModel.librarySearchQuery = value }
+    var debouncedSearchQuery: String
+        get() = viewModel.libraryDebouncedSearchQuery
+        set(value) { viewModel.libraryDebouncedSearchQuery = value }
     var isLibraryMultiSelect by mutableStateOf(false)
     var isHistoryMultiSelect by mutableStateOf(false)
     var selectedLibraryIds by mutableStateOf(setOf<Long>())
     var artworkPickerMediaId by mutableStateOf<Long?>(null)
     var showBatchDeleteConfirm by mutableStateOf(false)
-    var pendingLibraryTabKey by mutableStateOf<String?>(null)
-    var savedLibraryTabKey by mutableStateOf<String?>(null)
+    var pendingLibraryTabKey: String?
+        get() = viewModel.pendingLibraryTabKey
+        set(value) { viewModel.pendingLibraryTabKey = value }
+    var savedLibraryTabKey: String?
+        get() = viewModel.savedLibraryTabKey
+        set(value) { viewModel.savedLibraryTabKey = value }
     var showFanficImportSheet by mutableStateOf(false)
     var fanficImportInitialTab by mutableIntStateOf(0)
     var fanficImportInitialUrl by mutableStateOf("")
@@ -340,17 +351,8 @@ fun HomeScreen(
     val visibleMediaTypes = remember(mediaCategoryPrefs) {
         mediaCategoryPrefs.visibleMediaTypes()
     }
-    val modalState = remember { HomeScreenUiModalState() }
+    val modalState = remember(viewModel) { HomeScreenUiModalState(viewModel) }
     val libFilters = remember { HomeLibraryFilterState() }
-    var savedDestName by rememberSaveable { mutableStateOf(NavDestination.HOME.name) }
-    LaunchedEffect(modalState.currentNavDestination) {
-        savedDestName = modalState.currentNavDestination.name
-    }
-    LaunchedEffect(Unit) {
-        runCatching { NavDestination.valueOf(savedDestName) }.getOrNull()?.let { restored ->
-            modalState.currentNavDestination = restored
-        }
-    }
     val sharedFanficUrl by com.omnitrack.app.SharedFanficUrlBus.pendingUrl.collectAsState()
     LaunchedEffect(sharedFanficUrl) {
         val shared = sharedFanficUrl ?: return@LaunchedEffect
@@ -510,8 +512,18 @@ fun HomeScreen(
     }
 
     // Kinematic library pager
+    val resolvedInitialPage = remember(dynamicTabs) {
+        val byPending = viewModel.pendingLibraryTabKey?.let { key ->
+            dynamicTabs.indexOfFirst { it.key == key }.takeIf { it >= 0 }
+        }
+        val bySaved = viewModel.savedLibraryTabKey?.let { key ->
+            dynamicTabs.indexOfFirst { it.key == key }.takeIf { it >= 0 }
+        }
+        (byPending ?: bySaved ?: viewModel.savedLibraryPageIndex)
+            .coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
+    }
     val pagerState = rememberPagerState(
-        initialPage = 0,
+        initialPage = resolvedInitialPage,
         pageCount = { dynamicTabs.size.coerceAtLeast(1) }
     )
 
@@ -530,6 +542,7 @@ fun HomeScreen(
             if (targetIdx >= 0) {
                 runCatching { pagerState.scrollToPage(targetIdx) }
                 modalState.savedLibraryTabKey = dynamicTabs[targetIdx].key
+                viewModel.savedLibraryPageIndex = targetIdx
                 modalState.pendingLibraryTabKey = null
             }
         } else {
@@ -538,6 +551,7 @@ fun HomeScreen(
                 val savedIdx = dynamicTabs.indexOfFirst { it.key == savedKey }
                 if (savedIdx >= 0 && pagerState.currentPage != savedIdx) {
                     runCatching { pagerState.scrollToPage(savedIdx) }
+                    viewModel.savedLibraryPageIndex = savedIdx
                 }
             }
         }
@@ -550,6 +564,7 @@ fun HomeScreen(
                     wasScrolling = true
                 } else if (wasScrolling) {
                     wasScrolling = false
+                    viewModel.savedLibraryPageIndex = settled
                     dynamicTabs.getOrNull(settled)?.key?.let { key ->
                         modalState.savedLibraryTabKey = key
                     }
@@ -559,6 +574,12 @@ fun HomeScreen(
     LaunchedEffect(pagerState.settledPage, dynamicTabs) {
         val activeTab = dynamicTabs.getOrNull(pagerState.settledPage)
         viewModel.selectMediaType(activeTab?.mediaTypeFilter ?: MediaType.ALL)
+        viewModel.savedLibraryPageIndex = pagerState.settledPage
+        activeTab?.key?.let { key ->
+            if (modalState.pendingLibraryTabKey == null) {
+                modalState.savedLibraryTabKey = key
+            }
+        }
     }
 
     val pendingFanficTag by com.omnitrack.app.data.model.FanficTagFilterBus.pendingTag.collectAsState()
@@ -813,7 +834,8 @@ fun HomeScreen(
                         watchedTimestamps90d = historyTimestamps,
                         visibleFilterTabs = visibleFilterTabs,
                         onOpenHeatmap = { modalState.showActivityHeatmapSheet = true },
-                        onMultiSelectChanged = { modalState.isHistoryMultiSelect = it }
+                        onMultiSelectChanged = { modalState.isHistoryMultiSelect = it },
+                        listState = viewModel.historyListState
                     )
                 }
 
@@ -860,7 +882,8 @@ fun HomeScreen(
                             modalState.showFanficImportSheet = true
                         },
                         onOpenOnboarding = onOpenOnboarding,
-                        onOpenAboutLicenses = onOpenAboutLicenses
+                        onOpenAboutLicenses = onOpenAboutLicenses,
+                        scrollState = viewModel.settingsScrollState
                     )
                 }
             }
