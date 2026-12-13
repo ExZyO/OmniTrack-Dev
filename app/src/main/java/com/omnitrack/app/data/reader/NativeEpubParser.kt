@@ -628,7 +628,6 @@ object NativeEpubParser {
                                         chapterIndex = chapterIndex,
                                         text = trimmed,
                                         spans = adjustedSpans,
-                                        isQuote = tag == "blockquote",
                                         isCentered = centered,
                                         fontFamily = blockFf
                                     )

@@ -149,7 +149,7 @@ private class ReadiumPublicationSource(
         val link = resolveLink(href) ?: return null
         val resource = publication.get(link) ?: return null
         return try {
-            resource.readAsString().getOrNull()
+            resource.read().getOrNull()?.toString(Charsets.UTF_8)
         } finally {
             resource.close()
         }
