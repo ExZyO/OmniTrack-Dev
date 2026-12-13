@@ -3543,6 +3543,7 @@ private fun LibraryListRow(
     item: com.omnitrack.app.data.db.dto.MediaCardSummary,
     showQuickProgressButton: Boolean = false,
     showRemainingBadge: Boolean = true,
+    showProgressBadge: Boolean = true,
     showTypeBadge: Boolean = false,
     showScoreBadge: Boolean = false,
     isSelectionMode: Boolean = false,
@@ -3674,7 +3675,7 @@ private fun LibraryListRow(
             val subParts = buildList {
                 if (!groupBadgeLabel.isNullOrBlank()) add("Group: $groupBadgeLabel")
                 if (showTypeBadge) add(item.mediaType.displayName)
-                progressLabel.takeIf { it.isNotBlank() }?.let { add(it) }
+                if (showProgressBadge) progressLabel.takeIf { it.isNotBlank() }?.let { add(it) }
                 if (showRemainingBadge && remLeft > 0) add("+$remLeft left")
                 if (showScoreBadge) rating?.takeIf { it > 0f }?.let { add("\u2605 ${formatSmartRating(it.toDouble())}") }
             }
