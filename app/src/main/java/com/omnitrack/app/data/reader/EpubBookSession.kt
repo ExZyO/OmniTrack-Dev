@@ -9,8 +9,16 @@ import java.io.FileOutputStream
 import java.util.LinkedHashMap
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -32,6 +40,7 @@ class EpubBookSession internal constructor(
     val author: String?,
     val synopsis: String?,
     val coverPath: String?,
+    val coverHref: String? = null,
     val chapters: List<EpubChapterMeta>,
     val tocTree: List<EpubTocNode>,
     val embeddedFonts: List<EpubEmbeddedFont>,
@@ -53,8 +62,28 @@ class EpubBookSession internal constructor(
     private val extractedImages = HashMap<String, String>()
     private val illustrationIndexByPath = LinkedHashMap<String, Int>()
     private val discoveredIllustrations = ArrayList<EpubIllustration>()
+    private val _illustrationsFlow = MutableStateFlow<List<EpubIllustration>>(emptyList())
+    val illustrationsFlow: StateFlow<List<EpubIllustration>> = _illustrationsFlow.asStateFlow()
+
+    private val normalizedCoverHref: String? = coverHref?.trimStart('/')?.let {
+        runCatching { Uri.decode(it) }.getOrDefault(it).lowercase()
+    }
+    private val coverFileSizeBytes: Long = coverPath?.let { File(it).takeIf { f -> f.exists() }?.length() } ?: -1L
+
+    private data class DiscoveredImageRef(
+        val chapterIndex: Int,
+        val chapterTitle: String,
+        val resolvedZipHref: String,
+        val fileName: String
+    )
+
+    @Volatile
+    private var discoveredImageRefs: List<DiscoveredImageRef> = emptyList()
 
     private val indexMutex = Mutex()
+    private val artExtractMutex = Mutex()
+    @Volatile
+    private var artExtractionFinished = false
     @Volatile
     private var cachedIndex: EpubBookIndex? = null
 
@@ -72,7 +101,9 @@ class EpubBookSession internal constructor(
     fun getCachedIndex(): EpubBookIndex? = cachedIndex
 
     fun getCurrentIllustrationsSnapshot(): List<EpubIllustration> {
-        cachedIndex?.let { return it.illustrations }
+        val live = _illustrationsFlow.value
+        if (live.isNotEmpty()) return live
+        cachedIndex?.illustrations?.takeIf { it.isNotEmpty() }?.let { return it }
         return synchronized(imageCacheLock) { discoveredIllustrations.toList() }
     }
 
@@ -146,6 +177,22 @@ class EpubBookSession internal constructor(
         }
     }
 
+    private fun isDuplicateOfCover(resolvedZipHref: String, extractedFilePath: String? = null): Boolean {
+        val norm = runCatching { Uri.decode(resolvedZipHref.trimStart('/')) }
+            .getOrDefault(resolvedZipHref.trimStart('/')).lowercase()
+        if (normalizedCoverHref != null && (norm == normalizedCoverHref || norm.substringAfterLast('/') == normalizedCoverHref.substringAfterLast('/'))) {
+            return true
+        }
+        if (extractedFilePath != null && coverFileSizeBytes > 256L) {
+            val f = File(extractedFilePath)
+            if (f.exists() && f.length() == coverFileSizeBytes) {
+                val stem = norm.substringAfterLast('/').substringBeforeLast('.')
+                if (stem == "cover" || stem == "titlepage") return true
+            }
+        }
+        return false
+    }
+
     suspend fun buildSearchAndStatsIndex(
         onProgress: (loaded: Int, total: Int) -> Unit = { _, _ -> }
     ): EpubBookIndex = indexMutex.withLock {
@@ -155,25 +202,16 @@ class EpubBookSession internal constructor(
             val wordCounts = IntArray(total)
             val charCounts = IntArray(total)
             val searchList = ArrayList<SearchableChapter>(total)
-            val allIllustrations = ArrayList<EpubIllustration>()
-            val seenIllusPaths = HashSet<String>()
-            val imageChapterOccurrences = HashMap<String, Int>()
+            val imageRefs = ArrayList<DiscoveredImageRef>()
+            val seenRefKeys = HashSet<String>()
+            val hrefChapterOccurrences = HashMap<String, Int>()
 
-            // Include cover as #0 if available
-            if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
-                seenIllusPaths.add(coverPath)
-                allIllustrations.add(
-                    EpubIllustration(
-                        index = 0,
-                        chapterIndex = 0,
-                        chapterTitle = "Cover",
-                        blockIndexInBook = 0,
-                        filePath = coverPath,
-                        fileName = File(coverPath).name,
-                        caption = ""
-                    )
-                )
-            }
+            val scriptStyleRegex = Regex("""<(script|style)[^>]*>[\s\S]*?</\1>""", RegexOption.IGNORE_CASE)
+            val tagStripRegex = Regex("""<[^>]+>""")
+            val multiSpaceRegex = Regex("""\s+""")
+            val imgTagRegex = Regex("""<(?:img|image)\b([^>]+)>""", RegexOption.IGNORE_CASE)
+            val srcAttrRegex = Regex("""(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            val altAttrRegex = Regex("""alt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
 
             var totalWords = 0
             var totalChars = 0
@@ -182,9 +220,22 @@ class EpubBookSession internal constructor(
                 val meta = chapters[idx]
                 val html = readEntryText(meta.href).orEmpty()
                 val chapterDir = NativeEpubParser.parentDir(meta.href)
-                val doc = Jsoup.parse(html)
-                val body = doc.body()
-                val plainText = body?.text()?.trim().orEmpty()
+
+                // Ultra-fast plain text extraction (no full DOM overhead -> ~1s for 550+ chapters)
+                val bodyStart = html.indexOf("<body", ignoreCase = true)
+                val bodySlice = if (bodyStart >= 0) html.substring(bodyStart) else html
+                val noScripts = scriptStyleRegex.replace(bodySlice, " ")
+                val stripped = tagStripRegex.replace(noScripts, " ")
+                val decodedText = stripped
+                    .replace("&nbsp;", " ")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&apos;", "'")
+                val plainText = multiSpaceRegex.replace(decodedText, " ").trim()
+
                 val wCount = EpubHtmlBlockParser.countWords(plainText)
                 val cCount = plainText.length
                 wordCounts[idx] = wCount
@@ -200,51 +251,62 @@ class EpubBookSession internal constructor(
                     )
                 )
 
-                // Collect illustrations in exact reading order (generically skipping decorative icons)
-                if (body != null) {
-                    val imgSrcs = ArrayList<String>()
-                    val chapterUniquePaths = HashSet<String>()
-                    body.select("img").forEach { img ->
-                        val s = img.attr("src")
-                        val alt = img.attr("alt").trim().lowercase()
-                        val isDeclaredIcon = alt in setOf("icon", "divider", "ornament", "spacer", "separator")
-                        if (!isDeclaredIcon && s.isNotBlank() && !s.startsWith("data:", true)) imgSrcs.add(s)
+                // Fast lightweight illustration discovery in exact reading order (ZERO image I/O here!)
+                val chapterUniqueKeys = HashSet<String>()
+                imgTagRegex.findAll(bodySlice).forEach { m ->
+                    val attrs = m.groupValues[1]
+                    val alt = altAttrRegex.find(attrs)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
+                    if (alt in setOf("icon", "divider", "ornament", "spacer", "separator")) return@forEach
+                    val rawSrc = srcAttrRegex.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                    if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return@forEach
+                    val cleanSrc = runCatching { Uri.decode(rawSrc.substringBefore('#').substringBefore('?')) }
+                        .getOrDefault(rawSrc.substringBefore('#').substringBefore('?'))
+                    val resolved = NativeEpubParser.resolveZipPath(chapterDir, cleanSrc)
+                    val normKey = resolved.lowercase()
+                    if (isDuplicateOfCover(resolved)) return@forEach
+                    if (chapterUniqueKeys.add(normKey)) {
+                        hrefChapterOccurrences[normKey] = (hrefChapterOccurrences[normKey] ?: 0) + 1
                     }
-                    body.select("svg image").forEach { img ->
-                        val s = img.attr("xlink:href").ifBlank { img.attr("href") }
-                        if (s.isNotBlank() && !s.startsWith("data:", true)) imgSrcs.add(s)
-                    }
-                    for (rawSrc in imgSrcs) {
-                        val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
-                        val filePath = extractImageOnDemand(resolved) ?: continue
-                        if (chapterUniquePaths.add(filePath)) {
-                            imageChapterOccurrences[filePath] = (imageChapterOccurrences[filePath] ?: 0) + 1
-                        }
-                        if (seenIllusPaths.add(filePath)) {
-                            allIllustrations.add(
-                                EpubIllustration(
-                                    index = allIllustrations.size,
-                                    chapterIndex = idx,
-                                    chapterTitle = meta.title,
-                                    blockIndexInBook = 0,
-                                    filePath = filePath,
-                                    fileName = resolved.substringAfterLast('/'),
-                                    caption = ""
-                                )
+                    if (seenRefKeys.add(normKey)) {
+                        imageRefs.add(
+                            DiscoveredImageRef(
+                                chapterIndex = idx,
+                                chapterTitle = meta.title,
+                                resolvedZipHref = resolved,
+                                fileName = resolved.substringAfterLast('/')
                             )
-                        }
+                        )
                     }
                 }
 
-                if (idx % 12 == 0 || idx == total - 1) {
+                if (idx % 20 == 0 || idx == total - 1) {
                     onProgress(idx + 1, total)
                 }
             }
 
             // Generically filter out any repeated chapter emblem/divider appearing in 3+ distinct chapters
-            val filteredIllustrations = allIllustrations
-                .filter { illus -> (imageChapterOccurrences[illus.filePath] ?: 0) < 3 }
-                .mapIndexed { i, illus -> illus.copy(index = i) }
+            val filteredRefs = imageRefs.filter { ref ->
+                (hrefChapterOccurrences[ref.resolvedZipHref.lowercase()] ?: 0) < 3
+            }
+            discoveredImageRefs = filteredRefs
+
+            val initialIllus = ArrayList<EpubIllustration>()
+            if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
+                initialIllus.add(
+                    EpubIllustration(
+                        index = 0,
+                        chapterIndex = 0,
+                        chapterTitle = "Cover",
+                        blockIndexInBook = 0,
+                        filePath = coverPath,
+                        fileName = File(coverPath).name,
+                        caption = ""
+                    )
+                )
+            }
+            if (_illustrationsFlow.value.isEmpty() && initialIllus.isNotEmpty()) {
+                _illustrationsFlow.value = initialIllus
+            }
 
             val index = EpubBookIndex(
                 totalWords = totalWords,
@@ -252,10 +314,75 @@ class EpubBookSession internal constructor(
                 chapterWordCounts = wordCounts,
                 chapterCharCounts = charCounts,
                 searchChapters = searchList,
-                illustrations = filteredIllustrations
+                illustrations = initialIllus
             )
             cachedIndex = index
             index
+        }
+    }
+
+    /**
+     * Pass 2: Extracts all discovered illustrations in parallel (Semaphore(6)) after the fast
+     * search index is ready, publishing live batches to illustrationsFlow without blocking search.
+     */
+    suspend fun extractAllIllustrationsInBackground() = artExtractMutex.withLock {
+        if (artExtractionFinished) return@withLock
+        val refs = discoveredImageRefs
+        withContext(Dispatchers.IO) {
+            val coverItem = if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
+                EpubIllustration(
+                    index = 0,
+                    chapterIndex = 0,
+                    chapterTitle = "Cover",
+                    blockIndexInBook = 0,
+                    filePath = coverPath,
+                    fileName = File(coverPath).name,
+                    caption = ""
+                )
+            } else null
+
+            val results = arrayOfNulls<EpubIllustration>(refs.size)
+            val sem = Semaphore(6)
+            val batchSize = 18
+
+            for (batchStart in refs.indices step batchSize) {
+                val batchEnd = (batchStart + batchSize).coerceAtMost(refs.size)
+                coroutineScope {
+                    (batchStart until batchEnd).map { i ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit {
+                                val ref = refs[i]
+                                val path = extractImageOnDemand(ref.resolvedZipHref) ?: return@withPermit
+                                if (isDuplicateOfCover(ref.resolvedZipHref, path)) return@withPermit
+                                results[i] = EpubIllustration(
+                                    index = i,
+                                    chapterIndex = ref.chapterIndex,
+                                    chapterTitle = ref.chapterTitle,
+                                    blockIndexInBook = 0,
+                                    filePath = path,
+                                    fileName = ref.fileName,
+                                    caption = ""
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+
+                // Publish live progress batch in exact reading order
+                val built = ArrayList<EpubIllustration>(refs.size + 1)
+                val seenPaths = HashSet<String>()
+                if (coverItem != null && seenPaths.add(coverItem.filePath)) {
+                    built.add(coverItem.copy(index = 0))
+                }
+                for (item in results) {
+                    if (item != null && seenPaths.add(item.filePath)) {
+                        built.add(item.copy(index = built.size))
+                    }
+                }
+                _illustrationsFlow.value = built
+                cachedIndex = cachedIndex?.copy(illustrations = built)
+            }
+            artExtractionFinished = true
         }
     }
 
@@ -573,6 +700,7 @@ object EpubSessionOpener {
             author = source.author,
             synopsis = source.synopsis,
             coverPath = coverPath,
+            coverHref = coverHref,
             chapters = chapters,
             tocTree = tocTree,
             embeddedFonts = embeddedFonts,
@@ -773,6 +901,7 @@ object EpubSessionOpener {
             author = rawAuthor,
             synopsis = rawSynopsis,
             coverPath = coverPath,
+            coverHref = coverHref,
             chapters = chapters,
             tocTree = finalToc,
             embeddedFonts = embeddedFonts,

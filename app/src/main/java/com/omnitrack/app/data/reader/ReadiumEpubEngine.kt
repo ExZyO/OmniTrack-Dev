@@ -226,12 +226,14 @@ private class ReadiumPublicationSource(
         linkByNormalizedHref[clean.lowercase()]?.let { return it }
         val decoded = runCatching { Uri.decode(clean) }.getOrDefault(clean).lowercase()
         linkByNormalizedHref[decoded]?.let { return it }
+        val spaceNormalized = clean.replace("%20", " ").lowercase()
+        linkByNormalizedHref[spaceNormalized]?.let { return it }
         val fileName = decoded.substringAfterLast('/')
         if (fileName.isNotBlank()) {
             return allLinks.firstOrNull { candidate ->
                 val candClean = normalizeHref(candidate.href.toString().substringBefore('#').substringBefore('?'))
                 val candDec = runCatching { Uri.decode(candClean) }.getOrDefault(candClean).lowercase()
-                candDec == decoded || candDec.endsWith("/$decoded") || candDec.endsWith("/$fileName")
+                candDec == decoded || candDec == spaceNormalized || candDec.endsWith("/$decoded") || candDec.endsWith("/$fileName")
             }
         }
         return null

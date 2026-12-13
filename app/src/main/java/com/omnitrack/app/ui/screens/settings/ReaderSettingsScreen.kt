@@ -1,0 +1,406 @@
+package com.omnitrack.app.ui.screens.settings
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.ui.screens.reader.AutoScrollMode
+import com.omnitrack.app.ui.theme.AccentGold
+import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.TextMuted
+import com.omnitrack.app.ui.theme.TextPrimary
+import com.omnitrack.app.ui.theme.TextSecondary
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+@Composable
+fun ReaderSettingsScreen(
+    onBack: () -> Unit,
+    onOpenBackupImport: () -> Unit = {},
+    onOpenGlobalNameReplacement: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val prefManager = remember(context) {
+        (context.applicationContext as OmniTrackApplication).preferenceManager
+    }
+    val scope = rememberCoroutineScope()
+    val savedSettings by prefManager.readerThemeSettings.collectAsState(initial = PreferenceManager.cachedReaderThemeSettings)
+    var live by remember { mutableStateOf(savedSettings) }
+    LaunchedEffect(savedSettings) { live = savedSettings }
+
+    fun commit(next: ReaderThemeSettings) {
+        live = next
+        scope.launch { prefManager.setReaderThemeSettings(next) }
+    }
+
+    val customFontFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            commit(live.copy(customFontFolderUri = uri.toString()))
+            Toast.makeText(context, "Custom font folder saved", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AmoledBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            Text(
+                text = "Built-in Reader Settings",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            ReaderSettingsSectionHeader("TYPOGRAPHY & FONTS")
+            val fontOptions = listOf("EPUB_DEFAULT" to "Book Embedded", "SERIF" to "Serif", "SANS" to "Sans", "MONOSPACE" to "Mono")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                fontOptions.forEach { (key, label) ->
+                    val selected = (live.overrideFontName ?: "EPUB_DEFAULT") == key
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
+                            .clickable { commit(live.copy(overrideFontName = key)) }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.Black else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { customFontFolderLauncher.launch(null) }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Custom Fonts Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (live.customFontFolderUri.isNullOrBlank()) "Pick a folder with .ttf or .otf font files" else "Custom font folder linked",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Select", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+
+            ReaderSettingsSliderRow(
+                label = "Font Size (1.0 steps)",
+                valueText = "${live.fontSizeSp.roundToInt()} sp",
+                value = live.fontSizeSp.roundToInt().toFloat(),
+                range = 12f..42f,
+                onChange = { live = live.copy(fontSizeSp = it.roundToInt().toFloat()) },
+                onCommit = { commit(live) }
+            )
+            ReaderSettingsSliderRow(
+                label = "Font Size Fine-Tune (0.1)",
+                valueText = String.format(Locale.US, "%.1f sp", live.fontSizeSp),
+                value = live.fontSizeSp,
+                range = 12f..42f,
+                onChange = { live = live.copy(fontSizeSp = (it * 10f).roundToInt() / 10f) },
+                onCommit = { commit(live) }
+            )
+            ReaderSettingsSliderRow(
+                label = "Line Spacing",
+                valueText = String.format(Locale.US, "%.2fx", live.lineHeightMultiplier),
+                value = live.lineHeightMultiplier,
+                range = 1.15f..2.20f,
+                onChange = { live = live.copy(lineHeightMultiplier = (it * 20f).roundToInt() / 20f) },
+                onCommit = { commit(live) }
+            )
+            ReaderSettingsSliderRow(
+                label = "Paragraph Spacing",
+                valueText = "${live.paragraphSpacingDp.roundToInt()} dp",
+                value = live.paragraphSpacingDp,
+                range = 0f..32f,
+                onChange = { live = live.copy(paragraphSpacingDp = it.roundToInt().toFloat()) },
+                onCommit = { commit(live) }
+            )
+            ReaderSettingsSliderRow(
+                label = "Side Margins",
+                valueText = "${live.horizontalMarginDp.roundToInt()} dp",
+                value = live.horizontalMarginDp,
+                range = 6f..48f,
+                onChange = { live = live.copy(horizontalMarginDp = it.roundToInt().toFloat()) },
+                onCommit = { commit(live) }
+            )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            ReaderSettingsSectionHeader("THEME & LAYOUT")
+
+            ReaderSettingsToggleRow(
+                title = "Cinematic Cover Backdrop While Reading",
+                subtitle = "Apply the blurred cover backdrop to the reading page instead of solid black",
+                checked = live.useCinematicReaderBackground,
+                onToggle = { commit(live.copy(useCinematicReaderBackground = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "Justify Body Text",
+                subtitle = "Align both left and right edges of body paragraphs",
+                checked = live.textJustified,
+                onToggle = { commit(live.copy(textJustified = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "First-Line Paragraph Indent",
+                subtitle = "Indent the opening line of each body paragraph",
+                checked = live.paragraphIndent,
+                onToggle = { commit(live.copy(paragraphIndent = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "Italic Body Text",
+                subtitle = "Render body paragraphs in italics by default",
+                checked = live.italicBody,
+                onToggle = { commit(live.copy(italicBody = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "HTML Scenario & Status Boxes",
+                subtitle = "Render bordered novel/system boxes cleanly",
+                checked = live.enableHtmlBoxStyling,
+                onToggle = { commit(live.copy(enableHtmlBoxStyling = it)) }
+            )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            ReaderSettingsSectionHeader("GESTURES & BEHAVIOR")
+
+            ReaderSettingsToggleRow(
+                title = "Swipe Left / Right to Switch Chapters",
+                subtitle = "Horizontal swipe anywhere on the page moves to the next or previous chapter",
+                checked = live.chapterSwipeToSwitch,
+                onToggle = { commit(live.copy(chapterSwipeToSwitch = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "Pull Past Chapter End to Switch",
+                subtitle = "Require a firm vertical pull at the top or bottom of a chapter (turn off for continuous flow)",
+                checked = live.chapterPullToSwitch,
+                onToggle = { commit(live.copy(chapterPullToSwitch = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "Keep Screen Awake",
+                subtitle = "Prevent the display from sleeping while reading",
+                checked = live.keepScreenAwake,
+                onToggle = { commit(live.copy(keepScreenAwake = it)) }
+            )
+            ReaderSettingsToggleRow(
+                title = "Use Built-in Reader by Default",
+                subtitle = "Open local EPUBs in OmniTrack's reader when tapping Read",
+                checked = live.useBuiltInReaderByDefault,
+                onToggle = { commit(live.copy(useBuiltInReaderByDefault = it)) }
+            )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            ReaderSettingsSectionHeader("AUTO-SCROLL")
+
+            ReaderSettingsSliderRow(
+                label = "Auto-Scroll Speed (${AutoScrollMode.fromKey(live.autoScrollMode).label})",
+                valueText = "${live.autoScrollSpeed}",
+                value = live.autoScrollSpeed.toFloat(),
+                range = 1f..100f,
+                onChange = { live = live.copy(autoScrollSpeed = it.roundToInt()) },
+                onCommit = { commit(live) }
+            )
+            ReaderSettingsSliderRow(
+                label = "Speed Read (RSVP) Pace",
+                valueText = "${live.rsvpWpm} WPM",
+                value = live.rsvpWpm.toFloat(),
+                range = 120f..800f,
+                onChange = { live = live.copy(rsvpWpm = (it.roundToInt() / 10) * 10) },
+                onCommit = { commit(live) }
+            )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            ReaderSettingsSectionHeader("TOOLS & DATA")
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenGlobalNameReplacement)
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Global Name Replacement", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Edit global text replacement rules across all books", color = TextSecondary, fontSize = 11.5.sp)
+                }
+                Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenBackupImport)
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import Reader Backup (.mrpro)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Import bookmarks, highlights, reading history, and positions", color = TextSecondary, fontSize = 11.5.sp)
+                }
+                Text("Import", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReaderSettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        color = TextMuted,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.9.sp,
+        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun ReaderSettingsSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    onCommit: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(valueText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            onValueChangeFinished = onCommit,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+            )
+        )
+    }
+}
+
+@Composable
+private fun ReaderSettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(!checked) }
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = TextSecondary, fontSize = 11.5.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = Color.White,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color.White.copy(alpha = 0.22f)
+            )
+        )
+    }
+}

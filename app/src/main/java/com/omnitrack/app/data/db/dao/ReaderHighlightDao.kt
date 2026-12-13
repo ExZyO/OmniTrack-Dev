@@ -16,6 +16,9 @@ interface ReaderHighlightDao {
     @Query("SELECT * FROM reader_highlights WHERE epubUri = :epubUri ORDER BY chapterIndex ASC, blockIndex ASC, startOffset ASC")
     suspend fun getForEpubOnce(epubUri: String): List<ReaderHighlightEntity>
 
+    @Query("SELECT * FROM reader_highlights")
+    suspend fun getAllOnce(): List<ReaderHighlightEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(highlight: ReaderHighlightEntity): Long
 
@@ -30,6 +33,9 @@ interface ReaderHighlightDao {
 
     @Query("DELETE FROM reader_highlights WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
+
+    @Query("DELETE FROM reader_highlights")
+    suspend fun deleteAll()
 
     @Query("UPDATE reader_highlights SET epubUri = :targetUri WHERE epubUri = :pendingUri")
     suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int

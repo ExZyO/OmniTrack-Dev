@@ -39,6 +39,9 @@ interface ReaderReplaceRuleDao {
     )
     suspend fun getForScopeOnce(scopeKey: String, isTtsFilter: Boolean = false): List<ReaderReplaceRuleEntity>
 
+    @Query("SELECT * FROM reader_replace_rules")
+    suspend fun getAllOnce(): List<ReaderReplaceRuleEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rules: List<ReaderReplaceRuleEntity>)
 
@@ -47,6 +50,9 @@ interface ReaderReplaceRuleDao {
 
     @Query("DELETE FROM reader_replace_rules WHERE scopeKey = :scopeKey AND isTtsFilter = :isTtsFilter")
     suspend fun deleteScope(scopeKey: String, isTtsFilter: Boolean = false)
+
+    @Query("DELETE FROM reader_replace_rules")
+    suspend fun deleteAll()
 
     @Transaction
     suspend fun replaceScopeRules(

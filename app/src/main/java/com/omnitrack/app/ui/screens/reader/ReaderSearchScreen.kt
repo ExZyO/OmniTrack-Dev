@@ -342,8 +342,17 @@ fun ReaderSearchScreen(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
 
                 if (query.isNotBlank()) {
+                    val statusLabel = if (bookIndex == null) {
+                        if (indexProgress.second > 0) {
+                            "Indexing book (${indexProgress.first}/${indexProgress.second})…"
+                        } else {
+                            "Indexing book…"
+                        }
+                    } else {
+                        "${matches.size} matches"
+                    }
                     Text(
-                        text = if (bookIndex == null) "Indexing book…" else "${matches.size} matches",
+                        text = statusLabel,
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)

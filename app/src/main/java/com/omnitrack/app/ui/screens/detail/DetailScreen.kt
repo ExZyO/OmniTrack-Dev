@@ -4264,11 +4264,46 @@ private fun DetailSecondaryModalsHost(
         )
     }
 
+    val pendingTrackerCover by viewModel.pendingTrackerCoverUrl.collectAsState()
+    if (!pendingTrackerCover.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPendingTrackerCover() },
+            containerColor = Color(0xFF141414),
+            shape = RoundedCornerShape(8.dp),
+            title = {
+                Text(
+                    text = "Update Cover Art?",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Your bound tracker has a cover image for this book. Keep your current cover or switch to the online cover?",
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.acceptPendingTrackerCover() }) {
+                    Text("Use Online Cover", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissPendingTrackerCover() }) {
+                    Text("Keep Current", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
+    }
+
     if (modalState.showMultiTrackerSheet) {
         MultiTrackerSheet(
             item = item,
             onDismiss = { modalState.showMultiTrackerSheet = false },
-            onUpdateItem = { updatedItem -> viewModel.updateMediaItem(updatedItem) },
+            onUpdateItem = { updatedItem -> viewModel.onManualTrackerBound(updatedItem) },
             onDeleteLocalEntry = {
                 modalState.showMultiTrackerSheet = false
                 viewModel.removeFromLibraryKeepingPreview()

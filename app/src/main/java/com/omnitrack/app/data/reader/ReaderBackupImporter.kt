@@ -147,6 +147,13 @@ object ReaderBackupImporter {
         repository: MediaRepository
     ): BackupScanSummary = withContext(Dispatchers.IO) {
         val payload = extractPayloadFromUri(context, uri)
+        if (payload.distinctBookKeys.isNotEmpty()) {
+            runCatching {
+                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)
+                    ?.preferenceManager
+                    ?.setImportedBackupBookKeys(payload.distinctBookKeys)
+            }
+        }
         val localEpubs = repository.getAllLocalEpubsOnce()
         val exactMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeFileNameKey(it.fileName) }
         val stemMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeAlphanumericStem(it.fileName) }
@@ -177,6 +184,13 @@ object ReaderBackupImporter {
     ): BackupImportResult = withContext(Dispatchers.IO) {
         onProgress("Reading backup archive…", 0.15f)
         val payload = extractPayloadFromUri(context, uri)
+        if (payload.distinctBookKeys.isNotEmpty()) {
+            runCatching {
+                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)
+                    ?.preferenceManager
+                    ?.setImportedBackupBookKeys(payload.distinctBookKeys)
+            }
+        }
 
         onProgress("Matching books with your Library…", 0.40f)
         val localEpubs = repository.getAllLocalEpubsOnce()

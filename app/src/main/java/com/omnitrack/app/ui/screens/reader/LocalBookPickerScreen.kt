@@ -78,6 +78,7 @@ import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.preferences.LocalBooksSettings
 import com.omnitrack.app.data.preferences.LocalEpubFolderConfig
 import com.omnitrack.app.data.reader.LocalBookTreeScanner
+import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ScannedBookFile
 import com.omnitrack.app.data.reader.ScannedBookFolder
 import com.omnitrack.app.ui.theme.AccentGold
@@ -132,6 +133,7 @@ private sealed interface PickerListRow {
 @Composable
 fun LocalBookPickerScreen(
     onBack: () -> Unit,
+    initialOnlyInBackup: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -141,6 +143,8 @@ fun LocalBookPickerScreen(
     val scope = rememberCoroutineScope()
 
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(initial = LocalBooksSettings())
+    val importedBackupBookKeys by prefManager.importedBackupBookKeys.collectAsState(initial = emptySet())
+    var onlyInBackup by remember(initialOnlyInBackup) { mutableStateOf(initialOnlyInBackup) }
 
     var activeFolderId by remember { mutableStateOf<String?>(null) }
     var activeFolderUri by remember { mutableStateOf<String?>(null) }
@@ -236,7 +240,7 @@ fun LocalBookPickerScreen(
     }
 
     val filteredFolders = remember(
-        scannedFolders, searchQuery, sortMode, selectedFormats, minBytes, ignoreDuplicates
+        scannedFolders, searchQuery, sortMode, selectedFormats, minBytes, ignoreDuplicates, onlyInBackup, importedBackupBookKeys
     ) {
         val q = searchQuery.trim().lowercase()
         val seenDupKeys = HashSet<String>()
@@ -249,7 +253,9 @@ fun LocalBookPickerScreen(
                     file.fileName.lowercase().contains(q) ||
                     (file.subfolderGroup?.lowercase()?.contains(q) == true)
                 val dupOk = !ignoreDuplicates || seenDupKeys.add(file.duplicateKey)
-                fmtOk && sizeOk && qOk && dupOk
+                val backupOk = !onlyInBackup || importedBackupBookKeys.isEmpty() ||
+                    ReaderAnnotationLocator.matchesAnyBackupBookKey(file.fileName, importedBackupBookKeys)
+                fmtOk && sizeOk && qOk && dupOk && backupOk
             }
             if (matchingFiles.isEmpty()) null
             else {
@@ -280,7 +286,7 @@ fun LocalBookPickerScreen(
         }
     }
 
-    LaunchedEffect(sortMode, searchQuery, selectedFormats) {
+    LaunchedEffect(sortMode, searchQuery, selectedFormats, onlyInBackup) {
         pickerListState.scrollToItem(0)
     }
 
@@ -568,7 +574,57 @@ fun LocalBookPickerScreen(
                             )
                         )
                     }
+                    if (importedBackupBookKeys.isNotEmpty()) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.07f), thickness = 0.5.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Only books in imported backup (${importedBackupBookKeys.size})",
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = onlyInBackup,
+                                onCheckedChange = { onlyInBackup = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = OnAccentColor,
+                                    checkedTrackColor = AccentGold
+                                )
+                            )
+                        }
+                    }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                }
+            }
+
+            if (onlyInBackup && importedBackupBookKeys.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(horizontal = 18.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Showing only books found in your imported backup",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Show All",
+                        color = AccentGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { onlyInBackup = false }
+                            .padding(start = 10.dp)
+                    )
                 }
             }
 

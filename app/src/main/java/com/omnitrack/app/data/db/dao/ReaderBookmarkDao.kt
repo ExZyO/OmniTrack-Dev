@@ -30,6 +30,9 @@ interface ReaderBookmarkDao {
     @Query("DELETE FROM reader_bookmarks WHERE epubUri = :epubUri")
     suspend fun deleteForEpub(epubUri: String)
 
+    @Query("DELETE FROM reader_bookmarks")
+    suspend fun deleteAll()
+
     @Query("UPDATE reader_bookmarks SET epubUri = :targetUri WHERE epubUri = :pendingUri")
     suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int
 }

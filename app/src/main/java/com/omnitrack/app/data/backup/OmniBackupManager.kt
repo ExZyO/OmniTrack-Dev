@@ -111,8 +111,23 @@ object OmniBackupManager {
             val localEpubFiles = if (options.includeLibrary || options.includeSubEntries) {
                 database.localEpubDao().getAllOnce()
             } else emptyList()
+            val readerBookmarks = if (options.includeLibrary || options.includeSubEntries) {
+                database.readerBookmarkDao().getAllOnce()
+            } else emptyList()
+            val readerHighlights = if (options.includeLibrary || options.includeSubEntries) {
+                database.readerHighlightDao().getAllOnce()
+            } else emptyList()
+            val readerSessions = if (options.includeLibrary || options.includeSubEntries) {
+                database.readerSessionDao().getAllOnce()
+            } else emptyList()
+            val readerReplaceRules = if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
+                database.readerReplaceRuleDao().getAllOnce()
+            } else emptyList()
+            val readerPendingPositions = if (options.includeLibrary || options.includeSubEntries) {
+                database.readerPendingPositionDao().getAllOnce()
+            } else emptyList()
 
-            val includeDbDump = options.includeLibrary || options.includeSubEntries
+            val includeDbDump = options.includeLibrary || options.includeSubEntries || readerReplaceRules.isNotEmpty()
             val dbDumpJson = if (includeDbDump) {
                 json.encodeToString(
                     OmniDatabaseDump(
@@ -129,7 +144,12 @@ object OmniBackupManager {
                         seasonMeta = seasonMeta,
                         libraryGroups = libraryGroups,
                         libraryGroupItems = libraryGroupItems,
-                        localEpubFiles = localEpubFiles
+                        localEpubFiles = localEpubFiles,
+                        readerBookmarks = readerBookmarks,
+                        readerHighlights = readerHighlights,
+                        readerSessions = readerSessions,
+                        readerReplaceRules = readerReplaceRules,
+                        readerPendingPositions = readerPendingPositions
                     )
                 )
             } else null
@@ -654,6 +674,36 @@ object OmniBackupManager {
                             if (dump.localEpubFiles.isNotEmpty()) {
                                 database.localEpubDao().upsertAll(dump.localEpubFiles)
                             }
+                        }
+                        if (dump.readerBookmarks.isNotEmpty() || options.includeLibrary) {
+                            database.readerBookmarkDao().deleteAll()
+                            if (dump.readerBookmarks.isNotEmpty()) {
+                                database.readerBookmarkDao().upsertAll(dump.readerBookmarks)
+                            }
+                        }
+                        if (dump.readerHighlights.isNotEmpty() || options.includeLibrary) {
+                            database.readerHighlightDao().deleteAll()
+                            if (dump.readerHighlights.isNotEmpty()) {
+                                database.readerHighlightDao().upsertAll(dump.readerHighlights)
+                            }
+                        }
+                        if (dump.readerSessions.isNotEmpty() || options.includeLibrary) {
+                            database.readerSessionDao().deleteAll()
+                            if (dump.readerSessions.isNotEmpty()) {
+                                database.readerSessionDao().upsertAll(dump.readerSessions)
+                            }
+                        }
+                        if (dump.readerPendingPositions.isNotEmpty() || options.includeLibrary) {
+                            database.readerPendingPositionDao().deleteAll()
+                            if (dump.readerPendingPositions.isNotEmpty()) {
+                                database.readerPendingPositionDao().upsertAll(dump.readerPendingPositions)
+                            }
+                        }
+                    }
+                    if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
+                        if (dump.readerReplaceRules.isNotEmpty()) {
+                            database.readerReplaceRuleDao().deleteAll()
+                            database.readerReplaceRuleDao().upsertAll(dump.readerReplaceRules)
                         }
                     }
                 }

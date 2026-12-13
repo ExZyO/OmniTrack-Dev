@@ -10,6 +10,11 @@ import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity
+import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
+import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -86,7 +91,12 @@ data class OmniDatabaseDump(
     val seasonMeta: List<SeasonMetaEntity> = emptyList(),
     val libraryGroups: List<LibraryGroupEntity> = emptyList(),
     val libraryGroupItems: List<LibraryGroupItemEntity> = emptyList(),
-    val localEpubFiles: List<LocalEpubFileEntity> = emptyList()
+    val localEpubFiles: List<LocalEpubFileEntity> = emptyList(),
+    val readerBookmarks: List<ReaderBookmarkEntity> = emptyList(),
+    val readerHighlights: List<ReaderHighlightEntity> = emptyList(),
+    val readerSessions: List<ReaderSessionEntity> = emptyList(),
+    val readerReplaceRules: List<ReaderReplaceRuleEntity> = emptyList(),
+    val readerPendingPositions: List<ReaderPendingPositionEntity> = emptyList()
 )
 
 @Serializable

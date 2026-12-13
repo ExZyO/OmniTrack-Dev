@@ -1,6 +1,10 @@
 package com.omnitrack.app.data.reader
 
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -203,5 +207,58 @@ class ReaderEngineRulesTest {
         assertTrue(bodySpans.any { it.isSuperscript })
         assertTrue(bodySpans.any { it.isSubscript })
         assertTrue(bodySpans.any { it.fontSizeScale != null && it.textColorArgb == null })
+    }
+
+    @Test
+    fun annotationLocator_findsExactBlockAndOffsetsAndMatchesBackupKeys() {
+        val blocks = listOf(
+            EpubBlock.Heading(0, 2, "Chapter 1: Prologue"),
+            EpubBlock.Paragraph(0, "There are three ways to survive in a ruined world."),
+            EpubBlock.Paragraph(0, "I have forgotten some of them now. However, one thing is certain.")
+        )
+        val located = ReaderAnnotationLocator.locateInBlocks(blocks, "forgotten   some of them now.")
+        assertNotNull(located)
+        assertEquals(2, located!!.blockIndex)
+        assertEquals(7, located.startOffset)
+
+        val backupKeys = setOf("omniscient reader's viewpoint (orv).epub", "house_of_leaves.epub")
+        assertTrue(ReaderAnnotationLocator.matchesAnyBackupBookKey("Omniscient Reader's Viewpoint (ORV).epub", backupKeys))
+        assertTrue(ReaderAnnotationLocator.matchesAnyBackupBookKey("House of Leaves.epub", backupKeys))
+        assertFalse(ReaderAnnotationLocator.matchesAnyBackupBookKey("Completely Different Book.epub", backupKeys))
+    }
+
+    @Test
+    fun annotationsExporter_formatsTxtAndHtmlCleanly() {
+        val bms = listOf(
+            ReaderBookmarkEntity(
+                id = 1L,
+                epubUri = "content://book",
+                chapterIndex = 0,
+                blockIndex = 2,
+                progressPercent = 0.25f,
+                chapterTitle = "Ch 1",
+                snippet = "Important scene"
+            )
+        )
+        val hls = listOf(
+            ReaderHighlightEntity(
+                id = 2L,
+                epubUri = "content://book",
+                chapterIndex = 1,
+                blockIndex = 4,
+                selectedText = "Three ways to survive",
+                noteText = "Core quote",
+                chapterTitle = "Ch 2"
+            )
+        )
+        val bmTxt = ReaderAnnotationsExporter.formatBookmarksAsTxt("ORV", bms)
+        val bmHtml = ReaderAnnotationsExporter.formatBookmarksAsHtml("ORV", bms)
+        val hlTxt = ReaderAnnotationsExporter.formatHighlightsAsTxt("ORV", hls)
+        val hlHtml = ReaderAnnotationsExporter.formatHighlightsAsHtml("ORV", hls)
+
+        assertTrue(bmTxt.contains("Important scene"))
+        assertTrue(bmHtml.contains("<h1>ORV"))
+        assertTrue(hlTxt.contains("Core quote"))
+        assertTrue(hlHtml.contains("<blockquote>Three ways to survive</blockquote>"))
     }
 }

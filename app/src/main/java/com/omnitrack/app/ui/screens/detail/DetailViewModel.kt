@@ -365,6 +365,9 @@ class DetailViewModel(
     private val _vnDetailMeta = MutableStateFlow(VnDetailMeta())
     private val _gameDetailMeta = MutableStateFlow(GameDetailMeta())
     private val _bookDetailMeta = MutableStateFlow(BookDetailMeta())
+    private val _pendingTrackerCoverUrl = MutableStateFlow<String?>(null)
+    val pendingTrackerCoverUrl: StateFlow<String?> = _pendingTrackerCoverUrl.asStateFlow()
+    private var promptCoverOnNextBookEnrich: Boolean = false
     private val _comicDetailMeta = MutableStateFlow(ComicDetailMeta())
     private val _fillerInfoMap = MutableStateFlow<Map<Long, Map<Int, com.omnitrack.app.data.model.EpisodeFillerInfo>>>(emptyMap())
     private val allSeasonCommentsCache = java.util.concurrent.ConcurrentHashMap<Long, List<DiscussionComment>>()
@@ -3337,6 +3340,10 @@ class DetailViewModel(
                     val nextBanner = latest.bannerUrl
                     val nextCover = latest.coverUrl.takeIf { it.isNotBlank() }
                         ?: if (!isLocalBook || allowLocalOnlineArt) allowedBookCover.orEmpty() else ""
+                    if (promptCoverOnNextBookEnrich && !allowedBookCover.isNullOrBlank() && allowedBookCover != latest.coverUrl) {
+                        promptCoverOnNextBookEnrich = false
+                        _pendingTrackerCoverUrl.value = allowedBookCover
+                    }
                     val allowAutoBindBook = PreferenceManager.cachedTrackerAutoBindEnabled
                     val updated = latest.copy(
                         openLibraryId = if (allowAutoBindBook) (latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId) else latest.openLibraryId,
@@ -7017,6 +7024,75 @@ class DetailViewModel(
                 if (triggerAutoPush) scheduleDebouncedAutoPush(withTs)
             }
             updatePreviewEntity { withTs }
+        }
+    }
+
+    fun dismissPendingTrackerCover() {
+        _pendingTrackerCoverUrl.value = null
+    }
+
+    fun acceptPendingTrackerCover() {
+        val url = _pendingTrackerCoverUrl.value?.takeIf { it.isNotBlank() } ?: return
+        _pendingTrackerCoverUrl.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = uiState.value.item ?: _previewItem.value ?: return@launch
+            val live = if (cur.id > 0L) (repository.getMediaByIdOnce(cur.id) ?: cur) else cur
+            val updated = live.copy(
+                coverUrl = url,
+                customCoverPath = null,
+                lastUpdated = System.currentTimeMillis()
+            )
+            if (updated.id > 0L) {
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+            }
+            updatePreviewEntity { updated }
+        }
+    }
+
+    /**
+     * Called when the user binds or edits tracker IDs in MultiTrackerSheet.
+     * Keeps the local book title untouched, automatically triggers multi-tracker metadata
+     * enrichment (Hardcover, OpenLibrary, AniList, etc.), and offers a small clean cover prompt
+     * if an online cover differs from the current cover.
+     */
+    fun onManualTrackerBound(updated: MediaItemEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prev = if (updated.id > 0L) (repository.getMediaByIdOnce(updated.id) ?: uiState.value.item) else uiState.value.item
+            val trackerNewlyBound = prev != null && (
+                (updated.hardcoverId != null && updated.hardcoverId != prev.hardcoverId) ||
+                    (updated.anilistId != null && updated.anilistId != prev.anilistId) ||
+                    (updated.malId != null && updated.malId != prev.malId) ||
+                    (updated.openLibraryId != null && updated.openLibraryId != prev.openLibraryId) ||
+                    (updated.bangumiId != null && updated.bangumiId != prev.bangumiId) ||
+                    (updated.tmdbId != null && updated.tmdbId != prev.tmdbId) ||
+                    (updated.imdbId != null && updated.imdbId != prev.imdbId) ||
+                    (updated.vndbId != null && updated.vndbId != prev.vndbId) ||
+                    (updated.igdbId != null && updated.igdbId != prev.igdbId) ||
+                    (updated.steamAppId != null && updated.steamAppId != prev.steamAppId) ||
+                    (updated.comicVineId != null && updated.comicVineId != prev.comicVineId)
+                )
+
+            val saved = updated.copy(
+                title = prev?.title?.takeIf { it.isNotBlank() } ?: updated.title,
+                isCustomEntry = if (trackerNewlyBound) false else updated.isCustomEntry,
+                lastUpdated = System.currentTimeMillis()
+            )
+            if (saved.id > 0L) {
+                repository.updateMedia(saved)
+                latestRoomItemCache[saved.id] = saved
+                scheduleDebouncedAutoPush(saved)
+            }
+            updatePreviewEntity { saved }
+
+            if (trackerNewlyBound) {
+                promptCoverOnNextBookEnrich = true
+                DetailAuxMemoryCache.cache.remove("id_${saved.id}")
+                loadedAuxKeys.removeAll { it.startsWith("${saved.id}_") }
+                enrichedKeys.remove("id_${saved.id}")
+                loadRecommendationsAndReviews(saved, force = true)
+                maybeEnrich(saved, force = true)
+            }
         }
     }
 

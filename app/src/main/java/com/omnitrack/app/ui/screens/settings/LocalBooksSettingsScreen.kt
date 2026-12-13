@@ -78,6 +78,7 @@ fun LocalBooksSettingsScreen(
     onOpenLocalBookPicker: () -> Unit = {},
     onOpenBackupImport: () -> Unit = {},
     onOpenGlobalNameReplacement: () -> Unit = {},
+    onOpenReaderSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -288,6 +289,24 @@ fun LocalBooksSettingsScreen(
                 letterSpacing = 0.9.sp,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenReaderSettings)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Built-in Reader Settings", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Fonts, sizing, spacing, OLED/Cinematic canvas, swipe & pull gestures, and auto-scroll",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

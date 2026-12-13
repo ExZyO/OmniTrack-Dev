@@ -47,6 +47,7 @@ import com.omnitrack.app.ui.screens.reader.OmniReaderScreen
 import com.omnitrack.app.ui.screens.reader.ReaderBackupImportScreen
 import com.omnitrack.app.ui.screens.reader.ReaderNameReplacementScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
+import com.omnitrack.app.ui.screens.settings.ReaderSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ManageCategoriesScreen
 import com.omnitrack.app.ui.screens.settings.VisualPresentationScreen
 import kotlinx.coroutines.flow.first
@@ -65,9 +66,10 @@ object Routes {
     const val MANAGE_CATEGORIES = "settings/manage_categories"
     const val EXTERNAL_APPS_SETTINGS = "settings/external_apps"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
-    const val LOCAL_BOOK_PICKER = "local_book_picker"
+    const val LOCAL_BOOK_PICKER = "local_book_picker?onlyInBackup={onlyInBackup}"
     const val READER_BACKUP_IMPORT = "reader_backup_import"
     const val READER_NAME_REPLACEMENT = "reader_name_replacement"
+    const val READER_SETTINGS = "settings/reader"
     const val READER = "reader?uri={uri}&mediaId={mediaId}"
     const val CHIMANEW_BRIDGE = "settings/chimanew_bridge"
     const val CATALOG_ADDONS = "settings/catalog_addons"
@@ -77,6 +79,7 @@ object Routes {
     fun detail(mediaId: Long) = "detail/$mediaId"
     fun groupDetail(groupId: Long) = "group_detail/$groupId"
     fun discoverSearch(query: String) = "discover_search?query=${Uri.encode(query)}"
+    fun localBookPicker(onlyInBackup: Boolean = false) = "local_book_picker?onlyInBackup=$onlyInBackup"
     fun reader(uri: String, mediaId: Long = -1L): String {
         val encoded = android.util.Base64.encodeToString(
             uri.toByteArray(Charsets.UTF_8),
@@ -483,29 +486,15 @@ fun OmniTrackNavigation(
         ) {
             LocalBooksSettingsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenLocalBookPicker = { navigateDebounced(Routes.LOCAL_BOOK_PICKER) },
+                onOpenLocalBookPicker = { navigateDebounced(Routes.localBookPicker(onlyInBackup = false)) },
                 onOpenBackupImport = { navigateDebounced(Routes.READER_BACKUP_IMPORT) },
-                onOpenGlobalNameReplacement = { navigateDebounced(Routes.READER_NAME_REPLACEMENT) }
-            )
-        }
-
-        composable(route = Routes.READER_BACKUP_IMPORT) {
-            ReaderBackupImportScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(route = Routes.READER_NAME_REPLACEMENT) {
-            ReaderNameReplacementScreen(
-                bookTitle = null,
-                bookRuleKey = null,
-                coverModel = null,
-                onDismiss = { navController.popBackStack() }
+                onOpenGlobalNameReplacement = { navigateDebounced(Routes.READER_NAME_REPLACEMENT) },
+                onOpenReaderSettings = { navigateDebounced(Routes.READER_SETTINGS) }
             )
         }
 
         composable(
-            route = Routes.LOCAL_BOOK_PICKER,
+            route = Routes.READER_SETTINGS,
             enterTransition = {
                 fadeIn(tween(200, easing = FastOutSlowInEasing)) +
                 slideIntoContainer(
@@ -523,8 +512,55 @@ fun OmniTrackNavigation(
                 )
             }
         ) {
+            ReaderSettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenBackupImport = { navigateDebounced(Routes.READER_BACKUP_IMPORT) },
+                onOpenGlobalNameReplacement = { navigateDebounced(Routes.READER_NAME_REPLACEMENT) }
+            )
+        }
+
+        composable(route = Routes.READER_BACKUP_IMPORT) {
+            ReaderBackupImportScreen(
+                onBack = { navController.popBackStack() },
+                onImportMatchingEpubs = { navigateDebounced(Routes.localBookPicker(onlyInBackup = true)) }
+            )
+        }
+
+        composable(route = Routes.READER_NAME_REPLACEMENT) {
+            ReaderNameReplacementScreen(
+                bookTitle = null,
+                bookRuleKey = null,
+                coverModel = null,
+                onDismiss = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Routes.LOCAL_BOOK_PICKER,
+            arguments = listOf(
+                navArgument("onlyInBackup") { type = NavType.BoolType; defaultValue = false }
+            ),
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) { backStackEntry ->
+            val onlyInBackup = backStackEntry.arguments?.getBoolean("onlyInBackup") ?: false
             LocalBookPickerScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                initialOnlyInBackup = onlyInBackup
             )
         }
 
@@ -534,8 +570,22 @@ fun OmniTrackNavigation(
                 navArgument("uri") { type = NavType.StringType; defaultValue = "" },
                 navArgument("mediaId") { type = NavType.LongType; defaultValue = -1L }
             ),
-            enterTransition = { fadeIn(tween(220, easing = FastOutSlowInEasing)) },
-            popExitTransition = { fadeOut(tween(180, easing = FastOutSlowInEasing)) }
+            enterTransition = {
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(240, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 4 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(220, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
         ) { backStackEntry ->
             val rawUri = backStackEntry.arguments?.getString("uri").orEmpty()
             val decodedUri = if (rawUri.startsWith("content://") || rawUri.startsWith("file://") || rawUri.startsWith("/")) {
@@ -555,6 +605,9 @@ fun OmniTrackNavigation(
                 onBack = { navController.popBackStack() },
                 onOpenDetails = { targetMediaId ->
                     navigateDebounced(Routes.detail(targetMediaId))
+                },
+                onOpenReaderSettings = {
+                    navigateDebounced(Routes.READER_SETTINGS)
                 }
             )
         }

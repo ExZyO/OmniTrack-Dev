@@ -16,6 +16,9 @@ interface ReaderSessionDao {
     @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri ORDER BY dateEpochDay DESC, updatedAtMs DESC")
     suspend fun getForEpubOnce(epubUri: String): List<ReaderSessionEntity>
 
+    @Query("SELECT * FROM reader_sessions")
+    suspend fun getAllOnce(): List<ReaderSessionEntity>
+
     @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri AND dateEpochDay = :dateEpochDay LIMIT 1")
     suspend fun getForEpubAndDay(epubUri: String, dateEpochDay: Long): ReaderSessionEntity?
 
@@ -27,6 +30,9 @@ interface ReaderSessionDao {
 
     @Query("DELETE FROM reader_sessions WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
+
+    @Query("DELETE FROM reader_sessions")
+    suspend fun deleteAll()
 
     @Query("UPDATE reader_sessions SET epubUri = :targetUri WHERE epubUri = :pendingUri")
     suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int

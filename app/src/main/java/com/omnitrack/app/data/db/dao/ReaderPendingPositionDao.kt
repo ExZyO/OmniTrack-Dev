@@ -12,9 +12,15 @@ interface ReaderPendingPositionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ReaderPendingPositionEntity>)
 
+    @Query("SELECT * FROM reader_pending_positions")
+    suspend fun getAllOnce(): List<ReaderPendingPositionEntity>
+
     @Query("SELECT * FROM reader_pending_positions WHERE normalizedFileName = :normalizedFileName LIMIT 1")
     suspend fun getByFileName(normalizedFileName: String): ReaderPendingPositionEntity?
 
     @Query("DELETE FROM reader_pending_positions WHERE normalizedFileName = :normalizedFileName")
     suspend fun deleteByFileName(normalizedFileName: String)
+
+    @Query("DELETE FROM reader_pending_positions")
+    suspend fun deleteAll()
 }

@@ -848,6 +848,8 @@ data class ReaderThemeSettings(
     val textJustified: Boolean = true,
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,
+    val chapterSwipeToSwitch: Boolean = true,
+    val useCinematicReaderBackground: Boolean = false,
     val enableHtmlBoxStyling: Boolean = true,
     val autoScrollMode: String = "SCROLL_PIXEL",
     val autoScrollSpeed: Int = 62,
@@ -977,6 +979,7 @@ class PreferenceManager(private val context: Context) {
         val PINNED_SUBFOLDER_GROUPS_JSON = stringPreferencesKey("pinned_subfolder_groups_json")
         val COMBINE_BOOKS_AND_NOVELS = booleanPreferencesKey("combine_books_and_novels")
         val READER_SEARCH_HISTORY_JSON = stringPreferencesKey("reader_search_history_json")
+        val IMPORTED_BACKUP_BOOK_KEYS_JSON = stringPreferencesKey("imported_backup_book_keys_json")
         val TRACKER_AUTO_BIND_ENABLED = booleanPreferencesKey("tracker_auto_bind_enabled")
         val TRACKER_AUTO_PULL_ENABLED = booleanPreferencesKey("tracker_auto_pull_enabled")
         val TRACKER_AUTO_PUSH_ENABLED = booleanPreferencesKey("tracker_auto_push_enabled")
@@ -3647,6 +3650,21 @@ class PreferenceManager(private val context: Context) {
     suspend fun clearReaderSearchHistory() {
         context.dataStore.edit { prefs ->
             prefs.remove(PreferencesKeys.READER_SEARCH_HISTORY_JSON)
+        }
+    }
+
+    val importedBackupBookKeys: Flow<Set<String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON]
+            if (raw.isNullOrBlank()) emptySet()
+            else runCatching { prefJson.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet())
+        }
+
+    suspend fun setImportedBackupBookKeys(keys: Set<String>) {
+        context.dataStore.edit { prefs ->
+            if (keys.isEmpty()) prefs.remove(PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON)
+            else prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON] = prefJson.encodeToString(keys.toList())
         }
     }
 

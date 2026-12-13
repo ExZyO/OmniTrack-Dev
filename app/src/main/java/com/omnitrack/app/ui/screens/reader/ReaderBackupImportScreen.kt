@@ -66,7 +66,8 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun ReaderBackupImportScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onImportMatchingEpubs: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
@@ -332,17 +333,34 @@ fun ReaderBackupImportScreen(
 
             if (scanSummary != null && !isImporting) {
                 HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.94f))
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .clickable { onImportMatchingEpubs() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Import Matching EPUBs From Folder",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
                             .height(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(Color.White)
                             .clickable {
                                 val targetUri = selectedUri ?: return@clickable
