@@ -50,6 +50,11 @@ import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import kotlinx.coroutines.delay
 
+const val READER_AUTO_SCROLL_SPEED_MIN = 1
+const val READER_AUTO_SCROLL_SPEED_MAX = 100
+const val READER_RSVP_WPM_MIN = 100
+const val READER_RSVP_WPM_MAX = 900
+
 enum class AutoScrollMode(val key: String, val label: String) {
     SCROLL_PIXEL("SCROLL_PIXEL", "Scroll by pixel"),
     SCROLL_LINE("SCROLL_LINE", "Scroll by line"),
@@ -198,14 +203,14 @@ fun ReaderAutoScrollSheet(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm - 25).coerceIn(100, 900)))
+                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm - 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)))
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
                             Slider(
-                                value = settings.rsvpWpm.toFloat(),
-                                onValueChange = { onUpdateSettings(settings.copy(rsvpWpm = it.toInt().coerceIn(100, 900))) },
-                                valueRange = 100f..900f,
+                                value = settings.rsvpWpm.toFloat().coerceIn(READER_RSVP_WPM_MIN.toFloat(), READER_RSVP_WPM_MAX.toFloat()),
+                                onValueChange = { onUpdateSettings(settings.copy(rsvpWpm = it.toInt().coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX))) },
+                                valueRange = READER_RSVP_WPM_MIN.toFloat()..READER_RSVP_WPM_MAX.toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = Color.White,
@@ -214,7 +219,7 @@ fun ReaderAutoScrollSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm + 25).coerceIn(100, 900)))
+                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm + 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)))
                             }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Faster", tint = Color.White)
                             }
@@ -259,14 +264,14 @@ fun ReaderAutoScrollSheet(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed - 5).coerceIn(1, 100)))
+                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed - 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)))
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
                             Slider(
-                                value = settings.autoScrollSpeed.toFloat(),
-                                onValueChange = { onUpdateSettings(settings.copy(autoScrollSpeed = it.toInt().coerceIn(1, 100))) },
-                                valueRange = 1f..100f,
+                                value = settings.autoScrollSpeed.toFloat().coerceIn(READER_AUTO_SCROLL_SPEED_MIN.toFloat(), READER_AUTO_SCROLL_SPEED_MAX.toFloat()),
+                                onValueChange = { onUpdateSettings(settings.copy(autoScrollSpeed = it.toInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX))) },
+                                valueRange = READER_AUTO_SCROLL_SPEED_MIN.toFloat()..READER_AUTO_SCROLL_SPEED_MAX.toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = Color.White,
                                     activeTrackColor = Color.White,
@@ -275,7 +280,7 @@ fun ReaderAutoScrollSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed + 5).coerceIn(1, 100)))
+                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed + 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)))
                             }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Faster", tint = Color.White)
                             }

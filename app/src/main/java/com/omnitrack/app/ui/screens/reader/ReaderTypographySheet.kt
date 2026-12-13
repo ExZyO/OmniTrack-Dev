@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
@@ -209,13 +211,21 @@ fun ReaderTypographySheet(
                         TypographyOptionChip(
                             label = "Align Left",
                             selected = !settings.textJustified,
-                            onClick = { onUpdateSettings(settings.copy(textJustified = false)) },
+                            onClick = {
+                                val updated = settings.copy(textJustified = false)
+                                onUpdateSettings(updated)
+                                onCommitSettings(updated)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         TypographyOptionChip(
                             label = "Justify Text",
                             selected = settings.textJustified,
-                            onClick = { onUpdateSettings(settings.copy(textJustified = true)) },
+                            onClick = {
+                                val updated = settings.copy(textJustified = true)
+                                onUpdateSettings(updated)
+                                onCommitSettings(updated)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -226,7 +236,7 @@ fun ReaderTypographySheet(
                     Text("Font Family", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     val baseFonts = listOf(
-                        "EPUB_DEFAULT" to "Book Default",
+                        "EPUB_DEFAULT" to "Book",
                         "SERIF" to "Serif",
                         "SANS" to "Sans",
                         "MONOSPACE" to "Mono"
@@ -241,9 +251,9 @@ fun ReaderTypographySheet(
                                 label = label,
                                 selected = activeFontKey == key,
                                 onClick = {
-                                    onUpdateSettings(
-                                        settings.copy(overrideFontName = key.takeUnless { it == "EPUB_DEFAULT" })
-                                    )
+                                    val updated = settings.copy(overrideFontName = key.takeUnless { it == "EPUB_DEFAULT" })
+                                    onUpdateSettings(updated)
+                                    onCommitSettings(updated)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -307,10 +317,10 @@ fun ReaderTypographySheet(
                         Text("${settings.horizontalMarginDp.roundToInt()} dp", color = Color.White, fontSize = 13.sp)
                     }
                     Slider(
-                        value = settings.horizontalMarginDp,
-                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(8, 48).toFloat())) },
+                        value = settings.horizontalMarginDp.coerceIn(6f, 48f),
+                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(6, 48).toFloat())) },
                         onValueChangeFinished = { onCommitSettings(settings) },
-                        valueRange = 8f..48f,
+                        valueRange = 6f..48f,
                         colors = readerSliderColors()
                     )
 
@@ -322,27 +332,47 @@ fun ReaderTypographySheet(
                     TypographyToggleRow(
                         label = "Pull at Chapter End to Switch",
                         checked = settings.chapterPullToSwitch,
-                        onCheckedChange = { onUpdateSettings(settings.copy(chapterPullToSwitch = it)) }
+                        onCheckedChange = {
+                            val updated = settings.copy(chapterPullToSwitch = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
                     )
                     TypographyToggleRow(
                         label = "First-Line Paragraph Indent",
                         checked = settings.paragraphIndent,
-                        onCheckedChange = { onUpdateSettings(settings.copy(paragraphIndent = it)) }
+                        onCheckedChange = {
+                            val updated = settings.copy(paragraphIndent = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
                     )
                     TypographyToggleRow(
                         label = "Italic Body Text",
                         checked = settings.italicBody,
-                        onCheckedChange = { onUpdateSettings(settings.copy(italicBody = it)) }
+                        onCheckedChange = {
+                            val updated = settings.copy(italicBody = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
                     )
                     TypographyToggleRow(
                         label = "HTML5 System Boxes & Tables",
                         checked = settings.enableHtmlBoxStyling,
-                        onCheckedChange = { onUpdateSettings(settings.copy(enableHtmlBoxStyling = it)) }
+                        onCheckedChange = {
+                            val updated = settings.copy(enableHtmlBoxStyling = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
                     )
                     TypographyToggleRow(
                         label = "Keep Screen Awake",
                         checked = settings.keepScreenAwake,
-                        onCheckedChange = { onUpdateSettings(settings.copy(keepScreenAwake = it)) }
+                        onCheckedChange = {
+                            val updated = settings.copy(keepScreenAwake = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
                     )
 
                     Spacer(Modifier.height(10.dp))
@@ -386,7 +416,10 @@ private fun TypographyOptionChip(
             color = if (selected) Color.Black else Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
     }
 }

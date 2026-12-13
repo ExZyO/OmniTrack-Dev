@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -66,6 +67,7 @@ import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
 import java.io.File
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private val LINK_NIGHT_BLUE = Color(0xFF8A94D6)
@@ -257,44 +259,48 @@ fun ReaderChapterBlockItem(
                                     }
                                     val layout = textLayoutResult
                                     if (layout != null && latestAnnotated.isNotEmpty()) {
-                                        val charIdx = layout.getOffsetForPosition(tapPos)
-                                            .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
-                                        val box = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
-                                        val anchor = if (box != null) {
-                                            textRootPos + Offset((box.left + box.right) / 2f, box.top)
-                                        } else {
-                                            textRootPos + tapPos
-                                        }
+                                        val linkHitRadiusPx = 24.dp.toPx()
+                                        val strictHighlightPadPx = 4.dp.toPx()
 
-                                        // Check footnote/hyperlink with ±1 char tolerance for tiny superscripts
-                                        val linkAnn = latestAnnotated.getStringAnnotations(
-                                            "EPUB_LINK",
-                                            (charIdx - 1).coerceAtLeast(0),
-                                            (charIdx + 1).coerceAtMost(latestAnnotated.length)
-                                        ).firstOrNull()
-                                        if (linkAnn != null) {
+                                        // 1. Generous 24dp 2D pixel hitbox for tiny footnote markers (*, 1, †) and hyperlinks
+                                        val hitLink = findClosestLinkHit(
+                                            annotated = latestAnnotated,
+                                            layout = layout,
+                                            tapPos = tapPos,
+                                            maxDistancePx = linkHitRadiusPx
+                                        )
+                                        if (hitLink != null) {
+                                            val (linkAnn, linkRect) = hitLink
                                             val label = latestAnnotated.text.substring(
                                                 linkAnn.start.coerceIn(0, latestAnnotated.length),
                                                 linkAnn.end.coerceIn(0, latestAnnotated.length)
                                             ).trim()
-                                            onLinkClick(linkAnn.item, label, anchor)
+                                            val linkAnchor = textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
+                                            onLinkClick(linkAnn.item, label, linkAnchor)
                                             return@detectTapGestures
                                         }
 
-                                        // Check exact highlighted word/span tapped
-                                        val rawCharIdx = (charIdx - offsetShift).coerceIn(0, effectiveBlock.text.length)
-                                        val hit = latestResolvedHighlights.firstOrNull {
-                                            rawCharIdx in it.startOffset..it.endOffset
-                                        }
-                                        if (hit != null) {
-                                            val midIdx = (((hit.startOffset + hit.endOffset) / 2) + offsetShift)
-                                                .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
-                                            val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
-                                            val hitAnchor = if (hitBox != null) {
-                                                textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                            } else anchor
-                                            onTapHighlight(hit.entity, effectiveBlock.text, hitAnchor)
-                                            return@detectTapGestures
+                                        // 2. Strict highlight hit test: ONLY trigger when actually tapping on highlighted letters
+                                        val charIdx = layout.getOffsetForPosition(tapPos)
+                                            .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
+                                        val charBox = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
+                                        val isInsideCharBox = charBox != null &&
+                                            distanceToRect(tapPos, charBox) <= strictHighlightPadPx
+                                        if (isInsideCharBox) {
+                                            val rawCharIdx = charIdx - offsetShift
+                                            val hit = latestResolvedHighlights.firstOrNull {
+                                                rawCharIdx >= it.startOffset && rawCharIdx < it.endOffset
+                                            }
+                                            if (hit != null) {
+                                                val midIdx = (((hit.startOffset + hit.endOffset) / 2) + offsetShift)
+                                                    .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
+                                                val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                                val hitAnchor = if (hitBox != null) {
+                                                    textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                                } else textRootPos + tapPos
+                                                onTapHighlight(hit.entity, effectiveBlock.text, hitAnchor)
+                                                return@detectTapGestures
+                                            }
                                         }
                                     }
                                     onToggleOverlayOrStopScroll()
@@ -493,22 +499,19 @@ fun ReaderChapterBlockItem(
                                         onTap = { tapPos ->
                                             val l = lnLayout
                                             if (l != null && lnAnnotated.isNotEmpty()) {
-                                                val idx = l.getOffsetForPosition(tapPos)
-                                                    .coerceIn(0, (lnAnnotated.length - 1).coerceAtLeast(0))
-                                                val ann = lnAnnotated.getStringAnnotations(
-                                                    "EPUB_LINK",
-                                                    (idx - 1).coerceAtLeast(0),
-                                                    (idx + 1).coerceAtMost(lnAnnotated.length)
-                                                ).firstOrNull()
-                                                if (ann != null) {
+                                                val hitLink = findClosestLinkHit(
+                                                    annotated = lnAnnotated,
+                                                    layout = l,
+                                                    tapPos = tapPos,
+                                                    maxDistancePx = 24.dp.toPx()
+                                                )
+                                                if (hitLink != null) {
+                                                    val (ann, rect) = hitLink
                                                     val label = lnAnnotated.text.substring(
                                                         ann.start.coerceIn(0, lnAnnotated.length),
                                                         ann.end.coerceIn(0, lnAnnotated.length)
                                                     ).trim()
-                                                    val box = runCatching { l.getBoundingBox(idx) }.getOrNull()
-                                                    val anchor = if (box != null) {
-                                                        lnRootPos + Offset((box.left + box.right) / 2f, box.top)
-                                                    } else lnRootPos + tapPos
+                                                    val anchor = lnRootPos + Offset((rect.left + rect.right) / 2f, rect.top)
                                                     onLinkClick(ann.item, label, anchor)
                                                     return@detectTapGestures
                                                 }
@@ -624,6 +627,55 @@ private fun SelectionPentagonHandle(modifier: Modifier = Modifier) {
         }
         drawPath(path, color = SELECTION_HANDLE_BLUE)
     }
+}
+
+private fun distanceToRect(point: Offset, rect: Rect): Float {
+    val dx = when {
+        point.x < rect.left -> rect.left - point.x
+        point.x > rect.right -> point.x - rect.right
+        else -> 0f
+    }
+    val dy = when {
+        point.y < rect.top -> rect.top - point.y
+        point.y > rect.bottom -> point.y - rect.bottom
+        else -> 0f
+    }
+    return hypot(dx, dy)
+}
+
+private fun findClosestLinkHit(
+    annotated: AnnotatedString,
+    layout: TextLayoutResult,
+    tapPos: Offset,
+    maxDistancePx: Float
+): Pair<AnnotatedString.Range<String>, Rect>? {
+    val links = annotated.getStringAnnotations("EPUB_LINK", 0, annotated.length)
+    if (links.isEmpty()) return null
+    var best: Pair<AnnotatedString.Range<String>, Rect>? = null
+    var bestDist = maxDistancePx
+    for (ann in links) {
+        val start = ann.start.coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+        val end = (ann.end - 1).coerceIn(start, (annotated.length - 1).coerceAtLeast(0))
+        val startBox = runCatching { layout.getBoundingBox(start) }.getOrNull() ?: continue
+        var union = startBox
+        if (end > start) {
+            val endBox = runCatching { layout.getBoundingBox(end) }.getOrNull()
+            if (endBox != null) {
+                union = Rect(
+                    left = minOf(union.left, endBox.left),
+                    top = minOf(union.top, endBox.top),
+                    right = maxOf(union.right, endBox.right),
+                    bottom = maxOf(union.bottom, endBox.bottom)
+                )
+            }
+        }
+        val dist = distanceToRect(tapPos, union)
+        if (dist <= bestDist) {
+            bestDist = dist
+            best = ann to union
+        }
+    }
+    return best
 }
 
 private fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {

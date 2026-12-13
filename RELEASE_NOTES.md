@@ -12,7 +12,8 @@
 - **In-Page Text Selection, Anchored Note/Footnote Bubbles & Instant Custom Highlight Colors:**
   - Long-pressing any word selects it directly on the reading page with draggable blue start/end handles and a compact 3-tier toolbar right above or below the text.
   - Picking a custom highlight color and tapping **Apply** now saves and applies immediately.
-  - Note and footnote speech bubbles now anchor directly above or below the exact tapped word or symbol with the pointer aligned right to it.
+  - Note and footnote speech bubbles now anchor directly above or below the exact tapped word or symbol with the pointer aligned right to it, and small footnote markers like `*` now resolve properly and have a much larger, easier-to-tap area.
+  - Tapping a sentence with a highlight now only opens the highlight menu when you actually tap the highlighted letters themselves (not non-highlighted words or blank space).
   - Notes now highlight only the exact selected letters, support **attaching pictures**, and include a **"Highlight this word everywhere in this book"** toggle so the note appears on every occurrence across the entire book.
 - **Dedicated Notes Tab, Full Highlights, Fast Draggable Scrollbar & Hold-to-Export Copy:**
   - Added a dedicated **Notes** tab alongside Contents, Bookmarks, Highlights, and Art, with search, reverse order, picture previews, and full untruncated text on both Highlights and Notes.
@@ -22,6 +23,7 @@
   - Fixed pulling past the start or end of a chapter to switch chapters reliably.
   - Moved the pinch-to-zoom font-size indicator to the bottom, removed the duplicate percentage while scrubbing, made the bottom reading stats crisp white, and made scenario boxes hollow so they blend naturally with OLED black, Cinematic cover, or any custom background.
   - Fixed imported bookmarks and highlights landing off by a few chapters or not scrolling inside the same chapter.
+  - Unified Auto-Scroll and reading settings between OmniTrack Settings and the in-reader bottom menus (including the 100–900 WPM pace slider, mode picker, and words-per-flash control) and centered the Book font option.
   - Expanded tracker binding search results so long titles and metadata are no longer cut off on one line, and included note pictures in `.omnibk` backups and restores.
 
 ## Technical Details
@@ -39,4 +41,4 @@
   - Made `EpubBlock.StyledBox` transparent inside (`Color.Transparent`), added `PointerEventPass.Final` vertical boundary pull tracking, moved `pinchHudFontSize` to `Alignment.BottomCenter`, added `scrollTriggerNonce`, and made `ReaderIllustrationViewer` only consume pointers when `pressedCount >= 2 || scale > 1.02f`.
   - Added `ReaderFastScrollbar`, 5-tab `ReaderNavigationScreen` with dedicated Notes tab, untruncated text, holdable `HoldableCopyIconButton`, and expanded `SearchAndRebindBottomSheet` `maxLines` in `MultiTrackerSheet`.
 - **Automated JVM Unit Tests (`ReaderEngineRulesTest`, `DatabaseMigrationIntegrityTest`):**
-  - Added unit tests for imported bookmark header stripping, word-boundary `findBookWideHighlightRanges`, O(1) `matchesBackupSets`, `EpubBookSession.stripHtmlToPlainTextFast`, and contiguous migration chain to v36.
+  - Added unit tests for imported bookmark header stripping, word-boundary `findBookWideHighlightRanges`, O(1) `matchesBackupSets`, `EpubBookSession.stripHtmlToPlainTextFast`, inline-anchor footnote extraction (`extractFootnoteFromHtml`), and contiguous migration chain to v36.

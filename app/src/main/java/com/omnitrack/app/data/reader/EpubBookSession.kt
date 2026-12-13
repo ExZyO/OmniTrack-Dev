@@ -388,24 +388,53 @@ class EpubBookSession internal constructor(
         val filePart = trimmed.substringBefore('#')
         val fragment = trimmed.substringAfter('#', "").takeIf { it.isNotBlank() }
 
-        val targetChapterIdx = if (filePart.isBlank()) {
+        val resolvedFile = if (filePart.isNotBlank()) {
+            NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(filePart))
+        } else null
+
+        val lookedUpChapterIdx: Int? = if (resolvedFile == null) {
             fromChapterIndex
         } else {
-            val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(filePart)).lowercase()
-            chapterIndexByHref[resolved]
-                ?: chapterIndexByHref[resolved.substringAfterLast('/')]
-                ?: fromChapterIndex
+            val lower = resolvedFile.lowercase()
+            chapterIndexByHref[lower] ?: chapterIndexByHref[lower.substringAfterLast('/')]
         }
 
-        if (fragment != null) {
-            val targetChapter = loadChapter(targetChapterIdx)
-            val footnoteText = targetChapter.footnotesById[fragment]
-            val looksLikeFootnote = fragment.lowercase().let {
-                it.startsWith("fn") || it.startsWith("note") || it.startsWith("endnote") ||
-                    it.startsWith("foot") || it.contains("note") || it.contains("ref")
+        val fileLower = resolvedFile?.lowercase().orEmpty()
+        val fileLooksLikeFootnote = fileLower.contains("fn") || fileLower.contains("note") || fileLower.contains("foot")
+        val fragLooksLikeFootnote = fragment?.lowercase()?.let {
+            it.startsWith("fn") || it.startsWith("note") || it.startsWith("endnote") ||
+                it.startsWith("foot") || it.contains("note") || it.contains("ref") || it.contains("fn")
+        } == true
+
+        // Handle non-spine footnote XHTML files directly from the EPUB archive
+        if (lookedUpChapterIdx == null && resolvedFile != null) {
+            val rawHtml = readEntryText(resolvedFile)
+            val extracted = rawHtml?.let { EpubHtmlBlockParser.extractFootnoteFromHtml(it, fragment) }
+            if (!extracted.isNullOrBlank()) {
+                return EpubLinkTarget.Footnote(fragment ?: "NOTE", extracted)
             }
-            if (!footnoteText.isNullOrBlank() && (looksLikeFootnote || targetChapterIdx != fromChapterIndex && footnoteText.length <= 600)) {
+            return null
+        }
+
+        val targetChapterIdx = lookedUpChapterIdx ?: fromChapterIndex
+        val targetChapter = loadChapter(targetChapterIdx)
+
+        if (fragment != null) {
+            val footnoteText = targetChapter.footnotesById[fragment]
+            if (!footnoteText.isNullOrBlank() && (fragLooksLikeFootnote || fileLooksLikeFootnote || (targetChapterIdx != fromChapterIndex && footnoteText.length <= 1800))) {
                 return EpubLinkTarget.Footnote(fragment, footnoteText)
+            }
+        }
+        if (fileLooksLikeFootnote && targetChapterIdx != fromChapterIndex) {
+            val combined = targetChapter.blocks.mapNotNull { b ->
+                when (b) {
+                    is EpubBlock.Paragraph -> b.text
+                    is EpubBlock.Heading -> b.text
+                    else -> null
+                }
+            }.joinToString("\n\n").trim()
+            if (combined.isNotBlank() && combined.length <= 1800) {
+                return EpubLinkTarget.Footnote(fragment ?: "NOTE", combined)
             }
         }
         return EpubLinkTarget.InternalChapter(targetChapterIdx, fragment)

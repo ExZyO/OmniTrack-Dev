@@ -17,12 +17,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,12 +50,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.ui.screens.reader.AutoScrollMode
+import com.omnitrack.app.ui.screens.reader.READER_AUTO_SCROLL_SPEED_MAX
+import com.omnitrack.app.ui.screens.reader.READER_AUTO_SCROLL_SPEED_MIN
+import com.omnitrack.app.ui.screens.reader.READER_RSVP_WPM_MAX
+import com.omnitrack.app.ui.screens.reader.READER_RSVP_WPM_MIN
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextMuted
@@ -125,7 +136,7 @@ fun ReaderSettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             ReaderSettingsSectionHeader("TYPOGRAPHY & FONTS")
-            val fontOptions = listOf("EPUB_DEFAULT" to "Book Embedded", "SERIF" to "Serif", "SANS" to "Sans", "MONOSPACE" to "Mono")
+            val fontOptions = listOf("EPUB_DEFAULT" to "Book", "SERIF" to "Serif", "SANS" to "Sans", "MONOSPACE" to "Mono")
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 fontOptions.forEach { (key, label) ->
                     val selected = (live.overrideFontName ?: "EPUB_DEFAULT") == key
@@ -135,16 +146,18 @@ fun ReaderSettingsScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
                             .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
-                            .clickable { commit(live.copy(overrideFontName = key)) }
-                            .padding(vertical = 9.dp),
+                            .clickable { commit(live.copy(overrideFontName = key.takeUnless { it == "EPUB_DEFAULT" })) }
+                            .padding(horizontal = 4.dp, vertical = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
                             color = if (selected) Color.Black else Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -189,7 +202,7 @@ fun ReaderSettingsScreen(
                 label = "Line Spacing",
                 valueText = String.format(Locale.US, "%.2fx", live.lineHeightMultiplier),
                 value = live.lineHeightMultiplier,
-                range = 1.15f..2.20f,
+                range = 1.10f..2.20f,
                 onChange = { live = live.copy(lineHeightMultiplier = (it * 20f).roundToInt() / 20f) },
                 onCommit = { commit(live) }
             )
@@ -278,22 +291,110 @@ fun ReaderSettingsScreen(
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             ReaderSettingsSectionHeader("AUTO-SCROLL")
 
+            var showAutoScrollModeMenu by remember { mutableStateOf(false) }
+            val activeAutoScrollMode = AutoScrollMode.fromKey(live.autoScrollMode)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Mode", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Box {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
+                            .clickable { showAutoScrollModeMenu = true }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = activeAutoScrollMode.label,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
+                            contentDescription = "Choose mode",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showAutoScrollModeMenu,
+                        onDismissRequest = { showAutoScrollModeMenu = false },
+                        containerColor = Color(0xFF1A1A1A)
+                    ) {
+                        AutoScrollMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = mode.label,
+                                        color = Color.White,
+                                        fontWeight = if (mode == activeAutoScrollMode) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    showAutoScrollModeMenu = false
+                                    commit(live.copy(autoScrollMode = mode.key))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             ReaderSettingsSliderRow(
-                label = "Auto-Scroll Speed (${AutoScrollMode.fromKey(live.autoScrollMode).label})",
+                label = "Scroll Speed",
                 valueText = "${live.autoScrollSpeed}",
                 value = live.autoScrollSpeed.toFloat(),
-                range = 1f..100f,
-                onChange = { live = live.copy(autoScrollSpeed = it.roundToInt()) },
+                range = READER_AUTO_SCROLL_SPEED_MIN.toFloat()..READER_AUTO_SCROLL_SPEED_MAX.toFloat(),
+                onChange = { live = live.copy(autoScrollSpeed = it.roundToInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)) },
                 onCommit = { commit(live) }
             )
             ReaderSettingsSliderRow(
                 label = "Speed Read (RSVP) Pace",
                 valueText = "${live.rsvpWpm} WPM",
                 value = live.rsvpWpm.toFloat(),
-                range = 120f..800f,
-                onChange = { live = live.copy(rsvpWpm = (it.roundToInt() / 10) * 10) },
+                range = READER_RSVP_WPM_MIN.toFloat()..READER_RSVP_WPM_MAX.toFloat(),
+                onChange = { live = live.copy(rsvpWpm = ((it.roundToInt() / 10) * 10).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)) },
                 onCommit = { commit(live) }
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Words per Flash (RSVP)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 2, 3).forEach { count ->
+                        val sel = live.rsvpWordsPerChunk == count
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color.White else Color.White.copy(alpha = 0.10f))
+                                .clickable { commit(live.copy(rsvpWordsPerChunk = count)) }
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$count",
+                                color = if (sel) Color.Black else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

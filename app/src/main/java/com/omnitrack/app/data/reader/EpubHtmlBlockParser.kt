@@ -79,6 +79,60 @@ object EpubHtmlBlockParser {
         "box", "system", "window", "status", "scenario", "panel", "frame", "card", "message", "notice", "notification"
     )
 
+    private val INLINE_FOOTNOTE_ANCHOR_TAGS = setOf("a", "span", "sup", "sub", "em", "strong", "i", "b", "small")
+    private val BLOCK_FOOTNOTE_CONTAINERS = setOf("p", "li", "dd", "aside", "blockquote", "td", "div")
+
+    /**
+     * Resolves the full footnote text for an element with an `id`.
+     * When an EPUB puts `id="footnote-..."` on an inline anchor like `<a id="fn1">*</a>` inside
+     * `<p class="footnote-text">`, climbs up to the enclosing block and strips the leading marker.
+     */
+    fun extractFootnoteTextForElement(el: Element): String {
+        val ownText = el.text().trim()
+        val tag = el.tagName().lowercase()
+        val needsParent = tag in INLINE_FOOTNOTE_ANCHOR_TAGS || ownText.length <= 6
+        if (!needsParent) return ownText
+
+        var parent = el.parent()
+        var depth = 0
+        while (parent != null && depth < 4) {
+            val pTag = parent.tagName().lowercase()
+            if (pTag == "body" || pTag == "html") break
+            if (pTag in BLOCK_FOOTNOTE_CONTAINERS) {
+                val blockText = parent.text().trim()
+                if (blockText.length > ownText.length && blockText.length <= 2000) {
+                    val stripped = if (ownText.isNotEmpty() && ownText.length <= 10 && blockText.startsWith(ownText)) {
+                        blockText.removePrefix(ownText).trimStart(' ', '\u00A0', '\t', ':', '.', '-', '–', '—')
+                    } else {
+                        blockText
+                    }
+                    return stripped.ifBlank { blockText }
+                }
+            }
+            parent = parent.parent()
+            depth++
+        }
+        return ownText
+    }
+
+    /**
+     * Extracts footnote text directly from a standalone or non-spine footnote XHTML document.
+     */
+    fun extractFootnoteFromHtml(html: String, fragmentId: String?): String? {
+        if (html.isBlank()) return null
+        val doc = Jsoup.parse(html)
+        val body = doc.body() ?: return null
+        if (!fragmentId.isNullOrBlank()) {
+            val byId = body.getElementById(fragmentId)
+            if (byId != null) {
+                val txt = extractFootnoteTextForElement(byId)
+                if (txt.isNotBlank() && txt.length <= 2000) return txt
+            }
+        }
+        val fullBody = body.text().trim()
+        return fullBody.takeIf { it.isNotBlank() && it.length <= 2000 }
+    }
+
     private fun isInvisibleTrimChar(c: Char): Boolean {
         return c.isWhitespace() || c == '\u00A0' || c == '\u200B' || c == '\uFEFF'
     }
@@ -274,8 +328,8 @@ object EpubHtmlBlockParser {
         body.select("[id]").forEach { el ->
             val id = el.id().trim()
             if (id.isNotBlank()) {
-                val txt = el.text().trim()
-                if (txt.isNotBlank() && txt.length <= 1200) {
+                val txt = extractFootnoteTextForElement(el)
+                if (txt.isNotBlank() && txt.length <= 2000) {
                     footnotesById[id] = txt
                 }
             }

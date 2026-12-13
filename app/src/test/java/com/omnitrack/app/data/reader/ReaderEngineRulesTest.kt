@@ -301,4 +301,28 @@ class ReaderEngineRulesTest {
         val plain = EpubBookSession.stripHtmlToPlainTextFast(html)
         assertEquals("Hello World & 'Friends'!", plain)
     }
+
+    @Test
+    fun htmlBlockParser_resolvesInlineAnchorFootnoteTextFromEnclosingParagraph() {
+        val fnHtml = """
+            <html><body>
+            <div class="footnote">
+              <p class="x14-Footnote-Text"><a class="footnote-anchor" href="ch4.xhtml#footnote-122225-1-backlink" id="footnote-122225-1">*</a> Dates are Old Style, following the Julian calendar.</p>
+            </div>
+            </body></html>
+        """.trimIndent()
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = fnHtml,
+            chapterIndex = 0,
+            fallbackTitle = "Footnote"
+        )
+        assertEquals(
+            "Dates are Old Style, following the Julian calendar.",
+            parsed.footnotesById["footnote-122225-1"]
+        )
+        assertEquals(
+            "Dates are Old Style, following the Julian calendar.",
+            EpubHtmlBlockParser.extractFootnoteFromHtml(fnHtml, "footnote-122225-1")
+        )
+    }
 }
