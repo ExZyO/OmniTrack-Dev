@@ -522,6 +522,8 @@ fun HomeCustomizerSheet(
                                 }
                             }
 
+                            HomePosterRatingVisibilitySection(preferenceManager = preferenceManager)
+
                             CustomizerSectionLabel("DEFAULT HOME CATEGORY")
                             Row(
                                 modifier = Modifier
@@ -1316,6 +1318,34 @@ private fun CustomizerSwitchRow(
                 uncheckedThumbColor = TextSecondary,
                 uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
             )
+        )
+    }
+}
+
+@Composable
+private fun HomePosterRatingVisibilitySection(
+    preferenceManager: PreferenceManager
+) {
+    val scope = rememberCoroutineScope()
+    val hideUser by preferenceManager.hideUserPosterRatings.collectAsState(
+        initial = PreferenceManager.cachedHideUserPosterRatings
+    )
+    val hideTracker by preferenceManager.hideUnratedPosterRatings.collectAsState(
+        initial = PreferenceManager.cachedHideUnratedPosterRatings
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CustomizerSectionLabel("POSTER RATINGS")
+        CustomizerSwitchRow(
+            title = "Hide My Rating on Posters",
+            subtitle = "Hide your personal rating badge across Home, Library, Discover & Details",
+            checked = hideUser,
+            onCheckedChange = { checked -> scope.launch { preferenceManager.setHideUserPosterRatings(checked) } }
+        )
+        CustomizerSwitchRow(
+            title = "Hide Tracker Ratings on Posters",
+            subtitle = "Hide community and tracker scores across Home, Library, Discover & Details",
+            checked = hideTracker,
+            onCheckedChange = { checked -> scope.launch { preferenceManager.setHideUnratedPosterRatings(checked) } }
         )
     }
 }

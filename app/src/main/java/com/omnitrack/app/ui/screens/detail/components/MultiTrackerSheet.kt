@@ -175,6 +175,9 @@ fun MultiTrackerSheet(
     val tokens by tokenManager.tokens.collectAsState(initial = TrackerTokens())
     val mdblistApiKey by app.preferenceManager.mdblistApiKey.collectAsState(initial = "")
     val mdblistTrackerEnabled by app.preferenceManager.mdblistTrackerEnabled.collectAsState(initial = false)
+    val unboundMap by app.preferenceManager.unboundTrackerKeys.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedUnboundTrackerKeys
+    )
     var localItem by remember(item.id, item.lastUpdated, item.matchedTrackerMetaJson) { mutableStateOf(item) }
     LaunchedEffect(item) { localItem = item }
 
@@ -311,7 +314,7 @@ fun MultiTrackerSheet(
             onUpdateBoundId = { id ->
                 val clean = id?.trim()
                 when {
-                    clean.isNullOrBlank() -> src.copy(imdbId = null, tmdbId = null)
+                    clean.isNullOrBlank() -> src
                     clean.startsWith("tt", ignoreCase = true) -> src.copy(imdbId = clean)
                     else -> src.copy(tmdbId = clean.toLongOrNull() ?: src.tmdbId)
                 }
@@ -400,9 +403,12 @@ fun MultiTrackerSheet(
             browserUrlTemplate = { _ -> "https://www.igdb.com/search?q=${Uri.encode(src.title)}" },
             onUpdateBoundId = { id -> src.copy(igdbId = id?.toLongOrNull()) }
         )
+    }.let { def ->
+        val suppressed = src.id > 0L && unboundMap[src.id]?.let { "*" in it || key.uppercase() in it } == true
+        if (suppressed) def.copy(boundId = null) else def
     }
 
-    val displayedKeys = remember(primaryKeys, allOrderedKeys, showAllTrackers, localItem) {
+    val displayedKeys = remember(primaryKeys, allOrderedKeys, showAllTrackers, localItem, unboundMap) {
         if (showAllTrackers) {
             allOrderedKeys
         } else {
@@ -1028,6 +1034,9 @@ fun MultiTrackerSheet(
                         isUniversalMode = isUniversalMode,
                         matchedSnapshots = matchedSnapshots,
                         commitLocalUpdate = { commitLocalUpdate(it) },
+                        onMarkTrackerUnbound = { key ->
+                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, key) }
+                        },
                         onSyncStatusBanner = { syncStatusBanner = it },
                         onRequestDeleteDialog = { deleteDialogTracker = it }
                     )
@@ -1080,6 +1089,7 @@ fun MultiTrackerSheet(
                 val nextSnaps = TrackerMetadataCodec.decodeMatchedSnapshots(withId.matchedTrackerMetaJson).toMutableMap()
                 nextSnaps[trk.key] = snap
                 val updated = withId.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextSnaps))
+                scope.launch { app.preferenceManager.markTrackerManuallyBound(localItem.id, trk.key) }
                 commitLocalUpdate(updated)
                 rebindTargetTracker = null
                 pullPromptAfterBind = trk.key
@@ -1111,6 +1121,7 @@ fun MultiTrackerSheet(
                     Button(
                         onClick = {
                             deleteDialogTracker = null
+                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, trk.key) }
                             val unlinked = trk.onUpdateBoundId(null)
                             val nextSnaps = matchedSnapshots.toMutableMap().apply { remove(trk.key) }
                             val cleaned = unlinked.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextSnaps))
@@ -1144,6 +1155,7 @@ fun MultiTrackerSheet(
                     Button(
                         onClick = {
                             deleteDialogTracker = null
+                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, trk.key) }
                             val unlinked = trk.onUpdateBoundId(null)
                             val runner: (String, Boolean, MediaItemEntity, (TrackerSyncOutcome, Boolean) -> Unit) -> Unit =
                                 onDeleteFromRemote ?: { k, alsoLocal, u, cb ->
@@ -2252,6 +2264,7 @@ private fun MultiTrackerExtrasAndDangerSection(
     isUniversalMode: Boolean,
     matchedSnapshots: Map<String, RemoteTrackerEntrySnapshot>,
     commitLocalUpdate: (MediaItemEntity) -> Unit,
+    onMarkTrackerUnbound: (String) -> Unit = {},
     onSyncStatusBanner: (Pair<Boolean, String>) -> Unit,
     onRequestDeleteDialog: (TrackerDef) -> Unit
 ) {
@@ -2359,6 +2372,7 @@ private fun MultiTrackerExtrasAndDangerSection(
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.White.copy(alpha = 0.07f))
                     .clickable {
+                        onMarkTrackerUnbound(activeTracker.key)
                         val unlinked = activeTracker.onUpdateBoundId(null)
                         val nextMap = matchedSnapshots.toMutableMap().apply { remove(activeTracker.key) }
                         val cleaned = unlinked.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextMap))

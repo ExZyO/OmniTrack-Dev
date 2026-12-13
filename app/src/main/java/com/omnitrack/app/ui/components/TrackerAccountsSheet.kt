@@ -1777,6 +1777,8 @@ private fun TrackerAutomationControlsSection(
                     isUnbinding = true
                     scope.launch {
                         val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val allIds = app.repository.getAllMediaOnce().map { it.id }
+                            app.preferenceManager.markAllLibraryTrackersUnbound(allIds)
                             app.repository.unbindAllTrackersInLibrary()
                         }
                         isUnbinding = false

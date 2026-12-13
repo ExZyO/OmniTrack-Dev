@@ -2166,8 +2166,9 @@ private fun DiscoverNativeShelfRow(
                         item.toExternalCoverHealRequest(item.coverUrl)
                     } else null,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
-                    rating = inLibUserRating ?: item.communityScore,
-                    isUserRated = inLibUserRating != null,
+                    rating = (if (!com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current) inLibUserRating else null)
+                        ?: (if (!com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current) item.communityScore else null),
+                    isUserRated = !com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current && inLibUserRating != null,
                     inLibraryBadge = inLib != null,
                     isFanfic = item.mediaType == MediaType.FANFICTION,
                     fanficAuthor = item.bookAuthor,
@@ -2271,8 +2272,9 @@ private fun DiscoverAddonShelfRow(
                     fallbackCoverUrl = item.coverUrl,
                     healMediaId = inLib?.id,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
-                    rating = inLibUserRating ?: item.communityScore,
-                    isUserRated = inLibUserRating != null,
+                    rating = (if (!com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current) inLibUserRating else null)
+                        ?: (if (!com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current) item.communityScore else null),
+                    isUserRated = !com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current && inLibUserRating != null,
                     inLibraryBadge = inLib != null,
                     onClick = {
                         if (inLib != null) {
@@ -2315,8 +2317,9 @@ private fun DiscoverLibrarySpotlightSection(
                     fallbackCoverUrl = summary.coverUrl,
                     healMediaId = summary.id,
                     subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
-                    rating = summaryUserRating ?: summary.communityScore,
-                    isUserRated = summaryUserRating != null,
+                    rating = (if (!com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current) summaryUserRating else null)
+                        ?: (if (!com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current) summary.communityScore else null),
+                    isUserRated = !com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current && summaryUserRating != null,
                     isFanfic = summary.mediaType == MediaType.FANFICTION,
                     fanficAuthor = summary.bookAuthor,
                     fanficFandom = summary.fanficPrimaryFandom,

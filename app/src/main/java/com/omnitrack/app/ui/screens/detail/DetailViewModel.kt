@@ -2681,6 +2681,9 @@ class DetailViewModel(
             if (newId > 0L) {
                 val prefs = preferenceManager
                     ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                if (!PreferenceManager.cachedTrackerAutoBindEnabled) {
+                    runCatching { prefs?.markAllTrackersUnbound(newId) }
+                }
                 if (existing == null && prefs != null) {
                     val defCat = prefs.chimanewLibrarySettings.firstOrNull()?.defaultCategoryId
                     if (defCat != null && defCat > 0L) {
@@ -8076,6 +8079,9 @@ class DetailViewModel(
             if (unbound.id > 0L) {
                 repository.updateMedia(unbound)
                 latestRoomItemCache[unbound.id] = unbound
+                val prefs = preferenceManager
+                    ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+                runCatching { prefs?.markAllTrackersUnbound(unbound.id) }
             } else {
                 updatePreviewEntity { unbound }
             }

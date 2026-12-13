@@ -207,18 +207,18 @@ class TrackerSyncEngine(
             )
         }
 
-        if (item.anilistId != null && !tokens.anilistToken.isNullOrBlank()) enqueueCoalesced("ANILIST")
-        if (item.malId != null && !tokens.malToken.isNullOrBlank()) enqueueCoalesced("MAL")
-        if (!tokens.traktToken.isNullOrBlank() && (item.traktId != null || (item.tmdbId != null && (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW)))) {
+        if (item.anilistId != null && !tokens.anilistToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "ANILIST")) enqueueCoalesced("ANILIST")
+        if (item.malId != null && !tokens.malToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "MAL")) enqueueCoalesced("MAL")
+        if (!tokens.traktToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "TRAKT") && (item.traktId != null || (item.tmdbId != null && (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW)))) {
             enqueueCoalesced("TRAKT")
         }
-        if (!tokens.simklToken.isNullOrBlank() && (item.simklId != null || item.tmdbId != null || item.malId != null)) {
+        if (!tokens.simklToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "SIMKL") && (item.simklId != null || item.tmdbId != null || item.malId != null)) {
             enqueueCoalesced("SIMKL")
         }
-        if (item.bangumiId != null && !tokens.bangumiToken.isNullOrBlank()) enqueueCoalesced("BANGUMI")
-        if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank()) enqueueCoalesced("VNDB")
-        if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank()) enqueueCoalesced("TMDB")
-        if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank()) enqueueCoalesced("HARDCOVER")
+        if (item.bangumiId != null && !tokens.bangumiToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "BANGUMI")) enqueueCoalesced("BANGUMI")
+        if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "VNDB")) enqueueCoalesced("VNDB")
+        if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "TMDB")) enqueueCoalesced("TMDB")
+        if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "HARDCOVER")) enqueueCoalesced("HARDCOVER")
     }
 
     suspend fun pushSingleEpisodeWatched(
@@ -236,7 +236,7 @@ class TrackerSyncEngine(
 
         // 1. Trakt (per-episode history add/remove)
         val traktToken = tokens.traktToken
-        if (!traktToken.isNullOrBlank() && item.mediaType != MediaType.MOVIE &&
+        if (!traktToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "TRAKT") && item.mediaType != MediaType.MOVIE &&
             (item.traktId != null || item.tmdbId != null || !item.imdbId.isNullOrBlank())
         ) {
             runCatching {
@@ -277,7 +277,7 @@ class TrackerSyncEngine(
 
         // 2. SIMKL (per-episode history add/remove)
         val simklToken = tokens.simklToken
-        if (!simklToken.isNullOrBlank() && item.mediaType != MediaType.MOVIE &&
+        if (!simklToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "SIMKL") && item.mediaType != MediaType.MOVIE &&
             (item.simklId != null || item.tmdbId != null || item.malId != null || !item.imdbId.isNullOrBlank())
         ) {
             runCatching {
@@ -326,7 +326,7 @@ class TrackerSyncEngine(
 
         // 3. MDBList (per-episode watched when marked watched)
         val mdbKey = PreferenceManager.cachedMdblistApiKey.trim()
-        if (isWatched && mdbKey.isNotBlank() && item.mediaType != MediaType.MOVIE) {
+        if (isWatched && mdbKey.isNotBlank() && !PreferenceManager.isTrackerUnbound(item.id, "MDBLIST") && item.mediaType != MediaType.MOVIE) {
             val ids = mdblistIdsObject(item)
             if (ids != null) {
                 runCatching {
@@ -353,7 +353,7 @@ class TrackerSyncEngine(
         // 4. Bangumi (per-episode PATCH for Anime/Show)
         val bgmToken = tokens.bangumiToken
         val bgmId = item.bangumiId
-        if (!bgmToken.isNullOrBlank() && bgmId != null &&
+        if (!bgmToken.isNullOrBlank() && bgmId != null && !PreferenceManager.isTrackerUnbound(item.id, "BANGUMI") &&
             (item.mediaType == MediaType.ANIME || item.mediaType == MediaType.SHOW)
         ) {
             runCatching {
@@ -635,22 +635,28 @@ class TrackerSyncEngine(
         item: MediaItemEntity,
         tokens: TrackerTokens,
         progressOverride: Double?
-    ): TrackerSyncOutcome = when (trackerKey.uppercase()) {
-        "ANILIST" -> pushAniList(item, tokens.anilistToken, progressOverride)
-        "MAL" -> pushMal(item, tokens.malToken, progressOverride)
-        "TRAKT" -> pushTrakt(item, tokens.traktToken)
-        "SIMKL" -> pushSimkl(item, tokens.simklToken)
-        "MDBLIST" -> pushMdblist(item, resolveMdblistAuth(tokens).orEmpty())
-        "BANGUMI" -> pushBangumi(item, tokens.bangumiToken, progressOverride)
-        "VNDB" -> pushVndb(item, tokens.vndbToken)
-        "TMDB" -> pushTmdb(item, tokens.tmdbToken, tokens.tmdbSessionId)
-        "HARDCOVER" -> pushHardcover(item, tokens.hardcoverToken)
-        "COMICK" -> if (tokens.comickToken.isNullOrBlank()) {
-            TrackerSyncOutcome("COMICK", false, null, "Comick not signed in")
-        } else {
-            TrackerSyncOutcome("COMICK", true, 200, "Comick linked (pull/read-only API)")
+    ): TrackerSyncOutcome {
+        val normKey = trackerKey.uppercase()
+        if (PreferenceManager.isTrackerUnbound(item.id, normKey)) {
+            return TrackerSyncOutcome(normKey, false, null, "$normKey is unbound")
         }
-        else -> TrackerSyncOutcome(trackerKey.uppercase(), false, null, "Unsupported tracker: $trackerKey")
+        return when (normKey) {
+            "ANILIST" -> pushAniList(item, tokens.anilistToken, progressOverride)
+            "MAL" -> pushMal(item, tokens.malToken, progressOverride)
+            "TRAKT" -> pushTrakt(item, tokens.traktToken)
+            "SIMKL" -> pushSimkl(item, tokens.simklToken)
+            "MDBLIST" -> pushMdblist(item, resolveMdblistAuth(tokens).orEmpty())
+            "BANGUMI" -> pushBangumi(item, tokens.bangumiToken, progressOverride)
+            "VNDB" -> pushVndb(item, tokens.vndbToken)
+            "TMDB" -> pushTmdb(item, tokens.tmdbToken, tokens.tmdbSessionId)
+            "HARDCOVER" -> pushHardcover(item, tokens.hardcoverToken)
+            "COMICK" -> if (tokens.comickToken.isNullOrBlank()) {
+                TrackerSyncOutcome("COMICK", false, null, "Comick not signed in")
+            } else {
+                TrackerSyncOutcome("COMICK", true, 200, "Comick linked (pull/read-only API)")
+            }
+            else -> TrackerSyncOutcome(normKey, false, null, "Unsupported tracker: $trackerKey")
+        }
     }
 
     private fun epochMsToYmd(ms: Long?): String? {
@@ -1228,7 +1234,7 @@ class TrackerSyncEngine(
         val isMovieLike = item.mediaType == MediaType.MOVIE ||
             (item.mediaType == MediaType.ANIME && (item.totalProgress ?: 0.0) == 1.0)
 
-        if (traktToken.isNotBlank() && (item.traktId != null || !item.imdbId.isNullOrBlank() || item.tmdbId != null)) {
+        if (traktToken.isNotBlank() && !PreferenceManager.isTrackerUnbound(item.id, "TRAKT") && (item.traktId != null || !item.imdbId.isNullOrBlank() || item.tmdbId != null)) {
             runCatching {
                 suspend fun getTraktJson(path: String): String? {
                     suspend fun executeOnce(tok: String): Pair<Int, String?> = NetworkPacer.withGeneralPacing {

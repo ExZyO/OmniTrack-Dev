@@ -91,6 +91,9 @@ fun PosterCustomizationSheet(
     val hideUnratedPosterRatings by preferenceManager.hideUnratedPosterRatings.collectAsState(
         initial = PreferenceManager.cachedHideUnratedPosterRatings
     )
+    val hideUserPosterRatings by preferenceManager.hideUserPosterRatings.collectAsState(
+        initial = PreferenceManager.cachedHideUserPosterRatings
+    )
     val currentCustomPosterPattern by preferenceManager.customPosterUrlPattern.collectAsState(initial = "")
     var editingPattern by remember(currentCustomPosterPattern) { mutableStateOf(currentCustomPosterPattern) }
 
@@ -748,9 +751,45 @@ fun PosterCustomizationSheet(
             }
 
             // ----------------------------------------------------
-            // HIDE RATINGS ON UNRATED POSTERS
+            // POSTER RATING VISIBILITY (INDIVIDUAL TOGGLES)
             // ----------------------------------------------------
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch { preferenceManager.setHideUserPosterRatings(!hideUserPosterRatings) }
+                    }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Hide My Rating on Posters",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Hide your personal rating badge across Home, Library, Discover & Details",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                }
+                Switch(
+                    checked = hideUserPosterRatings,
+                    onCheckedChange = { checked ->
+                        scope.launch { preferenceManager.setHideUserPosterRatings(checked) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnAccentColor,
+                        checkedTrackColor = AccentGold,
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                    )
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -763,13 +802,13 @@ fun PosterCustomizationSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Hide Ratings on Unrated Posters",
+                        text = "Hide Tracker Ratings on Posters",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Only show rating badges on posters you have personally rated (Home, Library, Discover & Details)",
+                        text = "Hide community and tracker scores across Home, Library, Discover & Details",
                         fontSize = 11.5.sp,
                         color = TextSecondary
                     )

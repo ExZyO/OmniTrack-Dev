@@ -741,6 +741,9 @@ class HomeViewModel(
             if (newId > 0L) {
                 runCatching {
                     val pref = com.omnitrack.app.OmniTrackApplication.instance.preferenceManager
+                    if (!com.omnitrack.app.data.preferences.PreferenceManager.cachedTrackerAutoBindEnabled) {
+                        pref.markAllTrackersUnbound(newId)
+                    }
                     val defCat = pref.chimanewLibrarySettings.firstOrNull()?.defaultCategoryId
                     if (defCat != null && defCat > 0L) {
                         pref.setMediaCategories(newId, setOf(defCat))

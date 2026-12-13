@@ -145,6 +145,7 @@ fun MediaItemEntity.toSummary(): MediaCardSummary = MediaCardSummary(
 
 val LocalCustomPosterPattern = androidx.compose.runtime.compositionLocalOf { "" }
 val LocalHideUnratedPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
+val LocalHideUserPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.MediaCardLandscapeClearlogoOverlay(
@@ -303,6 +304,7 @@ fun MediaCard(
     showLandscapeClearlogo: Boolean = true,
     displayMode: LibraryDisplayMode = LibraryDisplayMode.COMFORTABLE_GRID,
     showRemainingBadge: Boolean = false,
+    showProgressBadge: Boolean = true,
     showTypeBadge: Boolean = false,
     showScoreBadge: Boolean = false,
     isDenseGrid: Boolean = false,
@@ -629,20 +631,23 @@ fun MediaCard(
 
 
             // Progress text overlay - positioned neatly at Top-End away from bottom logo
-            val progressText = formatProgress(item)
-            if (progressText.isNotEmpty() && !(isDenseGrid && displayMode == LibraryDisplayMode.COVER_ONLY_GRID && showScoreBadge)) {
+            val progressText = if (showProgressBadge) formatProgress(item) else ""
+            if (showProgressBadge && progressText.isNotEmpty() && !(isDenseGrid && displayMode == LibraryDisplayMode.COVER_ONLY_GRID && showScoreBadge)) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(if (isDenseGrid) 5.dp else 6.dp)
+                        .padding(if (isDenseGrid) 4.dp else 6.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(AmoledBlack.copy(alpha = 0.80f))
-                        .padding(horizontal = if (isDenseGrid) 4.dp else 6.dp, vertical = 2.dp)
+                        .padding(
+                            horizontal = if (isDenseGrid) 3.dp else 6.dp,
+                            vertical = if (isDenseGrid) 1.5.dp else 2.dp
+                        )
                 ) {
                     Text(
                         text = progressText,
                         color = Color(0xFFE2E8F0),
-                        fontSize = if (isDenseGrid) 8.5.sp else 10.sp,
+                        fontSize = if (isDenseGrid) 7.5.sp else 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.2.sp
                     )
@@ -650,12 +655,10 @@ fun MediaCard(
             }
 
             if (showScoreBadge) {
-                val hideUnrated = LocalHideUnratedPosterRatings.current
-                val dispScore = if (hideUnrated) {
-                    item.userRating?.takeIf { it > 0f }
-                } else {
-                    item.userRating?.takeIf { it > 0f } ?: item.communityScore?.takeIf { it > 0f }
-                }
+                val hideTracker = LocalHideUnratedPosterRatings.current
+                val hideUser = LocalHideUserPosterRatings.current
+                val dispScore = (if (!hideUser) item.userRating?.takeIf { it > 0f } else null)
+                    ?: (if (!hideTracker) item.communityScore?.takeIf { it > 0f } else null)
                 if (dispScore != null) {
                     val norm = if (dispScore > 10f) dispScore / 10f else dispScore
                     val formatted = String.format(java.util.Locale.US, "%.1f", norm)

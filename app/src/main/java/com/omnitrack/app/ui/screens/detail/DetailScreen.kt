@@ -1309,11 +1309,6 @@ fun DetailScreen(
                             .padding(top = 10.dp)
                             .clip(CircleShape)
                             .background(AmoledBlack.copy(alpha = 0.86f))
-                            .border(
-                                width = 0.8.dp,
-                                color = if (activeRefreshing || inRefreshStage) AccentGold.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-                                shape = CircleShape
-                            )
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)

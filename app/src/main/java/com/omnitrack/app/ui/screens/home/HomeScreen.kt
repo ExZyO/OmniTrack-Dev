@@ -375,6 +375,7 @@ fun HomeScreen(
     val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
     val perTabLibraryFilters by prefManager.perTabLibraryFilters.collectAsState(initial = PreferenceManager.cachedPerTabLibraryFilters)
     val hideUnratedPosterRatings by prefManager.hideUnratedPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUnratedPosterRatings)
+    val hideUserPosterRatings by prefManager.hideUserPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUserPosterRatings)
     val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
@@ -1096,6 +1097,7 @@ fun HomeScreen(
             libSettings = libSettings,
             perTabLibraryFilters = perTabLibraryFilters,
             hideUnratedPosterRatings = hideUnratedPosterRatings,
+            hideUserPosterRatings = hideUserPosterRatings,
             groupGlobalDefaults = groupGlobalDefaults,
             dynamicTabs = dynamicTabs,
             pagerState = pagerState,
@@ -1682,12 +1684,32 @@ private fun LibraryTabScaffoldContent(
             }
         }
 
+        val filteredTabKeys = remember(dynamicTabs, perTabLibraryFilters) {
+            dynamicTabs.mapNotNull { tab ->
+                val f = perTabLibraryFilters[tab.key] ?: return@mapNotNull null
+                val active = f.selectedStatus != "ALL" ||
+                    f.filterStarted != TriStateFilter.OFF ||
+                    f.filterCompleted != TriStateFilter.OFF ||
+                    f.filterUnread != TriStateFilter.OFF ||
+                    f.filterRated != TriStateFilter.OFF ||
+                    f.filterFavorite != TriStateFilter.OFF ||
+                    f.filterMediaTypes.isNotEmpty() ||
+                    f.filterTrackers.isNotEmpty() ||
+                    f.filterIncludeCategoryIds.isNotEmpty() ||
+                    f.filterExcludeCategoryIds.isNotEmpty() ||
+                    f.filterGroupsOnly ||
+                    f.filterLocalEpubsOnly
+                if (active) tab.key else null
+            }.toSet()
+        }
+
         if (libSettings.showCategoryTabs && dynamicTabs.size > 1) {
             ChimanewLibraryGroupTabRow(
                 tabs = dynamicTabs,
                 selectedPage = pagerState.currentPage.coerceIn(0, dynamicTabs.lastIndex),
                 showCounts = libSettings.showTabItemCounts,
                 countsByKey = tabCounts,
+                filteredTabKeys = filteredTabKeys,
                 onTabSelected = { idx ->
                     dynamicTabs.getOrNull(idx)?.key?.let { modalState.savedLibraryTabKey = it }
                     if (idx != pagerState.currentPage) {
@@ -2095,6 +2117,7 @@ private fun LibraryPagerPageContent(
                             item = item,
                             showQuickProgressButton = libSettings.showQuickContinue && !modalState.isLibraryMultiSelect,
                             showRemainingBadge = libSettings.showRemainingBadge,
+                            showProgressBadge = libSettings.showProgressBadge,
                             showTypeBadge = libSettings.showTypeBadge,
                             showScoreBadge = libSettings.showScoreBadge,
                             isSelectionMode = modalState.isLibraryMultiSelect,
@@ -2173,6 +2196,7 @@ private fun LibraryPagerPageContent(
                             showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
                             displayMode = libSettings.displayMode,
                             showRemainingBadge = libSettings.showRemainingBadge,
+                            showProgressBadge = libSettings.showProgressBadge,
                             showTypeBadge = libSettings.showTypeBadge,
                             showScoreBadge = libSettings.showScoreBadge,
                             isDenseGrid = isDense,
@@ -2215,6 +2239,7 @@ private fun HomeScreenPrimaryModalsHost(
     libSettings: ChimanewLibrarySettings,
     perTabLibraryFilters: Map<String, com.omnitrack.app.data.preferences.CategoryLibraryFilterState>,
     hideUnratedPosterRatings: Boolean,
+    hideUserPosterRatings: Boolean,
     groupGlobalDefaults: com.omnitrack.app.data.preferences.GroupViewSettings,
     dynamicTabs: List<LibraryGroupTab>,
     pagerState: androidx.compose.foundation.pager.PagerState,
@@ -2283,6 +2308,17 @@ private fun HomeScreenPrimaryModalsHost(
         val activeSheetSettings = overlayTabFilters(libSettings, activeSheetTabFilter)
         val activeSheetStatus = resolveTabStatus(activeSheetTabFilter, TrackingStatus.ALL)
         val activeSheetMediaTab = activeSheetTab?.mediaTypeFilter
+        var applyFilterToAllTabs by remember(activeSheetTabKey) { mutableStateOf(false) }
+        val allTabKeys = remember(dynamicTabs) { dynamicTabs.map { it.key } }
+        fun applyFilterMutation(transform: (com.omnitrack.app.data.preferences.CategoryLibraryFilterState) -> com.omnitrack.app.data.preferences.CategoryLibraryFilterState) {
+            coroutineScope.launch {
+                if (applyFilterToAllTabs) {
+                    prefManager.updateAllTabsLibraryFilter(allTabKeys, transform)
+                } else {
+                    prefManager.updateTabLibraryFilter(activeSheetTabKey, transform)
+                }
+            }
+        }
         ChimanewLibrarySheet(
             settings = activeSheetSettings,
             selectedStatus = activeSheetStatus,
@@ -2336,41 +2372,29 @@ private fun HomeScreenPrimaryModalsHost(
                 }
             ),
             onSelectStatus = { status ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) {
-                        it.copy(selectedStatus = status.name)
-                    }
-                }
+                applyFilterMutation { it.copy(selectedStatus = status.name) }
             },
             onToggleTriStateFilter = { key, next ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) { cur ->
-                        when (key) {
-                            "STARTED" -> cur.copy(filterStarted = next)
-                            "COMPLETED" -> cur.copy(filterCompleted = next)
-                            "UNREAD" -> cur.copy(filterUnread = next)
-                            "RATED" -> cur.copy(filterRated = next)
-                            "FAVORITE" -> cur.copy(filterFavorite = next)
-                            else -> cur
-                        }
+                applyFilterMutation { cur ->
+                    when (key) {
+                        "STARTED" -> cur.copy(filterStarted = next)
+                        "COMPLETED" -> cur.copy(filterCompleted = next)
+                        "UNREAD" -> cur.copy(filterUnread = next)
+                        "RATED" -> cur.copy(filterRated = next)
+                        "FAVORITE" -> cur.copy(filterFavorite = next)
+                        else -> cur
                     }
                 }
             },
             onSetFilterMediaTypes = { types ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) { it.copy(filterMediaTypes = types) }
-                }
+                applyFilterMutation { it.copy(filterMediaTypes = types) }
             },
             onSetFilterTrackers = { trackers ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) { it.copy(filterTrackers = trackers) }
-                }
+                applyFilterMutation { it.copy(filterTrackers = trackers) }
             },
             onSetCategoryFilterSets = { inc, exc ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) {
-                        it.copy(filterIncludeCategoryIds = inc, filterExcludeCategoryIds = exc)
-                    }
+                applyFilterMutation {
+                    it.copy(filterIncludeCategoryIds = inc, filterExcludeCategoryIds = exc)
                 }
             },
             onSelectSort = { opt, asc ->
@@ -2385,14 +2409,10 @@ private fun HomeScreenPrimaryModalsHost(
             onToggleOverlay = { key, enabled -> coroutineScope.launch { prefManager.setChimanewOverlayToggle(key, enabled) } },
             onSelectGroupMode = { mode -> coroutineScope.launch { prefManager.setChimanewGroupMode(mode) } },
             onToggleGroupsOnly = { enabled ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) { it.copy(filterGroupsOnly = enabled) }
-                }
+                applyFilterMutation { it.copy(filterGroupsOnly = enabled) }
             },
             onToggleLocalEpubsOnly = { enabled ->
-                coroutineScope.launch {
-                    prefManager.updateTabLibraryFilter(activeSheetTabKey) { it.copy(filterLocalEpubsOnly = enabled) }
-                }
+                applyFilterMutation { it.copy(filterLocalEpubsOnly = enabled) }
             },
             onSelectGroupCardStyle = { style -> coroutineScope.launch { prefManager.setLibraryGroupCardStyle(style) } },
             onToggleShowGroupMediumLabels = { enabled -> coroutineScope.launch { prefManager.setShowGroupMediumLabels(enabled) } },
@@ -2408,13 +2428,20 @@ private fun HomeScreenPrimaryModalsHost(
             activeTab = modalState.librarySheetActiveTab,
             onTabChange = { modalState.librarySheetActiveTab = it },
             activeTabTitle = activeSheetTab?.label,
+            applyFilterToAllTabs = applyFilterToAllTabs,
+            onToggleApplyFilterToAllTabs = { applyFilterToAllTabs = it },
             hideUnratedPosterRatings = hideUnratedPosterRatings,
             onToggleHideUnratedPosterRatings = { hide -> coroutineScope.launch { prefManager.setHideUnratedPosterRatings(hide) } },
+            hideUserPosterRatings = hideUserPosterRatings,
+            onToggleHideUserPosterRatings = { hide -> coroutineScope.launch { prefManager.setHideUserPosterRatings(hide) } },
             groupGlobalDefaults = groupGlobalDefaults,
             onUpdateGroupGlobalDefaults = { transform -> coroutineScope.launch { prefManager.updateGroupGlobalDefaults(transform) } },
             onResetFilters = {
                 libFilters.resetAll()
-                coroutineScope.launch { prefManager.resetTabLibraryFilter(activeSheetTabKey) }
+                coroutineScope.launch {
+                    if (applyFilterToAllTabs) prefManager.resetAllTabsLibraryFilters()
+                    else prefManager.resetTabLibraryFilter(activeSheetTabKey)
+                }
             },
             onDismiss = { modalState.showLibraryFilterSheet = false }
         )
@@ -2688,6 +2715,7 @@ private fun ChimanewLibraryGroupTabRow(
     selectedPage: Int,
     showCounts: Boolean,
     countsByKey: Map<String, Int>,
+    filteredTabKeys: Set<String> = emptySet(),
     onTabSelected: (Int) -> Unit
 ) {
     val tabListState = rememberLazyListState()
@@ -2730,6 +2758,14 @@ private fun ChimanewLibraryGroupTabRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
+                        if (tab.key in filteredTabKeys) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(AccentGold)
+                            )
+                        }
                         Text(
                             text = tab.label,
                             color = textColor,
@@ -3534,8 +3570,10 @@ private fun LibraryListRow(
             .build()
     }
     val progressLabel = remember(item) { formatConciseProgress(item) }
-    val hideUnratedPosterRatings = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
-    val rating = if (hideUnratedPosterRatings) item.userRating else (item.userRating ?: item.communityScore)
+    val hideTrackerPosterRatings = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+    val hideUserPosterRatings = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+    val rating = (if (!hideUserPosterRatings) item.userRating?.takeIf { it > 0f } else null)
+        ?: (if (!hideTrackerPosterRatings) item.communityScore?.takeIf { it > 0f } else null)
     val fraction = remember(item) {
         val cur = if (item.mediaType == MediaType.GAME || item.mediaType == MediaType.VISUAL_NOVEL) {
             (if (item.playtimeHours > 0.0) item.playtimeHours else item.currentProgress).toFloat()

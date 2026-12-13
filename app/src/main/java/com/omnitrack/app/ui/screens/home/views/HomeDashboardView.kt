@@ -3648,10 +3648,17 @@ private fun HeroRatingStrip(
             }
         }
     }
-    if (entries.isEmpty()) return
+    val hideTrackerHero = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+    val hideUserHero = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+    val filteredEntries = remember(entries, hideTrackerHero, hideUserHero) {
+        entries.filter { e ->
+            if (e.sourceLabel == "You") !hideUserHero else !hideTrackerHero
+        }
+    }
+    if (filteredEntries.isEmpty()) return
 
-    val primary = entries.lastOrNull { it.sourceLabel == "You" } ?: entries.first()
-    val primaryTracker = entries.firstOrNull { it.sourceLabel != "You" } ?: entries.first()
+    val primary = filteredEntries.lastOrNull { it.sourceLabel == "You" } ?: filteredEntries.first()
+    val primaryTracker = filteredEntries.firstOrNull { it.sourceLabel != "You" } ?: filteredEntries.first()
     val textShadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 5f)
 
     when (format) {
@@ -3696,8 +3703,8 @@ private fun HeroRatingStrip(
         }
         3 -> {
             // Unboxed Multi-Source Strip (1:1 NuvioRatingsRow icons + optional trailing "You")
-            val trackerOnly = entries.filter { it.sourceLabel != "You" }
-            val youEntry = entries.lastOrNull { it.sourceLabel == "You" }
+            val trackerOnly = filteredEntries.filter { it.sourceLabel != "You" }
+            val youEntry = filteredEntries.lastOrNull { it.sourceLabel == "You" }
             val maxTrackers = if (compact) 3 else 5
             val shown = trackerOnly.take(maxTrackers) + listOfNotNull(youEntry)
             FlowRow(
@@ -4638,7 +4645,10 @@ private fun HomeDiscoverSearchShelf(
                     title = item.title,
                     nativeTitle = item.nativeTitle
                 )
-                val libUserRating = libMatch?.userRating?.takeIf { it > 0f }
+                val hideUserPoster = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+                val hideTrackerPoster = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                val libUserRating = if (!hideUserPoster) libMatch?.userRating?.takeIf { it > 0f } else null
+                val trackerScore = if (!hideTrackerPoster) (libMatch?.communityScore ?: item.communityScore) else null
                 NuvioRailPosterCard(
                     title = item.title,
                     coverUrl = libMatch?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
@@ -4648,7 +4658,7 @@ private fun HomeDiscoverSearchShelf(
                         item.toExternalCoverHealRequest(item.coverUrl)
                     } else null,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: (item.mediaType.displayName + (item.releaseYear?.let { " \u00B7 $it" } ?: "")),
-                    rating = libUserRating ?: libMatch?.communityScore ?: item.communityScore,
+                    rating = libUserRating ?: trackerScore,
                     isUserRated = libUserRating != null,
                     onClick = {
                         if (libMatch != null) onItemClick(libMatch.id) else onPreviewSearchItem(item)
@@ -4697,14 +4707,17 @@ private fun MediaSummaryRail(
                     ArtworkModelResolver.preferredCover(summary)
                 }
                 val sub = remember(summary) { formatConciseProgress(summary).ifBlank { summary.mediaType.displayName } }
-                val summaryUserRating = summary.userRating?.takeIf { it > 0f }
+                val hideUserSummary = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+                val hideTrackerSummary = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                val summaryUserRating = if (!hideUserSummary) summary.userRating?.takeIf { it > 0f } else null
+                val summaryTrackerRating = if (!hideTrackerSummary) summary.communityScore else null
                 NuvioRailPosterCard(
                     title = summary.title,
                     coverUrl = cover,
                     fallbackCoverUrl = summary.coverUrl,
                     healMediaId = summary.id,
                     subtitle = sub,
-                    rating = summaryUserRating ?: summary.communityScore,
+                    rating = summaryUserRating ?: summaryTrackerRating,
                     isUserRated = summaryUserRating != null,
                     onClick = { onItemClick(summary.id) },
                     cardWidth = cardWidth,

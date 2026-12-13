@@ -1678,8 +1678,10 @@ private fun LightNovelVolumePosterRow(
                             color = Color.White,
                             maxLines = 1
                         )
-                        val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
-                        val scoreToShow = if (hideUnrated) meta?.userRating else (meta?.userRating ?: vol.voteAverage)
+                        val hideTracker = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                        val hideUser = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+                        val scoreToShow = (if (!hideUser) meta?.userRating?.takeIf { it > 0f } else null)
+                            ?: (if (!hideTracker) vol.voteAverage?.takeIf { it > 0f } else null)
                         if (scoreToShow != null && scoreToShow > 0f) {
                             Text(
                                 text = "★${String.format(java.util.Locale.US, "%.1f", scoreToShow)}",

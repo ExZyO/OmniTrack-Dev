@@ -383,8 +383,12 @@ fun ChimanewLibrarySheet(
     activeTab: Int = 0,
     onTabChange: (Int) -> Unit = {},
     activeTabTitle: String? = null,
+    applyFilterToAllTabs: Boolean = false,
+    onToggleApplyFilterToAllTabs: (Boolean) -> Unit = {},
     hideUnratedPosterRatings: Boolean = false,
     onToggleHideUnratedPosterRatings: (Boolean) -> Unit = {},
+    hideUserPosterRatings: Boolean = false,
+    onToggleHideUserPosterRatings: (Boolean) -> Unit = {},
     groupGlobalDefaults: GroupViewSettings = GroupViewSettings(),
     onUpdateGroupGlobalDefaults: ((GroupViewSettings) -> GroupViewSettings) -> Unit = {},
     onDismiss: () -> Unit
@@ -512,11 +516,10 @@ fun ChimanewLibrarySheet(
                 when (safeTab) {
                     0 -> {
                         if (!activeTabTitle.isNullOrBlank()) {
-                            Text(
-                                text = "Filters apply to: $activeTabTitle",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentGold
+                            FilterScopeSelectorRow(
+                                activeTabTitle = activeTabTitle,
+                                applyToAll = applyFilterToAllTabs,
+                                onSelectApplyToAll = onToggleApplyFilterToAllTabs
                             )
                         }
                         ChimanewFilterTabContent(
@@ -692,6 +695,9 @@ fun ChimanewLibrarySheet(
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
                         SheetSectionLabel("OVERLAY BADGES")
+                        LibSwitchRow("Progress Badge", "Show episode or chapter progress pill on library posters", settings.showProgressBadge) {
+                            onToggleOverlay("PROGRESS", it)
+                        }
                         LibSwitchRow("Remaining Count Badge", "Show +N left count badge on library covers", settings.showRemainingBadge) {
                             onToggleOverlay("REMAINING", it)
                         }
@@ -702,8 +708,14 @@ fun ChimanewLibrarySheet(
                             onToggleOverlay("SCORE", it)
                         }
                         LibSwitchRow(
-                            "Hide Ratings on Unrated Posters",
-                            "Only show poster ratings on titles you have personally rated",
+                            "Hide My Rating",
+                            "Hide your personal rating badge on posters everywhere",
+                            hideUserPosterRatings,
+                            onToggleHideUserPosterRatings
+                        )
+                        LibSwitchRow(
+                            "Hide Tracker Ratings",
+                            "Hide community and tracker scores on posters everywhere",
                             hideUnratedPosterRatings,
                             onToggleHideUnratedPosterRatings
                         )
@@ -1385,6 +1397,47 @@ private fun CategorySubFiltersBlock(
                 }
             }
             else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun FilterScopeSelectorRow(
+    activeTabTitle: String,
+    applyToAll: Boolean,
+    onSelectApplyToAll: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        listOf(
+            false to "This Tab ($activeTabTitle)",
+            true to "All Categories"
+        ).forEach { (isAll, label) ->
+            val selected = applyToAll == isAll
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) AccentGold else Color.Transparent)
+                    .clickable { onSelectApplyToAll(isAll) }
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) OnAccentColor else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

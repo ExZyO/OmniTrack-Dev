@@ -921,8 +921,10 @@ private fun HistoryHairlineRow(
         ArtworkModelResolver.toCoilModel(ArtworkModelResolver.preferredCover(item))
     }
     val progressStr = remember(item) { formatConciseProgress(item) }
-    val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
-    val rating = if (hideUnrated) item.userRating?.takeIf { it > 0f } else (item.userRating ?: item.communityScore)
+    val hideTracker = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+    val hideUser = com.omnitrack.app.ui.components.LocalHideUserPosterRatings.current
+    val rating = (if (!hideUser) item.userRating?.takeIf { it > 0f } else null)
+        ?: (if (!hideTracker) item.communityScore?.takeIf { it > 0f } else null)
     val timeLabel = remember(item.lastUpdated) {
         val dt = Instant.ofEpochMilli(item.lastUpdated).atZone(zone)
         dt.format(DateTimeFormatter.ofPattern("MMM d \u00B7 h:mm a", Locale.US))
