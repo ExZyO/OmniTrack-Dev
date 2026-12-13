@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import java.util.LinkedHashMap
 import java.util.zip.Inflater
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -178,6 +179,130 @@ object NativeEpubParser {
             memoryCache[uriString] = parsed
         }
         parsed
+    }
+
+    suspend fun extractCoverOnlyFast(
+        context: Context,
+        uriString: String
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val cacheKey = sha256(uriString).take(20)
+            val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
+            listOf("jpg", "jpeg", "png", "webp").forEach { ext ->
+                val existing = File(coverDir, "$cacheKey.$ext")
+                if (existing.exists() && existing.length() > 512L) {
+                    return@runCatching existing.absolutePath
+                }
+            }
+
+            val resolvedUri = resolveReadableUri(context, uriString)
+            // Pass 1: find OPF and cover entry path without copying the full EPUB or reading chapters
+            var containerXml: String? = null
+            var opfPathHint: String? = null
+            var opfXml: String? = null
+            var fallbackCoverName: String? = null
+            val imageCandidates = ArrayList<String>(4)
+
+            openReadableStream(context, uriString, resolvedUri)?.use { raw ->
+                ZipInputStream(raw.buffered(32 * 1024)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val name = entry.name
+                            val lower = name.lowercase()
+                            when {
+                                lower == "meta-inf/container.xml" -> {
+                                    containerXml = readBoundedZipEntryText(zis, 64 * 1024)
+                                    val fullPath = Jsoup.parse(containerXml.orEmpty(), "", Parser.xmlParser())
+                                        .selectFirst("rootfile[full-path]")?.attr("full-path")?.trim()?.trimStart('/')
+                                    if (!fullPath.isNullOrBlank()) opfPathHint = fullPath
+                                }
+                                (opfPathHint != null && name.equals(opfPathHint, ignoreCase = true)) ||
+                                    (opfXml == null && lower.endsWith(".opf")) -> {
+                                    opfPathHint = name
+                                    opfXml = readBoundedZipEntryText(zis, 512 * 1024)
+                                }
+                                lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") -> {
+                                    if (fallbackCoverName == null && lower.substringAfterLast('/').contains("cover")) {
+                                        fallbackCoverName = name
+                                    } else if (imageCandidates.size < 3) {
+                                        imageCandidates.add(name)
+                                    }
+                                }
+                            }
+                        }
+                        if (opfXml != null && fallbackCoverName != null) break
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+
+            var targetCoverEntry: String? = null
+            val parsedOpf = opfXml
+            if (parsedOpf != null) {
+                val opfDir = parentDir(opfPathHint.orEmpty())
+                val opfDoc = Jsoup.parse(parsedOpf, "", Parser.xmlParser())
+                val manifestById = HashMap<String, Pair<String, String>>()
+                opfDoc.select("manifest > item").forEach { el ->
+                    val id = el.attr("id")
+                    val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                    val mediaType = el.attr("media-type").lowercase()
+                    if (id.isNotBlank() && href.isNotBlank()) {
+                        manifestById[id] = href to mediaType
+                    }
+                }
+                targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
+            }
+            val desiredEntry = targetCoverEntry ?: fallbackCoverName ?: imageCandidates.firstOrNull()
+                ?: return@runCatching null
+
+            // Pass 2: stream ONLY the single cover image out of the zip (max 6 MB)
+            openReadableStream(context, uriString, resolvedUri)?.use { raw ->
+                ZipInputStream(raw.buffered(32 * 1024)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory && entry.name.equals(desiredEntry, ignoreCase = true)) {
+                            val ext = desiredEntry.substringAfterLast('.', "jpg").lowercase()
+                                .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                            val outFile = File(coverDir, "$cacheKey.$ext")
+                            val maxBytes = 6L * 1024L * 1024L
+                            var written = 0L
+                            val buf = ByteArray(16 * 1024)
+                            FileOutputStream(outFile).use { out ->
+                                while (true) {
+                                    val n = zis.read(buf)
+                                    if (n <= 0) break
+                                    written += n
+                                    if (written > maxBytes) break
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                            if (written in 512L..maxBytes) {
+                                return@runCatching outFile.absolutePath
+                            } else {
+                                outFile.delete()
+                                return@runCatching null
+                            }
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun readBoundedZipEntryText(zis: ZipInputStream, maxBytes: Int): String {
+        val baos = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+            val n = zis.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (n <= 0) break
+            baos.write(buf, 0, n)
+            total += n
+        }
+        return baos.toString(Charsets.UTF_8.name())
     }
 
     suspend fun extractQuickCoverAndWordCount(

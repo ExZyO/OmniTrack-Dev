@@ -315,7 +315,9 @@ data class LocalBooksSettings(
     val syncMoonShelvesAsCategories: Boolean = false,
     val hasSeenLocalBooksTutorial: Boolean = false,
     val hideSyncLoadingBanner: Boolean = false,
-    val moonCreatedCategoryIds: Set<Long> = emptySet()
+    val moonCreatedCategoryIds: Set<Long> = emptySet(),
+    val pickerFolderUri: String? = null,
+    val pickerFolderName: String? = null
 )
 
 @Serializable

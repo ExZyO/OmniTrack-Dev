@@ -317,7 +317,10 @@ class HomeViewModel(
                     }
                 }
                 // 3. Quiet incremental EPUB folder check for newly added books (no-op when unchanged)
-                if (localSettings.autoSyncOnReturn && localSettings.folders.isNotEmpty()) {
+                if (localSettings.autoSyncOnReturn &&
+                    localSettings.folders.isNotEmpty() &&
+                    !com.omnitrack.app.data.reader.LocalBookTreeScanner.isBusy
+                ) {
                     val addedNewEpubs = com.omnitrack.app.data.localbooks.LocalEpubScanner.autoScanNewEpubsSilently(
                         context = app,
                         folders = localSettings.folders,

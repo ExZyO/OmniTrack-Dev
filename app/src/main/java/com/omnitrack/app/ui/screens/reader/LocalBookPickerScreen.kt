@@ -97,6 +97,37 @@ private enum class LocalBookSortMode(val label: String) {
     LOCATION("Location")
 }
 
+private sealed interface PickerListRow {
+    val stableKey: String
+
+    data class FolderHeader(
+        val folder: ScannedBookFolder,
+        val metaSummary: String
+    ) : PickerListRow {
+        override val stableKey: String = "hdr:${folder.title}"
+    }
+
+    data class SubGroupHeader(
+        val folderTitle: String,
+        val subGroup: String
+    ) : PickerListRow {
+        override val stableKey: String = "grp:$folderTitle|$subGroup"
+    }
+
+    data class FileRow(
+        val file: ScannedBookFile,
+        val sizeLabel: String
+    ) : PickerListRow {
+        override val stableKey: String = "file:${file.uri}"
+    }
+
+    data class FolderDivider(
+        val folderTitle: String
+    ) : PickerListRow {
+        override val stableKey: String = "div:$folderTitle"
+    }
+}
+
 @Composable
 fun LocalBookPickerScreen(
     onBack: () -> Unit,
@@ -149,10 +180,19 @@ fun LocalBookPickerScreen(
         }
     }
 
-    LaunchedEffect(localBooksSettings.folders) {
-        if (activeFolderUri == null && localBooksSettings.folders.isNotEmpty()) {
-            val first = localBooksSettings.folders.first()
-            scanFolder(first.treeUri, first.id, first.displayName)
+    LaunchedEffect(localBooksSettings.pickerFolderUri, localBooksSettings.folders) {
+        if (activeFolderUri == null) {
+            val savedPickerUri = localBooksSettings.pickerFolderUri?.takeIf { it.isNotBlank() }
+            if (savedPickerUri != null) {
+                scanFolder(
+                    savedPickerUri,
+                    "local_picker",
+                    localBooksSettings.pickerFolderName?.ifBlank { "Books Folder" } ?: "Books Folder"
+                )
+            } else if (localBooksSettings.folders.isNotEmpty()) {
+                val first = localBooksSettings.folders.first()
+                scanFolder(first.treeUri, first.id, first.displayName)
+            }
         }
     }
 
@@ -167,18 +207,15 @@ fun LocalBookPickerScreen(
             )
         }
         val label = extractFolderLabel(uri)
-        val newFolder = LocalEpubFolderConfig(
-            id = UUID.randomUUID().toString(),
-            treeUri = uri.toString(),
-            displayName = label,
-            combineSeries = true
-        )
+        val uriStr = uri.toString()
         scope.launch {
             prefManager.updateLocalBooksSettings { cur ->
-                val withoutDup = cur.folders.filterNot { it.treeUri == newFolder.treeUri }
-                cur.copy(folders = listOf(newFolder) + withoutDup)
+                cur.copy(
+                    pickerFolderUri = uriStr,
+                    pickerFolderName = label
+                )
             }
-            scanFolder(newFolder.treeUri, newFolder.id, newFolder.displayName)
+            scanFolder(uriStr, "local_picker", label)
         }
     }
 
@@ -224,6 +261,31 @@ fun LocalBookPickerScreen(
 
     val allVisibleFiles = remember(filteredFolders) {
         filteredFolders.flatMap { it.files }
+    }
+    val flattenedRows = remember(filteredFolders) {
+        val dateFmt = SimpleDateFormat("MMM d", Locale.US)
+        val rows = ArrayList<PickerListRow>(filteredFolders.size * 4)
+        filteredFolders.forEach { folder ->
+            val dateLabel = if (folder.latestModifiedMs > 0L) dateFmt.format(Date(folder.latestModifiedMs)) else ""
+            val subGroupCount = folder.files.mapNotNull { it.subfolderGroup }.distinct().size
+            val metaParts = buildList {
+                add("${folder.files.size} file${if (folder.files.size == 1) "" else "s"}")
+                if (subGroupCount > 0) add("$subGroupCount subfolder group${if (subGroupCount == 1) "" else "s"}")
+                if (dateLabel.isNotBlank()) add(dateLabel)
+            }
+            rows.add(PickerListRow.FolderHeader(folder, metaParts.joinToString(" · ")))
+            var lastSubGroup: String? = null
+            folder.files.forEach { file ->
+                val sg = file.subfolderGroup
+                if (!sg.isNullOrBlank() && sg != lastSubGroup) {
+                    rows.add(PickerListRow.SubGroupHeader(folder.title, sg))
+                }
+                lastSubGroup = sg
+                rows.add(PickerListRow.FileRow(file, formatPickerFileSize(file.sizeBytes)))
+            }
+            rows.add(PickerListRow.FolderDivider(folder.title))
+        }
+        rows
     }
     val selectedVisibleFiles = remember(allVisibleFiles, selectedUris) {
         allVisibleFiles.filter { it.uri in selectedUris }
@@ -537,24 +599,131 @@ fun LocalBookPickerScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
-                        items(filteredFolders, key = { it.title }) { folder ->
-                            LocalFolderTreeItem(
-                                folder = folder,
-                                selectedUris = selectedUris,
-                                onToggleFile = { file ->
-                                    selectedUris = if (file.uri in selectedUris) {
-                                        selectedUris - file.uri
-                                    } else {
-                                        selectedUris + file.uri
-                                    }
-                                },
-                                onToggleFolderAll = {
-                                    val uris = folder.files.map { it.uri }.toSet()
-                                    val allSelected = uris.all { it in selectedUris }
-                                    selectedUris = if (allSelected) selectedUris - uris else selectedUris + uris
+                        items(
+                            items = flattenedRows,
+                            key = { it.stableKey },
+                            contentType = { row ->
+                                when (row) {
+                                    is PickerListRow.FolderHeader -> "folder_header"
+                                    is PickerListRow.SubGroupHeader -> "sub_group"
+                                    is PickerListRow.FileRow -> "file_row"
+                                    is PickerListRow.FolderDivider -> "divider"
                                 }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                            }
+                        ) { row ->
+                            when (row) {
+                                is PickerListRow.FolderHeader -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val uris = row.folder.files.map { it.uri }.toSet()
+                                                val allSelected = uris.all { it in selectedUris }
+                                                selectedUris = if (allSelected) selectedUris - uris else selectedUris + uris
+                                            }
+                                            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Folder,
+                                            contentDescription = null,
+                                            tint = AccentGold.copy(alpha = 0.9f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = row.folder.title,
+                                                color = TextPrimary,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = row.metaSummary,
+                                                color = TextMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                is PickerListRow.SubGroupHeader -> {
+                                    Text(
+                                        text = "GROUP · ${row.subGroup.uppercase()}",
+                                        color = AccentGold.copy(alpha = 0.8f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(start = 46.dp, end = 18.dp, top = 8.dp, bottom = 4.dp)
+                                    )
+                                }
+                                is PickerListRow.FileRow -> {
+                                    val file = row.file
+                                    val checked = file.uri in selectedUris
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedUris = if (checked) {
+                                                    selectedUris - file.uri
+                                                } else {
+                                                    selectedUris + file.uri
+                                                }
+                                            }
+                                            .padding(start = 46.dp, end = 18.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(if (checked) AccentGold else Color.Transparent)
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = if (checked) AccentGold else Color.White.copy(alpha = 0.28f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (checked) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = OnAccentColor,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = file.fileName,
+                                                color = TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${row.sizeLabel} · /${file.relativePath}",
+                                                color = TextMuted,
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                is PickerListRow.FolderDivider -> {
+                                    HorizontalDivider(
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        thickness = 0.5.dp,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -634,138 +803,6 @@ fun LocalBookPickerScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalFolderTreeItem(
-    folder: ScannedBookFolder,
-    selectedUris: Set<String>,
-    onToggleFile: (ScannedBookFile) -> Unit,
-    onToggleFolderAll: () -> Unit
-) {
-    val dateLabel = remember(folder.latestModifiedMs) {
-        if (folder.latestModifiedMs > 0L) {
-            SimpleDateFormat("MMM d", Locale.US).format(Date(folder.latestModifiedMs))
-        } else ""
-    }
-    val subGroupCount = remember(folder.files) {
-        folder.files.mapNotNull { it.subfolderGroup }.distinct().size
-    }
-    val grouped = remember(folder.files) {
-        folder.files.groupBy { it.subfolderGroup }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleFolderAll)
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Folder,
-                contentDescription = null,
-                tint = AccentGold.copy(alpha = 0.9f),
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = folder.title,
-                    color = TextPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val metaParts = buildList {
-                    add("${folder.files.size} file${if (folder.files.size == 1) "" else "s"}")
-                    if (subGroupCount > 0) add("$subGroupCount subfolder group${if (subGroupCount == 1) "" else "s"}")
-                    if (dateLabel.isNotBlank()) add(dateLabel)
-                }
-                Text(
-                    text = metaParts.joinToString(" · "),
-                    color = TextMuted,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 46.dp, end = 18.dp, bottom = 4.dp)
-        ) {
-            grouped.forEach { (subGroup, files) ->
-                if (!subGroup.isNullOrBlank()) {
-                    Text(
-                        text = "GROUP · ${subGroup.uppercase()}",
-                        color = AccentGold.copy(alpha = 0.8f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                    )
-                }
-                files.forEach { file ->
-                    val checked = file.uri in selectedUris
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleFile(file) }
-                            .padding(vertical = 7.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(if (checked) AccentGold else Color.Transparent)
-                                .border(
-                                    width = 1.5.dp,
-                                    color = if (checked) AccentGold else Color.White.copy(alpha = 0.28f),
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (checked) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = OnAccentColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = file.fileName,
-                                color = TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${formatPickerFileSize(file.sizeBytes)} · /${file.relativePath}",
-                                color = TextMuted,
-                                fontSize = 10.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }

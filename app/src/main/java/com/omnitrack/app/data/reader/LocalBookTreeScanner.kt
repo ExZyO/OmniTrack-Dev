@@ -8,8 +8,16 @@ import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.repository.MediaRepository
-import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 data class ScannedBookFile(
@@ -33,21 +41,27 @@ data class ScannedBookFolder(
 
 object LocalBookTreeScanner {
 
-    val SUPPORTED_BOOK_EXTENSIONS: Set<String> = setOf(
-        "epub", "pdf", "txt", "md", "docx", "fb2", "mobi", "azw3", "html", "rtf", "cbz", "cbr"
+    @Volatile
+    var isBusy: Boolean = false
+        private set
+
+    private val backgroundCoverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val DEFAULT_SUPPORTED_EXTENSIONS = setOf(
+        "epub", "pdf", "txt", "md", "docx", "fb2", "mobi", "azw3", "cbz", "cbr", "html", "rtf"
     )
 
     suspend fun scanRootFolderTree(
         context: Context,
         rootTreeUri: Uri,
-        supportedExtensions: Set<String> = SUPPORTED_BOOK_EXTENSIONS
+        supportedExtensions: Set<String> = DEFAULT_SUPPORTED_EXTENSIONS
     ): List<ScannedBookFolder> = withContext(Dispatchers.IO) {
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
-            ?: return@withContext emptyList()
-        val filesByFolder = LinkedHashMap<String, MutableList<ScannedBookFile>>()
+        isBusy = true
+        try {
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
+                ?: return@withContext emptyList()
+            val filesByFolder = ConcurrentHashMap<String, MutableList<ScannedBookFile>>()
 
-        fun walk(parentDocId: String, depth: Int, mainFolderName: String?, subSegments: List<String>) {
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
             val projection = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -55,8 +69,78 @@ object LocalBookTreeScanner {
                 DocumentsContract.Document.COLUMN_SIZE,
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED
             )
+
+            fun recordFile(
+                docId: String,
+                name: String,
+                size: Long,
+                modMs: Long,
+                mainFolderName: String?,
+                subSegments: List<String>
+            ) {
+                val ext = name.substringAfterLast('.', "").lowercase()
+                if (ext !in supportedExtensions) return
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId).toString()
+                val resolvedTitle = mainFolderName ?: name.substringBeforeLast('.').trim().ifBlank { name }
+                val subGroup = subSegments.takeIf { it.isNotEmpty() }?.joinToString(" / ")
+                val relPath = buildList {
+                    add(resolvedTitle)
+                    addAll(subSegments)
+                    add(name)
+                }.joinToString("/")
+                val dupKey = "${name.lowercase().trim()}|$size"
+                val scanned = ScannedBookFile(
+                    uri = docUri,
+                    fileName = name,
+                    extension = ext,
+                    sizeBytes = size,
+                    lastModifiedMs = modMs,
+                    mainFolderTitle = resolvedTitle,
+                    subfolderGroup = subGroup,
+                    relativePath = relPath,
+                    duplicateKey = dupKey
+                )
+                val bucket = filesByFolder.getOrPut(resolvedTitle) {
+                    java.util.Collections.synchronizedList(mutableListOf())
+                }
+                bucket.add(scanned)
+            }
+
+            fun walkSubtree(parentDocId: String, depth: Int, mainFolderName: String, subSegments: List<String>) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+                runCatching {
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                        while (cursor.moveToNext()) {
+                            val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                            val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)?.trim().orEmpty()
+                            if (name.isBlank() || name.startsWith(".")) continue
+                            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                            val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                            val modMs = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                if (depth < 6) {
+                                    walkSubtree(docId, depth + 1, mainFolderName, subSegments + name)
+                                }
+                            } else {
+                                recordFile(docId, name, size, modMs, mainFolderName, subSegments)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Read top-level children first, then scan top-level book folders in parallel (6 workers)
+            val topDirs = mutableListOf<Pair<String, String>>()
+            val rootChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
             runCatching {
-                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                context.contentResolver.query(rootChildrenUri, projection, null, null, null)?.use { cursor ->
                     val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -72,55 +156,42 @@ object LocalBookTreeScanner {
                         val modMs = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
 
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            if (depth == 0) {
-                                walk(docId, 1, name, emptyList())
-                            } else if (depth < 6) {
-                                walk(docId, depth + 1, mainFolderName ?: name, subSegments + name)
-                            }
+                            topDirs.add(docId to name)
                         } else {
-                            val ext = name.substringAfterLast('.', "").lowercase()
-                            if (ext !in supportedExtensions) continue
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId).toString()
-                            val resolvedTitle = mainFolderName ?: name.substringBeforeLast('.').trim().ifBlank { name }
-                            val subGroup = subSegments.takeIf { it.isNotEmpty() }?.joinToString(" / ")
-                            val relPath = buildList {
-                                add(resolvedTitle)
-                                addAll(subSegments)
-                                add(name)
-                            }.joinToString("/")
-                            val dupKey = "${name.lowercase().trim()}|$size"
-                            val scanned = ScannedBookFile(
-                                uri = docUri,
-                                fileName = name,
-                                extension = ext,
-                                sizeBytes = size,
-                                lastModifiedMs = modMs,
-                                mainFolderTitle = resolvedTitle,
-                                subfolderGroup = subGroup,
-                                relativePath = relPath,
-                                duplicateKey = dupKey
-                            )
-                            filesByFolder.getOrPut(resolvedTitle) { mutableListOf() }.add(scanned)
+                            recordFile(docId, name, size, modMs, null, emptyList())
                         }
                     }
                 }
             }
+
+            if (topDirs.isNotEmpty()) {
+                val sem = Semaphore(6)
+                coroutineScope {
+                    topDirs.map { (docId, folderName) ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit {
+                                walkSubtree(docId, 1, folderName, emptyList())
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+
+            filesByFolder.entries.map { (title, files) ->
+                val sortedFiles = files.sortedWith(
+                    compareBy<ScannedBookFile> { it.subfolderGroup ?: "" }
+                        .thenBy { it.fileName.lowercase() }
+                )
+                ScannedBookFolder(
+                    title = title,
+                    relativePath = "/$title",
+                    latestModifiedMs = sortedFiles.maxOfOrNull { it.lastModifiedMs } ?: 0L,
+                    files = sortedFiles
+                )
+            }.sortedBy { it.title.lowercase() }
+        } finally {
+            isBusy = false
         }
-
-        walk(rootDocId, 0, null, emptyList())
-
-        filesByFolder.entries.map { (title, files) ->
-            val sortedFiles = files.sortedWith(
-                compareBy<ScannedBookFile> { it.subfolderGroup ?: "" }
-                    .thenBy { it.fileName.lowercase() }
-            )
-            ScannedBookFolder(
-                title = title,
-                relativePath = "/$title",
-                latestModifiedMs = sortedFiles.maxOfOrNull { it.lastModifiedMs } ?: 0L,
-                files = sortedFiles
-            )
-        }.sortedBy { it.title.lowercase() }
     }
 
     suspend fun importSelectedBooks(
@@ -131,85 +202,142 @@ object LocalBookTreeScanner {
         onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         if (selectedFiles.isEmpty()) return@withContext (0 to 0)
-
-        val existingLibrary = repository.getAllMediaOnce()
-        val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
-        var createdEntries = 0
-        var importedFiles = 0
-        val total = selectedFiles.size
-
-        for ((folderTitle, files) in groupedByTitle) {
-            val existing = existingLibrary.firstOrNull {
-                it.title.equals(folderTitle, ignoreCase = true)
+        isBusy = true
+        try {
+            val existingByLowerTitle = HashMap<String, MediaItemEntity>().apply {
+                repository.getAllMediaOnce().forEach { item ->
+                    putIfAbsent(item.title.trim().lowercase(), item)
+                }
             }
-            val firstEpub = files.firstOrNull { it.extension == "epub" } ?: files.first()
-            val mediaId: Long = if (existing != null) {
-                if (existing.localEpubUri.isNullOrBlank()) {
-                    repository.updateMedia(
-                        existing.copy(
-                            localEpubUri = firstEpub.uri,
-                            localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
+            val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
+
+            val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
+            var createdEntries = 0
+            var importedFiles = 0
+            val total = selectedFiles.size
+            val allEntitiesToUpsert = ArrayList<LocalEpubFileEntity>(total)
+            val coversToExtract = ArrayList<Pair<Long, String>>()
+            var lastProgressEmitMs = 0L
+
+            for ((folderTitle, files) in groupedByTitle) {
+                val existing = existingByLowerTitle[folderTitle.trim().lowercase()]
+                val firstEpub = files.firstOrNull { it.extension == "epub" } ?: files.first()
+                val mediaId: Long = if (existing != null) {
+                    if (existing.localEpubUri.isNullOrBlank()) {
+                        repository.updateMedia(
+                            existing.copy(
+                                localEpubUri = firstEpub.uri,
+                                localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
+                            )
+                        )
+                    }
+                    if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && firstEpub.extension == "epub") {
+                        coversToExtract.add(existing.id to firstEpub.uri)
+                    }
+                    existing.id
+                } else {
+                    val newItem = MediaItemEntity(
+                        title = folderTitle,
+                        mediaType = MediaType.BOOK,
+                        status = TrackingStatus.PLAN_TO_TRACK,
+                        coverUrl = "",
+                        customCoverPath = null,
+                        isCustomEntry = true,
+                        localEpubUri = firstEpub.uri,
+                        localEpubFolderId = rootFolderId,
+                        platform = "Local Book"
+                    )
+                    createdEntries++
+                    val insertedId = repository.insertMedia(newItem)
+                    if (firstEpub.extension == "epub") {
+                        coversToExtract.add(insertedId to firstEpub.uri)
+                    }
+                    insertedId
+                }
+
+                files.forEach { file ->
+                    importedFiles++
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgressEmitMs >= 80L || importedFiles == total) {
+                        lastProgressEmitMs = now
+                        withContext(Dispatchers.Main.immediate) {
+                            onProgress(importedFiles, total, file.fileName)
+                        }
+                    }
+                    val existingRow = existingEpubsByUri[file.uri]
+                    val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
+                    allEntitiesToUpsert.add(
+                        (existingRow ?: LocalEpubFileEntity(
+                            uri = file.uri,
+                            folderId = rootFolderId,
+                            mediaId = mediaId,
+                            fileName = file.fileName,
+                            displayTitle = cleanDisplay,
+                            seriesTitle = folderTitle
+                        )).copy(
+                            folderId = rootFolderId,
+                            mediaId = mediaId,
+                            fileName = file.fileName,
+                            displayTitle = existingRow?.displayTitle ?: cleanDisplay,
+                            seriesTitle = folderTitle,
+                            lastModifiedMs = file.lastModifiedMs,
+                            fileSizeBytes = file.sizeBytes,
+                            subfolderGroup = file.subfolderGroup,
+                            readablePath = file.relativePath
                         )
                     )
                 }
-                existing.id
-            } else {
-                val quickCover = if (firstEpub.extension == "epub") {
-                    NativeEpubParser.extractQuickCoverAndWordCount(context, firstEpub.uri).coverPath
-                } else null
-                val newItem = MediaItemEntity(
-                    title = folderTitle,
-                    mediaType = MediaType.BOOK,
-                    status = TrackingStatus.PLAN_TO_TRACK,
-                    coverUrl = quickCover.orEmpty(),
-                    customCoverPath = quickCover,
-                    isCustomEntry = true,
-                    localEpubUri = firstEpub.uri,
-                    localEpubFolderId = rootFolderId,
-                    platform = "Local Book"
-                )
-                createdEntries++
-                repository.insertMedia(newItem)
             }
 
-            val entitiesToUpsert = ArrayList<LocalEpubFileEntity>(files.size)
-            files.forEach { file ->
-                importedFiles++
-                onProgress(importedFiles, total, file.fileName)
-                val existingRow = repository.getLocalEpubByUri(file.uri)
-                val quickInfo = if (file.extension == "epub" && (existingRow?.wordCount == null || existingRow.coverPath == null)) {
-                    NativeEpubParser.extractQuickCoverAndWordCount(context, file.uri)
-                } else {
-                    QuickEpubInfo(existingRow?.coverPath, existingRow?.wordCount, existingRow?.chapterCount)
+            // Single batched DB upsert instead of N separate writes
+            if (allEntitiesToUpsert.isNotEmpty()) {
+                allEntitiesToUpsert.chunked(250).forEach { chunk ->
+                    repository.upsertLocalEpubs(chunk)
                 }
-                val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                entitiesToUpsert.add(
-                    (existingRow ?: LocalEpubFileEntity(
-                        uri = file.uri,
-                        folderId = rootFolderId,
-                        mediaId = mediaId,
-                        fileName = file.fileName,
-                        displayTitle = cleanDisplay,
-                        seriesTitle = folderTitle
-                    )).copy(
-                        folderId = rootFolderId,
-                        mediaId = mediaId,
-                        fileName = file.fileName,
-                        displayTitle = existingRow?.displayTitle ?: cleanDisplay,
-                        seriesTitle = folderTitle,
-                        coverPath = quickInfo.coverPath ?: existingRow?.coverPath,
-                        lastModifiedMs = file.lastModifiedMs,
-                        fileSizeBytes = file.sizeBytes,
-                        chapterCount = quickInfo.chapterCount ?: existingRow?.chapterCount,
-                        subfolderGroup = file.subfolderGroup,
-                        wordCount = quickInfo.wordCount ?: existingRow?.wordCount,
-                        readablePath = file.relativePath
-                    )
-                )
             }
-            repository.upsertLocalEpubs(entitiesToUpsert)
-        }
 
-        createdEntries to importedFiles
+            // Quietly extract covers in the background after returning so import finishes in <1s
+            if (coversToExtract.isNotEmpty()) {
+                extractCoversInBackground(context.applicationContext, coversToExtract, repository)
+            }
+
+            createdEntries to importedFiles
+        } finally {
+            isBusy = false
+        }
+    }
+
+    private fun extractCoversInBackground(
+        appContext: Context,
+        targets: List<Pair<Long, String>>,
+        repository: MediaRepository
+    ) {
+        backgroundCoverScope.launch {
+            val sem = Semaphore(2)
+            targets.map { (mediaId, epubUri) ->
+                async {
+                    sem.withPermit {
+                        runCatching {
+                            val coverPath = NativeEpubParser.extractCoverOnlyFast(appContext, epubUri)
+                            if (!coverPath.isNullOrBlank()) {
+                                val current = repository.getMediaByIdOnce(mediaId)
+                                if (current != null && current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank()) {
+                                    repository.updateMedia(
+                                        current.copy(
+                                            coverUrl = coverPath,
+                                            customCoverPath = coverPath
+                                        )
+                                    )
+                                }
+                                val epubRow = repository.getLocalEpubByUri(epubUri)
+                                if (epubRow != null && epubRow.coverPath.isNullOrBlank()) {
+                                    repository.upsertLocalEpubs(listOf(epubRow.copy(coverPath = coverPath)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
     }
 }
