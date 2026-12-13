@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.home
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.firstOrNull
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility

@@ -3528,7 +3528,7 @@ class DetailViewModel(
             return
     }
 
-    private suspend fun loadTmdbAux(
+    private suspend fun kotlinx.coroutines.CoroutineScope.loadTmdbAux(
         item: MediaItemEntity,
         tmdbKey: String,
         recs: MutableList<RecommendationItem>,
@@ -3869,7 +3869,7 @@ class DetailViewModel(
         return fetchedCollName to fetchedCollParts
     }
 
-    private suspend fun loadAniListAndRemainingAux(
+    private suspend fun kotlinx.coroutines.CoroutineScope.loadAniListAndRemainingAux(
         item: MediaItemEntity,
         auxGen: Long,
         tmdbKey: String,

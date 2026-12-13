@@ -1462,7 +1462,7 @@ private fun CustomEntryDraftRoutePhotoHost(
     bannerUrlInput: String,
     customCoverPath: String?,
     customBannerPath: String?,
-    vnMeta: com.omnitrack.app.data.model.VnDetailMeta,
+    vnMeta: com.omnitrack.app.data.model.VnDetailMeta?,
     vnRouteDrafts: List<CustomVnRouteDraft>,
     activeDraftEditIdx: Int?,
     draftRouteName: String,
@@ -1541,7 +1541,7 @@ private fun CustomEntryDraftRoutePhotoHost(
 
 @Composable
 private fun CustomEntryParentPickerDialog(
-    linkableSeries: List<MediaItemEntity>,
+    linkableSeries: List<com.omnitrack.app.data.db.dto.MediaCardSummary>,
     existingItemId: Long?,
     parentPickerQuery: String,
     onQueryChange: (String) -> Unit,

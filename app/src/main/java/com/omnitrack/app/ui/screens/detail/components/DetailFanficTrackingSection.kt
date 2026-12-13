@@ -916,7 +916,7 @@ fun DetailFanficTrackingSection(
 @Composable
 private fun FanficMetadataAndTagsSection(
     item: MediaItemEntity,
-    meta: FanficWorkMeta,
+    meta: com.omnitrack.app.data.model.FanficMetaPayload,
     primarySite: FanficSite,
     rating: FanficRating,
     revealSensitiveTags: Boolean,
@@ -1072,13 +1072,13 @@ private fun FanficMetadataAndTagsSection(
 
 @Composable
 private fun FanficSourcesTabContent(
-    mirrorList: List<FanficMirrorLink>,
+    mirrorList: List<FanficSourceLink>,
     isCheckingUpdates: Boolean,
     onShowAddMirror: () -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onOpenChapterInWebView: (String, FanficSite, FanficChapterEntity?) -> Unit,
-    onRemoveMirror: (FanficMirrorLink) -> Unit
+    onRemoveMirror: (FanficSourceLink) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1219,7 +1219,7 @@ private fun FanficTrackingDialogsHost(
         wordCount: Int?,
         author: String?,
         primaryFandom: String?,
-        ratingCode: String?,
+        ratingCode: String,
         workStatus: FanficWorkStatus
     ) -> Unit,
     showJumpChapterDialog: Boolean,
@@ -1231,7 +1231,7 @@ private fun FanficTrackingDialogsHost(
     onOpenExternalUrl: (String) -> Unit,
     editingNoteChapter: FanficChapterEntity?,
     onDismissEditNote: () -> Unit,
-    onUpdateChapterNote: (FanficChapterEntity, String, Float?) -> Unit,
+    onUpdateChapterNote: (FanficChapterEntity, String?, Float?) -> Unit,
     showAddMirrorDialog: Boolean,
     mirrorUrlInput: String,
     onMirrorUrlInputChange: (String) -> Unit,
