@@ -601,7 +601,7 @@ fun DetailFanficTrackingSection(
 private fun FanficChaptersTabContent(
     item: MediaItemEntity,
     primarySite: FanficSite,
-    selectedCategory: String,
+    selectedCategory: FanficThreadmarkCategory,
     categoryChapters: List<FanficChapterEntity>,
     filteredChapters: List<FanficChapterEntity>,
     chapterFilterMode: String,

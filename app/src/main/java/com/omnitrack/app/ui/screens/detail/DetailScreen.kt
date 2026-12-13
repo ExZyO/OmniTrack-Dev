@@ -14,7 +14,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -883,10 +887,10 @@ fun DetailScreen(
                 .pointerInput(Unit) {
                     val touchSlop = viewConfiguration.touchSlop
                     val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                    androidx.compose.foundation.gestures.awaitEachGesture {
-                        val down = androidx.compose.foundation.gestures.awaitFirstDown(
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
                             requireUnconsumed = false,
-                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                            pass = PointerEventPass.Initial
                         )
                         val startPos = down.position
                         val startedAtTop = latestIsAtTop()
@@ -898,9 +902,9 @@ fun DetailScreen(
                         velocityTracker.addPosition(down.uptimeMillis, startPos)
 
                         while (true) {
-                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
-                            if (androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed(change)) {
+                            if (change.changedToUpIgnoreConsumed()) {
                                 if (lockMode == 1) {
                                     change.consume()
                                     val vy = velocityTracker.calculateVelocity().y
