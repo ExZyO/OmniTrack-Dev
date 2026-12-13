@@ -541,7 +541,8 @@ fun TmdbEntityBrowseScreen(
                                                     modifier = Modifier.fillMaxSize()
                                                 )
                                             }
-                                            if (item.rating != null && item.rating > 0f) {
+                                            val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                                            if (!hideUnrated && item.rating != null && item.rating > 0f) {
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.TopEnd)

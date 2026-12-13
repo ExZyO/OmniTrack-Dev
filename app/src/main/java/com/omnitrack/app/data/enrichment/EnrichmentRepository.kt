@@ -129,6 +129,23 @@ class EnrichmentRepository(
             episodeFillerMemoryCache.clear()
             seriesGraphSeasonCache.clear()
         }
+
+        fun clearCachesForItem(item: MediaItemEntity) {
+            clearartMemoryCache.remove(cacheKeyFor(item))
+            if (item.id > 0L) clearartMemoryCache.remove("id_${item.id}")
+            clearartMemoryCache.remove("title_${item.mediaType}_${item.title.lowercase().trim()}")
+            item.tmdbId?.let { clearartMemoryCache.remove("tmdb_${item.mediaType}_$it") }
+            item.anilistId?.let { id ->
+                clearartMemoryCache.remove("anilist_${item.mediaType}_$id")
+                aniZipLogoMemoryCache.remove(id)
+                aniZipRootCache.remove(id)
+            }
+            item.malId?.let { id ->
+                clearartMemoryCache.remove("mal_${item.mediaType}_$id")
+                episodeFillerMemoryCache.remove(id)
+            }
+            item.tmdbId?.let { seriesGraphSeasonCache.remove(it) }
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }

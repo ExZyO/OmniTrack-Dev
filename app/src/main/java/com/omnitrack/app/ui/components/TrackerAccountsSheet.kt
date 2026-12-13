@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +51,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -400,6 +404,9 @@ fun TrackerAccountsSheet(
                         }
                     }
                 }
+
+                // Tracker Automation & Safety Controls (Auto-Bind, Auto-Pull, Auto-Push, Unbind All)
+                TrackerAutomationControlsSection(app = app)
 
                 // Grouped Service List
                 val groups = listOf("ANIME & MANGA", "MOVIES & TV", "GAMES & VISUAL NOVELS", "BOOKS")
@@ -1649,5 +1656,186 @@ private fun PinAuthorizeDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackerAutomationControlsSection(
+    app: OmniTrackApplication
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefManager = app.preferenceManager
+    val autoBindEnabled by prefManager.trackerAutoBindEnabled.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedTrackerAutoBindEnabled
+    )
+    val autoPullEnabled by prefManager.trackerAutoPullEnabled.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedTrackerAutoPullEnabled
+    )
+    val autoPushEnabled by prefManager.trackerAutoPushEnabled.collectAsState(
+        initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedTrackerAutoPushEnabled
+    )
+    var showUnbindAllDialog by remember { mutableStateOf(false) }
+    var isUnbinding by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "AUTOMATION & SYNC CONTROLS",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            color = TextSecondary
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(DarkSurfaceElevated)
+                .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            TrackerAutomationToggleRow(
+                title = "Auto-Bind Trackers",
+                subtitle = "Automatically match and link tracker IDs when opening details",
+                checked = autoBindEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch { prefManager.setTrackerAutoBindEnabled(enabled) }
+                }
+            )
+            HorizontalDivider(color = GlassBorder, thickness = 0.5.dp)
+            TrackerAutomationToggleRow(
+                title = "Auto-Pull from Trackers",
+                subtitle = "Automatically fetch progress updates on details open or app return",
+                checked = autoPullEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch { prefManager.setTrackerAutoPullEnabled(enabled) }
+                }
+            )
+            HorizontalDivider(color = GlassBorder, thickness = 0.5.dp)
+            TrackerAutomationToggleRow(
+                title = "Auto-Push to Trackers",
+                subtitle = "Automatically send progress, status, and ratings to linked trackers",
+                checked = autoPushEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch { prefManager.setTrackerAutoPushEnabled(enabled) }
+                }
+            )
+            HorizontalDivider(color = GlassBorder, thickness = 0.5.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isUnbinding) { showUnbindAllDialog = true }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Unbind All Trackers (Entire Library)",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFEF4444)
+                    )
+                    Text(
+                        text = "Unlink tracker IDs from every library entry without deleting local progress or files",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                }
+                if (isUnbinding) {
+                    CircularProgressIndicator(
+                        color = Color(0xFFEF4444),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showUnbindAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnbindAllDialog = false },
+            containerColor = DarkSurfaceElevated,
+            title = {
+                Text(
+                    text = "Unbind All Library Trackers?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes all linked tracker IDs from every entry in your library. Your entries, watch/read progress, ratings, notes, and local files will stay untouched.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUnbindAllDialog = false
+                    isUnbinding = true
+                    scope.launch {
+                        val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            app.repository.unbindAllTrackersInLibrary()
+                        }
+                        isUnbinding = false
+                        Toast.makeText(
+                            context,
+                            if (count > 0) "Unbound trackers from $count entries" else "No entries had bound trackers",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }) {
+                    Text("Unbind All", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnbindAllDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TrackerAutomationToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = TextSecondary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+            )
+        )
     }
 }

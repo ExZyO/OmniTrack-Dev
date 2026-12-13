@@ -144,6 +144,7 @@ fun MediaItemEntity.toSummary(): MediaCardSummary = MediaCardSummary(
 )
 
 val LocalCustomPosterPattern = androidx.compose.runtime.compositionLocalOf { "" }
+val LocalHideUnratedPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.MediaCardLandscapeClearlogoOverlay(
@@ -649,7 +650,12 @@ fun MediaCard(
             }
 
             if (showScoreBadge) {
-                val dispScore = item.userRating?.takeIf { it > 0f } ?: item.communityScore?.takeIf { it > 0f }
+                val hideUnrated = LocalHideUnratedPosterRatings.current
+                val dispScore = if (hideUnrated) {
+                    item.userRating?.takeIf { it > 0f }
+                } else {
+                    item.userRating?.takeIf { it > 0f } ?: item.communityScore?.takeIf { it > 0f }
+                }
                 if (dispScore != null) {
                     val norm = if (dispScore > 10f) dispScore / 10f else dispScore
                     val formatted = String.format(java.util.Locale.US, "%.1f", norm)

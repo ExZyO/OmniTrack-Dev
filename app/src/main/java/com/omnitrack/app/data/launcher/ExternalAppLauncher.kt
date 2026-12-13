@@ -111,6 +111,15 @@ object ExternalAppLauncher {
                     else -> null
                 }
             }
+            MediaType.FANFICTION -> {
+                if (!item.localEpubUri.isNullOrBlank()) {
+                    if (findInstalledMoonReaderPackage(context) != null) {
+                        LaunchAction("Read in Moon+ Reader", LaunchKind.MOON_READER)
+                    } else {
+                        LaunchAction("Open EPUB", LaunchKind.EPUB_CHOOSER)
+                    }
+                } else null
+            }
             else -> null
         }
     }

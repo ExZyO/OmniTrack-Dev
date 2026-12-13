@@ -88,6 +88,9 @@ fun PosterCustomizationSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val style by preferenceManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
+    val hideUnratedPosterRatings by preferenceManager.hideUnratedPosterRatings.collectAsState(
+        initial = PreferenceManager.cachedHideUnratedPosterRatings
+    )
     val currentCustomPosterPattern by preferenceManager.customPosterUrlPattern.collectAsState(initial = "")
     var editingPattern by remember(currentCustomPosterPattern) { mutableStateOf(currentCustomPosterPattern) }
 
@@ -742,6 +745,47 @@ fun PosterCustomizationSheet(
                         }
                     }
                 }
+            }
+
+            // ----------------------------------------------------
+            // HIDE RATINGS ON UNRATED POSTERS
+            // ----------------------------------------------------
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch { preferenceManager.setHideUnratedPosterRatings(!hideUnratedPosterRatings) }
+                    }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Hide Ratings on Unrated Posters",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Only show rating badges on posters you have personally rated (Home, Library, Discover & Details)",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                }
+                Switch(
+                    checked = hideUnratedPosterRatings,
+                    onCheckedChange = { checked ->
+                        scope.launch { preferenceManager.setHideUnratedPosterRatings(checked) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnAccentColor,
+                        checkedTrackColor = AccentGold,
+                        uncheckedThumbColor = TextSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
+                    )
+                )
             }
 
             // ----------------------------------------------------

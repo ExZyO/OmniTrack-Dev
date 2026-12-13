@@ -77,13 +77,20 @@ fun EpisodeWatchedActionSheet(
     isEpisodeWatched: Boolean,
     canMarkPreviousEpisodes: Boolean,
     isSeasonWatched: Boolean,
+    isReadingMode: Boolean = false,
     onDismiss: () -> Unit,
     onToggleWatched: () -> Unit,
+    onToggleSingleOnly: (() -> Unit)? = null,
     onMarkPreviousWatched: () -> Unit,
     onToggleSeasonWatched: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val unitLabel = if (isReadingMode) "Chapter" else "Episode"
+    val unitPlural = if (isReadingMode) "chapters" else "episodes"
+    val groupLabel = if (isReadingMode) "Volume" else "Season"
+    val verbPos = if (isReadingMode) "Read" else "Watched"
+    val verbNeg = if (isReadingMode) "Unread" else "Unwatched"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,7 +108,7 @@ fun EpisodeWatchedActionSheet(
             // Header Info
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "${seasonLabel.uppercase()} • EPISODE ${episode.episodeNumber}",
+                    text = "${seasonLabel.uppercase()} • ${unitLabel.uppercase()} ${episode.episodeNumber}",
                     color = AccentJade,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Black,
@@ -121,28 +128,36 @@ fun EpisodeWatchedActionSheet(
 
             // Actions List
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // 1. Mark Single Episode Watched / Unwatched
+                // 1. Mark ONLY This Single Episode / Chapter Watched / Unwatched (does not mark previous ones)
                 EpisodeActionRow(
                     icon = Icons.Default.CheckCircle,
                     iconTint = if (isEpisodeWatched) Color(0xFFEF4444) else AccentJade,
-                    title = if (isEpisodeWatched) "Mark as Unwatched" else "Mark as Watched",
-                    subtitle = if (isEpisodeWatched) "Remove from watched history" else "Mark Episode ${episode.episodeNumber} as watched",
+                    title = if (onToggleSingleOnly != null) {
+                        if (isEpisodeWatched) "Mark Only This $unitLabel $verbNeg" else "Mark Only This $unitLabel $verbPos"
+                    } else {
+                        if (isEpisodeWatched) "Mark as $verbNeg" else "Mark as $verbPos"
+                    },
+                    subtitle = if (onToggleSingleOnly != null) {
+                        "Does not change previous $unitPlural"
+                    } else {
+                        if (isEpisodeWatched) "Remove from history" else "Mark $unitLabel ${episode.episodeNumber} as ${verbPos.lowercase()}"
+                    },
                     onClick = {
                         scope.launch {
                             sheetState.hide()
-                            onToggleWatched()
+                            if (onToggleSingleOnly != null) onToggleSingleOnly() else onToggleWatched()
                             onDismiss()
                         }
                     }
                 )
 
-                // 2. Mark Previous Episodes as Watched
+                // 2. Mark Previous Episodes / Chapters as Watched / Read
                 if (canMarkPreviousEpisodes) {
                     EpisodeActionRow(
                         icon = Icons.Default.DoneAll,
                         iconTint = AccentJade,
-                        title = "Mark Previous Episodes Watched",
-                        subtitle = "Mark Episodes 1 to ${episode.episodeNumber} as watched",
+                        title = "Mark Up to Here $verbPos",
+                        subtitle = "Mark ${unitLabel}s 1 to ${episode.episodeNumber} as ${verbPos.lowercase()}",
                         onClick = {
                             scope.launch {
                                 sheetState.hide()
@@ -153,12 +168,12 @@ fun EpisodeWatchedActionSheet(
                     )
                 }
 
-                // 3. Mark Season Watched / Unwatched
+                // 3. Mark Season / Volume Watched / Unwatched
                 EpisodeActionRow(
                     icon = Icons.Default.PlaylistAddCheckCircle,
                     iconTint = if (isSeasonWatched) Color(0xFFEF4444) else AccentJade,
-                    title = if (isSeasonWatched) "Mark Season Unwatched" else "Mark Season Watched",
-                    subtitle = if (isSeasonWatched) "Clear watched state for $seasonLabel" else "Mark all episodes in $seasonLabel as watched",
+                    title = if (isSeasonWatched) "Mark $groupLabel $verbNeg" else "Mark $groupLabel $verbPos",
+                    subtitle = if (isSeasonWatched) "Clear ${verbPos.lowercase()} state for $seasonLabel" else "Mark all $unitPlural in $seasonLabel as ${verbPos.lowercase()}",
                     onClick = {
                         scope.launch {
                             sheetState.hide()

@@ -87,6 +87,7 @@ import kotlinx.coroutines.launch
 fun DetailLocalEpubSection(
     epubs: List<LocalEpubFileEntity>,
     hasOnlineMetadata: Boolean,
+    showOnlineLinkButton: Boolean = true,
     watchedVolumes: Set<Int> = emptySet(),
     onOpenEpub: (LocalEpubFileEntity) -> Unit,
     onAddManualEpubs: () -> Unit,
@@ -203,19 +204,21 @@ fun DetailLocalEpubSection(
                         fontWeight = FontWeight.Medium
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable(onClick = onLinkOnlineMetadata)
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (hasOnlineMetadata) "Relink Info" else "Link Info",
-                        color = TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (showOnlineLinkButton) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onLinkOnlineMetadata)
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (hasOnlineMetadata) "Relink Info" else "Link Info",
+                            color = TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }

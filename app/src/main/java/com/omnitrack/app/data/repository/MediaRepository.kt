@@ -578,6 +578,72 @@ class MediaRepository(
 
     suspend fun clearSyncQueue() = syncQueueDao?.clearQueue()
 
+    suspend fun unbindAllTrackersInLibrary(): Int {
+        val all = mediaDao.getAllMediaOnce()
+        val toUpdate = all.mapNotNull { item ->
+            val hasAnyBinding = item.anilistId != null ||
+                item.malId != null ||
+                item.traktId != null ||
+                item.simklId != null ||
+                item.tmdbId != null ||
+                !item.imdbId.isNullOrBlank() ||
+                !item.vndbId.isNullOrBlank() ||
+                !item.comickId.isNullOrBlank() ||
+                !item.hardcoverId.isNullOrBlank() ||
+                !item.mangadexId.isNullOrBlank() ||
+                item.bangumiId != null ||
+                item.igdbId != null ||
+                item.steamAppId != null ||
+                !item.openLibraryId.isNullOrBlank() ||
+                item.comicVineId != null ||
+                item.metronId != null ||
+                !item.mangaUpdatesId.isNullOrBlank() ||
+                item.kitsuId != null
+            if (!hasAnyBinding) null
+            else item.copy(
+                anilistId = null,
+                malId = null,
+                traktId = null,
+                simklId = null,
+                tmdbId = null,
+                imdbId = null,
+                vndbId = null,
+                comickId = null,
+                hardcoverId = null,
+                mangadexId = null,
+                bangumiId = null,
+                igdbId = null,
+                steamAppId = null,
+                openLibraryId = null,
+                comicVineId = null,
+                metronId = null,
+                mangaUpdatesId = null,
+                kitsuId = null,
+                isSimklStatusLocked = false,
+                simklStatus = null,
+                isAnilistStatusLocked = false,
+                anilistStatus = null,
+                isMalStatusLocked = false,
+                malStatus = null,
+                isBangumiStatusLocked = false,
+                bangumiStatus = null,
+                isTraktStatusLocked = false,
+                traktStatus = null,
+                isComickStatusLocked = false,
+                comickStatus = null,
+                matchedTrackerMetaJson = null,
+                trackerOverridesJson = null,
+                trackerProgressOverrides = null,
+                lastUpdated = System.currentTimeMillis()
+            )
+        }
+        if (toUpdate.isNotEmpty()) {
+            mediaDao.updateMediaList(toUpdate)
+            syncQueueDao?.clearQueue()
+        }
+        return toUpdate.size
+    }
+
     // Library Groups (Room v27 multi-group membership)
     fun getAllLibraryGroups(): Flow<List<LibraryGroupEntity>> =
         (libraryGroupDao?.getAllGroups() ?: emptyFlow()).distinctUntilChanged()

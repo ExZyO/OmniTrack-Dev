@@ -97,6 +97,51 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.roundToInt
 
+internal fun resolveUnifiedHomeShelfIds(
+    baseRows: List<HomeRowItem>,
+    unifiedOrder: List<String>,
+    addonRailIds: List<String>
+): List<String> {
+    val hasAddons = addonRailIds.isNotEmpty()
+    val validBuiltIn = baseRows.map { it.key.name }.filterNot { hasAddons && it == HomeRowKey.CATALOG_ADDONS.name }
+    val validSet = (validBuiltIn + addonRailIds).toSet()
+
+    val result = mutableListOf<String>()
+    if (unifiedOrder.isNotEmpty()) {
+        for (id in unifiedOrder) {
+            if (id in validSet && id !in result) {
+                result.add(id)
+            } else if (hasAddons && id == HomeRowKey.CATALOG_ADDONS.name) {
+                addonRailIds.forEach { rid -> if (rid !in result) result.add(rid) }
+            }
+        }
+    } else {
+        for (row in baseRows) {
+            if (row.key == HomeRowKey.CATALOG_ADDONS && hasAddons) {
+                addonRailIds.forEach { rid -> if (rid !in result) result.add(rid) }
+            } else if (row.key.name in validSet && row.key.name !in result) {
+                result.add(row.key.name)
+            }
+        }
+    }
+    for (id in validBuiltIn) {
+        if (id !in result) result.add(id)
+    }
+    for (rid in addonRailIds) {
+        if (rid !in result) result.add(rid)
+    }
+    return result
+}
+
+private data class UnifiedHomeRowEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val isEnabled: Boolean,
+    val badge: String?,
+    val builtInKey: HomeRowKey? = null
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeCustomizerSheet(
@@ -111,6 +156,9 @@ fun HomeCustomizerSheet(
 
     // Initial null avoids phantom animated jump from defaults to saved order on open
     val savedRowsNullable by preferenceManager.homeRowOrder.collectAsState(initial = null)
+    val savedUnifiedOrder by preferenceManager.homeUnifiedShelfOrder.collectAsState(
+        initial = PreferenceManager.cachedHomeUnifiedShelfOrder
+    )
     val heroSettings by preferenceManager.homeHeroSettings.collectAsState(initial = HomeHeroSettings())
     val catalogAddonsSettings by preferenceManager.catalogAddonsSettings.collectAsState(
         initial = CatalogAddonsSettings()
@@ -131,28 +179,78 @@ fun HomeCustomizerSheet(
     }
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    val currentRows = remember { mutableStateListOf<HomeRowItem>() }
+    val currentUnifiedRows = remember { mutableStateListOf<UnifiedHomeRowEntry>() }
     var rowsInitialized by remember { mutableStateOf(false) }
     var isDraggingAny by remember { mutableStateOf(false) }
 
-    LaunchedEffect(savedRowsNullable) {
+    fun persistUnifiedOrder() {
+        val snapshot = currentUnifiedRows.toList()
+        val unifiedIds = snapshot.map { it.id }
+        val builtInRows = snapshot.mapNotNull { entry ->
+            entry.builtInKey?.let { HomeRowItem(it, entry.isEnabled) }
+        }.let { list ->
+            if (list.none { it.key == HomeRowKey.CATALOG_ADDONS }) {
+                list + HomeRowItem(HomeRowKey.CATALOG_ADDONS, true)
+            } else list
+        }
+        coroutineScope.launch {
+            preferenceManager.setHomeUnifiedShelfOrder(unifiedIds)
+            preferenceManager.setHomeRowOrder(builtInRows)
+        }
+    }
+
+    LaunchedEffect(savedRowsNullable, savedUnifiedOrder, homeAddonCatalogs, catalogAddonsSettings.disabledHomeAddonRailIds) {
         val rows = savedRowsNullable ?: return@LaunchedEffect
+        val rowByName = rows.associateBy { it.key.name }
+        val addonById = homeAddonCatalogs.associateBy { it.first }
+        val orderedIds = resolveUnifiedHomeShelfIds(
+            baseRows = rows,
+            unifiedOrder = savedUnifiedOrder,
+            addonRailIds = homeAddonCatalogs.map { it.first }
+        )
+        val built = orderedIds.mapNotNull { id ->
+            val builtIn = rowByName[id]
+            val addon = addonById[id]
+            when {
+                builtIn != null -> UnifiedHomeRowEntry(
+                    id = builtIn.key.name,
+                    title = builtIn.key.displayName,
+                    subtitle = builtIn.key.description,
+                    isEnabled = builtIn.isEnabled,
+                    badge = when {
+                        builtIn.key == HomeRowKey.CATALOG_ADDONS -> "ADDON"
+                        builtIn.key.name.startsWith("DISCOVER_") -> "DISCOVER"
+                        else -> null
+                    },
+                    builtInKey = builtIn.key
+                )
+                addon != null -> UnifiedHomeRowEntry(
+                    id = addon.first,
+                    title = addon.second,
+                    subtitle = addon.third,
+                    isEnabled = addon.first !in catalogAddonsSettings.disabledHomeAddonRailIds,
+                    badge = "ADDON",
+                    builtInKey = null
+                )
+                else -> null
+            }
+        }
         if (!rowsInitialized) {
-            currentRows.clear()
-            currentRows.addAll(rows)
+            currentUnifiedRows.clear()
+            currentUnifiedRows.addAll(built)
             rowsInitialized = true
-        } else if (!isDraggingAny && currentRows.toList() != rows) {
-            currentRows.clear()
-            currentRows.addAll(rows)
+        } else if (!isDraggingAny && currentUnifiedRows.toList() != built) {
+            currentUnifiedRows.clear()
+            currentUnifiedRows.addAll(built)
         }
     }
 
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        val fromIdx = currentRows.indexOfFirst { it.key.name == from.key }
-        val toIdx = currentRows.indexOfFirst { it.key.name == to.key }
+        val fromIdx = currentUnifiedRows.indexOfFirst { it.id == from.key }
+        val toIdx = currentUnifiedRows.indexOfFirst { it.id == to.key }
         if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-            currentRows.apply { add(toIdx, removeAt(fromIdx)) }
+            currentUnifiedRows.apply { add(toIdx, removeAt(fromIdx)) }
             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
@@ -457,12 +555,10 @@ fun HomeCustomizerSheet(
                     }
 
                     itemsIndexed(
-                        items = currentRows,
-                        key = { _, item -> item.key.name }
+                        items = currentUnifiedRows,
+                        key = { _, item -> item.id }
                     ) { index, item ->
-                        ReorderableItem(reorderableState, key = item.key.name) { isBeingDragged ->
-                            val isDiscoverRow = item.key.name.startsWith("DISCOVER_")
-                            val isAddonRow = item.key == HomeRowKey.CATALOG_ADDONS
+                        ReorderableItem(reorderableState, key = item.id) { isBeingDragged ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -519,7 +615,7 @@ fun HomeCustomizerSheet(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = item.key.displayName,
+                                            text = item.title,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (item.isEnabled) TextPrimary else TextSecondary.copy(alpha = 0.6f),
@@ -527,7 +623,7 @@ fun HomeCustomizerSheet(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (isDiscoverRow || isAddonRow) {
+                                        if (item.badge != null) {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
@@ -535,7 +631,7 @@ fun HomeCustomizerSheet(
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {
                                                 Text(
-                                                    text = if (isAddonRow) "ADDON" else "DISCOVER",
+                                                    text = item.badge,
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = AccentGold,
@@ -546,7 +642,7 @@ fun HomeCustomizerSheet(
                                         }
                                     }
                                     Text(
-                                        text = item.key.description,
+                                        text = item.subtitle,
                                         fontSize = 11.5.sp,
                                         color = TextSecondary.copy(alpha = if (item.isEnabled) 0.78f else 0.45f),
                                         maxLines = 1,
@@ -558,9 +654,14 @@ fun HomeCustomizerSheet(
 
                                 IconButton(
                                     onClick = {
-                                        currentRows[index] = item.copy(isEnabled = !item.isEnabled)
-                                        coroutineScope.launch {
-                                            preferenceManager.setHomeRowOrder(currentRows.toList())
+                                        val nextEnabled = !item.isEnabled
+                                        currentUnifiedRows[index] = item.copy(isEnabled = nextEnabled)
+                                        if (item.builtInKey != null) {
+                                            persistUnifiedOrder()
+                                        } else {
+                                            coroutineScope.launch {
+                                                preferenceManager.setHomeAddonRailEnabled(item.id, nextEnabled)
+                                            }
                                         }
                                     },
                                     modifier = Modifier.size(34.dp)
@@ -586,9 +687,7 @@ fun HomeCustomizerSheet(
                                             },
                                             onDragStopped = {
                                                 isDraggingAny = false
-                                                coroutineScope.launch {
-                                                    preferenceManager.setHomeRowOrder(currentRows.toList())
-                                                }
+                                                persistUnifiedOrder()
                                             }
                                         ),
                                     contentAlignment = Alignment.Center
@@ -598,97 +697,6 @@ fun HomeCustomizerSheet(
                                         contentDescription = "Drag to reorder",
                                         tint = if (isBeingDragged) AccentGold else TextSecondary,
                                         modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (homeAddonCatalogs.isNotEmpty()) {
-                        val addonSectionEnabled = currentRows.firstOrNull { it.key == HomeRowKey.CATALOG_ADDONS }?.isEnabled != false
-                        item(key = "home_addon_shelves_header") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "CATALOG ADDON SHELVES (HOME)",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextSecondary,
-                                    letterSpacing = 0.8.sp
-                                )
-                                Text(
-                                    text = "Toggle individual addon catalogs shown inside Catalog Addon Shelves",
-                                    fontSize = 11.5.sp,
-                                    color = TextSecondary.copy(alpha = 0.72f)
-                                )
-                            }
-                        }
-
-                        items(
-                            items = homeAddonCatalogs,
-                            key = { "home_addon_toggle_${it.first}" }
-                        ) { (railId, catName, addonName) ->
-                            val isEnabled = railId !in catalogAddonsSettings.disabledHomeAddonRailIds
-                            val activeVisual = isEnabled && addonSectionEnabled
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        coroutineScope.launch {
-                                            preferenceManager.setHomeAddonRailEnabled(railId, !isEnabled)
-                                        }
-                                    }
-                                    .drawBehind {
-                                        drawLine(
-                                            color = Color.White.copy(alpha = 0.06f),
-                                            start = Offset(0f, size.height),
-                                            end = Offset(size.width, size.height),
-                                            strokeWidth = 0.6.dp.toPx()
-                                        )
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = catName,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (activeVisual) TextPrimary else TextSecondary.copy(alpha = 0.55f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = addonName,
-                                        fontSize = 11.sp,
-                                        color = TextSecondary.copy(alpha = if (activeVisual) 0.75f else 0.45f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        coroutineScope.launch {
-                                            preferenceManager.setHomeAddonRailEnabled(railId, !isEnabled)
-                                        }
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isEnabled) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = if (isEnabled) "Hide Addon Shelf" else "Show Addon Shelf",
-                                        tint = if (activeVisual) AccentGold else TextSecondary.copy(alpha = 0.55f),
-                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }

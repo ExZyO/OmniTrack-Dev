@@ -117,8 +117,14 @@ class MainActivity : ComponentActivity() {
                 }
                 enableEdgeToEdge(statusBarStyle = statusStyle, navigationBarStyle = darkNav)
             }
+            val hideUnratedPosterRatings by app.preferenceManager.hideUnratedPosterRatings.collectAsState(
+                initial = PreferenceManager.cachedHideUnratedPosterRatings
+            )
             OmniTrackTheme {
-                CompositionLocalProvider(LocalPerformanceSettings provides perfSettings) {
+                CompositionLocalProvider(
+                    LocalPerformanceSettings provides perfSettings,
+                    com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings provides hideUnratedPosterRatings
+                ) {
                     val startDest = resolvedStart
                     if (startDest == null) {
                         Box(

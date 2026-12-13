@@ -116,6 +116,12 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.presentationSettings.collect { } }
             launch { preferenceManager.homeHeroSettings.collect { } }
             launch { preferenceManager.homeRowOrder.collect { } }
+            launch { preferenceManager.homeUnifiedShelfOrder.collect { } }
+            launch { preferenceManager.perTabLibraryFilters.collect { } }
+            launch { preferenceManager.hideUnratedPosterRatings.collect { } }
+            launch { preferenceManager.trackerAutoBindEnabled.collect { } }
+            launch { preferenceManager.trackerAutoPullEnabled.collect { } }
+            launch { preferenceManager.trackerAutoPushEnabled.collect { } }
             launch { preferenceManager.performanceSettings.collect { } }
             launch { preferenceManager.mediaCategoryPrefs.collect { } }
             launch { preferenceManager.chimanewLibrarySettings.collect { } }

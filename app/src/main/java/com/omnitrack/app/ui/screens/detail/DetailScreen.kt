@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -2146,18 +2147,20 @@ private fun LazyListScope.detailTopHeaderItem(
             }
 
             if (localEpubFiles.isNotEmpty() ||
-                (!uiState.isPreviewMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK))
+                (!uiState.isPreviewMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK || item.mediaType == MediaType.FANFICTION))
             ) {
                 val hasOnlineMeta = item.anilistId != null ||
                     item.malId != null ||
                     !item.hardcoverId.isNullOrBlank() ||
-                    !item.openLibraryId.isNullOrBlank()
+                    !item.openLibraryId.isNullOrBlank() ||
+                    !item.fanficSourceUrl.isNullOrBlank()
                 val watchedVolSet = remember(uiState.watchedEpisodes) {
                     uiState.watchedEpisodes.map { it.second }.toSet()
                 }
                 com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection(
                     epubs = localEpubFiles,
                     hasOnlineMetadata = hasOnlineMeta,
+                    showOnlineLinkButton = item.mediaType != MediaType.FANFICTION,
                     watchedVolumes = watchedVolSet,
                     onOpenEpub = { epub ->
                         val ok = ExternalAppLauncher.launchEpubUri(
@@ -2396,6 +2399,7 @@ private fun LazyListScope.detailTrackingSectionItem(
                             onLinkMirrorUrl = { viewModel.linkFanficMirrorUrl(it) },
                             onRemoveMirror = { viewModel.removeFanficMirror(it) },
                             onToggleChapterRead = { viewModel.toggleFanficChapterRead(it) },
+                            onToggleSingleChapterRead = { viewModel.toggleSingleFanficChapterRead(it) },
                             onMarkReadUpTo = { viewModel.markFanficChaptersReadUpTo(it) },
                             onMarkAllChaptersRead = { viewModel.markAllFanficChaptersRead(it) },
                             onToggleChapterBookmark = { viewModel.toggleFanficChapterBookmark(it) },
@@ -3445,6 +3449,16 @@ private fun DetailPrimaryModalsHost(
                 modalState.showOptionsMenu = false
                 modalState.showManageSeasonsSheet = true
             },
+            onClearEntryCache = {
+                modalState.showOptionsMenu = false
+                viewModel.clearEntryCache(context) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Entry cache cleared — reloading fresh art & metadata",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onLinkEditions = {
                 modalState.showOptionsMenu = false
                 modalState.showLinkEditionSheet = true
@@ -4205,6 +4219,11 @@ private fun DetailSecondaryModalsHost(
                         modalState.showMultiTrackerSheet = false
                     }
                 }
+            },
+            onUnbindAllTrackers = {
+                viewModel.unbindAllTrackers {
+                    android.widget.Toast.makeText(context, "Unbound all trackers for this entry", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         )
     }
@@ -4316,6 +4335,7 @@ private fun DetailSecondaryModalsHost(
         maxTotalProgress = item.totalProgress?.toInt(),
         currentTotalProgress = item.currentProgress.toInt(),
         onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
+        onToggleSingleEpisodeWatched = { viewModel.toggleSingleEpisodeWatched(it) },
         onMarkPreviousWatched = { viewModel.markPreviousEpisodesWatched(it) },
         onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
         onMarkPreviousSeasonsWatched = { seasonNum ->
@@ -6771,6 +6791,7 @@ private fun DetailOptionsMenuBottomSheet(
     onEditDetails: () -> Unit = {},
     onMatchAndEnrich: () -> Unit = {},
     onChangeArtwork: () -> Unit,
+    onClearEntryCache: () -> Unit = {},
     onToggleLayout: () -> Unit,
     onManageRatings: () -> Unit = {},
     onRemoveFromLibrary: () -> Unit
@@ -6896,6 +6917,37 @@ private fun DetailOptionsMenuBottomSheet(
                     )
                     Text(
                         text = "Pick covers/banners, pan & zoom banner focal point, swap roles",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            // 3b. Clear Entry Cache (title logo, artwork & metadata)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onClearEntryCache() }
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteSweep,
+                    contentDescription = null,
+                    tint = AccentGold,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column {
+                    Text(
+                        text = "Clear Entry Cache",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Clear cached title logo, artwork & metadata for this entry",
                         color = TextSecondary,
                         fontSize = 12.sp
                     )

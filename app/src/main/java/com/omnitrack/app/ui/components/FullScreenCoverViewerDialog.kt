@@ -54,6 +54,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.request.maxBitmapSize
 import coil3.size.Size
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -104,6 +105,7 @@ fun FullScreenCoverViewerDialog(
             ImageRequest.Builder(context)
                 .data(coverModel)
                 .size(Size.ORIGINAL)
+                .maxBitmapSize(Size(4096, 4096))
                 .crossfade(false)
                 .build()
         }

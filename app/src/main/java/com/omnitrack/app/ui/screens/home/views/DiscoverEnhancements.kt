@@ -302,21 +302,24 @@ fun DailyCriticsPickCard(
                             maxLines = 2
                         )
                     }
-                    item.communityScore?.let { sc ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.padding(start = 6.dp)
-                        ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = AccentGold, modifier = Modifier.size(12.dp))
-                            Text(
-                                text = String.format(Locale.US, "%.1f", sc),
-                                color = TextPrimary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                    val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                    if (!hideUnrated) {
+                        item.communityScore?.let { sc ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(start = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = null, tint = AccentGold, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", sc),
+                                    color = TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -635,6 +638,7 @@ fun StreamingServiceDiscoverSection(
                     key = { idx, item -> "stream_${selectedProviderId}_${idx}_${item.tmdbId}_${item.title}" }
                 ) { _, item ->
                     val inLib = findDiscoverLibraryMatch(allMedia, item)
+                    val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                     NuvioRailPosterCard(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
@@ -644,7 +648,8 @@ fun StreamingServiceDiscoverSection(
                             item.toExternalCoverHealRequest(item.coverUrl)
                         } else null,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
-                        rating = item.communityScore,
+                        rating = inLibUserRating ?: item.communityScore,
+                        isUserRated = inLibUserRating != null,
                         inLibraryBadge = inLib != null,
                         onClick = {
                             if (inLib != null) {
@@ -695,6 +700,7 @@ fun Top10TodayDiscoverSection(
         ) {
             lazyRowItemsIndexed(items.take(10), key = { idx, item -> "top10_${idx}_${item.tmdbId}_${item.title}" }) { idx, item ->
                 val inLib = findDiscoverLibraryMatch(allMedia, item)
+                val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                 Box(modifier = Modifier.width(134.dp)) {
                     Box(modifier = Modifier.padding(start = 20.dp)) {
                         NuvioRailPosterCard(
@@ -706,7 +712,8 @@ fun Top10TodayDiscoverSection(
                                 item.toExternalCoverHealRequest(item.coverUrl)
                             } else null,
                             subtitle = item.releaseYear ?: item.mediaType.displayName,
-                            rating = item.communityScore,
+                            rating = inLibUserRating ?: item.communityScore,
+                            isUserRated = inLibUserRating != null,
                             inLibraryBadge = inLib != null,
                             onClick = {
                                 if (inLib != null) {
@@ -762,6 +769,7 @@ fun TasteMatchedDiscoverSection(
         ) {
             lazyRowItemsIndexed(items, key = { idx, item -> "taste_${seed.id}_${idx}_${item.tmdbId}_${item.anilistId}_${item.title}" }) { _, item ->
                 val inLib = findDiscoverLibraryMatch(allMedia, item)
+                val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                 NuvioRailPosterCard(
                     title = item.title,
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
@@ -771,7 +779,8 @@ fun TasteMatchedDiscoverSection(
                         item.toExternalCoverHealRequest(item.coverUrl)
                     } else null,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
-                    rating = item.communityScore,
+                    rating = inLibUserRating ?: item.communityScore,
+                    isUserRated = inLibUserRating != null,
                     inLibraryBadge = inLib != null,
                     onClick = {
                         if (inLib != null) {
@@ -875,6 +884,7 @@ fun CuratedFilterDiscoverSection(
             ) {
                 lazyRowItemsIndexed(items, key = { idx, item -> "curated_${selectedRowKey}_${idx}_${item.tmdbId}_${item.title}" }) { _, item ->
                     val inLib = findDiscoverLibraryMatch(allMedia, item)
+                    val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                     NuvioRailPosterCard(
                         title = item.title,
                         coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
@@ -884,7 +894,8 @@ fun CuratedFilterDiscoverSection(
                             item.toExternalCoverHealRequest(item.coverUrl)
                         } else null,
                         subtitle = item.releaseYear ?: item.mediaType.displayName,
-                        rating = item.communityScore,
+                        rating = inLibUserRating ?: item.communityScore,
+                        isUserRated = inLibUserRating != null,
                         inLibraryBadge = inLib != null,
                         onClick = {
                             if (inLib != null) {

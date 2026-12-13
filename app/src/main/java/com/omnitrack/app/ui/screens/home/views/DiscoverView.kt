@@ -1405,7 +1405,8 @@ private fun DiscoverSearchResultsSection(
                             status = TrackingStatus.PLAN_TO_TRACK,
                             currentProgress = 0.0,
                             totalProgress = item.totalProgress?.toDouble(),
-                            userRating = item.communityScore,
+                            userRating = null,
+                            communityScore = item.communityScore,
                             customCoverPath = null,
                             customBannerPath = null,
                             artworkRole = "DEFAULT",
@@ -2155,6 +2156,7 @@ private fun DiscoverNativeShelfRow(
                 }
             ) { _, item ->
                 val inLib = findLibraryMatch(allMedia, item)
+                val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                 NuvioRailPosterCard(
                     title = item.title,
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
@@ -2164,7 +2166,8 @@ private fun DiscoverNativeShelfRow(
                         item.toExternalCoverHealRequest(item.coverUrl)
                     } else null,
                     subtitle = item.bookAuthor ?: item.comicPublisher ?: item.releaseYear ?: item.mediaType.displayName,
-                    rating = item.communityScore,
+                    rating = inLibUserRating ?: item.communityScore,
+                    isUserRated = inLibUserRating != null,
                     inLibraryBadge = inLib != null,
                     isFanfic = item.mediaType == MediaType.FANFICTION,
                     fanficAuthor = item.bookAuthor,
@@ -2261,13 +2264,15 @@ private fun DiscoverAddonShelfRow(
                 key = { idx, item -> "${rail.railId}_${idx}_${item.imdbId ?: item.tmdbId ?: item.anilistId ?: item.title}" }
             ) { _, item ->
                 val inLib = findLibraryMatch(allMedia, item)
+                val inLibUserRating = inLib?.userRating?.takeIf { it > 0f }
                 NuvioRailPosterCard(
                     title = item.title,
                     coverUrl = inLib?.let { ArtworkModelResolver.preferredCover(it) } ?: item.coverUrl,
                     fallbackCoverUrl = item.coverUrl,
                     healMediaId = inLib?.id,
                     subtitle = item.releaseYear ?: item.mediaType.displayName,
-                    rating = item.communityScore,
+                    rating = inLibUserRating ?: item.communityScore,
+                    isUserRated = inLibUserRating != null,
                     inLibraryBadge = inLib != null,
                     onClick = {
                         if (inLib != null) {
@@ -2303,13 +2308,15 @@ private fun DiscoverLibrarySpotlightSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             lazyRowItemsIndexed(categorySpotlight, key = { idx, s -> "lib_spot_${idx}_${s.id}" }) { _, summary ->
+                val summaryUserRating = summary.userRating?.takeIf { it > 0f }
                 NuvioRailPosterCard(
                     title = summary.title,
                     coverUrl = ArtworkModelResolver.preferredCover(summary),
                     fallbackCoverUrl = summary.coverUrl,
                     healMediaId = summary.id,
                     subtitle = summary.bookAuthor ?: summary.comicPublisher ?: summary.mediaType.displayName,
-                    rating = summary.userRating ?: summary.communityScore,
+                    rating = summaryUserRating ?: summary.communityScore,
+                    isUserRated = summaryUserRating != null,
                     isFanfic = summary.mediaType == MediaType.FANFICTION,
                     fanficAuthor = summary.bookAuthor,
                     fanficFandom = summary.fanficPrimaryFandom,

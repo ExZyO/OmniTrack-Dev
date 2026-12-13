@@ -382,6 +382,9 @@ fun ChimanewLibrarySheet(
     onResetFilters: () -> Unit,
     activeTab: Int = 0,
     onTabChange: (Int) -> Unit = {},
+    activeTabTitle: String? = null,
+    hideUnratedPosterRatings: Boolean = false,
+    onToggleHideUnratedPosterRatings: (Boolean) -> Unit = {},
     groupGlobalDefaults: GroupViewSettings = GroupViewSettings(),
     onUpdateGroupGlobalDefaults: ((GroupViewSettings) -> GroupViewSettings) -> Unit = {},
     onDismiss: () -> Unit
@@ -508,6 +511,14 @@ fun ChimanewLibrarySheet(
             ) {
                 when (safeTab) {
                     0 -> {
+                        if (!activeTabTitle.isNullOrBlank()) {
+                            Text(
+                                text = "Filters apply to: $activeTabTitle",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentGold
+                            )
+                        }
                         ChimanewFilterTabContent(
                             settings = settings,
                             selectedStatus = selectedStatus,
@@ -690,6 +701,12 @@ fun ChimanewLibrarySheet(
                         LibSwitchRow("Score Badge", "Show your rating or community score on cards", settings.showScoreBadge) {
                             onToggleOverlay("SCORE", it)
                         }
+                        LibSwitchRow(
+                            "Hide Ratings on Unrated Posters",
+                            "Only show poster ratings on titles you have personally rated",
+                            hideUnratedPosterRatings,
+                            onToggleHideUnratedPosterRatings
+                        )
                         LibSwitchRow("Quick +1 Button", "Show quick progress button on library cards", settings.showQuickContinue) {
                             onToggleOverlay("CONTINUE", it)
                         }

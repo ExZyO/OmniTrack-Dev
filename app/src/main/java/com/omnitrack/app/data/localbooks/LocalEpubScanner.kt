@@ -995,9 +995,11 @@ object LocalEpubScanner {
             targetMediaIds.mapNotNull { repository.getMediaByIdOnce(it) }
         } else {
             repository.getAllMediaOnce().filter {
-                !it.localEpubUri.isNullOrBlank() ||
-                    it.mediaType == MediaType.BOOK ||
-                    it.mediaType == MediaType.NOVEL
+                it.mediaType != MediaType.FANFICTION && (
+                    !it.localEpubUri.isNullOrBlank() ||
+                        it.mediaType == MediaType.BOOK ||
+                        it.mediaType == MediaType.NOVEL
+                    )
             }
         }
         var unlinkedCount = 0

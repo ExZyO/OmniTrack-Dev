@@ -251,10 +251,9 @@ fun LazyListScope.detailSeriesItems(
         hasSeasonPosters
     }
     val totalItemsAcrossSeasons = episodesBySeason.values.sumOf { it.size }.takeIf { it > 0 } ?: episodes.size
-    val useProgressAsWatchedTruth = isMangaMode && (
-        totalItemsAcrossSeasons > 200 ||
-            (watchedEpisodes.isEmpty() && (currentTotalProgress ?: 0) > 0)
-        )
+    val useProgressAsWatchedTruth = isMangaMode &&
+        watchedEpisodes.isEmpty() &&
+        (currentTotalProgress ?: 0) > 0
     fun isEpWatched(ep: MediaEpisode): Boolean {
         if (ep.isExtra) {
             return (ep.seasonNumber to ep.episodeNumber) in watchedEpisodes
@@ -960,6 +959,7 @@ fun DetailSeriesDialogs(
     maxTotalProgress: Int?,
     currentTotalProgress: Int?,
     onToggleEpisodeWatched: (MediaEpisode) -> Unit,
+    onToggleSingleEpisodeWatched: ((MediaEpisode) -> Unit)? = null,
     onMarkPreviousWatched: (MediaEpisode) -> Unit,
     onToggleSeasonWatched: (Int) -> Unit,
     onMarkPreviousSeasonsWatched: ((Int) -> Unit)? = null,
@@ -976,10 +976,9 @@ fun DetailSeriesDialogs(
         val byMap = episodesBySeason.values.sumOf { it.size }
         if (byMap > 0) byMap else episodes.size
     }
-    val useProgressAsWatchedTruth = isMangaMode && (
-        totalItemsAcrossSeasons > 200 ||
-            (watchedEpisodes.isEmpty() && (currentTotalProgress ?: 0) > 0)
-        )
+    val useProgressAsWatchedTruth = isMangaMode &&
+        watchedEpisodes.isEmpty() &&
+        (currentTotalProgress ?: 0) > 0
     fun isEpWatched(ep: MediaEpisode): Boolean {
         if (ep.isExtra) {
             return (ep.seasonNumber to ep.episodeNumber) in watchedEpisodes
@@ -1044,6 +1043,7 @@ fun DetailSeriesDialogs(
             isEpisodeWatched = isWatched,
             canMarkPreviousEpisodes = ep.episodeNumber > 1 || ep.seasonNumber > 1,
             isSeasonWatched = isSeasonWatched,
+            isReadingMode = isMangaMode,
             onDismiss = { seriesState.activeActionSheetEpisode = null },
             onToggleWatched = {
                 if (!isWatched && isFillerSkipEnabled) {
@@ -1063,6 +1063,7 @@ fun DetailSeriesDialogs(
                     onToggleEpisodeWatched(ep)
                 }
             },
+            onToggleSingleOnly = onToggleSingleEpisodeWatched?.let { cb -> { cb(ep) } },
             onMarkPreviousWatched = { onMarkPreviousWatched(ep) },
             onToggleSeasonWatched = { onToggleSeasonWatched(ep.seasonNumber) }
         )
@@ -1677,7 +1678,8 @@ private fun LightNovelVolumePosterRow(
                             color = Color.White,
                             maxLines = 1
                         )
-                        val scoreToShow = meta?.userRating ?: vol.voteAverage
+                        val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+                        val scoreToShow = if (hideUnrated) meta?.userRating else (meta?.userRating ?: vol.voteAverage)
                         if (scoreToShow != null && scoreToShow > 0f) {
                             Text(
                                 text = "★${String.format(java.util.Locale.US, "%.1f", scoreToShow)}",

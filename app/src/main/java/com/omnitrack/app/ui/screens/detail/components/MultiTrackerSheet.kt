@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -158,7 +160,8 @@ fun MultiTrackerSheet(
     backdropTargetUrl: String? = null,
     onPullFromTracker: ((String, MediaItemEntity, (MediaItemEntity?, TrackerSyncOutcome) -> Unit) -> Unit)? = null,
     onPushToTracker: ((MediaItemEntity, String?, Set<String>?, (List<TrackerSyncOutcome>) -> Unit) -> Unit)? = null,
-    onDeleteFromRemote: ((String, Boolean, MediaItemEntity, (TrackerSyncOutcome, Boolean) -> Unit) -> Unit)? = null
+    onDeleteFromRemote: ((String, Boolean, MediaItemEntity, (TrackerSyncOutcome, Boolean) -> Unit) -> Unit)? = null,
+    onUnbindAllTrackers: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -183,6 +186,7 @@ fun MultiTrackerSheet(
     var pullPromptAfterBind by remember { mutableStateOf<String?>(null) }
     var datePickTarget by remember { mutableStateOf<String?>(null) }
     var showExactProgressDialog by remember { mutableStateOf(false) }
+    var showUnbindAllConfirm by remember { mutableStateOf(false) }
 
     val matchedSnapshots = remember(localItem.matchedTrackerMetaJson) {
         TrackerMetadataCodec.decodeMatchedSnapshots(localItem.matchedTrackerMetaJson)
@@ -306,7 +310,7 @@ fun MultiTrackerSheet(
             onUpdateBoundId = { id ->
                 val clean = id?.trim()
                 when {
-                    clean.isNullOrBlank() -> src
+                    clean.isNullOrBlank() -> src.copy(imdbId = null, tmdbId = null)
                     clean.startsWith("tt", ignoreCase = true) -> src.copy(imdbId = clean)
                     else -> src.copy(tmdbId = clean.toLongOrNull() ?: src.tmdbId)
                 }
@@ -428,6 +432,7 @@ fun MultiTrackerSheet(
 
     // Live-refresh matched remote posters & diff snapshots for bound trackers
     LaunchedEffect(localItem.id, displayedKeys, localItem.anilistId, localItem.malId, localItem.hardcoverId, localItem.tmdbId, localItem.traktId, localItem.simklId, localItem.bangumiId, localItem.vndbId) {
+        if (!com.omnitrack.app.data.preferences.PreferenceManager.cachedTrackerAutoPullEnabled) return@LaunchedEffect
         val boundKeys = displayedKeys.filter { buildTrackerDef(it, localItem).boundId != null }
         if (boundKeys.isEmpty()) return@LaunchedEffect
         val missingOrStale = boundKeys.filter { key ->
@@ -998,6 +1003,21 @@ fun MultiTrackerSheet(
                                 fontSize = 13.5.sp
                             )
                         }
+                        if (onUnbindAllTrackers != null) {
+                            OutlinedButton(
+                                onClick = { showUnbindAllConfirm = true },
+                                border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Unbind All Trackers",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
                     }
 
                     // 3h & 3i. Native Tracker Extras & Danger Footer
@@ -1016,6 +1036,35 @@ fun MultiTrackerSheet(
     }
 
     // Native Per-Tracker Rebind Sheet
+    if (showUnbindAllConfirm && onUnbindAllTrackers != null) {
+        AlertDialog(
+            onDismissRequest = { showUnbindAllConfirm = false },
+            containerColor = DarkSurfaceElevated,
+            title = { Text("Unbind All Trackers?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove all linked tracker IDs from this entry? Your local progress, rating, notes, and files will stay untouched.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUnbindAllConfirm = false
+                    onUnbindAllTrackers()
+                    syncStatusBanner = true to "Unbound all trackers for this entry"
+                }) {
+                    Text("Unbind All", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnbindAllConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
     rebindTargetTracker?.let { trk ->
         SearchAndRebindBottomSheet(
             tracker = trk,

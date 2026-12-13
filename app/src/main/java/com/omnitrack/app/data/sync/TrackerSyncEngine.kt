@@ -179,6 +179,7 @@ class TrackerSyncEngine(
         item: MediaItemEntity,
         newProgress: Double
     ) = withContext(Dispatchers.IO) {
+        if (!PreferenceManager.cachedTrackerAutoPushEnabled) return@withContext
         if (item.isCustomEntry &&
             item.anilistId == null &&
             item.malId == null &&
@@ -218,6 +219,189 @@ class TrackerSyncEngine(
         if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank()) enqueueCoalesced("VNDB")
         if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank()) enqueueCoalesced("TMDB")
         if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank()) enqueueCoalesced("HARDCOVER")
+    }
+
+    suspend fun pushSingleEpisodeWatched(
+        item: MediaItemEntity,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        isWatched: Boolean,
+        isContiguous: Boolean,
+        newSequentialProgress: Double
+    ) = withContext(Dispatchers.IO) {
+        if (!PreferenceManager.cachedTrackerAutoPushEnabled) return@withContext
+        val tokens = tokenManager.tokens.firstOrNull() ?: return@withContext
+        val jsonMediaType = "application/json".toMediaType()
+        val sNum = seasonNumber.coerceAtLeast(1)
+
+        // 1. Trakt (per-episode history add/remove)
+        val traktToken = tokens.traktToken
+        if (!traktToken.isNullOrBlank() && item.mediaType != MediaType.MOVIE &&
+            (item.traktId != null || item.tmdbId != null || !item.imdbId.isNullOrBlank())
+        ) {
+            runCatching {
+                val idObj = buildJsonObject {
+                    item.traktId?.let { put("trakt", it.toInt()) }
+                    item.tmdbId?.let { put("tmdb", it.toInt()) }
+                    item.imdbId?.takeIf { it.isNotBlank() }?.let { put("imdb", it) }
+                }
+                val payload = buildJsonObject {
+                    put("shows", buildJsonArray {
+                        add(buildJsonObject {
+                            put("ids", idObj)
+                            put("seasons", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("number", sNum)
+                                    put("episodes", buildJsonArray {
+                                        add(buildJsonObject { put("number", episodeNumber) })
+                                    })
+                                })
+                            })
+                        })
+                    })
+                }
+                val epPath = if (isWatched) "sync/history" else "sync/history/remove"
+                val req = Request.Builder()
+                    .url("https://api.trakt.tv/$epPath")
+                    .header("Authorization", "Bearer $traktToken")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", TrackerAccountVerifier.TRAKT_CLIENT_ID)
+                    .header("User-Agent", "OmniTrack/1.0 (Android)")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    AppLogger.i("TrackerSync", "Single-ep TRAKT S${sNum}E${episodeNumber} watched=$isWatched http=${resp.code}")
+                }
+            }
+        }
+
+        // 2. SIMKL (per-episode history add/remove)
+        val simklToken = tokens.simklToken
+        if (!simklToken.isNullOrBlank() && item.mediaType != MediaType.MOVIE &&
+            (item.simklId != null || item.tmdbId != null || item.malId != null || !item.imdbId.isNullOrBlank())
+        ) {
+            runCatching {
+                val idObj = buildJsonObject {
+                    item.simklId?.let { put("simkl", it.toInt()) }
+                    item.tmdbId?.let { put("tmdb", it.toInt()) }
+                    item.malId?.let { put("mal", it.toInt()) }
+                    item.anilistId?.let { put("anilist", it.toInt()) }
+                    item.imdbId?.takeIf { it.isNotBlank() }?.let { put("imdb", it) }
+                }
+                val payload = buildJsonObject {
+                    put("shows", buildJsonArray {
+                        add(buildJsonObject {
+                            put("ids", idObj)
+                            if (item.mediaType == MediaType.ANIME && sNum == 1) {
+                                put("episodes", buildJsonArray {
+                                    add(buildJsonObject { put("number", episodeNumber) })
+                                })
+                            } else {
+                                put("seasons", buildJsonArray {
+                                    add(buildJsonObject {
+                                        put("number", sNum)
+                                        put("episodes", buildJsonArray {
+                                            add(buildJsonObject { put("number", episodeNumber) })
+                                        })
+                                    })
+                                })
+                            }
+                        })
+                    })
+                }
+                val url = if (isWatched) "https://api.simkl.com/sync/history" else "https://api.simkl.com/sync/history/remove"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer $simklToken")
+                    .header("simkl-api-key", TrackerAccountVerifier.SIMKL_CLIENT_ID)
+                    .header("User-Agent", "OmniTrack/1.0 (Android)")
+                    .header("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    AppLogger.i("TrackerSync", "Single-ep SIMKL S${sNum}E${episodeNumber} watched=$isWatched http=${resp.code}")
+                }
+            }
+        }
+
+        // 3. MDBList (per-episode watched when marked watched)
+        val mdbKey = PreferenceManager.cachedMdblistApiKey.trim()
+        if (isWatched && mdbKey.isNotBlank() && item.mediaType != MediaType.MOVIE) {
+            val ids = mdblistIdsObject(item)
+            if (ids != null) {
+                runCatching {
+                    val payload = buildJsonObject {
+                        put("shows", buildJsonArray {
+                            add(buildJsonObject {
+                                put("ids", ids)
+                                put("seasons", buildJsonArray {
+                                    add(buildJsonObject {
+                                        put("number", sNum)
+                                        put("episodes", buildJsonArray {
+                                            add(buildJsonObject { put("number", episodeNumber) })
+                                        })
+                                    })
+                                })
+                            })
+                        })
+                    }.toString()
+                    mdblistPost("/sync/watched", payload, mdbKey)
+                }
+            }
+        }
+
+        // 4. Bangumi (per-episode PATCH for Anime/Show)
+        val bgmToken = tokens.bangumiToken
+        val bgmId = item.bangumiId
+        if (!bgmToken.isNullOrBlank() && bgmId != null &&
+            (item.mediaType == MediaType.ANIME || item.mediaType == MediaType.SHOW)
+        ) {
+            runCatching {
+                val epGetReq = Request.Builder()
+                    .url("https://api.bgm.tv/v0/users/-/collections/$bgmId/episodes?limit=100")
+                    .header("Authorization", "Bearer $bgmToken")
+                    .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                val targetEpId = client.newCall(epGetReq).execute().use { epResp ->
+                    if (!epResp.isSuccessful) null
+                    else {
+                        val rootObj = json.parseToJsonElement(epResp.body?.string().orEmpty()).asSafeObj()
+                        val dataArr = rootObj?.get("data").asSafeArr().orEmpty()
+                        dataArr.firstNotNullOfOrNull { el ->
+                            val epObj = el.asSafeObj()?.get("episode").asSafeObj() ?: return@firstNotNullOfOrNull null
+                            val sortNum = epObj["sort"].asSafeStr()?.toDoubleOrNull()
+                                ?: epObj["ep"].asSafeStr()?.toDoubleOrNull()
+                            if (sortNum?.toInt() == episodeNumber) epObj["id"].asSafeLong() else null
+                        }
+                    }
+                }
+                if (targetEpId != null) {
+                    val epPatchPayload = buildJsonObject {
+                        put("episode_id", buildJsonArray { add(JsonPrimitive(targetEpId)) })
+                        put("type", if (isWatched) 2 else 0)
+                    }
+                    val epPatchReq = Request.Builder()
+                        .url("https://api.bgm.tv/v0/users/-/collections/$bgmId/episodes")
+                        .header("Authorization", "Bearer $bgmToken")
+                        .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
+                        .header("Accept", "application/json")
+                        .patch(epPatchPayload.toString().toByteArray(Charsets.UTF_8).toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(epPatchReq).execute().close()
+                }
+            }
+        }
+
+        // 5. Scalar-only trackers (AniList, MAL, etc.): ONLY push when watched set is contiguous
+        //    so earlier unwatched episodes are never falsely marked watched!
+        if (isContiguous) {
+            enqueueProgressUpdate(item, newSequentialProgress)
+            drainQueue()
+        } else {
+            AppLogger.i("TrackerSync", "Single-ep non-contiguous S${sNum}E${episodeNumber}: skipped scalar trackers to avoid marking earlier eps watched")
+        }
     }
 
     suspend fun drainQueue() {
@@ -2259,9 +2443,12 @@ class TrackerSyncEngine(
                     val maxUpper = totalEp ?: (curEp + 36).coerceAtMost(200)
                     if (curEp < maxUpper || allDbEps.any { !it.isWatched }) {
                         val removePayload = if (isAnime && !hasMultiSeasonDb) {
+                            val watchedEpNums = allDbEps.filter { it.isWatched }.map { it.episodeNumber }.toSet()
                             val unwatchedNums = buildSet {
                                 allDbEps.filter { !it.isWatched && it.episodeNumber > curEp }.forEach { add(it.episodeNumber) }
-                                for (ep in (curEp + 1)..maxUpper) add(ep)
+                                for (ep in (curEp + 1)..maxUpper) {
+                                    if (ep !in watchedEpNums) add(ep)
+                                }
                             }.sorted()
                             if (unwatchedNums.isNotEmpty()) {
                                 buildJsonObject {
@@ -2467,6 +2654,8 @@ class TrackerSyncEngine(
                         .header("Accept", "application/json")
                         .get()
                         .build()
+                    val dbEps = if (item.id > 0L) repository.getAllEpisodeProgressOnce(item.id) else emptyList()
+                    val dbWatchedNums = dbEps.filter { it.isWatched && it.episodeNumber > 0 }.map { it.episodeNumber }.toSet()
                     val (epIdsToMark, epIdsToUnmark) = client.newCall(epGetReq).execute().use { epResp ->
                         if (!epResp.isSuccessful) emptyList<Long>() to emptyList<Long>()
                         else {
@@ -2481,7 +2670,10 @@ class TrackerSyncEngine(
                                 val sortNum = epObj["sort"].asSafeStr()?.toDoubleOrNull()
                                     ?: epObj["ep"].asSafeStr()?.toDoubleOrNull()
                                 val curType = row["type"].asSafeInt() ?: 0
-                                val isWithinProgress = if (sortNum != null && sortNum > 0.0) {
+                                val epNumInt = sortNum?.toInt()?.takeIf { it > 0 } ?: (idx + 1)
+                                val isWithinProgress = if (dbEps.isNotEmpty()) {
+                                    epNumInt in dbWatchedNums
+                                } else if (sortNum != null && sortNum > 0.0) {
                                     sortNum <= effProg.toDouble()
                                 } else {
                                     (idx + 1) <= effProg

@@ -1,8 +1,10 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,6 +104,7 @@ fun DetailFanficTrackingSection(
     onLinkMirrorUrl: (String) -> Unit,
     onRemoveMirror: (FanficSourceLink) -> Unit,
     onToggleChapterRead: (FanficChapterEntity) -> Unit,
+    onToggleSingleChapterRead: ((FanficChapterEntity) -> Unit)? = null,
     onMarkReadUpTo: (FanficChapterEntity) -> Unit,
     onMarkAllChaptersRead: (Boolean) -> Unit = {},
     onToggleChapterBookmark: (FanficChapterEntity) -> Unit = {},
@@ -550,6 +553,8 @@ fun DetailFanficTrackingSection(
                 },
                 highlightedChapterNumber = highlightedChapterNumber,
                 onToggleChapterRead = onToggleChapterRead,
+                onToggleSingleChapterRead = onToggleSingleChapterRead,
+                onMarkReadUpTo = onMarkReadUpTo,
                 onToggleChapterBookmark = onToggleChapterBookmark,
                 onEditChapterNote = { editingNoteChapter = it },
                 onOpenChapterInWebView = onOpenChapterInWebView,
@@ -597,6 +602,7 @@ fun DetailFanficTrackingSection(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FanficChaptersTabContent(
     item: MediaItemEntity,
@@ -618,12 +624,29 @@ private fun FanficChaptersTabContent(
     onShowAddChapter: () -> Unit,
     highlightedChapterNumber: Int?,
     onToggleChapterRead: (FanficChapterEntity) -> Unit,
+    onToggleSingleChapterRead: ((FanficChapterEntity) -> Unit)?,
+    onMarkReadUpTo: (FanficChapterEntity) -> Unit,
     onToggleChapterBookmark: (FanficChapterEntity) -> Unit,
     onEditChapterNote: (FanficChapterEntity) -> Unit,
     onOpenChapterInWebView: (String, FanficSite, FanficChapterEntity?) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onDeleteChapter: (Long) -> Unit
 ) {
+    var actionDialogChapter by remember { mutableStateOf<FanficChapterEntity?>(null) }
+    actionDialogChapter?.let { ch ->
+        FanficChapterSingleActionDialog(
+            chapter = ch,
+            onDismiss = { actionDialogChapter = null },
+            onToggleSingleRead = {
+                (onToggleSingleChapterRead ?: onToggleChapterRead)(ch)
+                actionDialogChapter = null
+            },
+            onMarkReadUpTo = {
+                onMarkReadUpTo(ch)
+                actionDialogChapter = null
+            }
+        )
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -802,19 +825,26 @@ private fun FanficChaptersTabContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                if (isChapterMultiSelect) {
-                                    onUpdateSelectedChapterIds(if (isChapSelected) selectedChapterIds - ch.id else selectedChapterIds + ch.id)
-                                } else if (!chUrl.isNullOrBlank()) {
-                                    if (chSite == FanficSite.WATTPAD || chSite == FanficSite.ASIANFANFICS) {
-                                        onOpenChapterInWebView(chUrl, chSite, ch)
+                            .combinedClickable(
+                                onClick = {
+                                    if (isChapterMultiSelect) {
+                                        onUpdateSelectedChapterIds(if (isChapSelected) selectedChapterIds - ch.id else selectedChapterIds + ch.id)
+                                    } else if (!chUrl.isNullOrBlank()) {
+                                        if (chSite == FanficSite.WATTPAD || chSite == FanficSite.ASIANFANFICS) {
+                                            onOpenChapterInWebView(chUrl, chSite, ch)
+                                        } else {
+                                            onOpenExternalUrl(chUrl)
+                                        }
                                     } else {
-                                        onOpenExternalUrl(chUrl)
+                                        onToggleChapterRead(ch)
                                     }
-                                } else {
-                                    onToggleChapterRead(ch)
+                                },
+                                onLongClick = {
+                                    if (!isChapterMultiSelect) {
+                                        actionDialogChapter = ch
+                                    }
                                 }
-                            }
+                            )
                             .padding(vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -832,7 +862,10 @@ private fun FanficChaptersTabContent(
                                     if (ch.isRead) AccentJade else Color.White.copy(alpha = 0.25f),
                                     CircleShape
                                 )
-                                .clickable { onToggleChapterRead(ch) },
+                                .combinedClickable(
+                                    onClick = { onToggleChapterRead(ch) },
+                                    onLongClick = { actionDialogChapter = ch }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (ch.isRead) {
@@ -1690,6 +1723,104 @@ private fun FramelessClickableTagGroup(
             )
         }
     }
+}
+
+@Composable
+private fun FanficChapterSingleActionDialog(
+    chapter: FanficChapterEntity,
+    onDismiss: () -> Unit,
+    onToggleSingleRead: () -> Unit,
+    onMarkReadUpTo: () -> Unit
+) {
+    val cleanTitle = chapter.title.replace(Regex("""\s*\[Paid\]""", RegexOption.IGNORE_CASE), "").trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AmoledBlack,
+        title = {
+            Text(
+                text = "Chapter ${chapter.chapterNumber}: $cleanTitle",
+                color = TextPrimary,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DarkSurfaceCard)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleSingleRead)
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = if (chapter.isRead) Color(0xFFEF4444) else AccentJade,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (chapter.isRead) "Mark Only Ch. ${chapter.chapterNumber} Unread" else "Mark Only Ch. ${chapter.chapterNumber} Read",
+                            color = TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Does not change previous chapters",
+                            color = TextMuted,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+                if (chapter.chapterNumber > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DarkSurfaceCard)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .clickable(onClick = onMarkReadUpTo)
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Visibility,
+                            contentDescription = null,
+                            tint = AccentGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mark Up to Ch. ${chapter.chapterNumber} Read",
+                                color = TextPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Marks chapters 1 through ${chapter.chapterNumber} as read",
+                                color = TextMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        }
+    )
 }
 
 private fun formatCompactFanficCount(count: Int): String = when {

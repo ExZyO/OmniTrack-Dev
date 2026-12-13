@@ -110,6 +110,58 @@ object NetworkClient {
                     builder.cache(cache)
                 }
 
+                if (com.omnitrack.app.BuildConfig.DEBUG) {
+                    val noisyImageHosts = setOf(
+                        "image.tmdb.org",
+                        "s4.anilist.co",
+                        "cdn.myanimelist.net",
+                        "uploads.mangadex.org",
+                        "shared.fastly.steamstatic.com",
+                        "images.igdb.com",
+                        "t.vndb.org",
+                        "media.kitsu.app",
+                        "assets.hardcover.app",
+                        "covers.openlibrary.org",
+                        "lain.bgm.tv",
+                        "comicvine.gamespot.com",
+                        "pstatic.net"
+                    )
+                    val sensitiveParamRegex = Regex(
+                        "(key|token|secret|pass|auth|session|sig|code|cookie|jwt|client_id)",
+                        RegexOption.IGNORE_CASE
+                    )
+                    builder.addInterceptor { chain ->
+                        val req = chain.request()
+                        val host = req.url.host.lowercase()
+                        val isNoisyImage = noisyImageHosts.any { host == it || host.endsWith(".$it") }
+                        if (isNoisyImage) {
+                            return@addInterceptor chain.proceed(req)
+                        }
+                        val safeUrl = runCatching {
+                            val ub = req.url.newBuilder()
+                            for (name in req.url.queryParameterNames) {
+                                if (sensitiveParamRegex.containsMatchIn(name)) {
+                                    ub.setQueryParameter(name, "REDACTED")
+                                }
+                            }
+                            ub.build().toString()
+                        }.getOrElse { "${req.url.scheme}://${req.url.host}${req.url.encodedPath}" }
+
+                        val startNs = System.nanoTime()
+                        com.omnitrack.app.util.AppLogger.d("HTTP", "--> ${req.method} $safeUrl")
+                        try {
+                            val resp = chain.proceed(req)
+                            val ms = (System.nanoTime() - startNs) / 1_000_000L
+                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ${resp.code} (${ms}ms) ${req.method} $safeUrl")
+                            resp
+                        } catch (e: Exception) {
+                            val ms = (System.nanoTime() - startNs) / 1_000_000L
+                            com.omnitrack.app.util.AppLogger.d("HTTP", "<-- ERR ${e.javaClass.simpleName} (${ms}ms) ${req.method} $safeUrl")
+                            throw e
+                        }
+                    }
+                }
+
                 builder.build().also { instance = it }
             }
         }

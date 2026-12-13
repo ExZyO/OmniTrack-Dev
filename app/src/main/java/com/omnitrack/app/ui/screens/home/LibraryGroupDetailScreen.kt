@@ -1304,7 +1304,8 @@ private fun GroupFullCoverListRow(
 ) {
     var showRowMenu by remember { mutableStateOf(false) }
     val coverUrl = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
-    val score = item.userRating ?: item.imdbScore ?: item.communityScore
+    val hideUnrated = com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings.current
+    val score = if (hideUnrated) item.userRating?.takeIf { it > 0f } else (item.userRating ?: item.imdbScore ?: item.communityScore)
     val shortMediaLabel = when (item.mediaType) {
         MediaType.VISUAL_NOVEL -> "VN"
         MediaType.FANFICTION -> "Fanfic"

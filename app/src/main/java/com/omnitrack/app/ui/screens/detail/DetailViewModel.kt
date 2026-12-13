@@ -912,8 +912,9 @@ class DetailViewModel(
         enrichmentFetchJob = viewModelScope.launch(Dispatchers.IO) {
             var workingItem = item
             // Fast background ID bridge for addon-origin items missing AniList/MAL/TMDB IDs (0ms tap navigation!)
-            val needsIdBridge = (workingItem.mediaType == MediaType.ANIME && workingItem.anilistId == null && workingItem.malId == null) ||
-                ((workingItem.mediaType == MediaType.MOVIE || workingItem.mediaType == MediaType.SHOW) && workingItem.tmdbId == null && !workingItem.imdbId.isNullOrBlank())
+            val autoBind = PreferenceManager.cachedTrackerAutoBindEnabled
+            val needsIdBridge = autoBind && ((workingItem.mediaType == MediaType.ANIME && workingItem.anilistId == null && workingItem.malId == null) ||
+                ((workingItem.mediaType == MediaType.MOVIE || workingItem.mediaType == MediaType.SHOW) && workingItem.tmdbId == null && !workingItem.imdbId.isNullOrBlank()))
             if (needsIdBridge) {
                 runCatching {
                     val bridged = com.omnitrack.app.data.addons.CatalogAddonRepository.enrichAddonItemForLibraryOrPreview(
@@ -972,7 +973,7 @@ class DetailViewModel(
                             synopsis = live.synopsis?.takeIf { it.isNotBlank() } ?: addonMeta.synopsis,
                             bannerUrl = live.bannerUrl?.takeIf { it.isNotBlank() } ?: addonMeta.bannerUrl,
                             clearartUrl = live.clearartUrl?.takeIf { it.isNotBlank() } ?: addonMeta.clearartUrl,
-                            imdbId = live.imdbId?.takeIf { it.isNotBlank() } ?: addonMeta.imdbId,
+                            imdbId = if (autoBind) (live.imdbId?.takeIf { it.isNotBlank() } ?: addonMeta.imdbId) else live.imdbId,
                             releaseYear = live.releaseYear?.takeIf { it.isNotBlank() } ?: addonMeta.releaseYear,
                             communityScore = live.communityScore ?: addonMeta.communityScore
                         )
@@ -1054,8 +1055,8 @@ class DetailViewModel(
                 val nextClearartUrl = enrichment.clearartUrl ?: if (latestHasStaleTvdb) null else latest.clearartUrl
                 val nextBannerUrl = resolveUpgradedTmdbBanner(latest, enrichment.tmdbBackdropUrl)
                 val updated = latest.copy(
-                    tmdbId = enrichment.resolvedTmdbId ?: latest.tmdbId,
-                    imdbId = enrichment.resolvedImdbId ?: latest.imdbId,
+                    tmdbId = if (autoBind) (enrichment.resolvedTmdbId ?: latest.tmdbId) else latest.tmdbId,
+                    imdbId = if (autoBind) (enrichment.resolvedImdbId ?: latest.imdbId) else latest.imdbId,
                     bannerUrl = nextBannerUrl,
                     clearartUrl = nextClearartUrl,
                     communityScore = enrichment.communityScore ?: latest.communityScore,
@@ -1084,8 +1085,8 @@ class DetailViewModel(
 
                 val nextPreviewBanner = resolveUpgradedTmdbBanner(currentPreview, enrichment.tmdbBackdropUrl)
                 val updated = currentPreview.copy(
-                    tmdbId = enrichment.resolvedTmdbId ?: currentPreview.tmdbId,
-                    imdbId = enrichment.resolvedImdbId ?: currentPreview.imdbId,
+                    tmdbId = if (autoBind) (enrichment.resolvedTmdbId ?: currentPreview.tmdbId) else currentPreview.tmdbId,
+                    imdbId = if (autoBind) (enrichment.resolvedImdbId ?: currentPreview.imdbId) else currentPreview.imdbId,
                     bannerUrl = nextPreviewBanner,
                     clearartUrl = enrichment.clearartUrl ?: currentPreview.clearartUrl,
                     communityScore = enrichment.communityScore ?: currentPreview.communityScore,
@@ -2380,7 +2381,10 @@ class DetailViewModel(
                     isNoteSpoiler = isNoteSpoiler
                 )
                 val current = repository.getMediaByIdOnce(targetMediaId)
-                if (current != null && (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)) {
+                if (PreferenceManager.cachedTrackerAutoPushEnabled &&
+                    current != null &&
+                    (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)
+                ) {
                     trackerSyncEngine?.pushEpisodeRatingToMdblist(current, seasonNumber, episodeNumber, userRating)
                     trackerSyncEngine?.pushEpisodeRatingToTrakt(current, seasonNumber, episodeNumber, userRating)
                 }
@@ -3077,10 +3081,11 @@ class DetailViewModel(
                         (allowedVnBanner != null && (latest.bannerUrl.isNullOrBlank() || hasStaleAutoShotBanner)) ||
                             hasStaleAutoShotBanner
                         )
+                    val allowAutoBindVn = PreferenceManager.cachedTrackerAutoBindEnabled
                     val updated = latest.copy(
                         title = resolveUpdatedTitle(latest.title),
-                        vndbId = vnData.resolvedVndbId ?: latest.vndbId,
-                        bangumiId = vnData.resolvedBangumiId ?: latest.bangumiId,
+                        vndbId = if (allowAutoBindVn) (vnData.resolvedVndbId ?: latest.vndbId) else latest.vndbId,
+                        bangumiId = if (allowAutoBindVn) (vnData.resolvedBangumiId ?: latest.bangumiId) else latest.bangumiId,
                         nativeTitle = latest.nativeTitle ?: vnData.nativeTitle,
                         originCountry = vnData.originCountry ?: latest.originCountry,
                         runtimeMinutes = vnData.runtimeMinutes ?: latest.runtimeMinutes,
@@ -3113,10 +3118,11 @@ class DetailViewModel(
                             (cleanPreviewVnBanner != null && (currentPreview.bannerUrl.isNullOrBlank() || previewHasStaleAutoShot)) ||
                                 previewHasStaleAutoShot
                             )
+                        val allowAutoBindVnPrev = PreferenceManager.cachedTrackerAutoBindEnabled
                         val updatedPreview = currentPreview.copy(
                             title = resolveUpdatedTitle(currentPreview.title),
-                            vndbId = vnData.resolvedVndbId ?: currentPreview.vndbId,
-                            bangumiId = vnData.resolvedBangumiId ?: currentPreview.bangumiId,
+                            vndbId = if (allowAutoBindVnPrev) (vnData.resolvedVndbId ?: currentPreview.vndbId) else currentPreview.vndbId,
+                            bangumiId = if (allowAutoBindVnPrev) (vnData.resolvedBangumiId ?: currentPreview.bangumiId) else currentPreview.bangumiId,
                             nativeTitle = currentPreview.nativeTitle ?: vnData.nativeTitle,
                             originCountry = vnData.originCountry ?: currentPreview.originCountry,
                             runtimeMinutes = vnData.runtimeMinutes ?: currentPreview.runtimeMinutes,
@@ -3221,9 +3227,10 @@ class DetailViewModel(
                         gameData.steamPlaytimeHours
                     } else latest.playtimeHours
                     val nextProgress = maxOf(latest.currentProgress, nextPlaytime)
+                    val allowAutoBindGame = PreferenceManager.cachedTrackerAutoBindEnabled
                     val updated = latest.copy(
-                        igdbId = gameData.resolvedIgdbId ?: latest.igdbId,
-                        steamAppId = gameData.resolvedSteamAppId ?: latest.steamAppId,
+                        igdbId = if (allowAutoBindGame) (gameData.resolvedIgdbId ?: latest.igdbId) else latest.igdbId,
+                        steamAppId = if (allowAutoBindGame) (gameData.resolvedSteamAppId ?: latest.steamAppId) else latest.steamAppId,
                         synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
                         coverUrl = if (shouldUpgradeCover) allowedGameCover!! else latest.coverUrl,
                         bannerUrl = if (shouldUpgradeBanner) (allowedGameBanner ?: latest.bannerUrl) else latest.bannerUrl,
@@ -3251,9 +3258,10 @@ class DetailViewModel(
                     if (currentPreview != null) {
                         val shouldUpgradePreviewBanner = currentPreview.bannerUrl.isNullOrBlank() ||
                             (currentPreview.bannerUrl.contains("header.jpg") && !gameData.bannerUrl.isNullOrBlank() && !gameData.bannerUrl.contains("header.jpg"))
+                        val allowAutoBindGamePrev = PreferenceManager.cachedTrackerAutoBindEnabled
                         val updatedPreview = currentPreview.copy(
-                            igdbId = gameData.resolvedIgdbId ?: currentPreview.igdbId,
-                            steamAppId = gameData.resolvedSteamAppId ?: currentPreview.steamAppId,
+                            igdbId = if (allowAutoBindGamePrev) (gameData.resolvedIgdbId ?: currentPreview.igdbId) else currentPreview.igdbId,
+                            steamAppId = if (allowAutoBindGamePrev) (gameData.resolvedSteamAppId ?: currentPreview.steamAppId) else currentPreview.steamAppId,
                             synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
                             bannerUrl = if (shouldUpgradePreviewBanner) (gameData.bannerUrl ?: currentPreview.bannerUrl) else currentPreview.bannerUrl,
                             clearartUrl = gameData.clearLogoUrl ?: currentPreview.clearartUrl,
@@ -3326,9 +3334,10 @@ class DetailViewModel(
                     val nextBanner = latest.bannerUrl
                     val nextCover = latest.coverUrl.takeIf { it.isNotBlank() }
                         ?: if (!isLocalBook || allowLocalOnlineArt) allowedBookCover.orEmpty() else ""
+                    val allowAutoBindBook = PreferenceManager.cachedTrackerAutoBindEnabled
                     val updated = latest.copy(
-                        openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId,
-                        hardcoverId = latest.hardcoverId?.takeIf { it.isNotBlank() } ?: bookData.resolvedHardcoverId,
+                        openLibraryId = if (allowAutoBindBook) (latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId) else latest.openLibraryId,
+                        hardcoverId = if (allowAutoBindBook) (latest.hardcoverId?.takeIf { it.isNotBlank() } ?: bookData.resolvedHardcoverId) else latest.hardcoverId,
                         isbn = latest.isbn?.takeIf { it.isNotBlank() } ?: bookData.resolvedIsbn,
                         bookAuthor = latest.bookAuthor?.takeIf { it.isNotBlank() } ?: bookData.authorName,
                         bookTranslator = latest.bookTranslator?.takeIf { it.isNotBlank() } ?: bookData.translator,
@@ -3357,9 +3366,10 @@ class DetailViewModel(
                 } else if (isStillCurrentItem()) {
                     val currentPreview = _previewItem.value
                     if (currentPreview != null) {
+                        val allowAutoBindBookPrev = PreferenceManager.cachedTrackerAutoBindEnabled
                         val updatedPreview = currentPreview.copy(
-                            openLibraryId = currentPreview.openLibraryId ?: bookData.resolvedOpenLibraryId,
-                            hardcoverId = currentPreview.hardcoverId ?: bookData.resolvedHardcoverId,
+                            openLibraryId = if (allowAutoBindBookPrev) (currentPreview.openLibraryId ?: bookData.resolvedOpenLibraryId) else currentPreview.openLibraryId,
+                            hardcoverId = if (allowAutoBindBookPrev) (currentPreview.hardcoverId ?: bookData.resolvedHardcoverId) else currentPreview.hardcoverId,
                             isbn = currentPreview.isbn ?: bookData.resolvedIsbn,
                             bookAuthor = currentPreview.bookAuthor ?: bookData.authorName,
                             bookTranslator = currentPreview.bookTranslator ?: bookData.translator,
@@ -3991,9 +4001,10 @@ class DetailViewModel(
                             currentSyn.endsWith("(") ||
                             currentSyn.endsWith("[") ||
                             (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
+                        val allowAutoBindAlPrev = PreferenceManager.cachedTrackerAutoBindEnabled
                         val enriched = if (isUnboundWebNovel) currentTop else currentTop.copy(
-                            anilistId = animeDetails.anilistId ?: currentTop.anilistId,
-                            malId = animeDetails.malId ?: currentTop.malId,
+                            anilistId = if (allowAutoBindAlPrev) (animeDetails.anilistId ?: currentTop.anilistId) else currentTop.anilistId,
+                            malId = if (allowAutoBindAlPrev) (animeDetails.malId ?: currentTop.malId) else currentTop.malId,
                             originCountry = animeDetails.countryOfOrigin ?: currentTop.originCountry,
                             synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentTop.synopsis,
                             bannerUrl = animeDetails.bannerUrl ?: currentTop.bannerUrl,
@@ -4038,9 +4049,10 @@ class DetailViewModel(
                                     (currentItem.customCoverPath == currentItem.coverUrl ||
                                         currentItem.customCoverPath.contains("anilist.co", ignoreCase = true))
                                 ) freshAlCover else currentItem.customCoverPath
+                                val allowAutoBindAl = PreferenceManager.cachedTrackerAutoBindEnabled
                                 val updated = currentItem.copy(
-                                    anilistId = currentItem.anilistId ?: animeDetails.anilistId,
-                                    malId = currentItem.malId ?: animeDetails.malId,
+                                    anilistId = if (allowAutoBindAl) (currentItem.anilistId ?: animeDetails.anilistId) else currentItem.anilistId,
+                                    malId = if (allowAutoBindAl) (currentItem.malId ?: animeDetails.malId) else currentItem.malId,
                                     originCountry = currentItem.originCountry ?: animeDetails.countryOfOrigin,
                                     coverUrl = if (shouldRefreshCover) freshAlCover!! else currentItem.coverUrl,
                                     customCoverPath = nextCustomCover,
@@ -4671,11 +4683,12 @@ class DetailViewModel(
                             isArtSourceExcluded(it, latest.excludedArtSet(), "KITSU")
                         }
                         val nextBanner = latest.bannerUrl ?: if (!bannerDisabled && latest.customBannerPath.isNullOrBlank()) allowedKitsuBanner else null
+                        val allowAutoBindRanobe = PreferenceManager.cachedTrackerAutoBindEnabled
                         val updated = latest.copy(
                             platform = targetPlatform,
                             originCountry = latest.originCountry ?: content.originCountry,
-                            anilistId = latest.anilistId ?: resolvedAnilistId,
-                            malId = latest.malId ?: resolvedMalId,
+                            anilistId = if (allowAutoBindRanobe) (latest.anilistId ?: resolvedAnilistId) else latest.anilistId,
+                            malId = if (allowAutoBindRanobe) (latest.malId ?: resolvedMalId) else latest.malId,
                             totalProgress = nextTotal,
                             synopsis = nextSyn,
                             bannerUrl = nextBanner
@@ -4686,11 +4699,12 @@ class DetailViewModel(
                     }
                 } else if (isStillCurrentItem() && _previewItem.value != null) {
                     val prev = _previewItem.value!!
+                    val allowAutoBindRanobePrev = PreferenceManager.cachedTrackerAutoBindEnabled
                     val updatedPrev = prev.copy(
                         platform = targetPlatform,
                         originCountry = prev.originCountry ?: content.originCountry,
-                        anilistId = prev.anilistId ?: resolvedAnilistId,
-                        malId = prev.malId ?: resolvedMalId,
+                        anilistId = if (allowAutoBindRanobePrev) (prev.anilistId ?: resolvedAnilistId) else prev.anilistId,
+                        malId = if (allowAutoBindRanobePrev) (prev.malId ?: resolvedMalId) else prev.malId,
                         totalProgress = if (prev.totalProgress == null || prev.totalProgress == 0.0) {
                             content.totalCount?.toDouble() ?: prev.totalProgress
                         } else prev.totalProgress,
@@ -4804,11 +4818,13 @@ class DetailViewModel(
                         resolvedTmdbId = found.first
                         if (item.id > 0L) {
                             SeriesContentMemoryCache.resolvedTmdbIdCache[item.id] = resolvedTmdbId
-                            val cur = repository.getMediaById(item.id).firstOrNull()
-                            if (cur != null && cur.tmdbId == null) {
-                                repository.updateMedia(cur.copy(tmdbId = resolvedTmdbId))
+                            if (PreferenceManager.cachedTrackerAutoBindEnabled) {
+                                val cur = repository.getMediaById(item.id).firstOrNull()
+                                if (cur != null && cur.tmdbId == null) {
+                                    repository.updateMedia(cur.copy(tmdbId = resolvedTmdbId))
+                                }
                             }
-                        } else if (_previewItem.value != null && _previewItem.value?.tmdbId == null) {
+                        } else if (PreferenceManager.cachedTrackerAutoBindEnabled && _previewItem.value != null && _previewItem.value?.tmdbId == null) {
                             val cur = _previewItem.value!!
                             val updated = cur.copy(tmdbId = resolvedTmdbId)
                             _previewItem.value = updated
@@ -5879,6 +5895,92 @@ class DetailViewModel(
         }
     }
 
+    fun toggleSingleEpisodeWatched(episode: MediaEpisode) {
+        hasUserManuallySelectedSeason = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaId = ensureLibraryMediaId()
+            if (mediaId <= 0) return@launch
+            val item = repository.getMediaByIdOnce(mediaId) ?: return@launch
+            val currentRows = repository.getEpisodeProgressOnce(mediaId)
+            val isReadingType = item.mediaType == MediaType.MANGA ||
+                item.mediaType == MediaType.NOVEL ||
+                item.mediaType == MediaType.BOOK ||
+                item.mediaType == MediaType.COMIC ||
+                item.mediaType == MediaType.FANFICTION
+
+            // If this is a reading entry that previously only tracked scalar progress with no row records,
+            // seed the existing 1..currentProgress rows first so toggling a single chapter preserves prior reads.
+            if (isReadingType && currentRows.isEmpty() && item.currentProgress >= 1.0 && !episode.isExtra) {
+                val seedCount = item.currentProgress.toInt().coerceIn(1, 2000)
+                val seedPairs = (1..seedCount).map { episode.seasonNumber to it }
+                repository.setMultipleEpisodesWatched(mediaId, seedPairs, isWatched = true)
+            }
+
+            val updatedRowsBefore = repository.getEpisodeProgressOnce(mediaId)
+            val watchedSetBefore = updatedRowsBefore.filter { it.isWatched }
+                .map { it.seasonNumber to it.episodeNumber }
+                .toSet()
+            val isCurrentlyWatched = (episode.seasonNumber to episode.episodeNumber) in watchedSetBefore
+            val newWatched = !isCurrentlyWatched
+
+            repository.setEpisodeWatched(mediaId, episode.seasonNumber, episode.episodeNumber, newWatched)
+
+            if (episode.isExtra) return@launch
+
+            val watchedSetAfter = if (newWatched) {
+                watchedSetBefore + (episode.seasonNumber to episode.episodeNumber)
+            } else {
+                watchedSetBefore - (episode.seasonNumber to episode.episodeNumber)
+            }.filter { it.second in 1 until 100_000 }.toSet()
+
+            // Compute contiguous prefix starting from episode 1 in order
+            val orderedEpisodes = _episodesBySeason.value.toSortedMap().values
+                .flatten()
+                .filter { !it.isExtra && it.episodeNumber > 0 }
+                .ifEmpty { _realEpisodes.value.filter { !it.isExtra && it.episodeNumber > 0 } }
+
+            var contiguousCount = 0
+            if (orderedEpisodes.isNotEmpty()) {
+                for (ep in orderedEpisodes) {
+                    if ((ep.seasonNumber to ep.episodeNumber) in watchedSetAfter) {
+                        contiguousCount++
+                    } else {
+                        break
+                    }
+                }
+            } else {
+                var n = 1
+                while ((episode.seasonNumber to n) in watchedSetAfter) {
+                    contiguousCount = n
+                    n++
+                }
+            }
+            val isContiguous = watchedSetAfter.size == contiguousCount
+            val newProgress = contiguousCount.toDouble()
+            val newStatus = if (newWatched && item.status == TrackingStatus.PLAN_TO_TRACK) {
+                TrackingStatus.IN_PROGRESS
+            } else {
+                item.status
+            }
+            val updatedItem = item.copy(
+                currentProgress = newProgress,
+                status = newStatus,
+                lastUpdated = System.currentTimeMillis()
+            )
+            repository.updateMedia(updatedItem)
+            if (PreferenceManager.cachedTrackerAutoPushEnabled) {
+                trackerSyncEngine?.pushSingleEpisodeWatched(
+                    item = updatedItem,
+                    seasonNumber = episode.seasonNumber,
+                    episodeNumber = episode.episodeNumber,
+                    isWatched = newWatched,
+                    isContiguous = isContiguous,
+                    newSequentialProgress = newProgress
+                )
+            }
+        }
+    }
+
     fun markPreviousEpisodesWatched(episode: MediaEpisode) {
         if (episode.isExtra) {
             toggleEpisodeWatched(episode)
@@ -6801,6 +6903,7 @@ class DetailViewModel(
 
     private fun scheduleDebouncedAutoPush(updated: MediaItemEntity) {
         if (updated.id <= 0L) return
+        if (!PreferenceManager.cachedTrackerAutoPushEnabled) return
         debouncedSyncJob?.cancel()
         debouncedSyncJob = viewModelScope.launch(Dispatchers.IO) {
             delay(1500L)
@@ -7126,7 +7229,9 @@ class DetailViewModel(
             }
 
             // Push per-season rating directly to Trakt for TV shows / anime
-            if (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME) {
+            if (PreferenceManager.cachedTrackerAutoPushEnabled &&
+                (current.mediaType == MediaType.SHOW || current.mediaType == MediaType.ANIME)
+            ) {
                 trackerSyncEngine?.pushSeasonRatingToTrakt(current, seasonNumber, rating)
             }
         }
@@ -7335,10 +7440,10 @@ class DetailViewModel(
             }
 
             // 3. Tracker check for Movies/Shows/Anime/Manga
-            if (live.mediaType == MediaType.MOVIE ||
+            if (PreferenceManager.cachedTrackerAutoPullEnabled && (live.mediaType == MediaType.MOVIE ||
                 live.mediaType == MediaType.SHOW ||
                 live.mediaType == MediaType.ANIME ||
-                live.mediaType == MediaType.MANGA
+                live.mediaType == MediaType.MANGA)
             ) {
                 val latestBeforeTracker = repository.getMediaByIdOnce(live.id) ?: live
                 val trackerMsg = runCatching {
@@ -7359,6 +7464,7 @@ class DetailViewModel(
     }
 
     fun syncReturnFromExternalPlayer(onSynced: (String) -> Unit = {}) {
+        if (!PreferenceManager.cachedTrackerAutoPullEnabled) return
         viewModelScope.launch(Dispatchers.IO) {
             val current = uiState.value.item?.takeIf { it.id > 0L } ?: return@launch
             val live = repository.getMediaByIdOnce(current.id) ?: current
@@ -7765,7 +7871,7 @@ class DetailViewModel(
     suspend fun getLocalEpubMoveTargets(): List<Pair<Long, String>> = withContext(Dispatchers.IO) {
         val currentId = uiState.value.item?.id ?: -1L
         repository.getAllMediaOnce()
-            .filter { it.id != currentId && (it.mediaType == MediaType.NOVEL || it.mediaType == MediaType.BOOK) }
+            .filter { it.id != currentId && (it.mediaType == MediaType.NOVEL || it.mediaType == MediaType.BOOK || it.mediaType == MediaType.FANFICTION) }
             .sortedBy { it.title.lowercase() }
             .map { it.id to it.title }
     }
@@ -7923,6 +8029,149 @@ class DetailViewModel(
                 )
                 repository.updateMedia(updated)
                 latestRoomItemCache[updated.id] = updated
+            }
+        }
+    }
+
+    fun unbindAllTrackers(onComplete: (() -> Unit)? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = uiState.value.item ?: return@launch
+            val live = if (current.id > 0L) repository.getMediaByIdOnce(current.id) ?: current else current
+            val unbound = live.copy(
+                anilistId = null,
+                malId = null,
+                traktId = null,
+                simklId = null,
+                tmdbId = null,
+                imdbId = null,
+                vndbId = null,
+                comickId = null,
+                hardcoverId = null,
+                mangadexId = null,
+                bangumiId = null,
+                igdbId = null,
+                steamAppId = null,
+                openLibraryId = null,
+                comicVineId = null,
+                metronId = null,
+                mangaUpdatesId = null,
+                kitsuId = null,
+                isSimklStatusLocked = false,
+                simklStatus = null,
+                isAnilistStatusLocked = false,
+                anilistStatus = null,
+                isMalStatusLocked = false,
+                malStatus = null,
+                isBangumiStatusLocked = false,
+                bangumiStatus = null,
+                isTraktStatusLocked = false,
+                traktStatus = null,
+                isComickStatusLocked = false,
+                comickStatus = null,
+                matchedTrackerMetaJson = null,
+                trackerOverridesJson = null,
+                trackerProgressOverrides = null,
+                lastUpdated = System.currentTimeMillis()
+            )
+            if (unbound.id > 0L) {
+                repository.updateMedia(unbound)
+                latestRoomItemCache[unbound.id] = unbound
+            } else {
+                updatePreviewEntity { unbound }
+            }
+            withContext(Dispatchers.Main) {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    fun clearEntryCache(
+        context: android.content.Context,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = uiState.value.item ?: return@launch
+            val live = if (current.id > 0L) repository.getMediaByIdOnce(current.id) ?: current else current
+            val prefs = preferenceManager
+                ?: runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager }.getOrNull()
+
+            // 1. Clear persisted hero logo & multi-ratings DataStore keys for this entry
+            val logoKeys = buildSet {
+                if (live.id > 0L) add("L_${live.id}")
+                val normTitle = live.title.trim().lowercase()
+                if (normTitle.isNotBlank()) add("T_${live.mediaType.name}_$normTitle")
+            }
+            runCatching { prefs?.removeHeroClearLogoKeys(logoKeys) }
+            val ratingKeys = buildSet {
+                add(heroRatingsCacheKey(live.id.takeIf { it > 0L }, live.mediaType, live.title))
+                add(heroRatingsCacheKey(null, live.mediaType, live.title))
+            }
+            runCatching { prefs?.removeHeroMultiRatingKeys(ratingKeys) }
+
+            // 2. Clear EnrichmentRepository, DetailAuxMemoryCache, SeriesContentMemoryCache, ArtworkWaterfallRepository
+            EnrichmentRepository.clearCachesForItem(live)
+            enrichmentRepository.clearMangaSeriesCacheFor(live)
+            enrichmentRepository.clearNovelSeriesCacheFor(live)
+            com.omnitrack.app.data.artwork.ArtworkWaterfallRepository.clearMemoryCache()
+
+            DetailAuxMemoryCache.getCacheKey(live)?.let { DetailAuxMemoryCache.cache.remove(it) }
+            if (live.id > 0L) {
+                DetailAuxMemoryCache.getCacheKey(live.id)?.let { DetailAuxMemoryCache.cache.remove(it) }
+                SeriesContentMemoryCache.resolvedTmdbIdCache.remove(live.id)
+                SeriesContentMemoryCache.resolvedImdbIdCache.remove(live.id)
+            }
+            live.tmdbId?.let {
+                DetailAuxMemoryCache.cache.remove(DetailAuxMemoryCache.getTmdbCacheKey("tv", it))
+                DetailAuxMemoryCache.cache.remove(DetailAuxMemoryCache.getTmdbCacheKey("movie", it))
+            }
+            SeriesContentMemoryCache.keysFor(live, live.tmdbId, live.id, live.anilistId).forEach { k ->
+                SeriesContentMemoryCache.seasonsCache.remove(k)
+                SeriesContentMemoryCache.episodesCache.remove(k)
+                SeriesContentMemoryCache.episodesBySeasonCache.remove(k)
+            }
+
+            // 3. Evict remote artwork URLs from CoverCache & Coil 3 memory/disk caches (never deletes user custom files!)
+            val urlsToEvict = listOfNotNull(
+                live.clearartUrl?.takeIf { it.isNotBlank() },
+                live.coverUrl.takeIf { it.isNotBlank() },
+                live.bannerUrl?.takeIf { it.isNotBlank() }
+            ).distinct()
+            val coverCache = com.omnitrack.app.data.cache.CoverCache(context)
+            urlsToEvict.forEach { url ->
+                runCatching { coverCache.deleteCover(url) }
+            }
+            runCatching {
+                val imageLoader = coil3.SingletonImageLoader.get(context)
+                urlsToEvict.forEach { url ->
+                    imageLoader.memoryCache?.remove(coil3.memory.MemoryCache.Key(url))
+                    @Suppress("OPT_IN_USAGE")
+                    imageLoader.diskCache?.remove(url)
+                }
+            }
+
+            // 4. Clear cached clearartUrl in Room so fresh logo art is fetched (keeps user custom cover/banner!)
+            val cleaned = live.copy(
+                clearartUrl = null,
+                lastUpdated = System.currentTimeMillis()
+            )
+            if (cleaned.id > 0L) {
+                repository.updateMedia(cleaned)
+                latestRoomItemCache[cleaned.id] = cleaned
+            } else {
+                updatePreviewEntity { cleaned }
+            }
+
+            withContext(Dispatchers.Main) {
+                _heroClearLogoUrl.value = null
+                loadedAuxKeys.clear()
+                activeSeriesFetchKey = null
+                if (cleaned.id > 0L) {
+                    onLibraryItemReady(cleaned)
+                } else {
+                    loadRecommendationsAndReviews(cleaned)
+                    maybeEnrich(cleaned)
+                }
+                onComplete()
             }
         }
     }
@@ -9625,6 +9874,22 @@ class DetailViewModel(
                     )
                 )
             }
+            syncFanficChapterCountProgress(mediaId)
+        }
+    }
+
+    fun toggleSingleFanficChapterRead(chapter: FanficChapterEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaId = ensureLibraryMediaId()
+            if (mediaId <= 0L) return@launch
+            val nextRead = !chapter.isRead
+            val now = System.currentTimeMillis()
+            repository.updateFanficChapter(
+                chapter.copy(
+                    isRead = nextRead,
+                    readAtMs = if (nextRead) now else null
+                )
+            )
             syncFanficChapterCountProgress(mediaId)
         }
     }
