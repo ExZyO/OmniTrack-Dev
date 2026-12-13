@@ -1460,10 +1460,10 @@ fun SearchAndRebindBottomSheet(
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(hit.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(hit.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                     val sub = listOfNotNull(hit.format, hit.year, "ID #${hit.remoteId}").joinToString(" · ")
-                                    Text(sub, fontSize = 11.5.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(sub, fontSize = 11.5.sp, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Text(
                                     text = "Bind",

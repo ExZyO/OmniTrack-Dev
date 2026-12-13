@@ -97,7 +97,8 @@ data class EpubIllustration(
     val blockIndexInBook: Int,
     val filePath: String,
     val fileName: String,
-    val caption: String = ""
+    val caption: String = "",
+    val resolvedZipHref: String = ""
 )
 
 data class EpubEmbeddedFont(

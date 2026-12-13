@@ -217,6 +217,11 @@ object OmniBackupManager {
                 epubCoverDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
             } else emptyList()
 
+            val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
+            val readerNoteImageFiles = if ((options.includeSubEntries || options.includeCustomArtwork) && readerNoteImagesDir.exists()) {
+                readerNoteImagesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            } else emptyList()
+
             val sidecarFilesToExport = if (options.includeSettings) {
                 listOf("chimanew_duplicates_cache.json", "moon_shelf_books.json")
                     .map { File(context.filesDir, it) }
@@ -290,6 +295,12 @@ object OmniBackupManager {
                 for (epubCover in epubCoverFiles) {
                     zipOut.putNextEntry(ZipEntry("artwork/epub/${epubCover.name}"))
                     FileInputStream(epubCover).use { it.copyTo(zipOut) }
+                    zipOut.closeEntry()
+                }
+
+                for (noteImg in readerNoteImageFiles) {
+                    zipOut.putNextEntry(ZipEntry("reader_note_images/${noteImg.name}"))
+                    FileInputStream(noteImg).use { it.copyTo(zipOut) }
                     zipOut.closeEntry()
                 }
 
@@ -492,10 +503,14 @@ object OmniBackupManager {
             var restoredArtworkCount = 0
             val customDir = coverCache.customCoverDir
             val epubCoverDir = File(context.filesDir, "covers/epub")
+            val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
             val cacheDir = coverCache.cacheDir
             if (options.includeCustomArtwork) {
                 if (!customDir.exists()) customDir.mkdirs()
                 if (!epubCoverDir.exists()) epubCoverDir.mkdirs()
+            }
+            if (options.includeSubEntries || options.includeCustomArtwork) {
+                if (!readerNoteImagesDir.exists()) readerNoteImagesDir.mkdirs()
             }
             if (options.includeCachedCovers && !cacheDir.exists()) {
                 cacheDir.mkdirs()
@@ -544,6 +559,15 @@ object OmniBackupManager {
                                 val fileName = File(name.substringAfter("artwork/epub/")).name
                                 if (fileName.isNotBlank()) {
                                     writeStreamToFile(File(epubCoverDir, fileName))
+                                    restoredArtworkCount++
+                                }
+                            }
+                        }
+                        name.contains("reader_note_images/") && !entry.isDirectory -> {
+                            if (options.includeSubEntries || options.includeCustomArtwork) {
+                                val fileName = File(name.substringAfter("reader_note_images/")).name
+                                if (fileName.isNotBlank()) {
+                                    writeStreamToFile(File(readerNoteImagesDir, fileName))
                                     restoredArtworkCount++
                                 }
                             }

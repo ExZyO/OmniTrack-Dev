@@ -6,9 +6,11 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +30,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -63,8 +68,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,10 +90,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Full-screen Reader Navigation Overlay with cinematic blurred backdrop and 4 tabs:
- * Contents (collapsible tree), Bookmarks (searchable + copy/export), Highlights (searchable + copy/export),
- * and Art (caption-free grid with Select / Select All / Select None / Save), plus a global Reverse Order icon.
+ * Full-screen Reader Navigation Overlay with cinematic blurred backdrop and 5 tabs:
+ * Contents (collapsible tree), Bookmarks, Highlights (full untruncated text), Notes (with images
+ * and book-wide badges), and Art (zero-flash on-demand grid with Tap-to-View & Hold-for-Options),
+ * plus a global Reverse Order icon, fast draggable scrollbars, and Hold-on-Copy format menus.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReaderNavigationScreen(
     bookTitle: String,
@@ -103,15 +112,19 @@ fun ReaderNavigationScreen(
     onJumpToHighlight: (ReaderHighlightEntity) -> Unit,
     onDeleteHighlight: (ReaderHighlightEntity) -> Unit,
     onOpenIllustration: (Int) -> Unit,
+    onJumpToIllustrationChapter: (Int) -> Unit = {},
+    onEnsureIllustrationFile: (suspend (EpubIllustration) -> String?)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
     var isReversed by remember { mutableStateOf(false) }
 
     var bookmarkSearch by remember { mutableStateOf("") }
     var highlightSearch by remember { mutableStateOf("") }
+    var noteSearch by remember { mutableStateOf("") }
     var showExportMenu by remember { mutableStateOf(false) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
 
@@ -122,6 +135,12 @@ fun ReaderNavigationScreen(
 
     // Collapsible TOC state (expanded by default)
     val collapsedNodeKeys = remember { mutableStateMapOf<String, Boolean>() }
+
+    val tocListState = rememberLazyListState()
+    val bookmarksListState = rememberLazyListState()
+    val highlightsListState = rememberLazyListState()
+    val notesListState = rememberLazyListState()
+    val artGridState = rememberLazyGridState()
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -157,10 +176,24 @@ fun ReaderNavigationScreen(
         }
     }
 
+    val safeBase = remember(bookTitle) {
+        bookTitle.replace(Regex("[^a-zA-Z0-9._ -]"), "_").take(40).ifBlank { "book" }
+    }
+
     fun copyToClipboard(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    fun launchExportTxt(fileName: String, content: String) {
+        pendingExportContent = content
+        exportTxtLauncher.launch(fileName)
+    }
+
+    fun launchExportHtml(fileName: String, content: String) {
+        pendingExportContent = content
+        exportHtmlLauncher.launch(fileName)
     }
 
     val filteredBookmarks = remember(bookmarks, bookmarkSearch, isReversed) {
@@ -181,7 +214,21 @@ fun ReaderNavigationScreen(
         if (isReversed) list.reversed() else list
     }
 
-    val tabTitles = listOf("Contents", "Bookmarks", "Highlights", "Art")
+    val allNotes = remember(highlights) {
+        highlights.filter { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() }
+    }
+
+    val filteredNotes = remember(allNotes, noteSearch, isReversed) {
+        val q = noteSearch.trim()
+        val list = if (q.isEmpty()) allNotes else allNotes.filter { hl ->
+            hl.noteText?.contains(q, ignoreCase = true) == true ||
+                hl.selectedText.contains(q, ignoreCase = true) ||
+                hl.chapterTitle.contains(q, ignoreCase = true)
+        }
+        if (isReversed) list.reversed() else list
+    }
+
+    val tabTitles = listOf("Contents", "Bookmarks", "Highlights", "Notes", "Art")
 
     ReaderCinematicBackdrop(coverModel = coverModel) {
         Column(
@@ -222,7 +269,7 @@ fun ReaderNavigationScreen(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Global Reverse Order icon (no text) across Contents, Bookmarks, Highlights, Art
+                // Global Reverse Order icon (no text) across all 5 tabs
                 if (!isArtSelectionMode) {
                     IconButton(onClick = { isReversed = !isReversed }) {
                         Icon(
@@ -233,8 +280,11 @@ fun ReaderNavigationScreen(
                     }
                 }
 
-                // Bookmarks / Highlights Export & Copy menu
-                if ((activeTab == 1 && filteredBookmarks.isNotEmpty()) || (activeTab == 2 && filteredHighlights.isNotEmpty())) {
+                // Bookmarks / Highlights / Notes Export & Copy menu
+                val hasExportableList = (activeTab == 1 && filteredBookmarks.isNotEmpty()) ||
+                    (activeTab == 2 && filteredHighlights.isNotEmpty()) ||
+                    (activeTab == 3 && filteredNotes.isNotEmpty())
+                if (hasExportableList) {
                     Box {
                         IconButton(onClick = { showExportMenu = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Export or copy", tint = Color.White)
@@ -244,15 +294,14 @@ fun ReaderNavigationScreen(
                             onDismissRequest = { showExportMenu = false },
                             containerColor = Color(0xFF1A1A1A)
                         ) {
-                            val safeBase = bookTitle.replace(Regex("[^a-zA-Z0-9._ -]"), "_").take(40).ifBlank { "book" }
                             DropdownMenuItem(
                                 text = { Text("Copy All as TXT", color = Color.White) },
                                 onClick = {
                                     showExportMenu = false
-                                    val txt = if (activeTab == 1) {
-                                        ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
-                                    } else {
-                                        ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                    val txt = when (activeTab) {
+                                        1 -> ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
+                                        3 -> ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
+                                        else -> ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
                                     }
                                     copyToClipboard(bookTitle, txt)
                                 }
@@ -261,10 +310,10 @@ fun ReaderNavigationScreen(
                                 text = { Text("Copy All as HTML", color = Color.White) },
                                 onClick = {
                                     showExportMenu = false
-                                    val html = if (activeTab == 1) {
-                                        ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
-                                    } else {
-                                        ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                    val html = when (activeTab) {
+                                        1 -> ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
+                                        3 -> ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
+                                        else -> ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
                                     }
                                     copyToClipboard(bookTitle, html)
                                 }
@@ -273,26 +322,24 @@ fun ReaderNavigationScreen(
                                 text = { Text("Export TXT File", color = Color.White) },
                                 onClick = {
                                     showExportMenu = false
-                                    pendingExportContent = if (activeTab == 1) {
-                                        ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
-                                    } else {
-                                        ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                    val (suffix, txt) = when (activeTab) {
+                                        1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
+                                        3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
+                                        else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
                                     }
-                                    val suffix = if (activeTab == 1) "bookmarks" else "highlights"
-                                    exportTxtLauncher.launch("${safeBase}_$suffix.txt")
+                                    launchExportTxt("${safeBase}_$suffix.txt", txt)
                                 }
                             )
                             DropdownMenuItem(
                                 text = { Text("Export HTML File", color = Color.White) },
                                 onClick = {
                                     showExportMenu = false
-                                    pendingExportContent = if (activeTab == 1) {
-                                        ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
-                                    } else {
-                                        ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                    val (suffix, html) = when (activeTab) {
+                                        1 -> "bookmarks" to ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
+                                        3 -> "notes" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
+                                        else -> "highlights" to ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
                                     }
-                                    val suffix = if (activeTab == 1) "bookmarks" else "highlights"
-                                    exportHtmlLauncher.launch("${safeBase}_$suffix.html")
+                                    launchExportHtml("${safeBase}_$suffix.html", html)
                                 }
                             )
                         }
@@ -300,7 +347,7 @@ fun ReaderNavigationScreen(
                 }
 
                 // Art tab top actions: Select -> Select All / Select None + Save (N)
-                if (activeTab == 3 && illustrations.isNotEmpty()) {
+                if (activeTab == 4 && illustrations.isNotEmpty()) {
                     if (!isArtSelectionMode) {
                         Text(
                             text = "Select",
@@ -336,6 +383,9 @@ fun ReaderNavigationScreen(
                                         isSavingArt = true
                                         val toSave = selectedArtIndices.sorted().mapNotNull { illustrations.getOrNull(it) }
                                         scope.launch {
+                                            if (onEnsureIllustrationFile != null) {
+                                                toSave.forEach { onEnsureIllustrationFile(it) }
+                                            }
                                             val saved = ReaderImageExporter.saveAllIllustrations(
                                                 context = context,
                                                 bookTitle = bookTitle,
@@ -362,11 +412,11 @@ fun ReaderNavigationScreen(
                 }
             }
 
-            // 4-tab bar
+            // 5-tab bar: Contents | Bookmarks | Highlights | Notes | Art
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 tabTitles.forEachIndexed { idx, label ->
@@ -377,7 +427,7 @@ fun ReaderNavigationScreen(
                             .weight(1f)
                             .clickable {
                                 activeTab = idx
-                                if (idx != 3) {
+                                if (idx != 4) {
                                     isArtSelectionMode = false
                                     selectedArtIndices = emptySet()
                                 }
@@ -387,13 +437,14 @@ fun ReaderNavigationScreen(
                         Text(
                             text = label,
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-                            fontSize = 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
                         )
                         Spacer(Modifier.height(6.dp))
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.6f)
+                                .fillMaxWidth(0.65f)
                                 .height(2.dp)
                                 .background(if (selected) Color.White else Color.Transparent)
                         )
@@ -422,59 +473,67 @@ fun ReaderNavigationScreen(
                         if (isReversed) list.reversed() else list
                     }
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 8.dp)
-                    ) {
-                        items(flatVisibleNodes, key = { it.first }) { (key, node) ->
-                            val isCurrent = node.chapterIndex == currentChapterIndex
-                            val isCollapsed = collapsedNodeKeys[key] == true
-                            val hasKids = node.children.isNotEmpty()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = tocListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp, end = 12.dp)
+                        ) {
+                            items(flatVisibleNodes, key = { it.first }) { (key, node) ->
+                                val isCurrent = node.chapterIndex == currentChapterIndex
+                                val isCollapsed = collapsedNodeKeys[key] == true
+                                val hasKids = node.children.isNotEmpty()
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                                    .clickable {
-                                        onSelectChapter(node.chapterIndex)
-                                        onDismiss()
-                                    }
-                                    .padding(start = (16 + node.depth * 24).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (node.depth > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(2.dp)
-                                            .height(22.dp)
-                                            .background(Color.White.copy(alpha = if (isCurrent) 0.9f else 0.3f))
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                }
-                                Text(
-                                    text = node.title,
-                                    color = Color.White,
-                                    fontSize = when (node.depth) { 0 -> 15.sp; 1 -> 14.sp; else -> 13.sp },
-                                    fontWeight = when { isCurrent -> FontWeight.Bold; node.depth == 0 -> FontWeight.SemiBold; else -> FontWeight.Normal },
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (hasKids) {
-                                    IconButton(onClick = { collapsedNodeKeys[key] = !isCollapsed }, modifier = Modifier.size(34.dp)) {
-                                        Icon(
-                                            imageVector = if (isCollapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                                            contentDescription = if (isCollapsed) "Expand" else "Collapse",
-                                            tint = Color.White
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                        .clickable {
+                                            onSelectChapter(node.chapterIndex)
+                                            onDismiss()
+                                        }
+                                        .padding(start = (16 + node.depth * 24).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (node.depth > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.dp)
+                                                .height(22.dp)
+                                                .background(Color.White.copy(alpha = if (isCurrent) 0.9f else 0.3f))
                                         )
+                                        Spacer(Modifier.width(12.dp))
+                                    }
+                                    Text(
+                                        text = node.title,
+                                        color = Color.White,
+                                        fontSize = when (node.depth) { 0 -> 15.sp; 1 -> 14.sp; else -> 13.sp },
+                                        fontWeight = when { isCurrent -> FontWeight.Bold; node.depth == 0 -> FontWeight.SemiBold; else -> FontWeight.Normal },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (hasKids) {
+                                        IconButton(onClick = { collapsedNodeKeys[key] = !isCollapsed }, modifier = Modifier.size(34.dp)) {
+                                            Icon(
+                                                imageVector = if (isCollapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                                contentDescription = if (isCollapsed) "Expand" else "Collapse",
+                                                tint = Color.White
+                                            )
+                                        }
                                     }
                                 }
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.padding(start = (16 + node.depth * 24).dp)
+                                )
                             }
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.08f),
-                                modifier = Modifier.padding(start = (16 + node.depth * 24).dp)
-                            )
                         }
+                        ReaderListFastScrollbar(
+                            listState = tocListState,
+                            totalItems = flatVisibleNodes.size,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
                 }
 
@@ -490,47 +549,67 @@ fun ReaderNavigationScreen(
                             else "No bookmarks match \"$bookmarkSearch\"."
                         )
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
-                            items(filteredBookmarks, key = { it.id }) { bm ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onJumpToBookmark(bm); onDismiss() }
-                                        .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = bm.chapterTitle.ifBlank { "Chapter ${bm.chapterIndex + 1}" },
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (bm.snippet.isNotBlank()) {
-                                            Spacer(Modifier.height(4.dp))
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = bookmarksListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
+                            ) {
+                                items(filteredBookmarks, key = { it.id }) { bm ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onJumpToBookmark(bm); onDismiss() }
+                                            .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = bm.snippet,
-                                                color = Color.White.copy(alpha = 0.82f),
-                                                fontSize = 13.sp,
-                                                maxLines = 2,
+                                                text = bm.chapterTitle.ifBlank { "Chapter ${bm.chapterIndex + 1}" },
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (bm.snippet.isNotBlank()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = bm.snippet,
+                                                    color = Color.White.copy(alpha = 0.88f),
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
+                                        HoldableCopyIconButton(
+                                            onQuickCopy = {
+                                                copyToClipboard("Bookmark", bm.snippet.ifBlank { bm.chapterTitle })
+                                            },
+                                            onCopyTxt = {
+                                                copyToClipboard("Bookmark", ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, listOf(bm)))
+                                            },
+                                            onCopyHtml = {
+                                                copyToClipboard("Bookmark", ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, listOf(bm)))
+                                            },
+                                            onExportTxt = {
+                                                launchExportTxt("${safeBase}_bookmark.txt", ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, listOf(bm)))
+                                            },
+                                            onExportHtml = {
+                                                launchExportHtml("${safeBase}_bookmark.html", ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, listOf(bm)))
+                                            }
+                                        )
+                                        IconButton(onClick = { onDeleteBookmark(bm) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
                                         }
                                     }
-                                    IconButton(onClick = {
-                                        val copyText = bm.snippet.ifBlank { bm.chapterTitle }
-                                        copyToClipboard("Bookmark", copyText)
-                                    }) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { onDeleteBookmark(bm) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(19.dp))
-                                    }
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
                                 }
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
                             }
+                            ReaderListFastScrollbar(
+                                listState = bookmarksListState,
+                                totalItems = filteredBookmarks.size,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
                         }
                     }
                 }
@@ -538,79 +617,87 @@ fun ReaderNavigationScreen(
                 2 -> {
                     NavInlineSearchBar(
                         query = highlightSearch,
-                        placeholder = "Search highlights & notes…",
+                        placeholder = "Search highlights…",
                         onQueryChange = { highlightSearch = it }
                     )
                     if (filteredHighlights.isEmpty()) {
                         EmptyNavMessage(
-                            if (highlights.isEmpty()) "No highlights or notes yet. Long-press any paragraph while reading to highlight or add a note."
+                            if (highlights.isEmpty()) "No highlights yet. Long-press any word while reading to highlight or add a note."
                             else "No highlights match \"$highlightSearch\"."
                         )
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
-                            items(filteredHighlights, key = { it.id }) { hl ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onJumpToHighlight(hl); onDismiss() }
-                                        .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(4.dp)
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(hl.colorArgb))
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = highlightsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
+                            ) {
+                                items(filteredHighlights, key = { it.id }) { hl ->
+                                    HighlightOrNoteRow(
+                                        hl = hl,
+                                        bookTitle = bookTitle,
+                                        safeBase = safeBase,
+                                        onJump = { onJumpToHighlight(hl); onDismiss() },
+                                        onCopy = ::copyToClipboard,
+                                        onExportTxt = ::launchExportTxt,
+                                        onExportHtml = ::launchExportHtml,
+                                        onDelete = { onDeleteHighlight(hl) }
                                     )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = hl.chapterTitle.ifBlank { "Chapter ${hl.chapterIndex + 1}" },
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            text = hl.selectedText,
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!hl.noteText.isNullOrBlank()) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = "Note: ${hl.noteText}",
-                                                color = Color.White.copy(alpha = 0.85f),
-                                                fontSize = 12.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = {
-                                        val copyText = buildString {
-                                            append(hl.selectedText)
-                                            if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
-                                        }
-                                        copyToClipboard("Highlight", copyText)
-                                    }) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { onDeleteHighlight(hl) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(19.dp))
-                                    }
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
                                 }
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
                             }
+                            ReaderListFastScrollbar(
+                                listState = highlightsListState,
+                                totalItems = filteredHighlights.size,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
                         }
                     }
                 }
 
                 3 -> {
+                    NavInlineSearchBar(
+                        query = noteSearch,
+                        placeholder = "Search notes…",
+                        onQueryChange = { noteSearch = it }
+                    )
+                    if (filteredNotes.isEmpty()) {
+                        EmptyNavMessage(
+                            if (allNotes.isEmpty()) "No notes yet. Long-press any word while reading and tap Note to attach text or a picture."
+                            else "No notes match \"$noteSearch\"."
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = notesListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
+                            ) {
+                                items(filteredNotes, key = { "note_${it.id}" }) { hl ->
+                                    HighlightOrNoteRow(
+                                        hl = hl,
+                                        bookTitle = bookTitle,
+                                        safeBase = safeBase,
+                                        emphasizeNoteFirst = true,
+                                        onJump = { onJumpToHighlight(hl); onDismiss() },
+                                        onCopy = ::copyToClipboard,
+                                        onExportTxt = ::launchExportTxt,
+                                        onExportHtml = ::launchExportHtml,
+                                        onDelete = { onDeleteHighlight(hl) }
+                                    )
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                                }
+                            }
+                            ReaderListFastScrollbar(
+                                listState = notesListState,
+                                totalItems = filteredNotes.size,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
+                        }
+                    }
+                }
+
+                4 -> {
                     val displayIllus = remember(illustrations, isReversed) {
                         val indexed = illustrations.mapIndexed { origIdx, item -> origIdx to item }
                         if (isReversed) indexed.reversed() else indexed
@@ -618,61 +705,308 @@ fun ReaderNavigationScreen(
                     if (displayIllus.isEmpty()) {
                         EmptyNavMessage("No illustrations found in this book yet.")
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(displayIllus, key = { _, pair -> "${pair.first}_${pair.second.filePath}" }) { _, (origIdx, illus) ->
-                                val isSelected = origIdx in selectedArtIndices
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(0.72f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF141414))
-                                        .then(
-                                            if (isSelected) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp))
-                                            else Modifier
-                                        )
-                                        .clickable {
-                                            if (isArtSelectionMode) {
-                                                selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
-                                            } else {
-                                                onOpenIllustration(origIdx)
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyVerticalGrid(
+                                state = artGridState,
+                                columns = GridCells.Fixed(2),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 18.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(displayIllus, key = { _, pair -> "${pair.first}_${pair.second.filePath}" }) { _, (origIdx, illus) ->
+                                    val isSelected = origIdx in selectedArtIndices
+                                    var showTileMenu by remember { mutableStateOf(false) }
+
+                                    val resolvedPath by produceState<String?>(
+                                        initialValue = illus.filePath.takeIf { File(it).exists() },
+                                        illus.filePath,
+                                        illus.resolvedZipHref
+                                    ) {
+                                        if (value == null && onEnsureIllustrationFile != null) {
+                                            value = onEnsureIllustrationFile(illus)
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.72f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF141414))
+                                            .then(
+                                                if (isSelected) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp))
+                                                else Modifier
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isArtSelectionMode) {
+                                                        selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
+                                                    } else {
+                                                        onOpenIllustration(origIdx)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (isArtSelectionMode) {
+                                                        selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
+                                                    } else {
+                                                        showTileMenu = true
+                                                    }
+                                                }
+                                            )
+                                    ) {
+                                        if (resolvedPath != null) {
+                                            AsyncImage(
+                                                model = File(resolvedPath!!),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        if (isArtSelectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isSelected) Color.White else Color.Black.copy(alpha = 0.55f))
+                                                    .border(1.5.dp, Color.White, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                }
                                             }
                                         }
-                                ) {
-                                    AsyncImage(
-                                        model = File(illus.filePath),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    if (isArtSelectionMode) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(8.dp)
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isSelected) Color.White else Color.Black.copy(alpha = 0.55f))
-                                                .border(1.5.dp, Color.White, CircleShape),
-                                            contentAlignment = Alignment.Center
+
+                                        DropdownMenu(
+                                            expanded = showTileMenu,
+                                            onDismissRequest = { showTileMenu = false },
+                                            containerColor = Color(0xFF1A1A1A)
                                         ) {
-                                            if (isSelected) {
-                                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                            }
+                                            DropdownMenuItem(
+                                                text = { Text("Jump to this page in book", color = Color.White) },
+                                                onClick = {
+                                                    showTileMenu = false
+                                                    onJumpToIllustrationChapter(illus.chapterIndex)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Save image", color = Color.White) },
+                                                onClick = {
+                                                    showTileMenu = false
+                                                    scope.launch {
+                                                        if (onEnsureIllustrationFile != null) onEnsureIllustrationFile(illus)
+                                                        val ok = ReaderImageExporter.saveSingleIllustration(
+                                                            context = context,
+                                                            bookTitle = bookTitle,
+                                                            illustration = illus
+                                                        ).isSuccess
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (ok) "Image saved to Gallery" else "Failed to save image",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            )
                                         }
                                     }
                                 }
                             }
+                            ReaderGridFastScrollbar(
+                                gridState = artGridState,
+                                totalItems = displayIllus.size,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HighlightOrNoteRow(
+    hl: ReaderHighlightEntity,
+    bookTitle: String,
+    safeBase: String,
+    emphasizeNoteFirst: Boolean = false,
+    onJump: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onExportTxt: (String, String) -> Unit,
+    onExportHtml: (String, String) -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onJump() }
+            .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 3.dp)
+                .width(4.dp)
+                .height(44.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(hl.colorArgb))
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = hl.chapterTitle.ifBlank { "Chapter ${hl.chapterIndex + 1}" },
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (hl.applyToEntireBook) {
+                    Text(
+                        text = "Everywhere",
+                        color = Color(0xFFF3E58D),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            if (emphasizeNoteFirst && !hl.noteText.isNullOrBlank()) {
+                Text(
+                    text = hl.noteText,
+                    color = Color.White,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 20.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "\"${hl.selectedText}\"",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            } else {
+                Text(
+                    text = hl.selectedText,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+                if (!hl.noteText.isNullOrBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "Note: ${hl.noteText}",
+                        color = Color(0xFFF3E58D),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+            val imgPath = hl.imagePath
+            if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                Spacer(Modifier.height(8.dp))
+                AsyncImage(
+                    model = File(imgPath),
+                    contentDescription = "Note picture",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+            }
+        }
+        HoldableCopyIconButton(
+            onQuickCopy = {
+                val copyText = buildString {
+                    append(hl.selectedText)
+                    if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
+                }
+                onCopy("Highlight", copyText)
+            },
+            onCopyTxt = {
+                onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+            },
+            onCopyHtml = {
+                onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
+            },
+            onExportTxt = {
+                onExportTxt("${safeBase}_highlight.txt", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+            },
+            onExportHtml = {
+                onExportHtml("${safeBase}_highlight.html", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
+            }
+        )
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HoldableCopyIconButton(
+    onQuickCopy: () -> Unit,
+    onCopyTxt: () -> Unit,
+    onCopyHtml: () -> Unit,
+    onExportTxt: () -> Unit,
+    onExportHtml: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    var showMenu by remember { mutableStateOf(false) }
+
+    Box {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    onClick = onQuickCopy,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showMenu = true
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ContentCopy,
+                contentDescription = "Copy (hold for format options)",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            containerColor = Color(0xFF1A1A1A)
+        ) {
+            DropdownMenuItem(
+                text = { Text("Copy as TXT", color = Color.White) },
+                onClick = { showMenu = false; onCopyTxt() }
+            )
+            DropdownMenuItem(
+                text = { Text("Copy as HTML", color = Color.White) },
+                onClick = { showMenu = false; onCopyHtml() }
+            )
+            DropdownMenuItem(
+                text = { Text("Export as TXT", color = Color.White) },
+                onClick = { showMenu = false; onExportTxt() }
+            )
+            DropdownMenuItem(
+                text = { Text("Export as HTML", color = Color.White) },
+                onClick = { showMenu = false; onExportHtml() }
+            )
         }
     }
 }

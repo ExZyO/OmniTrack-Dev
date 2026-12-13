@@ -1,10 +1,13 @@
 package com.omnitrack.app.ui.screens.reader
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,14 +16,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,9 +36,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -39,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
@@ -48,12 +63,21 @@ import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
 import java.io.File
+import kotlin.math.roundToInt
 
 private val LINK_NIGHT_BLUE = Color(0xFF8A94D6)
 private val NOTE_ACCENT_BAR = Color(0xFFC49A6C)
 private val SCENARIO_BORDER_GRAY = Color(0xFF666666)
+private val SELECTION_HANDLE_BLUE = Color(0xFF2196F3)
+
+private data class ResolvedBlockHighlight(
+    val entity: ReaderHighlightEntity,
+    val startOffset: Int,
+    val endOffset: Int
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -68,10 +92,14 @@ fun ReaderChapterBlockItem(
     indentPrefix: String,
     compiledReplaceRules: List<CompiledReplaceRule>,
     blockHighlights: List<ReaderHighlightEntity>,
+    bookWideHighlights: List<ReaderHighlightEntity> = emptyList(),
+    activeSelection: ActiveInPlaceSelection? = null,
     onToggleOverlayOrStopScroll: () -> Unit,
-    onLinkClick: (href: String, label: String) -> Unit,
-    onTapHighlight: (ReaderHighlightEntity, String) -> Unit,
-    onLongPressParagraph: (blockIndex: Int, paragraphText: String, existing: ReaderHighlightEntity?) -> Unit,
+    onLinkClick: (href: String, label: String, anchorOffset: Offset) -> Unit,
+    onTapHighlight: (ReaderHighlightEntity, String, Offset) -> Unit,
+    onStartSelection: (ActiveInPlaceSelection) -> Unit,
+    onUpdateSelection: (ActiveInPlaceSelection) -> Unit,
+    onClearSelection: () -> Unit,
     onOpenIllustration: (filePath: String) -> Unit
 ) {
     when (block) {
@@ -95,7 +123,9 @@ fun ReaderChapterBlockItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 18.dp, bottom = 10.dp)
-                    .clickable { onToggleOverlayOrStopScroll() }
+                    .clickable {
+                        if (activeSelection != null) onClearSelection() else onToggleOverlayOrStopScroll()
+                    }
             )
         }
 
@@ -108,15 +138,46 @@ fun ReaderChapterBlockItem(
                 effectiveBlock.isCentered || effectiveBlock.isRightAligned || effectiveBlock.isFootnote || effectiveBlock.isBlockquote -> ""
                 else -> indentPrefix
             }
-            val hasNoteHighlight = blockHighlights.any { !it.noteText.isNullOrBlank() }
-            val annotated = remember(effectiveBlock, blockHighlights, effectivePrefix) {
+            val offsetShift = effectivePrefix.length
+
+            // Combine exact block highlights + book-wide word highlights (exact word ranges only!)
+            val resolvedHighlights = remember(effectiveBlock.text, blockHighlights, bookWideHighlights) {
+                val list = ArrayList<ResolvedBlockHighlight>(blockHighlights.size + 4)
+                blockHighlights.forEach { hl ->
+                    val s = hl.startOffset.coerceIn(0, effectiveBlock.text.length)
+                    val e = hl.endOffset.coerceIn(s, effectiveBlock.text.length)
+                    if (e > s) {
+                        list.add(ResolvedBlockHighlight(hl, s, e))
+                    }
+                }
+                if (bookWideHighlights.isNotEmpty()) {
+                    bookWideHighlights.forEach { bw ->
+                        val ranges = ReaderAnnotationLocator.findBookWideHighlightRanges(effectiveBlock.text, bw.selectedText)
+                        ranges.forEach { r ->
+                            val alreadyCovered = list.any {
+                                it.entity.id == bw.id && it.startOffset == r.first && it.endOffset == r.last + 1
+                            }
+                            if (!alreadyCovered) {
+                                list.add(ResolvedBlockHighlight(bw, r.first, r.last + 1))
+                            }
+                        }
+                    }
+                }
+                list
+            }
+
+            val selectionForThisBlock = activeSelection?.takeIf { it.blockIndex == blockIndex }
+            val hasNoteHighlight = resolvedHighlights.any { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
+
+            val annotated = remember(effectiveBlock, resolvedHighlights, effectivePrefix, selectionForThisBlock) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
                     indentPrefix = effectivePrefix,
-                    highlights = blockHighlights
+                    highlights = resolvedHighlights,
+                    activeSelection = selectionForThisBlock
                 )
             }
-            val hasLinks = effectiveBlock.spans.any { !it.linkHref.isNullOrBlank() }
+
             val effFontSize = if (effectiveBlock.isFootnote) {
                 (settings.fontSizeSp - 2.5f).coerceAtLeast(13f)
             } else {
@@ -134,6 +195,13 @@ fun ReaderChapterBlockItem(
                     else -> textAlign
                 }
             )
+
+            var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+            var textRootPos by remember { mutableStateOf(Offset.Zero) }
+            val latestSelection by rememberUpdatedState(activeSelection)
+            val latestResolvedHighlights by rememberUpdatedState(resolvedHighlights)
+            val latestAnnotated by rememberUpdatedState(annotated)
+
             val blockModifier = Modifier
                 .fillMaxWidth()
                 .then(
@@ -172,56 +240,210 @@ fun ReaderChapterBlockItem(
                     }
                 )
 
-            if (hasLinks) {
-                ClickableText(
-                    text = annotated,
-                    style = paragraphStyle,
-                    modifier = blockModifier,
-                    onClick = { offset ->
-                        val linkAnn = annotated.getStringAnnotations("EPUB_LINK", offset, offset).firstOrNull()
-                        if (linkAnn != null) {
-                            val label = annotated.text.substring(
-                                linkAnn.start.coerceIn(0, annotated.length),
-                                linkAnn.end.coerceIn(0, annotated.length)
-                            ).trim()
-                            onLinkClick(linkAnn.item, label)
-                        } else if (blockHighlights.isNotEmpty()) {
-                            onTapHighlight(blockHighlights.first(), effectiveBlock.text)
-                        } else {
-                            onToggleOverlayOrStopScroll()
-                        }
-                    }
-                )
-            } else {
+            Box(modifier = blockModifier) {
                 Text(
                     text = annotated,
                     style = paragraphStyle,
-                    modifier = blockModifier.combinedClickable(
-                        onClick = {
-                            if (blockHighlights.isNotEmpty()) {
-                                onTapHighlight(blockHighlights.first(), effectiveBlock.text)
-                            } else {
-                                onToggleOverlayOrStopScroll()
-                            }
-                        },
-                        onLongClick = {
-                            onLongPressParagraph(blockIndex, effectiveBlock.text, blockHighlights.firstOrNull())
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords -> textRootPos = coords.positionInRoot() }
+                        .pointerInput(blockIndex, effectiveBlock.text) {
+                            detectTapGestures(
+                                onTap = { tapPos ->
+                                    if (latestSelection != null) {
+                                        onClearSelection()
+                                        return@detectTapGestures
+                                    }
+                                    val layout = textLayoutResult
+                                    if (layout != null && latestAnnotated.isNotEmpty()) {
+                                        val charIdx = layout.getOffsetForPosition(tapPos)
+                                            .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
+                                        val box = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
+                                        val anchor = if (box != null) {
+                                            textRootPos + Offset((box.left + box.right) / 2f, box.top)
+                                        } else {
+                                            textRootPos + tapPos
+                                        }
+
+                                        // Check footnote/hyperlink with ±1 char tolerance for tiny superscripts
+                                        val linkAnn = latestAnnotated.getStringAnnotations(
+                                            "EPUB_LINK",
+                                            (charIdx - 1).coerceAtLeast(0),
+                                            (charIdx + 1).coerceAtMost(latestAnnotated.length)
+                                        ).firstOrNull()
+                                        if (linkAnn != null) {
+                                            val label = latestAnnotated.text.substring(
+                                                linkAnn.start.coerceIn(0, latestAnnotated.length),
+                                                linkAnn.end.coerceIn(0, latestAnnotated.length)
+                                            ).trim()
+                                            onLinkClick(linkAnn.item, label, anchor)
+                                            return@detectTapGestures
+                                        }
+
+                                        // Check exact highlighted word/span tapped
+                                        val rawCharIdx = (charIdx - offsetShift).coerceIn(0, effectiveBlock.text.length)
+                                        val hit = latestResolvedHighlights.firstOrNull {
+                                            rawCharIdx in it.startOffset..it.endOffset
+                                        }
+                                        if (hit != null) {
+                                            val midIdx = (((hit.startOffset + hit.endOffset) / 2) + offsetShift)
+                                                .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
+                                            val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                            val hitAnchor = if (hitBox != null) {
+                                                textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                            } else anchor
+                                            onTapHighlight(hit.entity, effectiveBlock.text, hitAnchor)
+                                            return@detectTapGestures
+                                        }
+                                    }
+                                    onToggleOverlayOrStopScroll()
+                                },
+                                onLongPress = { pressPos ->
+                                    val layout = textLayoutResult ?: return@detectTapGestures
+                                    if (effectiveBlock.text.isBlank()) return@detectTapGestures
+                                    val charIdx = layout.getOffsetForPosition(pressPos)
+                                        .coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0))
+                                    val rawIdx = (charIdx - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
+                                    val existing = latestResolvedHighlights.firstOrNull {
+                                        rawIdx in it.startOffset..it.endOffset
+                                    }
+                                    val (selStart, selEnd) = if (existing != null) {
+                                        existing.startOffset to existing.endOffset
+                                    } else {
+                                        findWordBoundsAt(effectiveBlock.text, rawIdx)
+                                    }
+                                    val startBox = runCatching {
+                                        layout.getBoundingBox((selStart + offsetShift).coerceIn(0, (latestAnnotated.length - 1).coerceAtLeast(0)))
+                                    }.getOrNull()
+                                    val anchor = if (startBox != null) {
+                                        textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
+                                    } else {
+                                        textRootPos + pressPos
+                                    }
+                                    onStartSelection(
+                                        ActiveInPlaceSelection(
+                                            blockIndex = blockIndex,
+                                            paragraphText = effectiveBlock.text,
+                                            startOffset = selStart,
+                                            endOffset = selEnd,
+                                            style = existing?.entity?.style ?: "HIGHLIGHT",
+                                            colorArgb = existing?.entity?.colorArgb ?: PRESET_HIGHLIGHT_COLORS.first(),
+                                            existingHighlight = existing?.entity,
+                                            anchorOffset = anchor
+                                        )
+                                    )
+                                }
+                            )
                         }
-                    )
                 )
+
+                // Draggable blue pentagon selection handles directly on the reading canvas
+                val layout = textLayoutResult
+                if (selectionForThisBlock != null && layout != null && annotated.isNotEmpty()) {
+                    val density = LocalDensity.current
+                    val handleWidthPx = with(density) { 26.dp.toPx() }
+                    val startCharInAnnotated = (selectionForThisBlock.startOffset + offsetShift)
+                        .coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+                    val endCharInAnnotated = (selectionForThisBlock.endOffset + offsetShift - 1)
+                        .coerceIn(startCharInAnnotated, (annotated.length - 1).coerceAtLeast(0))
+                    val startBox = runCatching { layout.getBoundingBox(startCharInAnnotated) }.getOrNull()
+                    val endBox = runCatching { layout.getBoundingBox(endCharInAnnotated) }.getOrNull()
+
+                    if (startBox != null) {
+                        var dragStartPos by remember(selectionForThisBlock.blockIndex) {
+                            mutableStateOf(Offset(startBox.left, startBox.bottom))
+                        }
+                        SelectionPentagonHandle(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (startBox.left - handleWidthPx / 2f).roundToInt(),
+                                        (startBox.bottom - 4f).roundToInt()
+                                    )
+                                }
+                                .pointerInput(blockIndex, effectiveBlock.text, layout) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val cur = latestSelection ?: return@detectDragGestures
+                                            val b = runCatching {
+                                                layout.getBoundingBox((cur.startOffset + offsetShift).coerceIn(0, (annotated.length - 1).coerceAtLeast(0)))
+                                            }.getOrNull()
+                                            dragStartPos = if (b != null) Offset(b.left, (b.top + b.bottom) / 2f) else Offset(startBox.left, startBox.top)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragStartPos += dragAmount
+                                            val cur = latestSelection ?: return@detectDragGestures
+                                            val newAnnIdx = layout.getOffsetForPosition(dragStartPos)
+                                            val newRaw = (newAnnIdx - offsetShift).coerceIn(0, (cur.endOffset - 1).coerceAtLeast(0))
+                                            if (newRaw != cur.startOffset) {
+                                                val newBox = runCatching {
+                                                    layout.getBoundingBox((newRaw + offsetShift).coerceIn(0, (annotated.length - 1).coerceAtLeast(0)))
+                                                }.getOrNull()
+                                                val newAnchor = if (newBox != null) {
+                                                    textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                                } else cur.anchorOffset
+                                                onUpdateSelection(cur.copy(startOffset = newRaw, anchorOffset = newAnchor))
+                                            }
+                                        }
+                                    )
+                                }
+                        )
+                    }
+
+                    if (endBox != null) {
+                        var dragEndPos by remember(selectionForThisBlock.blockIndex) {
+                            mutableStateOf(Offset(endBox.right, endBox.bottom))
+                        }
+                        SelectionPentagonHandle(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (endBox.right - handleWidthPx / 2f).roundToInt(),
+                                        (endBox.bottom - 4f).roundToInt()
+                                    )
+                                }
+                                .pointerInput(blockIndex, effectiveBlock.text, layout) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val cur = latestSelection ?: return@detectDragGestures
+                                            val b = runCatching {
+                                                layout.getBoundingBox((cur.endOffset + offsetShift - 1).coerceIn(0, (annotated.length - 1).coerceAtLeast(0)))
+                                            }.getOrNull()
+                                            dragEndPos = if (b != null) Offset(b.right, (b.top + b.bottom) / 2f) else Offset(endBox.right, endBox.top)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragEndPos += dragAmount
+                                            val cur = latestSelection ?: return@detectDragGestures
+                                            val newAnnIdx = layout.getOffsetForPosition(dragEndPos)
+                                            val newRaw = (newAnnIdx - offsetShift + 1)
+                                                .coerceIn((cur.startOffset + 1).coerceAtMost(effectiveBlock.text.length), effectiveBlock.text.length)
+                                            if (newRaw != cur.endOffset) {
+                                                onUpdateSelection(cur.copy(endOffset = newRaw))
+                                            }
+                                        }
+                                    )
+                                }
+                        )
+                    }
+                }
             }
         }
 
         is EpubBlock.StyledBox -> {
             if (settings.enableHtmlBoxStyling) {
-                // Minimalist dark-mode square bordered card: solid #000000, thin #666666 border, white serif
+                // Hollow minimalist square bordered card: transparent inside so it follows OLED/Cinematic/custom themes
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 10.dp)
-                        .background(Color.Black)
+                        .background(Color.Transparent)
                         .border(1.dp, SCENARIO_BORDER_GRAY)
-                        .clickable { onToggleOverlayOrStopScroll() }
+                        .clickable {
+                            if (activeSelection != null) onClearSelection() else onToggleOverlayOrStopScroll()
+                        }
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -231,7 +453,7 @@ fun ReaderChapterBlockItem(
                         }
                         Text(
                             text = boxTitleText,
-                            color = Color.White,
+                            color = canvasTextColor,
                             fontSize = (settings.fontSizeSp + 0.5f).sp,
                             lineHeight = ((settings.fontSizeSp + 0.5f) * 1.35f).sp,
                             fontWeight = FontWeight.Bold,
@@ -248,41 +470,54 @@ fun ReaderChapterBlockItem(
                             ReaderTextReplacer.applyToParagraph(ln, compiledReplaceRules)
                         }
                         val lnAnnotated = remember(effLn) {
-                            buildParagraphAnnotatedString(effLn, "", emptyList())
+                            buildParagraphAnnotatedString(effLn, "", emptyList(), null)
                         }
-                        val lnHasLinks = effLn.spans.any { !it.linkHref.isNullOrBlank() }
                         val lnStyle = TextStyle(
-                            color = Color.White,
+                            color = canvasTextColor,
                             fontSize = settings.fontSizeSp.sp,
                             lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
                             fontFamily = FontFamily.Serif,
                             textAlign = if (effLn.isCentered) TextAlign.Center else TextAlign.Start
                         )
-                        if (lnHasLinks) {
-                            ClickableText(
-                                text = lnAnnotated,
-                                style = lnStyle,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { off ->
-                                    val ann = lnAnnotated.getStringAnnotations("EPUB_LINK", off, off).firstOrNull()
-                                    if (ann != null) {
-                                        val label = lnAnnotated.text.substring(
-                                            ann.start.coerceIn(0, lnAnnotated.length),
-                                            ann.end.coerceIn(0, lnAnnotated.length)
-                                        ).trim()
-                                        onLinkClick(ann.item, label)
-                                    } else {
-                                        onToggleOverlayOrStopScroll()
-                                    }
+                        var lnLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                        var lnRootPos by remember { mutableStateOf(Offset.Zero) }
+                        Text(
+                            text = lnAnnotated,
+                            style = lnStyle,
+                            onTextLayout = { lnLayout = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { lnRootPos = it.positionInRoot() }
+                                .pointerInput(lnAnnotated) {
+                                    detectTapGestures(
+                                        onTap = { tapPos ->
+                                            val l = lnLayout
+                                            if (l != null && lnAnnotated.isNotEmpty()) {
+                                                val idx = l.getOffsetForPosition(tapPos)
+                                                    .coerceIn(0, (lnAnnotated.length - 1).coerceAtLeast(0))
+                                                val ann = lnAnnotated.getStringAnnotations(
+                                                    "EPUB_LINK",
+                                                    (idx - 1).coerceAtLeast(0),
+                                                    (idx + 1).coerceAtMost(lnAnnotated.length)
+                                                ).firstOrNull()
+                                                if (ann != null) {
+                                                    val label = lnAnnotated.text.substring(
+                                                        ann.start.coerceIn(0, lnAnnotated.length),
+                                                        ann.end.coerceIn(0, lnAnnotated.length)
+                                                    ).trim()
+                                                    val box = runCatching { l.getBoundingBox(idx) }.getOrNull()
+                                                    val anchor = if (box != null) {
+                                                        lnRootPos + Offset((box.left + box.right) / 2f, box.top)
+                                                    } else lnRootPos + tapPos
+                                                    onLinkClick(ann.item, label, anchor)
+                                                    return@detectTapGestures
+                                                }
+                                            }
+                                            onToggleOverlayOrStopScroll()
+                                        }
+                                    )
                                 }
-                            )
-                        } else {
-                            Text(
-                                text = lnAnnotated,
-                                style = lnStyle,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        )
                     }
                 }
             } else {
@@ -374,10 +609,38 @@ fun ReaderChapterBlockItem(
     }
 }
 
-fun buildParagraphAnnotatedString(
+@Composable
+private fun SelectionPentagonHandle(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(width = 26.dp, height = 30.dp)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w / 2f, 0f)
+            lineTo(w, h * 0.38f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            lineTo(0f, h * 0.38f)
+            close()
+        }
+        drawPath(path, color = SELECTION_HANDLE_BLUE)
+    }
+}
+
+private fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {
+    if (text.isEmpty()) return 0 to 0
+    val safe = index.coerceIn(0, text.lastIndex)
+    var s = safe
+    var e = safe + 1
+    while (s > 0 && !text[s - 1].isWhitespace()) s--
+    while (e < text.length && !text[e].isWhitespace()) e++
+    return s to e.coerceAtLeast(s + 1).coerceAtMost(text.length)
+}
+
+private fun buildParagraphAnnotatedString(
     block: EpubBlock.Paragraph,
     indentPrefix: String,
-    highlights: List<ReaderHighlightEntity>
+    highlights: List<ResolvedBlockHighlight>,
+    activeSelection: ActiveInPlaceSelection?
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val fullText = indentPrefix + block.text
@@ -436,8 +699,8 @@ fun buildParagraphAnnotatedString(
             val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
             val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
             if (e > s) {
-                val hlColor = Color(hl.colorArgb)
-                when (hl.style) {
+                val hlColor = Color(hl.entity.colorArgb)
+                when (hl.entity.style) {
                     "UNDERLINE", "WAVY" -> addStyle(
                         SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor),
                         start = s,
@@ -449,11 +712,26 @@ fun buildParagraphAnnotatedString(
                         end = e
                     )
                     else -> addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = 0.42f)),
+                        SpanStyle(background = hlColor.copy(alpha = 0.48f)),
                         start = s,
                         end = e
                     )
                 }
+            }
+        }
+
+        if (activeSelection != null) {
+            val s = (activeSelection.startOffset + offsetShift).coerceIn(0, fullText.length)
+            val e = (activeSelection.endOffset + offsetShift).coerceIn(s, fullText.length)
+            if (e > s) {
+                addStyle(
+                    SpanStyle(
+                        background = Color(activeSelection.colorArgb).copy(alpha = 0.58f),
+                        color = Color.White
+                    ),
+                    start = s,
+                    end = e
+                )
             }
         }
     }

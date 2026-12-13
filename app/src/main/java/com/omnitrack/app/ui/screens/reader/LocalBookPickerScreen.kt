@@ -239,8 +239,12 @@ fun LocalBookPickerScreen(
         else (parsed * 1024.0).toLong()
     }
 
+    val backupStemSet = remember(importedBackupBookKeys) {
+        ReaderAnnotationLocator.buildBackupStemSet(importedBackupBookKeys)
+    }
+
     val filteredFolders = remember(
-        scannedFolders, searchQuery, sortMode, selectedFormats, minBytes, ignoreDuplicates, onlyInBackup, importedBackupBookKeys
+        scannedFolders, searchQuery, sortMode, selectedFormats, minBytes, ignoreDuplicates, onlyInBackup, importedBackupBookKeys, backupStemSet
     ) {
         val q = searchQuery.trim().lowercase()
         val seenDupKeys = HashSet<String>()
@@ -254,7 +258,7 @@ fun LocalBookPickerScreen(
                     (file.subfolderGroup?.lowercase()?.contains(q) == true)
                 val dupOk = !ignoreDuplicates || seenDupKeys.add(file.duplicateKey)
                 val backupOk = !onlyInBackup || importedBackupBookKeys.isEmpty() ||
-                    ReaderAnnotationLocator.matchesAnyBackupBookKey(file.fileName, importedBackupBookKeys)
+                    ReaderAnnotationLocator.matchesBackupSets(file.fileName, importedBackupBookKeys, backupStemSet)
                 fmtOk && sizeOk && qOk && dupOk && backupOk
             }
             if (matchingFiles.isEmpty()) null

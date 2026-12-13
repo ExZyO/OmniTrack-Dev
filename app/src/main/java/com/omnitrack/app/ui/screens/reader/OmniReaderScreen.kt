@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -63,6 +64,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -96,12 +98,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-
-private data class SelectionTarget(
-    val blockIndex: Int,
-    val paragraphText: String,
-    val existingHighlight: ReaderHighlightEntity? = null
-)
 
 @Composable
 fun OmniReaderScreen(
@@ -144,6 +140,7 @@ fun OmniReaderScreen(
     var currentChapterIndex by remember { mutableIntStateOf(0) }
     var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
     var pendingBlockScrollOffset by remember { mutableIntStateOf(0) }
+    var scrollTriggerNonce by remember { mutableIntStateOf(0) }
 
     // Overlay / submenu visibility
     var showOverlay by remember { mutableStateOf(false) }
@@ -157,10 +154,11 @@ fun OmniReaderScreen(
     var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
     var pinchHudFontSize by remember { mutableStateOf<Int?>(null) }
 
-    // Highlight, note, and footnote popups
-    var selectionTargetBlock by remember { mutableStateOf<SelectionTarget?>(null) }
-    var activeNotePopup by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
-    var activeFootnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Highlight, note, and footnote popups (with exact screen anchors)
+    var activeSelection by remember { mutableStateOf<ActiveInPlaceSelection?>(null) }
+    var activeNotePopup by remember { mutableStateOf<Pair<ReaderHighlightEntity, Offset?>?>(null) }
+    var editingNoteHighlight by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
+    var activeFootnotePopup by remember { mutableStateOf<Triple<String, String, Offset?>?>(null) }
 
     // Auto-scroll state
     var isAutoScrolling by remember { mutableStateOf(false) }
@@ -175,7 +173,8 @@ fun OmniReaderScreen(
     // Step-by-step Back navigation
     val hasAnyOverlayOpen = viewerIllustrationPath != null ||
         showRsvpOverlay ||
-        selectionTargetBlock != null ||
+        editingNoteHighlight != null ||
+        activeSelection != null ||
         activeNotePopup != null ||
         activeFootnotePopup != null ||
         showTopOverflowMenu ||
@@ -191,7 +190,8 @@ fun OmniReaderScreen(
         when {
             viewerIllustrationPath != null -> viewerIllustrationPath = null
             showRsvpOverlay -> showRsvpOverlay = false
-            selectionTargetBlock != null -> selectionTargetBlock = null
+            editingNoteHighlight != null -> editingNoteHighlight = null
+            activeSelection != null -> activeSelection = null
             activeNotePopup != null -> activeNotePopup = null
             activeFootnotePopup != null -> activeFootnotePopup = null
             showTopOverflowMenu -> showTopOverflowMenu = false
@@ -301,8 +301,8 @@ fun OmniReaderScreen(
         }
     }
 
-    // Apply pending block scroll when chapter changes
-    LaunchedEffect(currentChapter, pendingBlockScrollIndex) {
+    // Apply pending block scroll when chapter or trigger nonce changes (supports same-chapter jumps!)
+    LaunchedEffect(currentChapter, pendingBlockScrollIndex, scrollTriggerNonce) {
         val ch = currentChapter ?: return@LaunchedEffect
         if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
             val target = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
@@ -349,7 +349,7 @@ fun OmniReaderScreen(
         if (listState.isScrollInProgress) {
             if (activeNotePopup != null) activeNotePopup = null
             if (activeFootnotePopup != null) activeFootnotePopup = null
-            if (selectionTargetBlock != null) selectionTargetBlock = null
+            if (activeSelection != null) activeSelection = null
         }
     }
 
@@ -364,6 +364,7 @@ fun OmniReaderScreen(
             sessionWordsVisited += loaded.wordCount
             pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
             pendingBlockScrollOffset = 0
+            scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
     }
@@ -379,20 +380,23 @@ fun OmniReaderScreen(
         scope.launch {
             val probe = matchText.trim()
             if (probe.length >= 3) {
+                val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
                 val candidateChapters = buildList {
                     val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
                     add(base)
-                    for (delta in 1..3) {
+                    for (delta in 1..6) {
                         if (base - delta >= 0) add(base - delta)
                         if (base + delta <= s.chapters.lastIndex) add(base + delta)
                     }
-                    // Fallback: search full text index if chapter offset shifted further
+                    // Fallback: search full text index using cleaned probes if chapter offset shifted further
                     val idx = bookIndex
-                    if (idx != null) {
-                        val snippetProbe = probe.take(36)
-                        idx.searchChapters.firstOrNull { ch ->
-                            ch.blocks.any { it.text.contains(snippetProbe, ignoreCase = true) }
-                        }?.let { if (it.chapterIndex !in this) add(it.chapterIndex) }
+                    if (idx != null && cleanedProbes.isNotEmpty()) {
+                        val fastProbe = cleanedProbes.first().take(36)
+                        if (fastProbe.length >= 4) {
+                            idx.searchChapters.firstOrNull { ch ->
+                                ch.blocks.any { it.text.contains(fastProbe, ignoreCase = true) }
+                            }?.let { if (it.chapterIndex !in this) add(it.chapterIndex) }
+                        }
                     }
                 }
                 for (candCh in candidateChapters) {
@@ -403,6 +407,7 @@ fun OmniReaderScreen(
                         currentChapter = loaded
                         pendingBlockScrollIndex = loc.blockIndex
                         pendingBlockScrollOffset = 0
+                        scrollTriggerNonce++
                         launch(Dispatchers.IO) {
                             runCatching { onRepair(candCh, loc.blockIndex, loc.startOffset, loc.endOffset, loaded.title) }
                             s.prefetchAdjacent(candCh)
@@ -512,6 +517,9 @@ fun OmniReaderScreen(
     val currentChapterHighlights = remember(highlights, currentChapterIndex) {
         highlights.filter { it.chapterIndex == currentChapterIndex }
     }
+    val bookWideHighlights = remember(highlights) {
+        highlights.filter { it.applyToEntireBook && it.selectedText.trim().length >= 2 }
+    }
 
     val isCurrentPositionBookmarked by remember(
         bookmarks,
@@ -617,11 +625,11 @@ fun OmniReaderScreen(
         }
     }
 
-    fun handleLinkClick(rawHref: String, label: String) {
+    fun handleLinkClick(rawHref: String, label: String, anchorOffset: Offset) {
         val s = session ?: return
         scope.launch {
             when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
-                is EpubLinkTarget.Footnote -> activeFootnotePopup = (label.ifBlank { target.id }) to target.text
+                is EpubLinkTarget.Footnote -> activeFootnotePopup = Triple(label.ifBlank { target.id }, target.text, anchorOffset)
                 is EpubLinkTarget.InternalChapter -> {
                     val destCh = s.loadChapter(target.chapterIndex)
                     val destBlock = target.anchorId?.let { destCh.anchorToBlockIndex[it] } ?: 0
@@ -684,7 +692,7 @@ fun OmniReaderScreen(
                 val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
                 val indentPrefix = if (liveReaderSettings.paragraphIndent) "\u2003\u2003" else ""
 
-                // Main Reading Canvas: continuous pinch-to-zoom (never resets mid-pinch!) + clean horizontal swipe
+                // Main Reading Canvas: continuous pinch-to-zoom + reliable vertical boundary pull + horizontal swipe
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -696,11 +704,13 @@ fun OmniReaderScreen(
                                 var didPinch = false
                                 var totalDx = 0f
                                 var totalDy = 0f
+                                var boundaryPullBottom = 0f
+                                var boundaryPullTop = 0f
                                 var lastPos = firstDown.position
                                 var maxPointers = 1
 
                                 do {
-                                    val event = awaitPointerEvent()
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.size > maxPointers) maxPointers = pressed.size
 
@@ -729,9 +739,23 @@ fun OmniReaderScreen(
                                         }
                                     } else if (pressed.size == 1 && maxPointers == 1) {
                                         val cur = pressed.first().position
-                                        totalDx += (cur.x - lastPos.x)
-                                        totalDy += (cur.y - lastPos.y)
+                                        val stepDx = cur.x - lastPos.x
+                                        val stepDy = cur.y - lastPos.y
+                                        totalDx += stepDx
+                                        totalDy += stepDy
                                         lastPos = cur
+
+                                        // Direct boundary pull tracking (bypasses Android 12+ StretchOverscrollEffect swallowing deltas)
+                                        if (!listState.canScrollForward && stepDy < 0f) {
+                                            boundaryPullBottom += -stepDy
+                                        } else if (stepDy > 2f) {
+                                            boundaryPullBottom = 0f
+                                        }
+                                        if (!listState.canScrollBackward && stepDy > 0f) {
+                                            boundaryPullTop += stepDy
+                                        } else if (stepDy < -2f) {
+                                            boundaryPullTop = 0f
+                                        }
                                     }
                                 } while (event.changes.any { it.pressed })
 
@@ -742,11 +766,20 @@ fun OmniReaderScreen(
                                         delay(650L)
                                         pinchHudFontSize = null
                                     }
-                                } else if (maxPointers == 1 && latestSettings.chapterSwipeToSwitch) {
-                                    if (abs(totalDx) > 105f && abs(totalDx) > abs(totalDy) * 1.65f) {
-                                        val now = System.currentTimeMillis()
-                                        val s = latestSession
-                                        if (s != null && now - lastChapterSwitchMs > 450L) {
+                                } else if (maxPointers == 1) {
+                                    val now = System.currentTimeMillis()
+                                    val s = latestSession
+                                    val verticalPullThreshold = if (latestSettings.chapterPullToSwitch) 105f else 52f
+                                    if (s != null && now - lastChapterSwitchMs > 450L) {
+                                        if (boundaryPullBottom >= verticalPullThreshold && abs(totalDy) > abs(totalDx) && latestChapterIndex < s.chapters.lastIndex) {
+                                            lastChapterSwitchMs = now
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            navigateToChapter(latestChapterIndex + 1, 0)
+                                        } else if (boundaryPullTop >= verticalPullThreshold && abs(totalDy) > abs(totalDx) && latestChapterIndex > 0) {
+                                            lastChapterSwitchMs = now
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            navigateToChapter(latestChapterIndex - 1, 0)
+                                        } else if (latestSettings.chapterSwipeToSwitch && abs(totalDx) > 105f && abs(totalDx) > abs(totalDy) * 1.65f) {
                                             if (totalDx < 0f && latestChapterIndex < s.chapters.lastIndex) {
                                                 lastChapterSwitchMs = now
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -788,18 +821,37 @@ fun OmniReaderScreen(
                                 indentPrefix = indentPrefix,
                                 compiledReplaceRules = compiledReplaceRules,
                                 blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx },
+                                bookWideHighlights = bookWideHighlights,
+                                activeSelection = activeSelection,
                                 onToggleOverlayOrStopScroll = {
                                     if (isAutoScrolling) isAutoScrolling = false else showOverlay = !showOverlay
                                 },
-                                onLinkClick = { href, label -> handleLinkClick(href, label) },
-                                onTapHighlight = { hl, paraText ->
-                                    if (!hl.noteText.isNullOrBlank()) activeNotePopup = hl
-                                    else selectionTargetBlock = SelectionTarget(idx, paraText, hl)
+                                onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
+                                onTapHighlight = { hl, paraText, anchor ->
+                                    if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                                        activeNotePopup = hl to anchor
+                                    } else {
+                                        activeSelection = ActiveInPlaceSelection(
+                                            blockIndex = idx,
+                                            paragraphText = paraText,
+                                            startOffset = hl.startOffset.coerceIn(0, paraText.length),
+                                            endOffset = hl.endOffset.coerceIn(0, paraText.length),
+                                            style = hl.style,
+                                            colorArgb = hl.colorArgb,
+                                            existingHighlight = hl,
+                                            anchorOffset = anchor
+                                        )
+                                    }
                                 },
-                                onLongPressParagraph = { bIdx, paraText, existingHl ->
+                                onStartSelection = { sel ->
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectionTargetBlock = SelectionTarget(bIdx, paraText, existingHl)
+                                    showOverlay = false
+                                    activeSelection = sel.copy(
+                                        colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
+                                    )
                                 },
+                                onUpdateSelection = { sel -> activeSelection = sel },
+                                onClearSelection = { activeSelection = null },
                                 onOpenIllustration = { path -> viewerIllustrationPath = path }
                             )
                         }
@@ -809,15 +861,15 @@ fun OmniReaderScreen(
                         ReaderRollingBlindOverlay(progressFraction = rollingBlindFraction)
                     }
 
-                    // Pinch-to-zoom live font-size HUD
+                    // Pinch-to-zoom live font-size HUD at the bottom
                     AnimatedVisibility(
                         visible = pinchHudFontSize != null,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 20.dp)
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 48.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -876,119 +928,154 @@ fun OmniReaderScreen(
                     )
                 }
 
-                // Floating Highlight & Word-Range Selection Menu
-                val targetBlock = selectionTargetBlock
-                if (targetBlock != null) {
-                    val existingHl = targetBlock.existingHighlight
-                    Box(
-                        modifier = Modifier.fillMaxSize().clickable { selectionTargetBlock = null },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ReaderSelectionHighlightMenu(
-                            paragraphText = targetBlock.paragraphText,
-                            initialStartOffset = existingHl?.startOffset ?: 0,
-                            initialEndOffset = existingHl?.endOffset ?: targetBlock.paragraphText.length,
-                            initialStyle = existingHl?.style ?: "HIGHLIGHT",
-                            initialColorArgb = existingHl?.colorArgb ?: liveReaderSettings.customHighlightColorArgb,
-                            initialNoteText = existingHl?.noteText.orEmpty(),
-                            onCopy = { slice ->
-                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                    .setPrimaryClip(ClipData.newPlainText("Quote", slice))
-                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                            },
-                            onHighlight = { startOff, endOff, slice, style, colorArgb ->
+                // Floating In-Place 3-Tier Selection Toolbar
+                val curSel = activeSelection
+                if (curSel != null) {
+                    val existingHl = curSel.existingHighlight
+                    ReaderSelectionToolbar(
+                        selection = curSel,
+                        onStyleColorChange = { newStyle, newColor ->
+                            activeSelection = curSel.copy(style = newStyle, colorArgb = newColor)
+                            if (existingHl != null) {
                                 scope.launch {
-                                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = newColor)
                                     liveReaderSettings = updatedSettings
                                     prefManager.setReaderThemeSettings(updatedSettings)
                                     repository.upsertReaderHighlight(
-                                        ReaderHighlightEntity(
-                                            id = existingHl?.id ?: 0L,
-                                            epubUri = epubUri,
-                                            chapterIndex = currentChapterIndex,
-                                            blockIndex = targetBlock.blockIndex,
-                                            startOffset = startOff,
-                                            endOffset = endOff,
-                                            selectedText = slice,
-                                            noteText = existingHl?.noteText,
-                                            colorArgb = colorArgb,
-                                            style = if (style == "SOLID") "HIGHLIGHT" else style,
-                                            progressPercent = overallProgressFraction * 100f,
-                                            chapterTitle = activeChapter.title
+                                        existingHl.copy(
+                                            style = if (newStyle == "SOLID") "HIGHLIGHT" else newStyle,
+                                            colorArgb = newColor
                                         )
                                     )
                                 }
-                            },
-                            onDictionary = { slice ->
-                                val word = slice.trim().substringBefore(' ')
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://en.wiktionary.org/wiki/$word")))
-                                }
-                            },
-                            onSaveNote = { startOff, endOff, slice, style, colorArgb, noteText ->
-                                scope.launch {
-                                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
-                                    liveReaderSettings = updatedSettings
-                                    prefManager.setReaderThemeSettings(updatedSettings)
-                                    repository.upsertReaderHighlight(
-                                        ReaderHighlightEntity(
-                                            id = existingHl?.id ?: 0L,
-                                            epubUri = epubUri,
-                                            chapterIndex = currentChapterIndex,
-                                            blockIndex = targetBlock.blockIndex,
-                                            startOffset = startOff,
-                                            endOffset = endOff,
-                                            selectedText = slice,
-                                            noteText = noteText.takeIf { it.isNotBlank() },
-                                            colorArgb = colorArgb,
-                                            style = if (style == "SOLID") "HIGHLIGHT" else style,
-                                            progressPercent = overallProgressFraction * 100f,
-                                            chapterTitle = activeChapter.title
-                                        )
+                            }
+                        },
+                        onCopy = { slice ->
+                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                                .setPrimaryClip(ClipData.newPlainText("Quote", slice))
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        },
+                        onHighlight = { startOff, endOff, slice, style, colorArgb ->
+                            scope.launch {
+                                val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                                liveReaderSettings = updatedSettings
+                                prefManager.setReaderThemeSettings(updatedSettings)
+                                repository.upsertReaderHighlight(
+                                    ReaderHighlightEntity(
+                                        id = existingHl?.id ?: 0L,
+                                        epubUri = epubUri,
+                                        chapterIndex = currentChapterIndex,
+                                        blockIndex = curSel.blockIndex,
+                                        startOffset = startOff,
+                                        endOffset = endOff,
+                                        selectedText = slice,
+                                        noteText = existingHl?.noteText,
+                                        imagePath = existingHl?.imagePath,
+                                        applyToEntireBook = existingHl?.applyToEntireBook ?: false,
+                                        colorArgb = colorArgb,
+                                        style = if (style == "SOLID") "HIGHLIGHT" else style,
+                                        progressPercent = overallProgressFraction * 100f,
+                                        chapterTitle = activeChapter.title
                                     )
-                                }
-                            },
-                            onShareMore = { slice ->
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, slice)
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share passage"))
-                            },
-                            onDelete = existingHl?.let { hl ->
-                                { scope.launch { repository.deleteReaderHighlight(hl.id) } }
-                            },
-                            onDismiss = { selectionTargetBlock = null }
-                        )
-                    }
+                                )
+                            }
+                        },
+                        onDictionary = { slice ->
+                            val word = slice.trim().substringBefore(' ')
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://en.wiktionary.org/wiki/$word")))
+                            }
+                        },
+                        onSaveNote = { startOff, endOff, slice, style, colorArgb, noteText, imagePath, applyEverywhere ->
+                            scope.launch {
+                                val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                                liveReaderSettings = updatedSettings
+                                prefManager.setReaderThemeSettings(updatedSettings)
+                                repository.upsertReaderHighlight(
+                                    ReaderHighlightEntity(
+                                        id = existingHl?.id ?: 0L,
+                                        epubUri = epubUri,
+                                        chapterIndex = currentChapterIndex,
+                                        blockIndex = curSel.blockIndex,
+                                        startOffset = startOff,
+                                        endOffset = endOff,
+                                        selectedText = slice,
+                                        noteText = noteText.takeIf { it.isNotBlank() },
+                                        imagePath = imagePath,
+                                        applyToEntireBook = applyEverywhere,
+                                        colorArgb = colorArgb,
+                                        style = if (style == "SOLID") "HIGHLIGHT" else style,
+                                        progressPercent = overallProgressFraction * 100f,
+                                        chapterTitle = activeChapter.title
+                                    )
+                                )
+                            }
+                        },
+                        onShareMore = { slice ->
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, slice)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share passage"))
+                        },
+                        onDelete = existingHl?.let { hl ->
+                            { scope.launch { repository.deleteReaderHighlight(hl.id) } }
+                        },
+                        onDismiss = { activeSelection = null }
+                    )
                 }
 
-                // Floating Speech-Bubble Highlight Note Popup
-                val noteHl = activeNotePopup
-                if (noteHl != null) {
-                    Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp)) {
-                        ReaderNotePopupCard(
-                            highlight = noteHl,
-                            onEdit = {
-                                activeNotePopup = null
-                                val paraBlock = blocks.getOrNull(noteHl.blockIndex) as? EpubBlock.Paragraph
-                                val fullText = if (paraBlock != null) {
-                                    ReaderTextReplacer.applyToParagraph(paraBlock, compiledReplaceRules).text
-                                } else noteHl.selectedText
-                                selectionTargetBlock = SelectionTarget(noteHl.blockIndex, fullText, noteHl)
-                            },
-                            onDelete = { scope.launch { repository.deleteReaderHighlight(noteHl.id) } },
-                            onDismiss = { activeNotePopup = null }
-                        )
-                    }
+                // Direct Note Editor Dialog when editing from a note speech-bubble
+                val editingHl = editingNoteHighlight
+                if (editingHl != null) {
+                    ReaderNoteEditorDialog(
+                        selectedSlice = editingHl.selectedText,
+                        initialNoteText = editingHl.noteText.orEmpty(),
+                        initialImagePath = editingHl.imagePath,
+                        initialApplyToEntireBook = editingHl.applyToEntireBook,
+                        onDismiss = { editingNoteHighlight = null },
+                        onSave = { noteText, imagePath, applyEverywhere ->
+                            scope.launch {
+                                repository.upsertReaderHighlight(
+                                    editingHl.copy(
+                                        noteText = noteText.takeIf { it.isNotBlank() },
+                                        imagePath = imagePath,
+                                        applyToEntireBook = applyEverywhere
+                                    )
+                                )
+                            }
+                            editingNoteHighlight = null
+                        }
+                    )
                 }
 
-                // Inline Speech-Bubble Footnote Popover (#F3E68F pastel yellow with caret)
+                // Floating Speech-Bubble Highlight Note Popup (anchored directly above/below the tapped word)
+                val notePair = activeNotePopup
+                if (notePair != null) {
+                    val (noteHl, noteAnchor) = notePair
+                    ReaderNotePopupCard(
+                        highlight = noteHl,
+                        anchorOffset = noteAnchor,
+                        onEdit = {
+                            activeNotePopup = null
+                            editingNoteHighlight = noteHl
+                        },
+                        onDelete = { scope.launch { repository.deleteReaderHighlight(noteHl.id) } },
+                        onOpenImage = { imgPath ->
+                            activeNotePopup = null
+                            viewerIllustrationPath = imgPath
+                        },
+                        onDismiss = { activeNotePopup = null }
+                    )
+                }
+
+                // Inline Speech-Bubble Footnote Popover (#F3E68F pastel yellow with caret pointing at link)
                 val footnote = activeFootnotePopup
                 if (footnote != null) {
                     ReaderFootnotePopover(
                         label = footnote.first,
                         bodyText = footnote.second,
+                        anchorOffset = footnote.third,
                         onDismiss = { activeFootnotePopup = null }
                     )
                 }
@@ -1047,7 +1134,7 @@ fun OmniReaderScreen(
                     },
                     onOpenMore = { showOverlay = false; showTypographySheet = true },
                     onOpenNameReplacement = { showOverlay = false; showNameReplacement = true },
-                    onOpenArt = { showOverlay = false; navOverlayInitialTab = 3 },
+                    onOpenArt = { showOverlay = false; navOverlayInitialTab = 4 },
                     onOpenFont = { showOverlay = false; showTypographySheet = true },
                     onOpenSearch = { showOverlay = false; showSearch = true },
                     onSpeak = { Toast.makeText(context, "Read Aloud is coming in the next milestone", Toast.LENGTH_SHORT).show() },
@@ -1124,6 +1211,11 @@ fun OmniReaderScreen(
                             val list = illustrations.ifEmpty { activeSession.getCurrentIllustrationsSnapshot() }
                             viewerIllustrationPath = list.getOrNull(illusIdx)?.filePath
                         },
+                        onJumpToIllustrationChapter = { chIdx ->
+                            navOverlayInitialTab = null
+                            navigateToChapter(chIdx, 0)
+                        },
+                        onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
                         onDismiss = { navOverlayInitialTab = null }
                     )
                 }
@@ -1138,7 +1230,18 @@ fun OmniReaderScreen(
                         onAddSearchHistory = { q -> scope.launch { prefManager.addReaderSearchQuery(q) } },
                         onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchQuery(q) } },
                         onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
-                        onJumpToMatch = { match -> navigateToChapter(match.chapterIndex, 0) },
+                        onJumpToMatch = { match ->
+                            scope.launch {
+                                val loaded = activeSession.loadChapter(match.chapterIndex)
+                                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, match.snippet)
+                                currentChapterIndex = match.chapterIndex
+                                currentChapter = loaded
+                                pendingBlockScrollIndex = loc?.blockIndex ?: 0
+                                pendingBlockScrollOffset = 0
+                                scrollTriggerNonce++
+                                launch(Dispatchers.IO) { activeSession.prefetchAdjacent(match.chapterIndex) }
+                            }
+                        },
                         onDismiss = { showSearch = false },
                         compiledReplaceRules = compiledReplaceRules
                     )
@@ -1223,6 +1326,7 @@ fun OmniReaderScreen(
                         bookTitle = activeSession.title,
                         illustrations = resolvedList,
                         initialIndex = if (foundIdx >= 0) foundIdx else 0,
+                        onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
                         onDismiss = { viewerIllustrationPath = null }
                     )
                 }

@@ -8,8 +8,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,6 +76,7 @@ fun ReaderIllustrationViewer(
     bookTitle: String,
     illustrations: List<EpubIllustration>,
     initialIndex: Int,
+    onEnsureIllustrationFile: (suspend (EpubIllustration) -> String?)? = null,
     onDismiss: () -> Unit
 ) {
     if (illustrations.isEmpty()) return
@@ -105,6 +110,11 @@ fun ReaderIllustrationViewer(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val illus = illustrations[page]
+            val resolvedFilePath by produceState<String?>(initialValue = illus.filePath.takeIf { File(it).exists() }, illus.filePath, illus.resolvedZipHref) {
+                if (value == null && onEnsureIllustrationFile != null) {
+                    value = onEnsureIllustrationFile(illus)
+                }
+            }
             var scale by remember(page) { mutableFloatStateOf(1f) }
             var offset by remember(page) { mutableStateOf(Offset.Zero) }
             var containerSize by remember(page) { mutableStateOf(IntSize.Zero) }
@@ -148,40 +158,59 @@ fun ReaderIllustrationViewer(
                         )
                     }
                     .pointerInput(page) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 5f)
-                            if (newScale > 1.02f) {
-                                val maxX = (containerSize.width * (newScale - 1f)) / 2f
-                                val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                val nextOffset = Offset(
-                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
-                                )
-                                scale = newScale
-                                offset = nextOffset
-                                currentScale = newScale
-                            } else {
-                                scale = 1f
-                                offset = Offset.Zero
-                                currentScale = 1f
-                            }
+                        // Only consume pointers on 2+ finger pinch or when zoomed in (> 1.02x),
+                        // so 1-finger horizontal swipes pass straight through to HorizontalPager!
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || scale > 1.02f) {
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                    if (newScale > 1.02f) {
+                                        val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                        val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                        scale = newScale
+                                        offset = Offset(
+                                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                            y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                        )
+                                        currentScale = newScale
+                                        event.changes.forEach { it.consume() }
+                                    } else {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                        currentScale = 1f
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = File(illus.filePath),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        }
-                )
+                if (resolvedFilePath != null) {
+                    AsyncImage(
+                        model = File(resolvedFilePath!!),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            }
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         }
 

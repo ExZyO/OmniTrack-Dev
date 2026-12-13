@@ -73,6 +73,7 @@ object ReaderBackupLineParsers {
     private val DAILY_STAT_REGEX = Regex("""^\s*(\d+)\|(\d+)@(\d+)\s*#([\d.]+)%?\s*$""")
     private val FULL_POS_REGEX = Regex("""^\s*(\d+)@\d+#(\d+):([\d.]+)%?\s*$""")
     private val SIMPLE_POS_REGEX = Regex("""^\s*(\d+):([\d.]+)%?\s*$""")
+    private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
 
     fun parseDailyStatLine(line: String): ParsedDailyStatLine? {
         val m = DAILY_STAT_REGEX.matchEntire(line) ?: return null
@@ -117,7 +118,7 @@ object ReaderBackupLineParsers {
 
     fun normalizeAlphanumericStem(rawPathOrName: String): String {
         val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
-        return base.replace(Regex("""[^a-z0-9]+"""), "")
+        return NON_ALNUM_REGEX.replace(base, "")
     }
 }
 

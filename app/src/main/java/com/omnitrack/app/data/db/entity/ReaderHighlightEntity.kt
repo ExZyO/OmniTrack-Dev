@@ -26,6 +26,8 @@ data class ReaderHighlightEntity(
     val style: String = "HIGHLIGHT", // HIGHLIGHT | UNDERLINE | STRIKE | WAVY
     val colorArgb: Int = 0xFFA65C9C.toInt(),
     val noteText: String? = null,
+    val imagePath: String? = null,
+    val applyToEntireBook: Boolean = false,
     val progressPercent: Float = 0f,
     val chapterTitle: String = "",
     val createdAtMs: Long = System.currentTimeMillis()

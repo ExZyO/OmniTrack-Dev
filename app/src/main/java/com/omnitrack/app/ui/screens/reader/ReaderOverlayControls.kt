@@ -173,7 +173,7 @@ fun ReaderBottomControlsOverlay(
                 .navigationBarsPadding()
                 .padding(top = 6.dp, bottom = 8.dp)
         ) {
-            // Live scrub preview banner (zero lag — never parses chapters until release!)
+            // Live scrub preview banner (chapter title only — percentage is already next to the slider)
             val preview = dragPreviewFraction
             if (preview != null && chapters.isNotEmpty()) {
                 val targetChIdx = (preview.coerceIn(0f, 0.9999f) * chapters.size).toInt().coerceIn(0, chapters.lastIndex)
@@ -182,7 +182,6 @@ fun ReaderBottomControlsOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -193,13 +192,6 @@ fun ReaderBottomControlsOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${(preview * 100f).roundToInt()}%",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -339,12 +331,12 @@ fun ReaderBottomStatusFooter(
         ) {
             Text(
                 text = chMinLabel,
-                color = Color(0xFF8E8E93),
+                color = Color.White,
                 fontSize = 9.5.sp
             )
             Text(
                 text = bookLeftLabel,
-                color = Color(0xFF8E8E93),
+                color = Color.White,
                 fontSize = 9.5.sp
             )
         }
@@ -356,7 +348,7 @@ fun ReaderBottomStatusFooter(
         ) {
             Text(
                 text = "$chapterTitle ($curChPage/$chPages)",
-                color = Color(0xFF8E8E93),
+                color = Color.White,
                 fontSize = 9.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -365,7 +357,7 @@ fun ReaderBottomStatusFooter(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "$currentPage/$totalPages",
-                color = Color(0xFFD8D8DC),
+                color = Color.White,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Medium
             )

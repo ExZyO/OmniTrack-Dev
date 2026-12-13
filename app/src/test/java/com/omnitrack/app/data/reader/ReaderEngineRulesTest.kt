@@ -261,4 +261,44 @@ class ReaderEngineRulesTest {
         assertTrue(hlTxt.contains("Core quote"))
         assertTrue(hlHtml.contains("Three ways to survive</blockquote>"))
     }
+
+    @Test
+    fun annotationLocator_stripsPagePrefixObjectReplacementAndChapterHeader() {
+        val blocks = listOf(
+            EpubBlock.Heading(0, 2, "Chapter 213: Ep. 40 - Hatching, IV"),
+            EpubBlock.Paragraph(0, "Yoo Joonghyuk's wrinkles deepened as he stared at the screen.")
+        )
+        val importedSnippet = "(3086/8559) \uFFFC  Chapter 213: Ep. 40 - Hatching, IV  Yoo Joonghyuk's wrinkles deepened as he stared..."
+        val located = ReaderAnnotationLocator.locateInBlocks(blocks, importedSnippet)
+        assertNotNull(located)
+        assertEquals(1, located!!.blockIndex)
+        assertEquals(0, located.startOffset)
+    }
+
+    @Test
+    fun annotationLocator_findBookWideHighlightRanges_respectsWordBoundaries() {
+        val text = "Kim Dokja smiled. dokja knew Dokjas wouldn't count, only Dokja."
+        val ranges = ReaderAnnotationLocator.findBookWideHighlightRanges(text, "Dokja")
+        assertEquals(3, ranges.size)
+        assertEquals("Dokja", text.substring(ranges[0]))
+        assertEquals("dokja", text.substring(ranges[1]))
+        assertEquals("Dokja", text.substring(ranges[2]))
+    }
+
+    @Test
+    fun annotationLocator_precomputedBackupStemSetMatchesInO1() {
+        val keys = setOf("omniscient reader's viewpoint (orv).epub", "shadow_slave.epub")
+        val stems = ReaderAnnotationLocator.buildBackupStemSet(keys)
+        assertTrue(ReaderAnnotationLocator.matchesBackupSets("Omniscient Reader's Viewpoint (ORV).epub", keys, stems))
+        assertTrue(ReaderAnnotationLocator.matchesBackupSets("Shadow Slave.epub", keys, stems))
+        assertFalse(ReaderAnnotationLocator.matchesBackupSets("Other Book.epub", keys, stems))
+    }
+
+    @Test
+    fun epubSession_stripHtmlToPlainTextFast_handlesLargeScriptAndEntities() {
+        val hugeScript = "<script>" + "var x = 1;\n".repeat(12000) + "</script>"
+        val html = "<body>$hugeScript<style>.a{color:red}</style><p>Hello&nbsp;<b>World</b> &amp; &#39;Friends&#39;!</p></body>"
+        val plain = EpubBookSession.stripHtmlToPlainTextFast(html)
+        assertEquals("Hello World & 'Friends'!", plain)
+    }
 }

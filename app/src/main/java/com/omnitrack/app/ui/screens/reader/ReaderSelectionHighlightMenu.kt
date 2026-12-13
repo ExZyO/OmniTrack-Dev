@@ -1,34 +1,45 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,20 +52,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import kotlin.math.roundToInt
 
-private val PRESET_HIGHLIGHT_COLORS = listOf(
+val PRESET_HIGHLIGHT_COLORS = listOf(
     0xFFA65C9C.toInt(), // Muted Plum
     0xFF4A90A4.toInt(), // Muted Slate Cyan
     0xFFB86B5A.toInt(), // Muted Terracotta
@@ -62,242 +81,254 @@ private val PRESET_HIGHLIGHT_COLORS = listOf(
     0xFFAD9654.toInt()  // Muted Warm Ochre
 )
 
-private data class WordRange(val start: Int, val end: Int)
+/**
+ * Active in-place text selection on a paragraph in the reading canvas.
+ */
+data class ActiveInPlaceSelection(
+    val blockIndex: Int,
+    val paragraphText: String,
+    val startOffset: Int,
+    val endOffset: Int,
+    val style: String = "HIGHLIGHT",
+    val colorArgb: Int = PRESET_HIGHLIGHT_COLORS.first(),
+    val existingHighlight: ReaderHighlightEntity? = null,
+    val anchorOffset: Offset? = null
+) {
+    val selectedText: String
+        get() {
+            val s = startOffset.coerceIn(0, paragraphText.length)
+            val e = endOffset.coerceIn(s, paragraphText.length)
+            return paragraphText.substring(s, e)
+        }
+}
 
 /**
- * 3-tier floating highlight & word-range selection toolbar:
- * - Interactive word-range selector so users can highlight a single word, name, or phrase
- * - Tier 1: Annotation styles (T highlight, U underline, S strikethrough, T~ wavy)
- * - Tier 2: 5 muted color swatches + perfectly centered borderless crisp white '+' (NO circle)
- * - Tier 3: Optional Delete (trash) icon separated by vertical divider + Copy | Highlight | Dict. | Note | More
+ * Compact 3-tier floating selection toolbar anchored directly above/below the selected text
+ * on the reading canvas (no RangeSlider or duplicate preview):
+ * - Tier 1: 4 style toggles (Highlight T, Underline T, Strike T, Wavy T~) + Share icon
+ * - Tier 2: 5 rounded color pills + perfectly centered borderless crisp white '+'
+ * - Tier 3: Optional Delete icon + divider + Copy | Highlight | Dict. | Note | More
  */
 @Composable
-fun ReaderSelectionHighlightMenu(
-    paragraphText: String,
-    initialStartOffset: Int = 0,
-    initialEndOffset: Int = paragraphText.length,
-    initialStyle: String = "HIGHLIGHT",
-    initialColorArgb: Int = PRESET_HIGHLIGHT_COLORS.first(),
-    initialNoteText: String = "",
+fun ReaderSelectionToolbar(
+    selection: ActiveInPlaceSelection,
+    onStyleColorChange: (style: String, colorArgb: Int) -> Unit,
     onCopy: (selectedText: String) -> Unit,
     onHighlight: (startOffset: Int, endOffset: Int, selectedText: String, style: String, colorArgb: Int) -> Unit,
     onDictionary: (selectedText: String) -> Unit,
-    onSaveNote: (startOffset: Int, endOffset: Int, selectedText: String, style: String, colorArgb: Int, noteText: String) -> Unit,
+    onSaveNote: (
+        startOffset: Int,
+        endOffset: Int,
+        selectedText: String,
+        style: String,
+        colorArgb: Int,
+        noteText: String,
+        imagePath: String?,
+        applyToEntireBook: Boolean
+    ) -> Unit,
     onShareMore: (selectedText: String) -> Unit,
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val wordRanges = remember(paragraphText) {
-        Regex("""\S+""").findAll(paragraphText).map { WordRange(it.range.first, it.range.last + 1) }.toList()
-            .ifEmpty { listOf(WordRange(0, paragraphText.length)) }
+    val selectedSlice = selection.selectedText
+    var activeStyle by remember(selection.existingHighlight?.id, selection.blockIndex) {
+        mutableStateOf(if (selection.style == "SOLID") "HIGHLIGHT" else selection.style)
     }
-    val initStartWord = remember(wordRanges, initialStartOffset) {
-        wordRanges.indexOfFirst { it.end > initialStartOffset }.coerceAtLeast(0)
+    var activeColorArgb by remember(selection.existingHighlight?.id, selection.blockIndex) {
+        mutableIntStateOf(selection.colorArgb)
     }
-    val initEndWord = remember(wordRanges, initialEndOffset) {
-        wordRanges.indexOfLast { it.start < initialEndOffset }.coerceIn(initStartWord, wordRanges.lastIndex)
-    }
-
-    var wordRangeSlider by remember(wordRanges) {
-        mutableStateOf(initStartWord.toFloat()..initEndWord.toFloat())
-    }
-    val startWordIdx = wordRangeSlider.start.roundToInt().coerceIn(0, wordRanges.lastIndex)
-    val endWordIdx = wordRangeSlider.endInclusive.roundToInt().coerceIn(startWordIdx, wordRanges.lastIndex)
-    val charStart = wordRanges[startWordIdx].start.coerceIn(0, paragraphText.length)
-    val charEnd = wordRanges[endWordIdx].end.coerceIn(charStart, paragraphText.length)
-    val selectedSlice = paragraphText.substring(charStart, charEnd)
-
-    var activeStyle by remember { mutableStateOf(if (initialStyle == "SOLID") "HIGHLIGHT" else initialStyle) }
-    var activeColorArgb by remember { mutableIntStateOf(initialColorArgb) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
-    var noteDraft by remember { mutableStateOf(initialNoteText) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF1A1A1A))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-            .padding(vertical = 10.dp)
-    ) {
-        // Live highlighted preview of exact selected words/phrase
-        val previewAnnotated = remember(paragraphText, charStart, charEnd, activeColorArgb) {
-            buildAnnotatedString {
-                append(paragraphText)
-                if (charEnd > charStart) {
-                    addStyle(
-                        SpanStyle(
-                            background = Color(activeColorArgb).copy(alpha = 0.50f),
-                            color = Color.White
-                        ),
-                        start = charStart,
-                        end = charEnd
-                    )
-                }
-            }
+    val density = LocalDensity.current
+    var toolbarHeightPx by remember { mutableIntStateOf(with(density) { 132.dp.roundToPx() }) }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+        val marginTopPx = with(density) { 52.dp.toPx() }
+        val marginBottomPx = with(density) { 56.dp.toPx() }
+        val gapPx = with(density) { 14.dp.toPx() }
+        val anchorY = selection.anchorOffset?.y ?: (screenHeightPx * 0.42f)
+        val placeAbove = anchorY - toolbarHeightPx - gapPx >= marginTopPx
+        val yPx = if (placeAbove) {
+            (anchorY - toolbarHeightPx - gapPx).coerceIn(marginTopPx, (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx))
+        } else {
+            (anchorY + with(density) { 44.dp.toPx() }).coerceIn(marginTopPx, (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx))
         }
-        Text(
-            text = previewAnnotated,
-            color = Color.White.copy(alpha = 0.72f),
-            fontSize = 13.5.sp,
-            lineHeight = 20.sp,
-            maxLines = 4,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-        )
 
-        // Word-range adjuster (only shown when paragraph has 2+ words)
-        if (wordRanges.size > 1) {
-            RangeSlider(
-                value = wordRangeSlider,
-                onValueChange = { wordRangeSlider = it },
-                valueRange = 0f..wordRanges.lastIndex.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFF4C8DFF),
-                    activeTrackColor = Color(activeColorArgb),
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                ),
+        Column(
+            modifier = Modifier
+                .offset { IntOffset(0, yPx.roundToInt()) }
+                .onSizeChanged { if (it.height > 0) toolbarHeightPx = it.height }
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFF1F1F1F))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
+                .padding(top = 6.dp, bottom = 4.dp)
+        ) {
+            // Tier 1: 4 crisp white 'T' style toggles + Share
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-            )
-        }
-
-        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-        Spacer(Modifier.height(8.dp))
-
-        // Tier 1: 4 crisp white 'T' style toggles
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StyleToggleButton(
-                label = "T",
-                active = activeStyle == "HIGHLIGHT",
-                decoration = TextDecoration.None,
-                isSolid = true,
-                onClick = { activeStyle = "HIGHLIGHT" }
-            )
-            StyleToggleButton(
-                label = "T",
-                active = activeStyle == "UNDERLINE",
-                decoration = TextDecoration.Underline,
-                isSolid = false,
-                onClick = { activeStyle = "UNDERLINE" }
-            )
-            StyleToggleButton(
-                label = "T",
-                active = activeStyle == "STRIKE",
-                decoration = TextDecoration.LineThrough,
-                isSolid = false,
-                onClick = { activeStyle = "STRIKE" }
-            )
-            StyleToggleButton(
-                label = "T~",
-                active = activeStyle == "WAVY",
-                decoration = TextDecoration.Underline,
-                isSolid = false,
-                onClick = { activeStyle = "WAVY" }
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Tier 2: 5 muted swatches + perfectly centered borderless crisp white '+' (NO circle)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PRESET_HIGHLIGHT_COLORS.forEach { argb ->
-                val selected = activeColorArgb == argb
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StyleToggleButton(
+                    label = "T",
+                    active = activeStyle == "HIGHLIGHT",
+                    decoration = TextDecoration.None,
+                    isSolid = true,
+                    onClick = {
+                        activeStyle = "HIGHLIGHT"
+                        onStyleColorChange(activeStyle, activeColorArgb)
+                    }
+                )
+                StyleToggleButton(
+                    label = "T",
+                    active = activeStyle == "UNDERLINE",
+                    decoration = TextDecoration.Underline,
+                    isSolid = false,
+                    onClick = {
+                        activeStyle = "UNDERLINE"
+                        onStyleColorChange(activeStyle, activeColorArgb)
+                    }
+                )
+                StyleToggleButton(
+                    label = "T",
+                    active = activeStyle == "STRIKE",
+                    decoration = TextDecoration.LineThrough,
+                    isSolid = false,
+                    onClick = {
+                        activeStyle = "STRIKE"
+                        onStyleColorChange(activeStyle, activeColorArgb)
+                    }
+                )
+                StyleToggleButton(
+                    label = "T~",
+                    active = activeStyle == "WAVY",
+                    decoration = TextDecoration.Underline,
+                    isSolid = false,
+                    onClick = {
+                        activeStyle = "WAVY"
+                        onStyleColorChange(activeStyle, activeColorArgb)
+                    }
+                )
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 22.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(Color(argb))
-                        .then(
-                            if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(11.dp))
-                            else Modifier
-                        )
-                        .clickable { activeColorArgb = argb }
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clickable { showCustomColorPicker = true },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Custom color",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
-
-        // Tier 3: Optional Delete icon + vertical divider + Copy | Highlight | Dict. | Note | More
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, start = 6.dp, end = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onDelete != null) {
-                IconButton(
-                    onClick = {
-                        onDelete()
-                        onDismiss()
-                    },
-                    modifier = Modifier.size(34.dp)
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable {
+                            onShareMore(selectedSlice)
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Delete highlight",
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = "Share",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Tier 2: 5 rounded color pills + centered borderless crisp white '+'
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PRESET_HIGHLIGHT_COLORS.forEach { argb ->
+                    val selected = activeColorArgb == argb
+                    Box(
+                        modifier = Modifier
+                            .size(width = 38.dp, height = 18.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(argb))
+                            .then(
+                                if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(9.dp))
+                                else Modifier
+                            )
+                            .clickable {
+                                activeColorArgb = argb
+                                onStyleColorChange(activeStyle, argb)
+                            }
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(Color.White.copy(alpha = 0.22f))
-                )
+                        .size(26.dp)
+                        .clickable { showCustomColorPicker = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Custom color",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
-            HighlightActionLabel("Copy") {
-                onCopy(selectedSlice)
-                onDismiss()
-            }
-            HighlightActionLabel("Highlight") {
-                onHighlight(charStart, charEnd, selectedSlice, activeStyle, activeColorArgb)
-                onDismiss()
-            }
-            HighlightActionLabel("Dict.") {
-                onDictionary(selectedSlice)
-                onDismiss()
-            }
-            HighlightActionLabel("Note") {
-                showNoteDialog = true
-            }
-            HighlightActionLabel("More") {
-                onShareMore(selectedSlice)
-                onDismiss()
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+
+            // Tier 3: Optional Delete icon + divider + Copy | Highlight | Dict. | Note | More
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, start = 4.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onDelete != null) {
+                    IconButton(
+                        onClick = {
+                            onDelete()
+                            onDismiss()
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete highlight",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(18.dp)
+                            .background(Color.White.copy(alpha = 0.22f))
+                    )
+                }
+                HighlightActionLabel("Copy") {
+                    onCopy(selectedSlice)
+                    onDismiss()
+                }
+                HighlightActionLabel("Highlight") {
+                    onHighlight(selection.startOffset, selection.endOffset, selectedSlice, activeStyle, activeColorArgb)
+                    onDismiss()
+                }
+                HighlightActionLabel("Dict.") {
+                    onDictionary(selectedSlice)
+                    onDismiss()
+                }
+                HighlightActionLabel("Note") {
+                    showNoteDialog = true
+                }
+                HighlightActionLabel("More") {
+                    onShareMore(selectedSlice)
+                    onDismiss()
+                }
             }
         }
     }
@@ -308,56 +339,197 @@ fun ReaderSelectionHighlightMenu(
             onDismiss = { showCustomColorPicker = false },
             onConfirm = { picked ->
                 activeColorArgb = picked
+                onStyleColorChange(activeStyle, picked)
+                // Immediately save & apply the custom highlight color
+                onHighlight(selection.startOffset, selection.endOffset, selectedSlice, activeStyle, picked)
                 showCustomColorPicker = false
+                onDismiss()
             }
         )
     }
 
     if (showNoteDialog) {
-        AlertDialog(
-            onDismissRequest = { showNoteDialog = false },
-            containerColor = Color(0xFF141414),
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
-            title = { Text("Note", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column {
-                    Text(
-                        text = selectedSlice.take(140),
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = noteDraft,
-                        onValueChange = { noteDraft = it },
-                        placeholder = { Text("Write your note…", color = Color.White.copy(alpha = 0.5f)) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onSaveNote(charStart, charEnd, selectedSlice, activeStyle, activeColorArgb, noteDraft.trim())
-                    showNoteDialog = false
-                    onDismiss()
-                }) {
-                    Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNoteDialog = false }) {
-                    Text("Cancel", color = Color.White)
-                }
+        ReaderNoteEditorDialog(
+            selectedSlice = selectedSlice,
+            initialNoteText = selection.existingHighlight?.noteText.orEmpty(),
+            initialImagePath = selection.existingHighlight?.imagePath,
+            initialApplyToEntireBook = selection.existingHighlight?.applyToEntireBook ?: false,
+            onDismiss = { showNoteDialog = false },
+            onSave = { noteText, imagePath, applyEverywhere ->
+                onSaveNote(
+                    selection.startOffset,
+                    selection.endOffset,
+                    selectedSlice,
+                    activeStyle,
+                    activeColorArgb,
+                    noteText,
+                    imagePath,
+                    applyEverywhere
+                )
+                showNoteDialog = false
+                onDismiss()
             }
         )
     }
+}
+
+@Composable
+fun ReaderNoteEditorDialog(
+    selectedSlice: String,
+    initialNoteText: String,
+    initialImagePath: String?,
+    initialApplyToEntireBook: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (noteText: String, imagePath: String?, applyToEntireBook: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var noteDraft by remember { mutableStateOf(initialNoteText) }
+    var attachedImagePath by remember { mutableStateOf(initialImagePath) }
+    var applyEverywhere by remember { mutableStateOf(initialApplyToEntireBook) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val savedPath = copyNoteImageToInternalStorage(context, uri)
+            if (savedPath != null) {
+                attachedImagePath = savedPath
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141414),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = { Text("Note", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = selectedSlice.take(140),
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    placeholder = { Text("Write your note…", color = Color.White.copy(alpha = 0.5f)) },
+                    minLines = 2,
+                    maxLines = 5,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Attach Picture row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
+                            .clickable { imagePicker.launch("image/*") }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Image,
+                            contentDescription = "Attach picture",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (attachedImagePath != null) "Change Picture" else "Attach Picture",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (!attachedImagePath.isNullOrBlank()) {
+                        Text(
+                            text = "Remove",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable { attachedImagePath = null }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (!attachedImagePath.isNullOrBlank() && File(attachedImagePath!!).exists()) {
+                    AsyncImage(
+                        model = File(attachedImagePath!!),
+                        contentDescription = "Note attachment",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                    )
+                }
+
+                // Highlight this word everywhere in this book
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { applyEverywhere = !applyEverywhere }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = applyEverywhere,
+                        onCheckedChange = { applyEverywhere = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = Color.White,
+                            uncheckedColor = Color.White.copy(alpha = 0.7f),
+                            checkmarkColor = Color.Black
+                        )
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Highlight this word everywhere in this book",
+                        color = Color.White,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(noteDraft.trim(), attachedImagePath, applyEverywhere) }) {
+                Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color.White)
+            }
+        }
+    )
+}
+
+private fun copyNoteImageToInternalStorage(context: Context, uri: Uri): String? {
+    return runCatching {
+        val dir = File(context.filesDir, "reader_note_images").apply { mkdirs() }
+        val outFile = File(dir, "note_${UUID.randomUUID()}.jpg")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+        if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+    }.getOrNull()
 }
 
 @Composable
@@ -370,8 +542,8 @@ private fun StyleToggleButton(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .size(width = 44.dp, height = 32.dp)
+            .clip(RoundedCornerShape(3.dp))
             .background(if (active) Color.White.copy(alpha = 0.22f) else Color.Transparent)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
@@ -379,7 +551,8 @@ private fun StyleToggleButton(
         Text(
             text = label,
             color = Color.White,
-            fontSize = 15.sp,
+            fontSize = 16.sp,
+            fontFamily = FontFamily.Serif,
             fontWeight = if (isSolid || active) FontWeight.Bold else FontWeight.Medium,
             textDecoration = decoration
         )
@@ -394,9 +567,9 @@ private fun HighlightActionLabel(label: String, onClick: () -> Unit) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .padding(horizontal = 7.dp, vertical = 8.dp)
     )
 }
 
@@ -424,9 +597,9 @@ private fun CustomHighlightColorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(previewColor)
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                 )
                 ColorChannelSlider("Red", red) { red = it }
                 ColorChannelSlider("Green", green) { green = it }
@@ -469,82 +642,174 @@ private fun ColorChannelSlider(label: String, value: Float, onValueChange: (Floa
 }
 
 /**
- * Floating speech-bubble note popover overlaid cleanly over the reading canvas
+ * Floating speech-bubble note popover anchored directly above or below the exact noted word
  * without dim-masking the screen; auto-dismissed by OmniReaderScreen on scroll.
  */
 @Composable
 fun ReaderNotePopupCard(
     highlight: ReaderHighlightEntity,
+    anchorOffset: Offset? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onOpenImage: (String) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val noteBg = Color(0xFFF3E58D)
     val noteInk = Color(0xFF141414)
+    val density = LocalDensity.current
+    var cardHeightPx by remember { mutableIntStateOf(with(density) { 120.dp.roundToPx() }) }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
     ) {
+        val screenWidthPx = with(density) { maxWidth.toPx() }
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+        val sidePadPx = with(density) { 16.dp.toPx() }
+        val caretW = with(density) { 16.dp.toPx() }
+        val caretH = with(density) { 9.dp.toPx() }
+        val topSafePx = with(density) { 36.dp.toPx() }
+        val bottomSafePx = with(density) { 48.dp.toPx() }
+
+        val anchorX = anchorOffset?.x ?: (screenWidthPx * 0.5f)
+        val anchorY = anchorOffset?.y ?: (screenHeightPx * 0.5f)
+        val placeAbove = (anchorY - cardHeightPx - caretH) >= topSafePx
+        val yPx = if (placeAbove) {
+            (anchorY - cardHeightPx - caretH - with(density) { 4.dp.toPx() })
+                .coerceIn(topSafePx, (screenHeightPx - cardHeightPx - caretH - bottomSafePx).coerceAtLeast(topSafePx))
+        } else {
+            (anchorY + with(density) { 26.dp.toPx() })
+                .coerceIn(topSafePx, (screenHeightPx - cardHeightPx - caretH - bottomSafePx).coerceAtLeast(topSafePx))
+        }
+        val caretStartPx = (anchorX - sidePadPx - caretW / 2f)
+            .coerceIn(with(density) { 14.dp.toPx() }, (screenWidthPx - sidePadPx * 2f - caretW - with(density) { 14.dp.toPx() }).coerceAtLeast(14f))
+        val caretStartDp = with(density) { caretStartPx.toDp() }
+
         Column(
             modifier = Modifier
+                .offset { IntOffset(0, yPx.roundToInt()) }
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(noteBg)
-                .clickable { onEdit() }
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp)
         ) {
-            Text(
-                text = highlight.noteText?.takeIf { it.isNotBlank() } ?: highlight.selectedText,
-                color = noteInk,
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                fontFamily = FontFamily.Serif
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Edit",
-                    color = noteInk.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+            if (!placeAbove) {
+                Canvas(
                     modifier = Modifier
-                        .clickable { onEdit() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                Text(
-                    text = "Delete",
-                    color = noteInk.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clickable {
-                            onDelete()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = noteInk, modifier = Modifier.size(16.dp))
+                        .padding(start = caretStartDp)
+                        .size(width = 16.dp, height = 9.dp)
+                ) {
+                    val path = Path().apply {
+                        moveTo(size.width / 2f, 0f)
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(path, color = noteBg)
                 }
             }
-        }
-        // Subtle downward speech-bubble pointer triangle
-        Canvas(modifier = Modifier.size(width = 16.dp, height = 8.dp)) {
-            val path = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(size.width, 0f)
-                lineTo(size.width / 2f, size.height)
-                close()
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = noteBg,
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { if (it.height > 0) cardHeightPx = it.height }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onEdit
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    if (highlight.applyToEntireBook) {
+                        Text(
+                            text = "${highlight.selectedText} · Everywhere in book",
+                            color = noteInk.copy(alpha = 0.68f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Text(
+                        text = highlight.noteText?.takeIf { it.isNotBlank() } ?: highlight.selectedText,
+                        color = noteInk,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        fontFamily = FontFamily.Serif
+                    )
+                    val imgPath = highlight.imagePath
+                    if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
+                        Spacer(Modifier.height(8.dp))
+                        AsyncImage(
+                            model = File(imgPath),
+                            contentDescription = "Note image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .clickable { onOpenImage(imgPath) }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Edit",
+                            color = noteInk.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable { onEdit() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        Text(
+                            text = "Delete",
+                            color = noteInk.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable {
+                                    onDelete()
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = noteInk, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
-            drawPath(path, color = noteBg)
+
+            if (placeAbove) {
+                Canvas(
+                    modifier = Modifier
+                        .padding(start = caretStartDp)
+                        .size(width = 16.dp, height = 9.dp)
+                ) {
+                    val path = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width / 2f, size.height)
+                        close()
+                    }
+                    drawPath(path, color = noteBg)
+                }
+            }
         }
     }
 }
