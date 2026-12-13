@@ -249,8 +249,8 @@ fun OmniReaderScreen(
                     runCatching {
                         val existing = repository.getMediaByIdOnce(mediaId)
                         if (existing != null) {
-                            val nextStatus = if (existing.status == TrackingStatus.PLAN_TO_WATCH) {
-                                TrackingStatus.WATCHING
+                            val nextStatus = if (existing.status == TrackingStatus.PLAN_TO_TRACK) {
+                                TrackingStatus.IN_PROGRESS
                             } else {
                                 existing.status
                             }
