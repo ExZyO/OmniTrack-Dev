@@ -165,7 +165,22 @@ object NativeEpubParser {
             } ?: throw IllegalStateException("Cannot open EPUB file")
         }
 
-        val parsed = ZipFile(localEpubFile).use { zip ->
+        val readiumSource = ReadiumEpubEngine.open(context, localEpubFile)
+        val parsed = if (readiumSource != null) {
+            readiumSource.use { src ->
+                runCatching {
+                    parseFromContainerSource(
+                        uriString = uriString,
+                        source = src,
+                        cacheRoot = cacheRoot,
+                        fontsDir = fontsDir,
+                        imagesDir = imagesDir
+                    )
+                }.getOrNull()
+            }
+        } else {
+            null
+        } ?: ZipFile(localEpubFile).use { zip ->
             parseOpenedZip(
                 uriString = uriString,
                 zip = zip,
@@ -374,6 +389,369 @@ object NativeEpubParser {
                 )
             }
         }.getOrDefault(QuickEpubInfo(null, null, null))
+    }
+
+    private suspend fun parseFromContainerSource(
+        uriString: String,
+        source: EpubContainerSource,
+        cacheRoot: File,
+        fontsDir: File,
+        imagesDir: File
+    ): ParsedEpubBook {
+        val extractedFontByPath = HashMap<String, String>()
+        val embeddedFonts = ArrayList<EpubEmbeddedFont>()
+
+        // 1. Extract embedded fonts via Readium (includes automatic IDPF & Adobe font de-obfuscation + WOFF1 conversion)
+        for (fontHref in source.fontHrefs) {
+            val lower = fontHref.lowercase()
+            if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
+                val safeName = fontHref.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val outFile = File(fontsDir, safeName)
+                if (!outFile.exists()) {
+                    val bytes = source.readBytes(fontHref)
+                    if (bytes != null && bytes.size > 128) {
+                        runCatching { FileOutputStream(outFile).use { it.write(bytes) } }
+                    }
+                }
+                if (outFile.exists() && outFile.length() > 128L) {
+                    extractedFontByPath[lower] = outFile.absolutePath
+                }
+            } else if (lower.endsWith(".woff")) {
+                val baseSafe = fontHref.substringAfterLast('/').substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val outFile = File(fontsDir, "$baseSafe.ttf")
+                if (!outFile.exists()) {
+                    val rawBytes = source.readBytes(fontHref)
+                    if (rawBytes != null && rawBytes.size > 44) {
+                        val sfnt = runCatching { decompressWoff1ToSfnt(rawBytes) }.getOrNull()
+                        if (sfnt != null && sfnt.size > 128) {
+                            runCatching { FileOutputStream(outFile).use { it.write(sfnt) } }
+                        }
+                    }
+                }
+                if (outFile.exists() && outFile.length() > 128L) {
+                    extractedFontByPath[lower] = outFile.absolutePath
+                }
+            }
+        }
+
+        // 2. Parse @font-face rules and class->font-family maps from all Readium CSS resources
+        val mappedFontPaths = HashSet<String>()
+        val cssClassFontMap = HashMap<String, String>()
+        val classRuleRegex = Regex("""\.([a-zA-Z0-9_-]+)\s*\{([^}]*)\}""")
+        for (cssHref in source.cssHrefs) {
+            val cssText = source.readText(cssHref) ?: continue
+            val cssDir = parentDir(cssHref)
+            FONT_FACE_BLOCK_REGEX.findAll(cssText).forEach { match ->
+                val block = match.groupValues[1]
+                val family = CSS_FONT_FAMILY_REGEX.find(block)?.groupValues?.get(1)?.trim()?.trim('"', '\'') ?: return@forEach
+                val isItalic = CSS_STYLE_ITALIC_REGEX.containsMatchIn(block)
+                val isBold = CSS_WEIGHT_BOLD_REGEX.containsMatchIn(block)
+                CSS_SRC_URL_REGEX.findAll(block).forEach { urlMatch ->
+                    val rawUrl = Uri.decode(urlMatch.groupValues[1].trim().substringBefore('?').substringBefore('#'))
+                    val resolved = resolveZipPath(cssDir, rawUrl).lowercase()
+                    val filePath = extractedFontByPath[resolved]
+                        ?: extractedFontByPath.entries.firstOrNull {
+                            it.key.endsWith("/${rawUrl.substringAfterLast('/').lowercase()}")
+                        }?.value
+                    if (filePath != null) {
+                        embeddedFonts.add(EpubEmbeddedFont(family, filePath, isItalic, isBold))
+                        mappedFontPaths.add(filePath)
+                    }
+                }
+            }
+            classRuleRegex.findAll(cssText).forEach { m ->
+                val cls = m.groupValues[1]
+                val body = m.groupValues[2]
+                val ff = CSS_FONT_FAMILY_REGEX.find(body)?.groupValues?.get(1)?.split(',')?.firstOrNull()?.trim()?.trim('"', '\'')
+                if (!ff.isNullOrBlank()) {
+                    cssClassFontMap[cls] = ff
+                }
+            }
+        }
+        extractedFontByPath.forEach { (fontPath, filePath) ->
+            if (filePath !in mappedFontPaths) {
+                val baseName = fontPath.substringAfterLast('/').substringBeforeLast('.')
+                val lower = baseName.lowercase()
+                embeddedFonts.add(
+                    EpubEmbeddedFont(
+                        familyName = baseName,
+                        filePath = filePath,
+                        isItalic = "italic" in lower || "oblique" in lower,
+                        isBold = "bold" in lower
+                    )
+                )
+            }
+        }
+
+        // 3. Walk Readium readingOrder in exact spine sequence
+        val allBlocks = ArrayList<EpubBlock>(2048)
+        val chapters = ArrayList<EpubChapter>()
+        val illustrations = ArrayList<EpubIllustration>()
+        val extractedImageCache = HashMap<String, String>()
+        var cumulativeWords = 0
+
+        suspend fun extractSourceImage(resolvedHref: String, seqNum: Int): String? {
+            val key = resolvedHref.lowercase()
+            extractedImageCache[key]?.let { return it }
+            val bytes = source.readBytes(resolvedHref) ?: return null
+            if (bytes.size < 256) return null
+            val ext = resolvedHref.substringAfterLast('.', "jpg").lowercase().take(5)
+            val outFile = File(imagesDir, "illus_${seqNum.toString().padStart(4, '0')}.$ext")
+            runCatching { FileOutputStream(outFile).use { it.write(bytes) } }.onFailure { return null }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+            if (bounds.outWidth in 1..47 && bounds.outHeight in 1..47) {
+                outFile.delete()
+                return null
+            }
+            extractedImageCache[key] = outFile.absolutePath
+            return outFile.absolutePath
+        }
+
+        source.readingOrderHrefs.forEachIndexed { spineIdx, chapterHref ->
+            val html = source.readText(chapterHref) ?: return@forEachIndexed
+            val chapterDir = parentDir(chapterHref)
+            val doc = Jsoup.parse(html)
+            val body = doc.body() ?: return@forEachIndexed
+
+            val headingCandidate = body.selectFirst("h1, h2, h3")?.text()?.trim()?.takeIf { it.isNotBlank() && it.length <= 120 }
+            val decodedHref = runCatching { Uri.decode(chapterHref) }.getOrDefault(chapterHref)
+            val tocTitle = source.tocTitleByHref[chapterHref.lowercase()]
+                ?: source.tocTitleByHref[decodedHref.lowercase()]
+            val chapterTitle = tocTitle
+                ?: headingCandidate
+                ?: doc.title().trim().takeIf { it.isNotBlank() && !it.equals("unknown", true) }
+                ?: "Section ${spineIdx + 1}"
+
+            val startBlockIdx = allBlocks.size
+            val chapterIndex = chapters.size
+            var chapterWords = 0
+
+            // Pre-extract chapter images cleanly in suspend context before recursive DOM walk
+            val pendingChapterImages = LinkedHashMap<String, String>()
+            body.select("img").forEach { img ->
+                val src = img.attr("src")
+                if (src.isNotBlank() && !src.startsWith("data:", true)) {
+                    val resolved = resolveZipPath(chapterDir, Uri.decode(src.substringBefore('#')))
+                    if (resolved.lowercase() !in pendingChapterImages) {
+                        val path = extractSourceImage(resolved, illustrations.size + pendingChapterImages.size + 1)
+                        if (path != null) pendingChapterImages[resolved.lowercase()] = path
+                    }
+                }
+            }
+            body.select("svg image").forEach { img ->
+                val src = img.attr("xlink:href").ifBlank { img.attr("href") }
+                if (src.isNotBlank() && !src.startsWith("data:", true)) {
+                    val resolved = resolveZipPath(chapterDir, Uri.decode(src.substringBefore('#')))
+                    if (resolved.lowercase() !in pendingChapterImages) {
+                        val path = extractSourceImage(resolved, illustrations.size + pendingChapterImages.size + 1)
+                        if (path != null) pendingChapterImages[resolved.lowercase()] = path
+                    }
+                }
+            }
+
+            fun registerIllustration(rawSrc: String, altCaption: String) {
+                if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return
+                val resolved = resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
+                val imageFilePath = pendingChapterImages[resolved.lowercase()]
+                    ?: extractedImageCache[resolved.lowercase()]
+                    ?: return
+                val illusIdx = illustrations.size
+                val blockIdxInBook = allBlocks.size
+                val fileName = resolved.substringAfterLast('/')
+                illustrations.add(
+                    EpubIllustration(
+                        index = illusIdx,
+                        chapterIndex = chapterIndex,
+                        chapterTitle = chapterTitle,
+                        blockIndexInBook = blockIdxInBook,
+                        filePath = imageFilePath,
+                        fileName = fileName,
+                        caption = altCaption.trim()
+                    )
+                )
+                allBlocks.add(
+                    EpubBlock.Illustration(
+                        chapterIndex = chapterIndex,
+                        illustrationIndex = illusIdx,
+                        filePath = imageFilePath,
+                        caption = altCaption.trim()
+                    )
+                )
+            }
+
+            fun extractNodeBlocks(container: Element) {
+                for (child in container.children()) {
+                    val tag = child.tagName().lowercase()
+                    when (tag) {
+                        "h1", "h2", "h3", "h4" -> {
+                            val txt = child.text().trim()
+                            if (txt.isNotBlank()) {
+                                val level = tag.substring(1).toIntOrNull() ?: 2
+                                val ff = resolveElementFontFamily(child, cssClassFontMap)
+                                allBlocks.add(EpubBlock.Heading(chapterIndex, level, txt, ff))
+                                chapterWords += countWords(txt)
+                            }
+                            child.select("img").forEach { img -> registerIllustration(img.attr("src"), img.attr("alt")) }
+                        }
+                        "hr" -> allBlocks.add(EpubBlock.Divider(chapterIndex))
+                        "img" -> registerIllustration(child.attr("src"), child.attr("alt"))
+                        "svg" -> child.select("image").forEach { img ->
+                            registerIllustration(img.attr("xlink:href").ifBlank { img.attr("href") }, "")
+                        }
+                        "figure" -> {
+                            val cap = child.selectFirst("figcaption")?.text().orEmpty()
+                            child.select("img").forEach { img -> registerIllustration(img.attr("src"), cap.ifBlank { img.attr("alt") }) }
+                            child.select("svg image").forEach { img ->
+                                registerIllustration(img.attr("xlink:href").ifBlank { img.attr("href") }, cap)
+                            }
+                        }
+                        "p", "blockquote", "li", "pre", "dt", "dd" -> {
+                            val imgs = child.select("img")
+                            val svgImgs = child.select("svg image")
+                            val (text, spans) = extractFormattedText(child, cssClassFontMap, defaultMonospace = tag == "pre")
+                            val trimmed = text.trim()
+                            if (trimmed.isNotBlank()) {
+                                val leadingTrim = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                                val adjustedSpans = spans.mapNotNull { sp ->
+                                    val ns = (sp.start - leadingTrim).coerceIn(0, trimmed.length)
+                                    val ne = (sp.end - leadingTrim).coerceIn(ns, trimmed.length)
+                                    if (ne > ns) sp.copy(start = ns, end = ne) else null
+                                }
+                                val styleAttr = child.attr("style").lowercase()
+                                val clsLower = child.className().lowercase()
+                                val centered = "text-align:center" in styleAttr || "text-align: center" in styleAttr ||
+                                    "center" in clsLower || "title" in clsLower
+                                val blockFf = resolveElementFontFamily(child, cssClassFontMap)
+                                allBlocks.add(
+                                    EpubBlock.Paragraph(
+                                        chapterIndex = chapterIndex,
+                                        text = trimmed,
+                                        spans = adjustedSpans,
+                                        isQuote = tag == "blockquote",
+                                        isCentered = centered,
+                                        fontFamily = blockFf
+                                    )
+                                )
+                                chapterWords += countWords(trimmed)
+                            }
+                            imgs.forEach { img -> registerIllustration(img.attr("src"), img.attr("alt")) }
+                            svgImgs.forEach { img -> registerIllustration(img.attr("xlink:href").ifBlank { img.attr("href") }, "") }
+                        }
+                        "div", "section", "article", "main", "header", "footer", "aside", "ul", "ol", "dl", "table", "tbody", "tr", "td", "th" -> {
+                            val hasBlockChildren = child.children().any {
+                                it.tagName().lowercase() in setOf(
+                                    "p", "div", "section", "article", "h1", "h2", "h3", "h4",
+                                    "blockquote", "ul", "ol", "dl", "dt", "dd", "li", "figure", "hr", "img", "svg", "pre", "table", "tr"
+                                )
+                            }
+                            if (hasBlockChildren) {
+                                extractNodeBlocks(child)
+                            } else {
+                                val (text, spans) = extractFormattedText(child, cssClassFontMap)
+                                val trimmed = text.trim()
+                                if (trimmed.isNotBlank()) {
+                                    val leadingTrim = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                                    val adjustedSpans = spans.mapNotNull { sp ->
+                                        val ns = (sp.start - leadingTrim).coerceIn(0, trimmed.length)
+                                        val ne = (sp.end - leadingTrim).coerceIn(ns, trimmed.length)
+                                        if (ne > ns) sp.copy(start = ns, end = ne) else null
+                                    }
+                                    val blockFf = resolveElementFontFamily(child, cssClassFontMap)
+                                    allBlocks.add(
+                                        EpubBlock.Paragraph(
+                                            chapterIndex = chapterIndex,
+                                            text = trimmed,
+                                            spans = adjustedSpans,
+                                            fontFamily = blockFf
+                                        )
+                                    )
+                                    chapterWords += countWords(trimmed)
+                                }
+                            }
+                        }
+                        else -> {
+                            if (child.children().isNotEmpty()) extractNodeBlocks(child)
+                        }
+                    }
+                }
+            }
+
+            extractNodeBlocks(body)
+
+            if (allBlocks.size == startBlockIdx) {
+                val rawBodyText = body.text().trim()
+                if (rawBodyText.isNotBlank()) {
+                    allBlocks.add(EpubBlock.Paragraph(chapterIndex, rawBodyText))
+                    chapterWords += countWords(rawBodyText)
+                }
+            }
+
+            if (allBlocks.size > startBlockIdx) {
+                val isStory = isStoryChapterTitle(chapterTitle, chapterWords, spineIdx)
+                val detectedNum = detectChapterNumber(chapterTitle)
+                chapters.add(
+                    EpubChapter(
+                        index = chapterIndex,
+                        title = chapterTitle,
+                        detectedChapterNumber = detectedNum,
+                        isStoryChapter = isStory,
+                        startBlockIndex = startBlockIdx,
+                        blockCount = allBlocks.size - startBlockIdx,
+                        wordCount = chapterWords,
+                        cumulativeWordsBefore = cumulativeWords
+                    )
+                )
+                cumulativeWords += chapterWords
+            }
+        }
+
+        // Prepend cover illustration as #1 if not already included in spine
+        val coverHref = source.coverHref
+        if (coverHref != null && extractedImageCache[coverHref.lowercase()] == null) {
+            val coverFile = extractSourceImage(coverHref, 0)
+            if (coverFile != null) {
+                val reindexed = ArrayList<EpubIllustration>(illustrations.size + 1)
+                reindexed.add(
+                    EpubIllustration(
+                        index = 0,
+                        chapterIndex = 0,
+                        chapterTitle = "Cover",
+                        blockIndexInBook = 0,
+                        filePath = coverFile,
+                        fileName = coverHref.substringAfterLast('/'),
+                        caption = "Cover"
+                    )
+                )
+                illustrations.forEachIndexed { idx, old ->
+                    reindexed.add(old.copy(index = idx + 1))
+                }
+                for (i in allBlocks.indices) {
+                    val b = allBlocks[i]
+                    if (b is EpubBlock.Illustration) {
+                        allBlocks[i] = b.copy(illustrationIndex = b.illustrationIndex + 1)
+                    }
+                }
+                illustrations.clear()
+                illustrations.addAll(reindexed)
+            }
+        }
+
+        if (allBlocks.isEmpty()) {
+            throw IllegalStateException("Readium parsed zero blocks; falling back to zip parser")
+        }
+
+        return ParsedEpubBook(
+            uri = uriString,
+            title = source.title,
+            author = source.author,
+            totalWords = cumulativeWords,
+            chapters = chapters,
+            blocks = allBlocks,
+            illustrations = illustrations,
+            embeddedFonts = embeddedFonts,
+            cacheDirPath = cacheRoot.absolutePath
+        )
     }
 
     private fun parseOpenedZip(

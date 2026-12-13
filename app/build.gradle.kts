@@ -126,6 +126,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -163,6 +164,9 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.gif)
     implementation(libs.telephoto.zoomable.coil3)
+    implementation(libs.readium.shared)
+    implementation(libs.readium.streamer)
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.okhttp)
 
     // Haze for Liquid Glass Backdrop Blur

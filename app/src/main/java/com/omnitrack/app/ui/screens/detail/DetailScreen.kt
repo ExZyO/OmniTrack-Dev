@@ -2547,7 +2547,7 @@ private fun LazyListScope.detailTrackingSectionItem(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        if (readerThemeSettings.useBuiltInReaderByDefault) {
+                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
                             ExternalAppLauncher.launchEpubUri(
@@ -4608,7 +4608,7 @@ private fun DetailNavSheetOverlay(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        if (readerThemeSettings.useBuiltInReaderByDefault) {
+                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
                             ExternalAppLauncher.launchEpubUri(
