@@ -76,6 +76,8 @@ import kotlinx.coroutines.launch
 fun LocalBooksSettingsScreen(
     onBack: () -> Unit,
     onOpenLocalBookPicker: () -> Unit = {},
+    onOpenBackupImport: () -> Unit = {},
+    onOpenGlobalNameReplacement: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -303,6 +305,42 @@ fun LocalBooksSettingsScreen(
                     )
                 }
                 Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenBackupImport)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Import Reader Data (.mrpro)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Import bookmarks, highlights, notes, daily history, positions, and rules",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Import", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenGlobalNameReplacement)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Global Name Replacement", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Manage live text replacement rules across all books in OmniTrack",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Manage", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier

@@ -2033,8 +2033,15 @@ private fun LibraryPagerPageContent(
         val q = modalState.debouncedSearchQuery.trim().lowercase()
         val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
 
+        val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
+        fun collectAllMembers(gid: Long, seen: MutableSet<Long>, out: MutableList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>) {
+            if (!seen.add(gid)) return
+            orderedMembersByGroupId[gid].orEmpty().forEach { out.add(it) }
+            childrenByParent[gid].orEmpty().forEach { child -> collectAllMembers(child.id, seen, out) }
+        }
         val models = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
-            val members = orderedMembersByGroupId[g.id].orEmpty()
+            val members = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
+            collectAllMembers(g.id, HashSet(), members)
             val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
             val showInTab = if (q.isNotEmpty()) {
                 g.name.lowercase().contains(q) && (isAllTab || matchingMembersInTab.isNotEmpty())

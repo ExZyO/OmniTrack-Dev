@@ -114,6 +114,10 @@ import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.TriStateFilter
 import com.omnitrack.app.ui.components.AddToLibraryOrganizeSheet
 import com.omnitrack.app.ui.components.ArtworkPickerBottomSheet
+import com.omnitrack.app.ui.components.LibraryGroupCardModel
+import com.omnitrack.app.ui.components.LibraryGroupGridCard
+import com.omnitrack.app.ui.components.LibraryGroupListRow
+import com.omnitrack.app.ui.components.LibraryGroupPreviewItem
 import com.omnitrack.app.ui.components.MediaCard
 import com.omnitrack.app.ui.components.MultiSelectBottomActionDock
 import com.omnitrack.app.ui.components.MultiSelectCategoriesSheet
@@ -165,6 +169,7 @@ fun LibraryGroupDetailScreen(
         initial = PreferenceManager.cachedPerGroupViewSettings
     )
     val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
+    val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
 
     val hasCustomOverride = remember(perGroupViewSettings, groupId) {
         perGroupViewSettings.containsKey(groupId)
@@ -178,8 +183,48 @@ fun LibraryGroupDetailScreen(
     val childGroups = remember(allGroups, groupId) {
         allGroups.filter { it.parentGroupId == groupId }.sortedBy { it.name.lowercase() }
     }
-    val memberCountByGroupId = remember(allMemberships) {
-        allMemberships.groupingBy { it.groupId }.eachCount()
+    val childGroupModels = remember(childGroups, allGroups, allMemberships, homeUiState.allMediaSummaries) {
+        if (childGroups.isEmpty()) emptyList()
+        else {
+            val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
+            val membersByGid = allMemberships.groupBy { it.groupId }
+            val childrenByParent = allGroups.groupBy { it.parentGroupId }
+            fun collectDescendantMediaIds(gid: Long, seen: MutableSet<Long>, out: MutableList<Long>) {
+                if (!seen.add(gid)) return
+                membersByGid[gid].orEmpty().sortedBy { it.position }.forEach { out.add(it.mediaId) }
+                childrenByParent[gid].orEmpty().forEach { child -> collectDescendantMediaIds(child.id, seen, out) }
+            }
+            childGroups.map { cg ->
+                val collectedIds = ArrayList<Long>()
+                collectDescendantMediaIds(cg.id, HashSet(), collectedIds)
+                val distinctIds = collectedIds.distinct()
+                val previewSummaries = distinctIds.mapNotNull { summaryById[it] }.take(4)
+                val previewItems = previewSummaries.map { s ->
+                    LibraryGroupPreviewItem(
+                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
+                        title = s.title,
+                        author = s.bookAuthor,
+                        mediaType = s.mediaType,
+                        isCustomEntry = s.isCustomEntry,
+                        localEpubUri = s.localEpubUri,
+                        platform = s.platform,
+                        fanficFandom = s.fanficPrimaryFandom,
+                        fanficSiteCode = s.fanficSourceSite,
+                        fanficRating = s.fanficRating,
+                        fanficWordCount = s.fanficWordCount,
+                        fanficIsCrossover = s.fanficIsCrossover
+                    )
+                }
+                LibraryGroupCardModel(
+                    groupId = cg.id,
+                    name = cg.name,
+                    itemCount = distinctIds.size,
+                    previewCoverUrls = previewItems.mapNotNull { it.coverUrl },
+                    updatedAtMs = cg.updatedAtMs,
+                    previewItems = previewItems
+                )
+            }
+        }
     }
     val memberItems = remember(homeUiState.allMediaSummaries, allMemberships, groupId) {
         val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
@@ -470,53 +515,6 @@ fun LibraryGroupDetailScreen(
             )
         }
 
-        if (childGroups.isNotEmpty() && !isReorderMode && group != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Subgroups",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 2.dp)
-                )
-                childGroups.forEach { child ->
-                    val childCount = memberCountByGroupId[child.id] ?: 0
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DarkSurfaceCard)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(10.dp))
-                            .clickable { onGroupClick(child.id) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = child.name,
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "$childCount ${if (childCount == 1) "item" else "items"}",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-        }
-
         when {
             group == null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -619,6 +617,18 @@ fun LibraryGroupDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (childGroupModels.isNotEmpty()) {
+                        gridItemsIndexed(
+                            items = childGroupModels,
+                            key = { _, grp -> "subgrp_grid_${grp.groupId}" }
+                        ) { _, grp ->
+                            LibraryGroupGridCard(
+                                group = grp,
+                                style = libSettings.groupCardStyle,
+                                onClick = { onGroupClick(grp.groupId) }
+                            )
+                        }
+                    }
                     gridItemsIndexed(
                         items = displayedMembers,
                         key = { _, it -> "grp_grid_${it.id}" }
@@ -674,6 +684,18 @@ fun LibraryGroupDetailScreen(
                     ),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (childGroupModels.isNotEmpty()) {
+                        items(
+                            items = childGroupModels,
+                            key = { "subgrp_list_${it.groupId}" }
+                        ) { grp ->
+                            LibraryGroupListRow(
+                                group = grp,
+                                style = libSettings.groupCardStyle,
+                                onClick = { onGroupClick(grp.groupId) }
+                            )
+                        }
+                    }
                     items(
                         items = displayedMembers,
                         key = { "grp_row_${it.id}" }

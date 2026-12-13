@@ -51,6 +51,7 @@ fun ReaderTypographySheet(
     settings: ReaderThemeSettings,
     embeddedFontNames: List<String>,
     onUpdateSettings: (ReaderThemeSettings) -> Unit,
+    onCommitSettings: (ReaderThemeSettings) -> Unit = onUpdateSettings,
     onPickCustomFontFolder: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -99,7 +100,11 @@ fun ReaderTypographySheet(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onUpdateSettings(ReaderThemeSettings()) }
+                                .clickable {
+                                    val def = ReaderThemeSettings()
+                                    onUpdateSettings(def)
+                                    onCommitSettings(def)
+                                }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                         IconButton(onClick = onDismiss) {
@@ -127,7 +132,9 @@ fun ReaderTypographySheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StepButton("-1") {
                             val next = (settings.fontSizeSp - 1f).coerceIn(12f, 42.9f)
-                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                            val updated = settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
                         }
                         Slider(
                             value = wholeSp.toFloat(),
@@ -135,6 +142,7 @@ fun ReaderTypographySheet(
                                 val combined = newWhole.roundToInt().coerceIn(12, 42) + fineTenth / 10f
                                 onUpdateSettings(settings.copy(fontSizeSp = combined))
                             },
+                            onValueChangeFinished = { onCommitSettings(settings) },
                             valueRange = 12f..42f,
                             steps = 29,
                             colors = readerSliderColors(),
@@ -142,7 +150,9 @@ fun ReaderTypographySheet(
                         )
                         StepButton("+1") {
                             val next = (settings.fontSizeSp + 1f).coerceIn(12f, 42.9f)
-                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                            val updated = settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
                         }
                     }
 
@@ -165,7 +175,9 @@ fun ReaderTypographySheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StepButton("-0.1") {
                             val next = (settings.fontSizeSp - 0.1f).coerceIn(12f, 42.9f)
-                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                            val updated = settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
                         }
                         Slider(
                             value = fineTenth.toFloat(),
@@ -173,6 +185,7 @@ fun ReaderTypographySheet(
                                 val combined = wholeSp + newTenth.roundToInt().coerceIn(0, 9) / 10f
                                 onUpdateSettings(settings.copy(fontSizeSp = combined))
                             },
+                            onValueChangeFinished = { onCommitSettings(settings) },
                             valueRange = 0f..9f,
                             steps = 8,
                             colors = readerSliderColors(),
@@ -180,7 +193,9 @@ fun ReaderTypographySheet(
                         )
                         StepButton("+0.1") {
                             val next = (settings.fontSizeSp + 0.1f).coerceIn(12f, 42.9f)
-                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                            val updated = settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
                         }
                     }
 
@@ -279,6 +294,7 @@ fun ReaderTypographySheet(
                     Slider(
                         value = settings.lineHeightMultiplier,
                         onValueChange = { onUpdateSettings(settings.copy(lineHeightMultiplier = it)) },
+                        onValueChangeFinished = { onCommitSettings(settings) },
                         valueRange = 1.1f..2.2f,
                         colors = readerSliderColors()
                     )
@@ -293,6 +309,7 @@ fun ReaderTypographySheet(
                     Slider(
                         value = settings.horizontalMarginDp,
                         onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(8, 48).toFloat())) },
+                        onValueChangeFinished = { onCommitSettings(settings) },
                         valueRange = 8f..48f,
                         colors = readerSliderColors()
                     )

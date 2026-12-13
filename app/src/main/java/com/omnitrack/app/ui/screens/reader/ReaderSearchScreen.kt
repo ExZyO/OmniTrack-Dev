@@ -50,10 +50,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBookIndex
 import com.omnitrack.app.data.reader.ReaderSearchDirection
 import com.omnitrack.app.data.reader.ReaderSearchEngine
 import com.omnitrack.app.data.reader.ReaderSearchMatch
+import com.omnitrack.app.data.reader.ReaderTextReplacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -73,7 +75,8 @@ fun ReaderSearchScreen(
     onRemoveSearchHistoryItem: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
     onJumpToMatch: (ReaderSearchMatch) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
 ) {
     var query by remember { mutableStateOf("") }
     var direction by remember { mutableStateOf(ReaderSearchDirection.ALL) }
@@ -82,7 +85,7 @@ fun ReaderSearchScreen(
     var showHistoryView by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
 
-    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapterIndex) {
+    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapterIndex, compiledReplaceRules) {
         val q = query.trim()
         val idx = bookIndex
         if (q.isEmpty() || idx == null) {
@@ -90,8 +93,19 @@ fun ReaderSearchScreen(
             return@LaunchedEffect
         }
         matches = withContext(Dispatchers.Default) {
+            val searchable = if (compiledReplaceRules.isEmpty()) {
+                idx.searchChapters
+            } else {
+                idx.searchChapters.map { ch ->
+                    ch.copy(
+                        blocks = ch.blocks.map { blk ->
+                            blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
+                        }
+                    )
+                }
+            }
             ReaderSearchEngine.search(
-                chapters = idx.searchChapters,
+                chapters = searchable,
                 query = q,
                 currentChapterIndex = currentChapterIndex,
                 currentBlockIndex = 0,

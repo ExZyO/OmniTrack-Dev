@@ -22,6 +22,12 @@ interface ReaderSessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(session: ReaderSessionEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ReaderSessionEntity>)
+
     @Query("DELETE FROM reader_sessions WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
+
+    @Query("UPDATE reader_sessions SET epubUri = :targetUri WHERE epubUri = :pendingUri")
+    suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int
 }

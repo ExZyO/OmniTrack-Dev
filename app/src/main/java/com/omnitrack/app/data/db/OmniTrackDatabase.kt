@@ -19,6 +19,8 @@ import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
 import com.omnitrack.app.data.db.dao.ReaderHighlightDao
+import com.omnitrack.app.data.db.dao.ReaderPendingPositionDao
+import com.omnitrack.app.data.db.dao.ReaderReplaceRuleDao
 import com.omnitrack.app.data.db.dao.ReaderSessionDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
@@ -36,6 +38,8 @@ import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity
+import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
 import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -59,9 +63,11 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         LocalEpubFileEntity::class,
         ReaderBookmarkEntity::class,
         ReaderHighlightEntity::class,
-        ReaderSessionEntity::class
+        ReaderSessionEntity::class,
+        ReaderReplaceRuleEntity::class,
+        ReaderPendingPositionEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -83,6 +89,8 @@ abstract class OmniTrackDatabase : RoomDatabase() {
     abstract fun readerBookmarkDao(): ReaderBookmarkDao
     abstract fun readerHighlightDao(): ReaderHighlightDao
     abstract fun readerSessionDao(): ReaderSessionDao
+    abstract fun readerReplaceRuleDao(): ReaderReplaceRuleDao
+    abstract fun readerPendingPositionDao(): ReaderPendingPositionDao
 
     companion object {
         @Volatile
@@ -558,6 +566,39 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS reader_replace_rules (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        scopeKey TEXT NOT NULL DEFAULT 'GLOBAL',
+                        originalText TEXT NOT NULL,
+                        replacementText TEXT NOT NULL DEFAULT '',
+                        isRegex INTEGER NOT NULL DEFAULT 0,
+                        caseSensitive INTEGER NOT NULL DEFAULT 0,
+                        isTtsFilter INTEGER NOT NULL DEFAULT 0,
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        sortOrder INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reader_replace_rules_scopeKey ON reader_replace_rules(scopeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reader_replace_rules_isTtsFilter ON reader_replace_rules(isTtsFilter)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS reader_pending_positions (
+                        normalizedFileName TEXT NOT NULL PRIMARY KEY,
+                        chapterIndex INTEGER NOT NULL DEFAULT 0,
+                        charOffset INTEGER NOT NULL DEFAULT 0,
+                        progressPercent REAL NOT NULL DEFAULT 0.0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
@@ -565,7 +606,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
-            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35
         )
 
         fun getDatabase(context: Context): OmniTrackDatabase {

@@ -157,6 +157,7 @@ class EpubBookSession internal constructor(
             val searchList = ArrayList<SearchableChapter>(total)
             val allIllustrations = ArrayList<EpubIllustration>()
             val seenIllusPaths = HashSet<String>()
+            val imageChapterOccurrences = HashMap<String, Int>()
 
             // Include cover as #0 if available
             if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
@@ -199,12 +200,15 @@ class EpubBookSession internal constructor(
                     )
                 )
 
-                // Collect illustrations in exact reading order
+                // Collect illustrations in exact reading order (generically skipping decorative icons)
                 if (body != null) {
                     val imgSrcs = ArrayList<String>()
+                    val chapterUniquePaths = HashSet<String>()
                     body.select("img").forEach { img ->
                         val s = img.attr("src")
-                        if (s.isNotBlank() && !s.startsWith("data:", true)) imgSrcs.add(s)
+                        val alt = img.attr("alt").trim().lowercase()
+                        val isDeclaredIcon = alt in setOf("icon", "divider", "ornament", "spacer", "separator")
+                        if (!isDeclaredIcon && s.isNotBlank() && !s.startsWith("data:", true)) imgSrcs.add(s)
                     }
                     body.select("svg image").forEach { img ->
                         val s = img.attr("xlink:href").ifBlank { img.attr("href") }
@@ -213,6 +217,9 @@ class EpubBookSession internal constructor(
                     for (rawSrc in imgSrcs) {
                         val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
                         val filePath = extractImageOnDemand(resolved) ?: continue
+                        if (chapterUniquePaths.add(filePath)) {
+                            imageChapterOccurrences[filePath] = (imageChapterOccurrences[filePath] ?: 0) + 1
+                        }
                         if (seenIllusPaths.add(filePath)) {
                             allIllustrations.add(
                                 EpubIllustration(
@@ -234,13 +241,18 @@ class EpubBookSession internal constructor(
                 }
             }
 
+            // Generically filter out any repeated chapter emblem/divider appearing in 3+ distinct chapters
+            val filteredIllustrations = allIllustrations
+                .filter { illus -> (imageChapterOccurrences[illus.filePath] ?: 0) < 3 }
+                .mapIndexed { i, illus -> illus.copy(index = i) }
+
             val index = EpubBookIndex(
                 totalWords = totalWords,
                 totalChars = totalChars,
                 chapterWordCounts = wordCounts,
                 chapterCharCounts = charCounts,
                 searchChapters = searchList,
-                illustrations = allIllustrations
+                illustrations = filteredIllustrations
             )
             cachedIndex = index
             index

@@ -9,7 +9,17 @@ data class CssClassStyleInfo(
     val fontFamily: String? = null,
     val hasBorder: Boolean = false,
     val hasBoxBackground: Boolean = false,
-    val isCentered: Boolean = false
+    val isCentered: Boolean = false,
+    val textAlign: String? = null,
+    val isItalic: Boolean = false,
+    val isBold: Boolean = false,
+    val isUnderline: Boolean = false,
+    val isStrikethrough: Boolean = false,
+    val isSuperscript: Boolean = false,
+    val isSubscript: Boolean = false,
+    val isSmallCaps: Boolean = false,
+    val textColorArgb: Int? = null,
+    val fontSizeScale: Float? = null
 )
 
 data class ParsedChapterContent(
@@ -33,12 +43,89 @@ object EpubHtmlBlockParser {
     private val CSS_FONT_FAMILY_REGEX = Regex("""font-family\s*:\s*['"]?([^;'"]+)['"]?""", RegexOption.IGNORE_CASE)
     private val CSS_BORDER_REGEX = Regex("""border(?:-(?:top|bottom|left|right|style|width))?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
     private val CSS_BG_REGEX = Regex("""background(?:-color)?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
-    private val CSS_CENTER_REGEX = Regex("""text-align\s*:\s*center""", RegexOption.IGNORE_CASE)
+    private val CSS_TEXT_ALIGN_REGEX = Regex("""text-align\s*:\s*([a-zA-Z-]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_FONT_STYLE_REGEX = Regex("""font-style\s*:\s*([a-zA-Z-]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_FONT_WEIGHT_REGEX = Regex("""font-weight\s*:\s*([a-zA-Z0-9-]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_TEXT_DEC_REGEX = Regex("""text-decoration(?:-line)?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_VERT_ALIGN_REGEX = Regex("""vertical-align\s*:\s*([a-zA-Z0-9.%-]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_FONT_VARIANT_REGEX = Regex("""font-variant\s*:\s*([a-zA-Z-]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_COLOR_REGEX = Regex("""(?:^|[;\s])color\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_FONT_SIZE_REGEX = Regex("""font-size\s*:\s*([0-9.]+)\s*(em|rem|%)""", RegexOption.IGNORE_CASE)
+    private val CSS_RGB_REGEX = Regex("""rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)""", RegexOption.IGNORE_CASE)
     private val WORD_SPLIT_REGEX = Regex("""\s+""")
+
+    private val NAMED_ACCENT_COLORS = mapOf(
+        "blue" to 0xFF3B82F6.toInt(),
+        "royalblue" to 0xFF4169E1.toInt(),
+        "dodgerblue" to 0xFF1E90FF.toInt(),
+        "navy" to 0xFF4F7CAC.toInt(),
+        "red" to 0xFFEF4444.toInt(),
+        "crimson" to 0xFFDC143C.toInt(),
+        "darkred" to 0xFFC53030.toInt(),
+        "maroon" to 0xFFB83240.toInt(),
+        "green" to 0xFF22C55E.toInt(),
+        "darkgreen" to 0xFF2F855A.toInt(),
+        "purple" to 0xFFA855F7.toInt(),
+        "violet" to 0xFF8B5CF6.toInt(),
+        "orange" to 0xFFF97316.toInt(),
+        "gold" to 0xFFEAB308.toInt(),
+        "teal" to 0xFF14B8A6.toInt(),
+        "cyan" to 0xFF06B6D4.toInt(),
+        "magenta" to 0xFFD946EF.toInt(),
+        "brown" to 0xFFB45309.toInt()
+    )
 
     private val BOX_CLASS_HINTS = listOf(
         "box", "system", "window", "status", "scenario", "panel", "frame", "card", "message", "notice", "notification"
     )
+
+    private fun isInvisibleTrimChar(c: Char): Boolean {
+        return c.isWhitespace() || c == '\u00A0' || c == '\u200B' || c == '\uFEFF'
+    }
+
+    fun parseCssAccentColorArgb(raw: String): Int? {
+        val cleaned = raw.trim().lowercase().substringBefore("!important").trim()
+        if (cleaned.isBlank() || cleaned in setOf("inherit", "initial", "unset", "transparent", "currentcolor", "black", "white")) {
+            return null
+        }
+        NAMED_ACCENT_COLORS[cleaned]?.let { return it }
+        var r = -1
+        var g = -1
+        var b = -1
+        if (cleaned.startsWith("#")) {
+            val hex = cleaned.substring(1)
+            if (hex.length == 3 && hex.all { it in '0'..'9' || it in 'a'..'f' }) {
+                r = "${hex[0]}${hex[0]}".toInt(16)
+                g = "${hex[1]}${hex[1]}".toInt(16)
+                b = "${hex[2]}${hex[2]}".toInt(16)
+            } else if (hex.length == 6 && hex.all { it in '0'..'9' || it in 'a'..'f' }) {
+                r = hex.substring(0, 2).toInt(16)
+                g = hex.substring(2, 4).toInt(16)
+                b = hex.substring(4, 6).toInt(16)
+            }
+        } else {
+            val m = CSS_RGB_REGEX.find(cleaned)
+            if (m != null) {
+                r = m.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: -1
+                g = m.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: -1
+                b = m.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: -1
+            }
+        }
+        if (r < 0 || g < 0 || b < 0) return null
+        // Skip near-black and near-white so OLED/dark and light themes stay legible
+        if (r < 35 && g < 35 && b < 35) return null
+        if (r > 220 && g > 220 && b > 220) return null
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun parseCssFontSizeScale(cssBody: String): Float? {
+        val m = CSS_FONT_SIZE_REGEX.find(cssBody) ?: return null
+        val num = m.groupValues[1].toFloatOrNull() ?: return null
+        val unit = m.groupValues[2].lowercase()
+        val scale = if (unit == "%") num / 100f else num
+        if (scale in 0.94f..1.06f) return null
+        return scale.coerceIn(0.7f, 1.6f)
+    }
 
     fun parseCssClassStyles(cssTexts: List<String>): Map<String, CssClassStyleInfo> {
         val map = HashMap<String, CssClassStyleInfo>()
@@ -54,20 +141,48 @@ object EpubHtmlBlockParser {
                     borderVal != "none" &&
                     borderVal != "0" &&
                     borderVal != "0px" &&
-                    !borderVal.startsWith("0 ")
+                    !borderVal.startsWith("0 ") &&
+                    borderVal != "hidden"
                 val bgVal = CSS_BG_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
                 val hasBg = bgVal != null &&
                     bgVal != "none" &&
                     bgVal != "transparent" &&
                     bgVal != "inherit" &&
                     bgVal != "initial"
-                val centered = CSS_CENTER_REGEX.containsMatchIn(body)
+                val alignVal = CSS_TEXT_ALIGN_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                    ?.takeIf { it in setOf("center", "right", "left", "justify") }
+                val fontStyleVal = CSS_FONT_STYLE_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val isItalic = fontStyleVal == "italic" || fontStyleVal == "oblique"
+                val fontWeightVal = CSS_FONT_WEIGHT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val isBold = fontWeightVal == "bold" || fontWeightVal == "bolder" ||
+                    (fontWeightVal?.toIntOrNull()?.let { it >= 600 } == true)
+                val decVal = CSS_TEXT_DEC_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
+                val isUnderline = "underline" in decVal && "none" !in decVal
+                val isStrikethrough = "line-through" in decVal
+                val vertVal = CSS_VERT_ALIGN_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val isSup = vertVal == "super" || vertVal == "top"
+                val isSub = vertVal == "sub"
+                val isSmallCaps = CSS_FONT_VARIANT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase() == "small-caps"
+                val colorArgb = CSS_COLOR_REGEX.find(body)?.groupValues?.get(1)?.let { parseCssAccentColorArgb(it) }
+                val sizeScale = parseCssFontSizeScale(body)
+
                 val prev = map[cls]
+                val mergedAlign = alignVal ?: prev?.textAlign
                 map[cls] = CssClassStyleInfo(
                     fontFamily = ff ?: prev?.fontFamily,
                     hasBorder = hasBorder || (prev?.hasBorder == true),
                     hasBoxBackground = hasBg || (prev?.hasBoxBackground == true),
-                    isCentered = centered || (prev?.isCentered == true)
+                    isCentered = mergedAlign == "center" || (prev?.isCentered == true),
+                    textAlign = mergedAlign,
+                    isItalic = isItalic || (prev?.isItalic == true),
+                    isBold = isBold || (prev?.isBold == true),
+                    isUnderline = isUnderline || (prev?.isUnderline == true),
+                    isStrikethrough = isStrikethrough || (prev?.isStrikethrough == true),
+                    isSuperscript = isSup || (prev?.isSuperscript == true),
+                    isSubscript = isSub || (prev?.isSubscript == true),
+                    isSmallCaps = isSmallCaps || (prev?.isSmallCaps == true),
+                    textColorArgb = colorArgb ?: prev?.textColorArgb,
+                    fontSizeScale = sizeScale ?: prev?.fontSizeScale
                 )
             }
         }
@@ -76,7 +191,13 @@ object EpubHtmlBlockParser {
 
     fun isStyledBoxElement(el: Element, cssStyles: Map<String, CssClassStyleInfo>): Boolean {
         val tag = el.tagName().lowercase()
-        if (tag !in setOf("div", "section", "aside", "blockquote", "fieldset")) return false
+        if (tag == "fieldset") return true
+        if (tag !in setOf("div", "section", "aside", "blockquote")) return false
+        if (tag == "aside" && (el.attr("epub:type").contains("footnote", true) ||
+                el.id().startsWith("note", true) || el.id().startsWith("fn", true))
+        ) {
+            return false
+        }
         val style = el.attr("style").lowercase()
         val inlineBorder = CSS_BORDER_REGEX.find(style)?.groupValues?.get(1)?.trim()
         val hasInlineBorder = inlineBorder != null &&
@@ -128,6 +249,14 @@ object EpubHtmlBlockParser {
             )
         }
 
+        // Merge any per-chapter <style> tags on top of book-level CSS rules
+        val inlineStyleBlocks = doc.select("style").mapNotNull { it.data().takeIf { d -> d.isNotBlank() } }
+        val effectiveCssStyles = if (inlineStyleBlocks.isEmpty()) {
+            cssStyles
+        } else {
+            HashMap(cssStyles).apply { putAll(parseCssClassStyles(inlineStyleBlocks)) }
+        }
+
         val headingCandidate = body.selectFirst("h1, h2, h3")?.text()?.trim()
             ?.takeIf { it.isNotBlank() && it.length <= 120 }
         val chapterTitle = tocTitle
@@ -161,15 +290,22 @@ object EpubHtmlBlockParser {
             }
         }
 
-        fun registerImage(rawSrc: String, altCaption: String) {
+        fun registerImage(rawSrc: String, altCaption: String, styleAttr: String = "") {
             if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return
             val resolved = onResolveImage(rawSrc, altCaption) ?: return
+            val lowerAlt = altCaption.trim().lowercase()
+            val lowerStyle = styleAttr.lowercase()
+            val isExplicitSmallCss = !lowerStyle.contains("height:100%") && !lowerStyle.contains("height: 100%") &&
+                Regex("""(?:width|height)\s*:\s*(\d{1,3})\s*px""").find(lowerStyle)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it <= 140 } == true
+            val isIcon = lowerAlt in setOf("icon", "divider", "ornament", "spacer", "separator") || isExplicitSmallCss
             blocks.add(
                 EpubBlock.Illustration(
                     chapterIndex = chapterIndex,
                     illustrationIndex = resolved.first,
                     filePath = resolved.second,
-                    caption = altCaption.trim()
+                    caption = altCaption.trim(),
+                    isIcon = isIcon
                 )
             )
         }
@@ -182,57 +318,101 @@ object EpubHtmlBlockParser {
                     ?.takeIf { it.isNotBlank() }?.let { return it }
             }
             for (cls in el.classNames()) {
-                cssStyles[cls]?.fontFamily?.let { return it }
+                effectiveCssStyles[cls]?.fontFamily?.let { return it }
             }
             return null
         }
 
-        fun isCenteredElement(el: Element): Boolean {
-            val style = el.attr("style").lowercase()
-            if (CSS_CENTER_REGEX.containsMatchIn(style)) return true
-            val clsLower = el.className().lowercase()
-            if ("center" in clsLower || "title" in clsLower) return true
-            return el.classNames().any { cssStyles[it]?.isCentered == true }
+        fun resolveTextAlign(el: Element): String? {
+            var cur: Element? = el
+            var depth = 0
+            while (cur != null && depth < 6) {
+                val style = cur.attr("style")
+                if (style.isNotBlank()) {
+                    val inlineAlign = CSS_TEXT_ALIGN_REGEX.find(style)?.groupValues?.get(1)?.trim()?.lowercase()
+                    if (inlineAlign in setOf("center", "right", "left", "justify")) {
+                        return inlineAlign
+                    }
+                }
+                for (cls in cur.classNames()) {
+                    val info = effectiveCssStyles[cls]
+                    if (info?.textAlign != null) return info.textAlign
+                    if (info?.isCentered == true) return "center"
+                }
+                if (depth == 0) {
+                    val clsLower = cur.className().lowercase()
+                    if ("center" in clsLower || "title" in clsLower) return "center"
+                }
+                cur = cur.parent()
+                depth++
+            }
+            return null
         }
 
-        fun buildParagraphBlock(el: Element, defaultMonospace: Boolean = false): EpubBlock.Paragraph? {
-            val (text, spans) = extractFormattedText(el, cssStyles, defaultMonospace)
-            val trimmed = text.trim()
-            if (trimmed.isBlank()) return null
-            val leadingTrim = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        fun isCenteredElement(el: Element): Boolean = resolveTextAlign(el) == "center"
+
+        fun buildParagraphBlock(
+            el: Element,
+            defaultMonospace: Boolean = false,
+            isFootnote: Boolean = false,
+            isBlockquote: Boolean = false,
+            listPrefix: String? = null
+        ): EpubBlock.Paragraph? {
+            val (text, spans) = extractFormattedText(el, effectiveCssStyles, defaultMonospace)
+            val trimmed = text.trim(::isInvisibleTrimChar)
+            if (trimmed.isEmpty()) return null
+            val leadingTrim = text.indexOfFirst { !isInvisibleTrimChar(it) }.coerceAtLeast(0)
             val adjustedSpans = spans.mapNotNull { sp ->
                 val ns = (sp.start - leadingTrim).coerceIn(0, trimmed.length)
                 val ne = (sp.end - leadingTrim).coerceIn(ns, trimmed.length)
                 if (ne > ns) sp.copy(start = ns, end = ne) else null
             }
+            val align = resolveTextAlign(el)
             return EpubBlock.Paragraph(
                 chapterIndex = chapterIndex,
                 text = trimmed,
                 spans = adjustedSpans,
                 fontFamily = resolveElementFont(el),
-                isCentered = isCenteredElement(el)
+                isCentered = align == "center",
+                isRightAligned = align == "right",
+                isFootnote = isFootnote,
+                isBlockquote = isBlockquote,
+                listPrefix = listPrefix
             )
         }
 
-        fun extractBoxParagraphs(boxEl: Element): List<EpubBlock.Paragraph> {
+        fun extractBoxTitleAndParagraphs(boxEl: Element): Pair<String?, List<EpubBlock.Paragraph>> {
+            val directKids = boxEl.children()
+            var boxTitle: String? = null
+            var skippedHeadingEl: Element? = null
+            val firstKid = directKids.firstOrNull()
+            if (firstKid != null && firstKid.tagName().lowercase() in setOf("legend", "h1", "h2", "h3", "h4")) {
+                val t = firstKid.text().trim()
+                if (t.isNotBlank()) {
+                    boxTitle = t
+                    skippedHeadingEl = firstKid
+                }
+            }
+
             val inner = ArrayList<EpubBlock.Paragraph>()
             val leafBlocks = boxEl.select("p, h1, h2, h3, h4, li, tr")
             if (leafBlocks.isNotEmpty()) {
                 leafBlocks.forEach { child ->
+                    if (child === skippedHeadingEl) return@forEach
                     buildParagraphBlock(child)?.let { inner.add(it) }
                 }
             }
-            if (inner.isEmpty()) {
-                val (raw, spans) = extractFormattedText(boxEl, cssStyles, false)
-                val trimmed = raw.trim()
-                if (trimmed.isNotBlank()) {
-                    val lines = trimmed.split('\n').map { it.trim() }.filter { it.isNotBlank() }
+            if (inner.isEmpty() && boxTitle == null) {
+                val (raw, spans) = extractFormattedText(boxEl, effectiveCssStyles, false)
+                val trimmed = raw.trim(::isInvisibleTrimChar)
+                if (trimmed.isNotEmpty()) {
+                    val lines = trimmed.split('\n').map { it.trim(::isInvisibleTrimChar) }.filter { it.isNotEmpty() }
                     if (lines.size > 1) {
                         lines.forEach { ln ->
                             inner.add(EpubBlock.Paragraph(chapterIndex, ln, isCentered = isCenteredElement(boxEl)))
                         }
                     } else {
-                        val leadingTrim = raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                        val leadingTrim = raw.indexOfFirst { !isInvisibleTrimChar(it) }.coerceAtLeast(0)
                         val adjusted = spans.mapNotNull { sp ->
                             val ns = (sp.start - leadingTrim).coerceIn(0, trimmed.length)
                             val ne = (sp.end - leadingTrim).coerceIn(ns, trimmed.length)
@@ -250,27 +430,35 @@ object EpubHtmlBlockParser {
                     }
                 }
             }
-            return inner
+            return boxTitle to inner
         }
 
         fun walk(container: Element) {
             for (child in container.children()) {
                 val tag = child.tagName().lowercase()
                 when (tag) {
-                    "h1", "h2", "h3", "h4" -> {
+                    "h1", "h2", "h3", "h4", "h5", "h6" -> {
                         val txt = child.text().trim()
                         if (txt.isNotBlank()) {
                             val idx = blocks.size
                             recordAnchors(child, idx)
                             val level = tag.substring(1).toIntOrNull() ?: 2
-                            blocks.add(EpubBlock.Heading(chapterIndex, level, txt, resolveElementFont(child)))
+                            blocks.add(
+                                EpubBlock.Heading(
+                                    chapterIndex = chapterIndex,
+                                    level = level,
+                                    text = txt,
+                                    fontFamily = resolveElementFont(child),
+                                    isCentered = isCenteredElement(child)
+                                )
+                            )
                             totalWords += countWords(txt)
                             totalChars += txt.length
                         }
-                        child.select("img").forEach { img -> registerImage(img.attr("src"), img.attr("alt")) }
+                        child.select("img").forEach { img -> registerImage(img.attr("src"), img.attr("alt"), img.attr("style")) }
                     }
                     "hr" -> blocks.add(EpubBlock.Divider(chapterIndex))
-                    "img" -> registerImage(child.attr("src"), child.attr("alt"))
+                    "img" -> registerImage(child.attr("src"), child.attr("alt"), child.attr("style"))
                     "svg" -> child.select("image").forEach { img ->
                         registerImage(img.attr("xlink:href").ifBlank { img.attr("href") }, "")
                     }
@@ -316,7 +504,20 @@ object EpubHtmlBlockParser {
                     "p", "li", "pre", "dt", "dd" -> {
                         val imgs = child.select("img")
                         val svgImgs = child.select("svg image")
-                        val para = buildParagraphBlock(child, defaultMonospace = tag == "pre")
+                        val prefix = if (tag == "li") {
+                            val parentTag = child.parent()?.tagName()?.lowercase()
+                            if (parentTag == "ol") {
+                                val pos = child.elementSiblingIndex() + 1
+                                "$pos. "
+                            } else {
+                                "• "
+                            }
+                        } else null
+                        val para = buildParagraphBlock(
+                            el = child,
+                            defaultMonospace = tag == "pre",
+                            listPrefix = prefix
+                        )
                         if (para != null) {
                             val idx = blocks.size
                             recordAnchors(child, idx)
@@ -327,20 +528,71 @@ object EpubHtmlBlockParser {
                         imgs.forEach { img -> registerImage(img.attr("src"), img.attr("alt")) }
                         svgImgs.forEach { img -> registerImage(img.attr("xlink:href").ifBlank { img.attr("href") }, "") }
                     }
+                    "a", "span", "strong", "b", "em", "i" -> {
+                        val para = buildParagraphBlock(child)
+                        if (para != null) {
+                            val idx = blocks.size
+                            recordAnchors(child, idx)
+                            blocks.add(para)
+                            totalWords += countWords(para.text)
+                            totalChars += para.text.length
+                        }
+                    }
                     "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "fieldset", "ul", "ol", "dl" -> {
-                        if (isStyledBoxElement(child, cssStyles) && child.select("img").isEmpty()) {
-                            val boxLines = extractBoxParagraphs(child)
-                            if (boxLines.isNotEmpty()) {
+                        val isFootnoteAside = tag == "aside" && (
+                            child.attr("epub:type").contains("footnote", true) ||
+                                child.id().startsWith("note", true) ||
+                                child.id().startsWith("fn", true)
+                            )
+                        if (isFootnoteAside) {
+                            val fnParas = child.select("p").mapNotNull { p ->
+                                buildParagraphBlock(p, isFootnote = true)
+                            }.ifEmpty {
+                                listOfNotNull(buildParagraphBlock(child, isFootnote = true))
+                            }
+                            fnParas.forEach { fp ->
+                                val idx = blocks.size
+                                recordAnchors(child, idx)
+                                blocks.add(fp)
+                                totalWords += countWords(fp.text)
+                                totalChars += fp.text.length
+                            }
+                            continue
+                        }
+                        if (tag == "blockquote" && !isStyledBoxElement(child, effectiveCssStyles) && child.select("img").isEmpty()) {
+                            val bqParas = child.select("p").mapNotNull { p ->
+                                buildParagraphBlock(p, isBlockquote = true)
+                            }.ifEmpty {
+                                listOfNotNull(buildParagraphBlock(child, isBlockquote = true))
+                            }
+                            if (bqParas.isNotEmpty()) {
+                                bqParas.forEach { bp ->
+                                    val idx = blocks.size
+                                    recordAnchors(child, idx)
+                                    blocks.add(bp)
+                                    totalWords += countWords(bp.text)
+                                    totalChars += bp.text.length
+                                }
+                                continue
+                            }
+                        }
+                        if (isStyledBoxElement(child, effectiveCssStyles) && child.select("img").isEmpty()) {
+                            val (boxTitle, boxLines) = extractBoxTitleAndParagraphs(child)
+                            if (boxTitle != null || boxLines.isNotEmpty()) {
                                 val idx = blocks.size
                                 recordAnchors(child, idx)
                                 blocks.add(
                                     EpubBlock.StyledBox(
                                         chapterIndex = chapterIndex,
-                                        title = null,
+                                        title = boxTitle,
                                         lines = boxLines,
                                         isCentered = isCenteredElement(child)
                                     )
                                 )
+                                if (boxTitle != null) {
+                                    totalWords += countWords(boxTitle)
+                                    totalChars += boxTitle.length
+                                }
                                 boxLines.forEach { ln ->
                                     totalWords += countWords(ln.text)
                                     totalChars += ln.text.length
@@ -410,7 +662,13 @@ object EpubHtmlBlockParser {
             italic: Boolean,
             bold: Boolean,
             underline: Boolean,
+            strike: Boolean,
             mono: Boolean,
+            isSup: Boolean,
+            isSub: Boolean,
+            isSmallCaps: Boolean,
+            colorArgb: Int?,
+            sizeScale: Float?,
             ff: String?,
             linkHref: String?
         ) {
@@ -422,8 +680,25 @@ object EpubHtmlBlockParser {
                     val start = sb.length
                     sb.append(normalized)
                     val end = sb.length
-                    if (end > start && (italic || bold || underline || mono || ff != null || linkHref != null)) {
-                        spans.add(EpubTextSpan(start, end, italic, bold, underline, mono, ff, linkHref))
+                    if (end > start && (italic || bold || underline || strike || mono || isSup || isSub || isSmallCaps || colorArgb != null || sizeScale != null || ff != null || linkHref != null)) {
+                        spans.add(
+                            EpubTextSpan(
+                                start = start,
+                                end = end,
+                                italic = italic,
+                                bold = bold,
+                                underline = underline,
+                                strikethrough = strike,
+                                monospace = mono,
+                                isSuperscript = isSup,
+                                isSubscript = isSub,
+                                isSmallCaps = isSmallCaps,
+                                textColorArgb = colorArgb,
+                                fontSizeScale = sizeScale,
+                                fontFamily = ff,
+                                linkHref = linkHref
+                            )
+                        )
                     }
                 }
                 is Element -> {
@@ -433,27 +708,68 @@ object EpubHtmlBlockParser {
                         return
                     }
                     if (tag in setOf("script", "style", "img", "svg", "rt", "rp")) return
-                    val style = node.attr("style").lowercase()
-                    val nextItalic = italic || tag == "em" || tag == "i" || tag == "cite" || "font-style:italic" in style || "font-style: italic" in style
-                    val nextBold = bold || tag == "strong" || tag == "b" || "font-weight:bold" in style || "font-weight: bold" in style
-                    val nextUnderline = underline || tag == "u" || "underline" in style
+                    val style = node.attr("style")
+                    val styleLower = style.lowercase()
+                    val classInfos = node.classNames().mapNotNull { cssStyles[it] }
+
+                    val nextItalic = italic || tag == "em" || tag == "i" || tag == "cite" ||
+                        "font-style:italic" in styleLower || "font-style: italic" in styleLower ||
+                        classInfos.any { it.isItalic }
+                    val nextBold = bold || tag == "strong" || tag == "b" ||
+                        "font-weight:bold" in styleLower || "font-weight: bold" in styleLower ||
+                        classInfos.any { it.isBold }
+                    val nextUnderline = underline || tag == "u" ||
+                        ("underline" in styleLower && "none" !in styleLower) ||
+                        classInfos.any { it.isUnderline }
+                    val nextStrike = strike || tag in setOf("s", "del", "strike") ||
+                        "line-through" in styleLower ||
+                        classInfos.any { it.isStrikethrough }
                     val nextMono = mono || tag == "code" || tag == "tt" || tag == "kbd" || tag == "pre"
+                    val nextSup = isSup || tag == "sup" ||
+                        "vertical-align:super" in styleLower || "vertical-align: super" in styleLower ||
+                        classInfos.any { it.isSuperscript }
+                    val nextSub = isSub || tag == "sub" ||
+                        "vertical-align:sub" in styleLower || "vertical-align: sub" in styleLower ||
+                        classInfos.any { it.isSubscript }
+                    val nextSmallCaps = isSmallCaps || tag == "small" ||
+                        "small-caps" in styleLower ||
+                        classInfos.any { it.isSmallCaps }
+                    val inlineColor = CSS_COLOR_REGEX.find(style)?.groupValues?.get(1)?.let { parseCssAccentColorArgb(it) }
+                    val classColor = classInfos.firstNotNullOfOrNull { it.textColorArgb }
+                    val nextColor = inlineColor ?: classColor ?: colorArgb
+                    val inlineScale = parseCssFontSizeScale(style)
+                    val classScale = classInfos.firstNotNullOfOrNull { it.fontSizeScale }
+                    val nextScale = inlineScale ?: classScale ?: sizeScale
                     val inlineFf = CSS_FONT_FAMILY_REGEX.find(style)?.groupValues?.get(1)
                         ?.split(',')?.firstOrNull()?.trim()?.trim('"', '\'')
                         ?.takeIf { it.isNotBlank() }
-                    val classFf = node.classNames().firstNotNullOfOrNull { cssStyles[it]?.fontFamily }
+                    val classFf = classInfos.firstNotNullOfOrNull { it.fontFamily }
                     val nextFf = inlineFf ?: classFf ?: ff
                     val nextLink = if (tag == "a") {
                         node.attr("href").trim().takeIf { it.isNotBlank() } ?: linkHref
                     } else linkHref
                     for (child in node.childNodes()) {
-                        walk(child, nextItalic, nextBold, nextUnderline, nextMono, nextFf, nextLink)
+                        walk(
+                            child,
+                            nextItalic,
+                            nextBold,
+                            nextUnderline,
+                            nextStrike,
+                            nextMono,
+                            nextSup,
+                            nextSub,
+                            nextSmallCaps,
+                            nextColor,
+                            nextScale,
+                            nextFf,
+                            nextLink
+                        )
                     }
                 }
             }
         }
 
-        walk(element, false, false, false, defaultMonospace, null, null)
+        walk(element, false, false, false, false, defaultMonospace, false, false, false, null, null, null, null)
         return sb.toString() to spans
     }
 

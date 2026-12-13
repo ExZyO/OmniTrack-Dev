@@ -138,6 +138,7 @@ object LocalBookTreeScanner {
 
             // Read top-level children first, then scan top-level book folders in parallel (6 workers)
             val topDirs = mutableListOf<Pair<String, String>>()
+            val folderModByTitle = ConcurrentHashMap<String, Long>()
             val rootChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, rootDocId)
             runCatching {
                 context.contentResolver.query(rootChildrenUri, projection, null, null, null)?.use { cursor ->
@@ -157,6 +158,7 @@ object LocalBookTreeScanner {
 
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             topDirs.add(docId to name)
+                            folderModByTitle[name] = maxOf(folderModByTitle[name] ?: 0L, modMs)
                         } else {
                             recordFile(docId, name, size, modMs, null, emptyList())
                         }
@@ -185,7 +187,10 @@ object LocalBookTreeScanner {
                 ScannedBookFolder(
                     title = title,
                     relativePath = "/$title",
-                    latestModifiedMs = sortedFiles.maxOfOrNull { it.lastModifiedMs } ?: 0L,
+                    latestModifiedMs = maxOf(
+                        folderModByTitle[title] ?: 0L,
+                        sortedFiles.maxOfOrNull { it.lastModifiedMs } ?: 0L
+                    ),
                     files = sortedFiles
                 )
             }.sortedBy { it.title.lowercase() }
@@ -395,6 +400,12 @@ object LocalBookTreeScanner {
                 allEntitiesToUpsert.chunked(250).forEach { chunk ->
                     repository.upsertLocalEpubs(chunk)
                 }
+                // Auto-attach any pending imported bookmarks, highlights, sessions, or positions by filename
+                allEntitiesToUpsert.forEach { entity ->
+                    runCatching {
+                        repository.claimPendingReaderDataForBook(entity.uri, entity.fileName)
+                    }
+                }
             }
 
             // Quietly extract covers in the background after returning so import finishes in <1s
@@ -414,31 +425,61 @@ object LocalBookTreeScanner {
         repository: MediaRepository
     ) {
         backgroundCoverScope.launch {
-            val sem = Semaphore(2)
+            val sem = Semaphore(6)
+            val batchLock = Any()
+            val pendingMediaUpdates = ArrayList<MediaItemEntity>(16)
+            val pendingEpubUpdates = ArrayList<LocalEpubFileEntity>(16)
+
+            suspend fun flushBatches() {
+                val mediaChunk: List<MediaItemEntity>
+                val epubChunk: List<LocalEpubFileEntity>
+                synchronized(batchLock) {
+                    mediaChunk = pendingMediaUpdates.toList()
+                    epubChunk = pendingEpubUpdates.toList()
+                    pendingMediaUpdates.clear()
+                    pendingEpubUpdates.clear()
+                }
+                if (mediaChunk.isNotEmpty()) {
+                    runCatching { repository.updateMediaList(mediaChunk) }
+                }
+                if (epubChunk.isNotEmpty()) {
+                    runCatching { repository.upsertLocalEpubs(epubChunk) }
+                }
+            }
+
             targets.map { (mediaId, epubUri) ->
                 async {
                     sem.withPermit {
                         runCatching {
                             val coverPath = NativeEpubParser.extractCoverOnlyFast(appContext, epubUri)
                             if (!coverPath.isNullOrBlank()) {
+                                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(coverPath)
                                 val current = repository.getMediaByIdOnce(mediaId)
-                                if (current != null && current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank()) {
-                                    repository.updateMedia(
-                                        current.copy(
-                                            coverUrl = coverPath,
-                                            customCoverPath = coverPath
-                                        )
-                                    )
-                                }
                                 val epubRow = repository.getLocalEpubByUri(epubUri)
-                                if (epubRow != null && epubRow.coverPath.isNullOrBlank()) {
-                                    repository.upsertLocalEpubs(listOf(epubRow.copy(coverPath = coverPath)))
+                                var shouldFlush = false
+                                synchronized(batchLock) {
+                                    if (current != null && current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank()) {
+                                        pendingMediaUpdates.add(
+                                            current.copy(
+                                                coverUrl = coverPath,
+                                                customCoverPath = coverPath
+                                            )
+                                        )
+                                    }
+                                    if (epubRow != null && epubRow.coverPath.isNullOrBlank()) {
+                                        pendingEpubUpdates.add(epubRow.copy(coverPath = coverPath))
+                                    }
+                                    shouldFlush = pendingMediaUpdates.size >= 16 || pendingEpubUpdates.size >= 16
+                                }
+                                if (shouldFlush) {
+                                    flushBatches()
                                 }
                             }
                         }
                     }
                 }
             }.awaitAll()
+            flushBatches()
         }
     }
 }

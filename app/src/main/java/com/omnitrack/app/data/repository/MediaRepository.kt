@@ -12,6 +12,8 @@ import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
 import com.omnitrack.app.data.db.dao.ReaderHighlightDao
+import com.omnitrack.app.data.db.dao.ReaderPendingPositionDao
+import com.omnitrack.app.data.db.dao.ReaderReplaceRuleDao
 import com.omnitrack.app.data.db.dao.ReaderSessionDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
@@ -30,6 +32,8 @@ import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity
+import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
 import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
@@ -56,8 +60,93 @@ class MediaRepository(
     private val localEpubDao: LocalEpubDao? = null,
     private val readerBookmarkDao: ReaderBookmarkDao? = null,
     private val readerHighlightDao: ReaderHighlightDao? = null,
-    private val readerSessionDao: ReaderSessionDao? = null
+    private val readerSessionDao: ReaderSessionDao? = null,
+    private val readerReplaceRuleDao: ReaderReplaceRuleDao? = null,
+    private val readerPendingPositionDao: ReaderPendingPositionDao? = null
 ) {
+
+    fun observeReaderReplaceRulesForBook(
+        bookKey: String,
+        isTtsFilter: Boolean = false
+    ): Flow<List<ReaderReplaceRuleEntity>> =
+        (readerReplaceRuleDao?.observeBookAndGlobalRules(bookKey, isTtsFilter) ?: emptyFlow()).distinctUntilChanged()
+
+    fun observeReaderReplaceRulesForScope(
+        scopeKey: String,
+        isTtsFilter: Boolean = false
+    ): Flow<List<ReaderReplaceRuleEntity>> =
+        (readerReplaceRuleDao?.observeForScope(scopeKey, isTtsFilter) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getReaderReplaceRulesForScopeOnce(
+        scopeKey: String,
+        isTtsFilter: Boolean = false
+    ): List<ReaderReplaceRuleEntity> =
+        readerReplaceRuleDao?.getForScopeOnce(scopeKey, isTtsFilter).orEmpty()
+
+    suspend fun saveReaderReplaceRulesForScope(
+        scopeKey: String,
+        isTtsFilter: Boolean,
+        rules: List<ReaderReplaceRuleEntity>
+    ) {
+        readerReplaceRuleDao?.replaceScopeRules(scopeKey, isTtsFilter, rules)
+    }
+
+    suspend fun upsertReaderReplaceRules(rules: List<ReaderReplaceRuleEntity>) {
+        if (rules.isNotEmpty()) {
+            rules.chunked(250).forEach { readerReplaceRuleDao?.upsertAll(it) }
+        }
+    }
+
+    suspend fun bulkInsertImportedReaderData(
+        bookmarks: List<ReaderBookmarkEntity>,
+        highlights: List<ReaderHighlightEntity>,
+        sessions: List<ReaderSessionEntity>,
+        pendingPositions: List<ReaderPendingPositionEntity>,
+        replaceRules: List<ReaderReplaceRuleEntity>
+    ) {
+        if (bookmarks.isNotEmpty()) {
+            bookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
+        }
+        if (highlights.isNotEmpty()) {
+            highlights.chunked(250).forEach { readerHighlightDao?.upsertAll(it) }
+        }
+        if (sessions.isNotEmpty()) {
+            sessions.chunked(250).forEach { readerSessionDao?.upsertAll(it) }
+        }
+        if (pendingPositions.isNotEmpty()) {
+            pendingPositions.chunked(250).forEach { readerPendingPositionDao?.upsertAll(it) }
+        }
+        if (replaceRules.isNotEmpty()) {
+            replaceRules.chunked(250).forEach { readerReplaceRuleDao?.upsertAll(it) }
+        }
+    }
+
+    suspend fun claimPendingReaderDataForBook(epubUri: String, fileName: String) {
+        val norm = fileName.substringAfterLast('/').trim().lowercase()
+        if (norm.isBlank()) return
+        val pendingUri = "pending://$norm"
+        readerBookmarkDao?.reassignEpubUri(pendingUri, epubUri)
+        readerHighlightDao?.reassignEpubUri(pendingUri, epubUri)
+        readerSessionDao?.reassignEpubUri(pendingUri, epubUri)
+        val pendingPos = readerPendingPositionDao?.getByFileName(norm)
+        if (pendingPos != null) {
+            val current = localEpubDao?.getByUri(epubUri)
+            val shouldApply = current == null ||
+                (current.readerProgressPercent <= 0.1f && current.readerChapterIndex == 0) ||
+                pendingPos.progressPercent > current.readerProgressPercent
+            if (shouldApply) {
+                localEpubDao?.updateReaderPosition(
+                    uri = epubUri,
+                    chapterIndex = pendingPos.chapterIndex,
+                    blockIndex = 0,
+                    scrollOffsetPx = 0,
+                    progressPercent = pendingPos.progressPercent.coerceIn(0f, 100f),
+                    lastOpenedMs = pendingPos.updatedAtMs
+                )
+            }
+            readerPendingPositionDao?.deleteByFileName(norm)
+        }
+    }
     fun observeReaderHighlights(epubUri: String): Flow<List<ReaderHighlightEntity>> =
         (readerHighlightDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
 

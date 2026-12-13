@@ -30,7 +30,13 @@ data class EpubTextSpan(
     val italic: Boolean = false,
     val bold: Boolean = false,
     val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val monospace: Boolean = false,
+    val isSuperscript: Boolean = false,
+    val isSubscript: Boolean = false,
+    val isSmallCaps: Boolean = false,
+    val textColorArgb: Int? = null,
+    val fontSizeScale: Float? = null,
     val fontFamily: String? = null,
     val linkHref: String? = null
 )
@@ -42,7 +48,8 @@ sealed interface EpubBlock {
         override val chapterIndex: Int,
         val level: Int,
         val text: String,
-        val fontFamily: String? = null
+        val fontFamily: String? = null,
+        val isCentered: Boolean = false
     ) : EpubBlock
 
     data class Paragraph(
@@ -51,14 +58,19 @@ sealed interface EpubBlock {
         val spans: List<EpubTextSpan> = emptyList(),
         val tightNext: Boolean = false,
         val fontFamily: String? = null,
-        val isCentered: Boolean = false
+        val isCentered: Boolean = false,
+        val isRightAligned: Boolean = false,
+        val isFootnote: Boolean = false,
+        val isBlockquote: Boolean = false,
+        val listPrefix: String? = null
     ) : EpubBlock
 
     data class Illustration(
         override val chapterIndex: Int,
         val illustrationIndex: Int,
         val filePath: String,
-        val caption: String = ""
+        val caption: String = "",
+        val isIcon: Boolean = false
     ) : EpubBlock
 
     data class StyledBox(
@@ -360,12 +372,31 @@ object NativeEpubParser {
         coverDir: File,
         cacheKey: String
     ): String? {
-        fun extractFromZip(zip: ZipFile): String? {
-            val opfPath = findOpfPath(zip)
+        fun readApacheEntryText(zip: org.apache.commons.compress.archivers.zip.ZipFile, path: String): String? {
+            val entry = zip.getEntry(path)
+                ?: zip.entries.asSequence().firstOrNull { it.name.equals(path, ignoreCase = true) }
+                ?: return null
+            return runCatching {
+                zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull()
+        }
+
+        fun extractFromApacheZip(zip: org.apache.commons.compress.archivers.zip.ZipFile): String? {
+            val containerXml = readApacheEntryText(zip, "META-INF/container.xml")
+            var opfPath: String? = containerXml?.let {
+                Jsoup.parse(it, "", Parser.xmlParser())
+                    .selectFirst("rootfile[full-path]")?.attr("full-path")?.trim()?.trimStart('/')
+                    ?.takeIf { p -> p.isNotBlank() }
+            }
+            val entriesSnapshot = zip.entries.toList()
+            if (opfPath == null) {
+                opfPath = entriesSnapshot.firstOrNull { !it.isDirectory && it.name.lowercase().endsWith(".opf") }?.name
+            }
+
             var targetCoverEntry: String? = null
             if (opfPath != null) {
                 val opfDir = parentDir(opfPath)
-                val opfXml = readZipText(zip, opfPath)
+                val opfXml = readApacheEntryText(zip, opfPath)
                 if (opfXml != null) {
                     val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
                     val manifestById = HashMap<String, Pair<String, String>>()
@@ -383,10 +414,8 @@ object NativeEpubParser {
 
             val candidates = ArrayList<String>(8)
             if (targetCoverEntry != null) candidates.add(targetCoverEntry)
-            val entries = zip.entries()
             val otherImages = ArrayList<String>(8)
-            while (entries.hasMoreElements()) {
-                val e = entries.nextElement()
+            for (e in entriesSnapshot) {
                 if (e.isDirectory) continue
                 val lower = e.name.lowercase()
                 if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
@@ -401,7 +430,7 @@ object NativeEpubParser {
 
             for (cand in candidates) {
                 val entry = zip.getEntry(cand)
-                    ?: zip.entries().asSequence().firstOrNull { it.name.equals(cand, ignoreCase = true) }
+                    ?: entriesSnapshot.firstOrNull { it.name.equals(cand, ignoreCase = true) }
                     ?: continue
                 if (entry.size > 12L * 1024L * 1024L) continue
                 val ext = cand.substringAfterLast('.', "jpg").lowercase()
@@ -422,7 +451,6 @@ object NativeEpubParser {
                 if (bounds.outWidth >= 120 && bounds.outHeight >= 120) {
                     return outFile.absolutePath
                 }
-                // Accept smaller cover if it was explicitly declared in OPF
                 if (cand == targetCoverEntry && bounds.outWidth > 0 && bounds.outHeight > 0) {
                     return outFile.absolutePath
                 }
@@ -433,21 +461,37 @@ object NativeEpubParser {
 
         if (uriString.startsWith("/")) {
             val f = File(uriString)
-            if (f.exists()) return runCatching { ZipFile(f).use { extractFromZip(it) } }.getOrNull()
+            if (f.exists()) {
+                return runCatching {
+                    org.apache.commons.compress.archivers.zip.ZipFile.Builder()
+                        .setFile(f)
+                        .get()
+                        .use { extractFromApacheZip(it) }
+                }.getOrNull()
+            }
         }
         if (resolvedUri.scheme == "file") {
             val p = resolvedUri.path
             if (!p.isNullOrBlank()) {
                 val f = File(p)
-                if (f.exists()) return runCatching { ZipFile(f).use { extractFromZip(it) } }.getOrNull()
+                if (f.exists()) {
+                    return runCatching {
+                        org.apache.commons.compress.archivers.zip.ZipFile.Builder()
+                            .setFile(f)
+                            .get()
+                            .use { extractFromApacheZip(it) }
+                    }.getOrNull()
+                }
             }
         }
         return runCatching {
             context.contentResolver.openFileDescriptor(resolvedUri, "r")?.use { pfd ->
-                val fdFile = File("/proc/self/fd/${pfd.fd}")
-                if (fdFile.exists()) {
-                    ZipFile(fdFile).use { extractFromZip(it) }
-                } else null
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    org.apache.commons.compress.archivers.zip.ZipFile.Builder()
+                        .setSeekableByteChannel(fis.channel)
+                        .get()
+                        .use { extractFromApacheZip(it) }
+                }
             }
         }.getOrNull()
     }

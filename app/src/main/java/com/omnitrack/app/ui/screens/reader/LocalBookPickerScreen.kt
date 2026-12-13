@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -152,6 +153,7 @@ fun LocalBookPickerScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showSortFilterDrawer by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(LocalBookSortMode.FILENAME) }
+    val pickerListState = rememberLazyListState()
     var selectedFormats by remember { mutableStateOf(setOf("epub")) }
     var minSizeInput by remember { mutableStateOf("") }
     var minSizeInMb by remember { mutableStateOf(false) }
@@ -257,16 +259,29 @@ fun LocalBookPickerScreen(
                     LocalBookSortMode.LOCATION -> matchingFiles.sortedBy { it.relativePath.lowercase() }
                 }
                 folder.copy(
-                    latestModifiedMs = sortedMatching.maxOfOrNull { it.lastModifiedMs } ?: folder.latestModifiedMs,
+                    latestModifiedMs = maxOf(
+                        folder.latestModifiedMs,
+                        sortedMatching.maxOfOrNull { it.lastModifiedMs } ?: 0L
+                    ),
                     files = sortedMatching
                 )
             }
         }
         when (sortMode) {
-            LocalBookSortMode.FILENAME -> filtered.sortedBy { it.title.lowercase() }
-            LocalBookSortMode.TIME -> filtered.sortedByDescending { it.latestModifiedMs }
-            LocalBookSortMode.LOCATION -> filtered.sortedBy { it.relativePath.lowercase() }
+            LocalBookSortMode.FILENAME -> filtered.sortedWith(compareBy { it.title.lowercase() })
+            LocalBookSortMode.TIME -> filtered.sortedWith(
+                compareByDescending<ScannedBookFolder> { it.latestModifiedMs }
+                    .thenBy { it.title.lowercase() }
+            )
+            LocalBookSortMode.LOCATION -> filtered.sortedWith(
+                compareBy<ScannedBookFolder> { it.relativePath.lowercase() }
+                    .thenBy { it.title.lowercase() }
+            )
         }
+    }
+
+    LaunchedEffect(sortMode, searchQuery, selectedFormats) {
+        pickerListState.scrollToItem(0)
     }
 
     val allVisibleFiles = remember(filteredFolders) {
@@ -612,6 +627,7 @@ fun LocalBookPickerScreen(
                 }
                 else -> {
                     LazyColumn(
+                        state = pickerListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 96.dp)
                     ) {

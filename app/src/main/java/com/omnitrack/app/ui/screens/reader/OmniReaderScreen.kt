@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -24,6 +25,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,11 +36,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,7 +90,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -104,9 +110,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -119,9 +128,11 @@ import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
 import com.omnitrack.app.data.reader.EpubBookSession
+import com.omnitrack.app.data.reader.EpubIllustration
 import com.omnitrack.app.data.reader.EpubLinkTarget
 import com.omnitrack.app.data.reader.EpubSessionOpener
 import com.omnitrack.app.data.reader.ParsedChapterContent
+import com.omnitrack.app.data.reader.ReaderTextReplacer
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -133,6 +144,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val LINK_NIGHT_BLUE = Color(0xFF6060E4)
+private val NOTE_ACCENT_BAR = Color(0xFFC49A6C)
+
+private data class SelectionTarget(
+    val blockIndex: Int,
+    val paragraphText: String,
+    val existingHighlight: ReaderHighlightEntity? = null
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -150,6 +168,8 @@ fun OmniReaderScreen(
     val haptic = LocalHapticFeedback.current
 
     val readerSettings by prefManager.readerThemeSettings.collectAsState(initial = ReaderThemeSettings())
+    var liveReaderSettings by remember { mutableStateOf(readerSettings) }
+    LaunchedEffect(readerSettings) { liveReaderSettings = readerSettings }
     val bookmarks by repository.observeReaderBookmarks(epubUri).collectAsState(initial = emptyList())
     val highlights by repository.observeReaderHighlights(epubUri).collectAsState(initial = emptyList())
     val sessions by repository.observeReaderSessions(epubUri).collectAsState(initial = emptyList())
@@ -176,14 +196,48 @@ fun OmniReaderScreen(
     var showBookInfo by remember { mutableStateOf(false) }
     var navOverlayInitialTab by remember { mutableStateOf<Int?>(null) }
     var showSearch by remember { mutableStateOf(false) }
+    var showNameReplacement by remember { mutableStateOf(false) }
     var showTypographySheet by remember { mutableStateOf(false) }
     var showAutoScrollSheet by remember { mutableStateOf(false) }
-    var viewerIllustrationIndex by remember { mutableStateOf<Int?>(null) }
+    var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
 
     // Highlight, note, and footnote popups
-    var selectionTargetBlock by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var selectionTargetBlock by remember { mutableStateOf<SelectionTarget?>(null) }
     var activeNotePopup by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
     var activeFootnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    // Step-by-step Back navigation: dismiss topmost open layer instead of exiting the EPUB
+    val hasAnyOverlayOpen = viewerIllustrationPath != null ||
+        showRsvpOverlay ||
+        selectionTargetBlock != null ||
+        activeNotePopup != null ||
+        activeFootnotePopup != null ||
+        showTopOverflowMenu ||
+        showNameReplacement ||
+        showSearch ||
+        showTypographySheet ||
+        showAutoScrollSheet ||
+        navOverlayInitialTab != null ||
+        showBookInfo ||
+        showOverlay
+
+    BackHandler(enabled = hasAnyOverlayOpen) {
+        when {
+            viewerIllustrationPath != null -> viewerIllustrationPath = null
+            showRsvpOverlay -> showRsvpOverlay = false
+            selectionTargetBlock != null -> selectionTargetBlock = null
+            activeNotePopup != null -> activeNotePopup = null
+            activeFootnotePopup != null -> activeFootnotePopup = null
+            showTopOverflowMenu -> showTopOverflowMenu = false
+            showNameReplacement -> showNameReplacement = false
+            showSearch -> showSearch = false
+            showTypographySheet -> showTypographySheet = false
+            showAutoScrollSheet -> showAutoScrollSheet = false
+            navOverlayInitialTab != null -> navOverlayInitialTab = null
+            showBookInfo -> showBookInfo = false
+            showOverlay -> showOverlay = false
+        }
+    }
 
     // Auto-scroll runtime state
     var isAutoScrolling by remember { mutableStateOf(false) }
@@ -208,18 +262,18 @@ fun OmniReaderScreen(
                 )
             }
             scope.launch {
-                prefManager.setReaderThemeSettings(
-                    readerSettings.copy(customFontFolderUri = treeUri.toString())
-                )
+                val updated = liveReaderSettings.copy(customFontFolderUri = treeUri.toString())
+                liveReaderSettings = updated
+                prefManager.setReaderThemeSettings(updated)
             }
             Toast.makeText(context, "Custom font folder saved", Toast.LENGTH_SHORT).show()
         }
     }
 
     // Keep screen awake toggle
-    DisposableEffect(readerSettings.keepScreenAwake) {
+    DisposableEffect(liveReaderSettings.keepScreenAwake) {
         val window = (context as? Activity)?.window
-        if (readerSettings.keepScreenAwake) {
+        if (liveReaderSettings.keepScreenAwake) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
@@ -227,14 +281,15 @@ fun OmniReaderScreen(
         }
     }
 
-    // Open instant lazy EPUB session (< 150ms) and restore saved position
+    // Open instant lazy EPUB session (< 150ms), auto-attach pending imported data, and restore saved position
     LaunchedEffect(epubUri) {
         isLoading = true
         loadError = null
         runCatching {
+            val opened = EpubSessionOpener.openSession(context, epubUri)
+            runCatching { repository.claimPendingReaderDataForBook(epubUri, opened.displayFileName) }
             val saved = repository.getLocalEpubByUri(epubUri)
             localEpubEntity = saved
-            val opened = EpubSessionOpener.openSession(context, epubUri)
             session = opened
             val savedChapter = (saved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
             currentChapterIndex = savedChapter
@@ -343,18 +398,18 @@ fun OmniReaderScreen(
     }
 
     // Auto-scroll runtime loop
-    LaunchedEffect(isAutoScrolling, readerSettings.autoScrollMode, readerSettings.autoScrollSpeed, currentChapter) {
+    LaunchedEffect(isAutoScrolling, liveReaderSettings.autoScrollMode, liveReaderSettings.autoScrollSpeed, currentChapter) {
         if (!isAutoScrolling) {
             rollingBlindFraction = 0f
             return@LaunchedEffect
         }
-        val mode = AutoScrollMode.fromKey(readerSettings.autoScrollMode)
+        val mode = AutoScrollMode.fromKey(liveReaderSettings.autoScrollMode)
         if (mode == AutoScrollMode.RSVP) {
             showRsvpOverlay = true
             isAutoScrolling = false
             return@LaunchedEffect
         }
-        val speed = readerSettings.autoScrollSpeed.coerceIn(1, 100)
+        val speed = liveReaderSettings.autoScrollSpeed.coerceIn(1, 100)
         while (isAutoScrolling) {
             when (mode) {
                 AutoScrollMode.SCROLL_PIXEL -> {
@@ -439,8 +494,8 @@ fun OmniReaderScreen(
     }
 
     // Resolve body FontFamily (honoring embedded fonts when EPUB_DEFAULT)
-    val bodyFontFamily = remember(session?.embeddedFonts, readerSettings.overrideFontName) {
-        when (readerSettings.overrideFontName ?: "EPUB_DEFAULT") {
+    val bodyFontFamily = remember(session?.embeddedFonts, liveReaderSettings.overrideFontName) {
+        when (liveReaderSettings.overrideFontName ?: "EPUB_DEFAULT") {
             "SERIF" -> FontFamily.Serif
             "SANS" -> FontFamily.SansSerif
             "MONOSPACE" -> FontFamily.Monospace
@@ -457,24 +512,40 @@ fun OmniReaderScreen(
         }
     }
 
-    val canvasBgColor = remember(readerSettings.bgColorHex) {
-        runCatching { Color(android.graphics.Color.parseColor(readerSettings.bgColorHex)) }
+    val canvasBgColor = remember(liveReaderSettings.bgColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.bgColorHex)) }
             .getOrDefault(Color.Black)
     }
-    val canvasTextColor = remember(readerSettings.textColorHex) {
-        runCatching { Color(android.graphics.Color.parseColor(readerSettings.textColorHex)) }
+    val canvasTextColor = remember(liveReaderSettings.textColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.textColorHex)) }
             .getOrDefault(Color.White)
+    }
+
+    val bookRuleKey = remember(session?.displayFileName) {
+        ReaderTextReplacer.normalizeBookRuleKey(session?.displayFileName.orEmpty())
+    }
+    val activeReplaceRules by remember(bookRuleKey) {
+        repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
+    }.collectAsState(initial = emptyList())
+    val compiledReplaceRules = remember(activeReplaceRules) {
+        ReaderTextReplacer.compile(activeReplaceRules)
     }
 
     val currentChapterHighlights = remember(highlights, currentChapterIndex) {
         highlights.filter { it.chapterIndex == currentChapterIndex }
     }
 
-    val isCurrentPositionBookmarked by remember(bookmarks, currentChapterIndex, listState.firstVisibleItemIndex) {
+    val isCurrentPositionBookmarked by remember(
+        bookmarks,
+        currentChapterIndex,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset
+    ) {
         derivedStateOf {
             bookmarks.any {
                 it.chapterIndex == currentChapterIndex &&
-                    abs(it.blockIndex - listState.firstVisibleItemIndex) <= 1
+                    it.blockIndex == listState.firstVisibleItemIndex &&
+                    abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
             }
         }
     }
@@ -488,31 +559,45 @@ fun OmniReaderScreen(
         }
     }
 
-    // Overscroll chapter switch connection (NO pull pill or chapter-end UI!)
+    // Overscroll chapter switch connection (works reliably even with Android stretch overscroll & 1-screen chapters)
     var overscrollAccum by remember { mutableFloatStateOf(0f) }
-    val chapterSwitchNestedScroll = remember(session, currentChapterIndex, readerSettings.chapterPullToSwitch) {
+    fun trySwitchChapterFromPull(deltaY: Float) {
+        val threshold = if (liveReaderSettings.chapterPullToSwitch) 96f else 34f
+        val now = System.currentTimeMillis()
+        if (now - lastChapterSwitchMs <= 550L) return
+        val s = session ?: return
+        overscrollAccum += deltaY
+        if (overscrollAccum < -threshold && currentChapterIndex < s.chapters.lastIndex) {
+            lastChapterSwitchMs = now
+            overscrollAccum = 0f
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            navigateToChapter(currentChapterIndex + 1, 0)
+        } else if (overscrollAccum > threshold && currentChapterIndex > 0) {
+            lastChapterSwitchMs = now
+            overscrollAccum = 0f
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            navigateToChapter(currentChapterIndex - 1, 0)
+        }
+    }
+
+    val chapterSwitchNestedScroll = remember(session, currentChapterIndex, liveReaderSettings.chapterPullToSwitch) {
         object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
+                    val pullingPastBottom = !listState.canScrollForward && available.y < 0f
+                    val pullingPastTop = !listState.canScrollBackward && available.y > 0f
+                    if (pullingPastBottom || pullingPastTop) {
+                        trySwitchChapterFromPull(available.y)
+                    } else if (overscrollAccum != 0f) {
+                        overscrollAccum = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
-                    overscrollAccum += available.y
-                    val threshold = if (readerSettings.chapterPullToSwitch) 140f else 48f
-                    val now = System.currentTimeMillis()
-                    if (now - lastChapterSwitchMs > 600L) {
-                        val s = session
-                        if (s != null) {
-                            if (overscrollAccum < -threshold && currentChapterIndex < s.chapters.lastIndex) {
-                                lastChapterSwitchMs = now
-                                overscrollAccum = 0f
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                navigateToChapter(currentChapterIndex + 1, 0)
-                            } else if (overscrollAccum > threshold && currentChapterIndex > 0) {
-                                lastChapterSwitchMs = now
-                                overscrollAccum = 0f
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                navigateToChapter(currentChapterIndex - 1, 0)
-                            }
-                        }
-                    }
+                    trySwitchChapterFromPull(available.y)
                 } else if (abs(consumed.y) > 2f) {
                     overscrollAccum = 0f
                 }
@@ -529,8 +614,11 @@ fun OmniReaderScreen(
     fun toggleBookmarkAtCurrentPosition() {
         val ch = currentChapter ?: return
         val curBlockIdx = listState.firstVisibleItemIndex
+        val curOffset = listState.firstVisibleItemScrollOffset
         val existing = bookmarks.firstOrNull {
-            it.chapterIndex == currentChapterIndex && abs(it.blockIndex - curBlockIdx) <= 1
+            it.chapterIndex == currentChapterIndex &&
+                it.blockIndex == curBlockIdx &&
+                abs(it.scrollOffsetPx - curOffset) <= 60
         }
         scope.launch {
             if (existing != null) {
@@ -631,16 +719,27 @@ fun OmniReaderScreen(
                 val activeSession = session!!
                 val activeChapter = currentChapter!!
                 val blocks = activeChapter.blocks
-                val textAlign = if (readerSettings.textJustified) TextAlign.Justify else TextAlign.Start
-                val baseFontStyle = if (readerSettings.italicBody) FontStyle.Italic else FontStyle.Normal
-                val indentPrefix = if (readerSettings.paragraphIndent) "\u2003\u2003" else ""
+                val textAlign = if (liveReaderSettings.textJustified) TextAlign.Justify else TextAlign.Start
+                val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
+                val indentPrefix = if (liveReaderSettings.paragraphIndent) "\u2003\u2003" else ""
 
-                // Main Reading Canvas with 1.0 sp whole-number pinch-to-zoom
+                // Main Reading Canvas with 1.0 sp whole-number pinch-to-zoom + 1-screen chapter pull fallback
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(chapterSwitchNestedScroll)
-                        .pointerInput(readerSettings.fontSizeSp) {
+                        .pointerInput(currentChapterIndex, liveReaderSettings.chapterPullToSwitch) {
+                            detectVerticalDragGestures(
+                                onDragEnd = { overscrollAccum = 0f },
+                                onDragCancel = { overscrollAccum = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    if (!listState.canScrollForward && !listState.canScrollBackward) {
+                                        trySwitchChapterFromPull(dragAmount)
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(liveReaderSettings.fontSizeSp) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 var zoomAccum = 1f
@@ -652,16 +751,16 @@ fun OmniReaderScreen(
                                             zoomAccum *= z
                                             if (zoomAccum >= 1.08f) {
                                                 zoomAccum = 1f
-                                                val next = (readerSettings.fontSizeSp.roundToInt() + 1).coerceIn(12, 42).toFloat()
-                                                scope.launch {
-                                                    prefManager.setReaderThemeSettings(readerSettings.copy(fontSizeSp = next))
-                                                }
+                                                val next = (liveReaderSettings.fontSizeSp.roundToInt() + 1).coerceIn(12, 42).toFloat()
+                                                val updated = liveReaderSettings.copy(fontSizeSp = next)
+                                                liveReaderSettings = updated
+                                                scope.launch { prefManager.setReaderThemeSettings(updated) }
                                             } else if (zoomAccum <= 0.92f) {
                                                 zoomAccum = 1f
-                                                val next = (readerSettings.fontSizeSp.roundToInt() - 1).coerceIn(12, 42).toFloat()
-                                                scope.launch {
-                                                    prefManager.setReaderThemeSettings(readerSettings.copy(fontSizeSp = next))
-                                                }
+                                                val next = (liveReaderSettings.fontSizeSp.roundToInt() - 1).coerceIn(12, 42).toFloat()
+                                                val updated = liveReaderSettings.copy(fontSizeSp = next)
+                                                liveReaderSettings = updated
+                                                scope.launch { prefManager.setReaderThemeSettings(updated) }
                                             }
                                             event.changes.forEach { it.consume() }
                                         }
@@ -677,28 +776,32 @@ fun OmniReaderScreen(
                             .statusBarsPadding()
                             .padding(bottom = 38.dp),
                         contentPadding = PaddingValues(
-                            start = readerSettings.horizontalMarginDp.dp,
-                            end = readerSettings.horizontalMarginDp.dp,
+                            start = liveReaderSettings.horizontalMarginDp.dp,
+                            end = liveReaderSettings.horizontalMarginDp.dp,
                             top = 18.dp,
                             bottom = 36.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(readerSettings.paragraphSpacingDp.dp)
+                        verticalArrangement = Arrangement.spacedBy(liveReaderSettings.paragraphSpacingDp.dp)
                     ) {
                         itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
                             when (block) {
                                 is EpubBlock.Heading -> {
+                                    val headingText = remember(block.text, compiledReplaceRules) {
+                                        ReaderTextReplacer.apply(block.text, compiledReplaceRules)
+                                    }
                                     val headingSize = when (block.level) {
-                                        1 -> readerSettings.fontSizeSp + 6f
-                                        2 -> readerSettings.fontSizeSp + 4f
-                                        else -> readerSettings.fontSizeSp + 2f
+                                        1 -> liveReaderSettings.fontSizeSp + 6f
+                                        2 -> liveReaderSettings.fontSizeSp + 4f
+                                        else -> liveReaderSettings.fontSizeSp + 2f
                                     }
                                     Text(
-                                        text = block.text,
+                                        text = headingText,
                                         color = canvasTextColor,
                                         fontSize = headingSize.sp,
                                         lineHeight = (headingSize * 1.32f).sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = bodyFontFamily,
+                                        textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(top = 12.dp, bottom = 6.dp)
@@ -710,35 +813,103 @@ fun OmniReaderScreen(
                                 }
 
                                 is EpubBlock.Paragraph -> {
+                                    val effectiveBlock = remember(block, compiledReplaceRules) {
+                                        ReaderTextReplacer.applyToParagraph(block, compiledReplaceRules)
+                                    }
+                                    val effectivePrefix = when {
+                                        effectiveBlock.listPrefix != null -> effectiveBlock.listPrefix
+                                        effectiveBlock.isCentered || effectiveBlock.isRightAligned || effectiveBlock.isFootnote || effectiveBlock.isBlockquote -> ""
+                                        else -> indentPrefix
+                                    }
                                     val blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx }
-                                    val annotated = remember(block, blockHighlights, indentPrefix) {
+                                    val hasNoteHighlight = blockHighlights.any { !it.noteText.isNullOrBlank() }
+                                    val annotated = remember(effectiveBlock, blockHighlights, effectivePrefix) {
                                         buildParagraphAnnotatedString(
-                                            block = block,
-                                            indentPrefix = if (block.isCentered) "" else indentPrefix,
+                                            block = effectiveBlock,
+                                            indentPrefix = effectivePrefix,
                                             highlights = blockHighlights
                                         )
                                     }
-                                    val hasLinks = block.spans.any { !it.linkHref.isNullOrBlank() }
+                                    val hasLinks = effectiveBlock.spans.any { !it.linkHref.isNullOrBlank() }
+                                    val effFontSize = if (effectiveBlock.isFootnote) {
+                                        (liveReaderSettings.fontSizeSp - 2.5f).coerceAtLeast(13f)
+                                    } else {
+                                        liveReaderSettings.fontSizeSp
+                                    }
                                     val paragraphStyle = TextStyle(
-                                        color = canvasTextColor,
-                                        fontSize = readerSettings.fontSizeSp.sp,
-                                        lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                        color = if (effectiveBlock.isFootnote) canvasTextColor.copy(alpha = 0.80f) else canvasTextColor,
+                                        fontSize = effFontSize.sp,
+                                        lineHeight = (effFontSize * liveReaderSettings.lineHeightMultiplier).sp,
                                         fontFamily = bodyFontFamily,
-                                        fontStyle = baseFontStyle,
-                                        textAlign = if (block.isCentered) TextAlign.Center else textAlign
+                                        fontStyle = if (effectiveBlock.isBlockquote) FontStyle.Italic else baseFontStyle,
+                                        textAlign = when {
+                                            effectiveBlock.isCentered -> TextAlign.Center
+                                            effectiveBlock.isRightAligned -> TextAlign.End
+                                            else -> textAlign
+                                        }
                                     )
+                                    val blockModifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            when {
+                                                effectiveBlock.isFootnote -> Modifier
+                                                    .padding(top = 4.dp, bottom = 4.dp)
+                                                    .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                effectiveBlock.isBlockquote -> Modifier
+                                                    .padding(vertical = 4.dp)
+                                                    .drawBehind {
+                                                        drawRect(
+                                                            color = Color.White.copy(alpha = 0.35f),
+                                                            topLeft = Offset.Zero,
+                                                            size = Size(3.dp.toPx(), size.height)
+                                                        )
+                                                    }
+                                                    .padding(start = 14.dp)
+                                                effectiveBlock.listPrefix != null -> Modifier.padding(start = 14.dp)
+                                                else -> Modifier
+                                            }
+                                        )
+                                        .then(
+                                            if (hasNoteHighlight) {
+                                                Modifier
+                                                    .drawBehind {
+                                                        drawRect(
+                                                            color = NOTE_ACCENT_BAR,
+                                                            topLeft = Offset.Zero,
+                                                            size = Size(2.5.dp.toPx(), size.height)
+                                                        )
+                                                    }
+                                                    .padding(start = 8.dp)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+
+                                    fun onTapHighlightedBlock() {
+                                        val firstHl = blockHighlights.firstOrNull() ?: return
+                                        if (!firstHl.noteText.isNullOrBlank()) {
+                                            activeNotePopup = firstHl
+                                        } else {
+                                            selectionTargetBlock = SelectionTarget(
+                                                blockIndex = idx,
+                                                paragraphText = effectiveBlock.text,
+                                                existingHighlight = firstHl
+                                            )
+                                        }
+                                    }
 
                                     if (hasLinks) {
                                         ClickableText(
                                             text = annotated,
                                             style = paragraphStyle,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = blockModifier,
                                             onClick = { offset ->
                                                 val linkAnn = annotated.getStringAnnotations("EPUB_LINK", offset, offset).firstOrNull()
                                                 if (linkAnn != null) {
                                                     handleLinkClick(linkAnn.item)
                                                 } else if (blockHighlights.isNotEmpty()) {
-                                                    activeNotePopup = blockHighlights.first()
+                                                    onTapHighlightedBlock()
                                                 } else if (isAutoScrolling) {
                                                     isAutoScrolling = false
                                                 } else {
@@ -750,12 +921,11 @@ fun OmniReaderScreen(
                                         Text(
                                             text = annotated,
                                             style = paragraphStyle,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
+                                            modifier = blockModifier
                                                 .combinedClickable(
                                                     onClick = {
                                                         if (blockHighlights.isNotEmpty()) {
-                                                            activeNotePopup = blockHighlights.first()
+                                                            onTapHighlightedBlock()
                                                         } else if (isAutoScrolling) {
                                                             isAutoScrolling = false
                                                         } else {
@@ -764,7 +934,11 @@ fun OmniReaderScreen(
                                                     },
                                                     onLongClick = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        selectionTargetBlock = idx to block.text
+                                                        selectionTargetBlock = SelectionTarget(
+                                                            blockIndex = idx,
+                                                            paragraphText = effectiveBlock.text,
+                                                            existingHighlight = blockHighlights.firstOrNull()
+                                                        )
                                                     }
                                                 )
                                         )
@@ -772,7 +946,7 @@ fun OmniReaderScreen(
                                 }
 
                                 is EpubBlock.StyledBox -> {
-                                    if (readerSettings.enableHtmlBoxStyling) {
+                                    if (liveReaderSettings.enableHtmlBoxStyling) {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -788,28 +962,51 @@ fun OmniReaderScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             if (!block.title.isNullOrBlank()) {
+                                                val boxTitleText = remember(block.title, compiledReplaceRules) {
+                                                    ReaderTextReplacer.apply(block.title, compiledReplaceRules)
+                                                }
                                                 Text(
-                                                    text = block.title,
+                                                    text = boxTitleText,
                                                     color = canvasTextColor,
-                                                    fontSize = (readerSettings.fontSizeSp + 1f).sp,
+                                                    fontSize = (liveReaderSettings.fontSizeSp + 1f).sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                                                    textAlign = TextAlign.Center,
                                                     modifier = Modifier.fillMaxWidth()
                                                 )
                                             }
                                             block.lines.forEach { ln ->
-                                                val lnAnnotated = remember(ln) {
-                                                    buildParagraphAnnotatedString(ln, "", emptyList())
+                                                val effLn = remember(ln, compiledReplaceRules) {
+                                                    ReaderTextReplacer.applyToParagraph(ln, compiledReplaceRules)
                                                 }
-                                                Text(
-                                                    text = lnAnnotated,
+                                                val lnAnnotated = remember(effLn) {
+                                                    buildParagraphAnnotatedString(effLn, "", emptyList())
+                                                }
+                                                val lnHasLinks = effLn.spans.any { !it.linkHref.isNullOrBlank() }
+                                                val lnStyle = TextStyle(
                                                     color = canvasTextColor,
-                                                    fontSize = readerSettings.fontSizeSp.sp,
-                                                    lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                                    fontSize = liveReaderSettings.fontSizeSp.sp,
+                                                    lineHeight = (liveReaderSettings.fontSizeSp * liveReaderSettings.lineHeightMultiplier).sp,
                                                     fontFamily = bodyFontFamily,
-                                                    textAlign = if (block.isCentered || ln.isCentered) TextAlign.Center else TextAlign.Start,
-                                                    modifier = Modifier.fillMaxWidth()
+                                                    textAlign = if (block.isCentered || effLn.isCentered) TextAlign.Center else TextAlign.Start
                                                 )
+                                                if (lnHasLinks) {
+                                                    ClickableText(
+                                                        text = lnAnnotated,
+                                                        style = lnStyle,
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        onClick = { off ->
+                                                            val ann = lnAnnotated.getStringAnnotations("EPUB_LINK", off, off).firstOrNull()
+                                                            if (ann != null) handleLinkClick(ann.item)
+                                                            else showOverlay = !showOverlay
+                                                        }
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = lnAnnotated,
+                                                        style = lnStyle,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
                                             }
                                         }
                                     } else {
@@ -817,8 +1014,8 @@ fun OmniReaderScreen(
                                             Text(
                                                 text = ln.text,
                                                 color = canvasTextColor,
-                                                fontSize = readerSettings.fontSizeSp.sp,
-                                                lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                                fontSize = liveReaderSettings.fontSizeSp.sp,
+                                                lineHeight = (liveReaderSettings.fontSizeSp * liveReaderSettings.lineHeightMultiplier).sp,
                                                 fontFamily = bodyFontFamily,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
@@ -848,7 +1045,7 @@ fun OmniReaderScreen(
                                                     Text(
                                                         text = cell,
                                                         color = canvasTextColor,
-                                                        fontSize = (readerSettings.fontSizeSp - 2f).coerceAtLeast(12f).sp,
+                                                        fontSize = (liveReaderSettings.fontSizeSp - 2f).coerceAtLeast(12f).sp,
                                                         fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
                                                         modifier = Modifier.weight(1f)
                                                     )
@@ -862,25 +1059,40 @@ fun OmniReaderScreen(
                                 }
 
                                 is EpubBlock.Illustration -> {
-                                    val allIllus = activeSession.getCurrentIllustrationsSnapshot()
-                                    val resolvedIdx = allIllus.indexOfFirst { it.filePath == block.filePath }
-                                        .takeIf { it >= 0 } ?: block.illustrationIndex
-                                    AsyncImage(
-                                        model = File(block.filePath),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .combinedClickable(
-                                                onClick = { viewerIllustrationIndex = resolvedIdx },
-                                                onLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    viewerIllustrationIndex = resolvedIdx
-                                                }
+                                    if (block.isIcon) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AsyncImage(
+                                                model = File(block.filePath),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .heightIn(max = 88.dp)
+                                                    .widthIn(max = 180.dp)
                                             )
-                                    )
+                                        }
+                                    } else {
+                                        AsyncImage(
+                                            model = File(block.filePath),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .combinedClickable(
+                                                    onClick = { viewerIllustrationPath = block.filePath },
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewerIllustrationPath = block.filePath
+                                                    }
+                                                )
+                                        )
+                                    }
                                 }
 
                                 is EpubBlock.Divider -> {
@@ -978,9 +1190,10 @@ fun OmniReaderScreen(
                     }
                 }
 
-                // Floating Highlight Selection Menu (on paragraph long-press)
+                // Floating Highlight & Word-Range Selection Menu (on long-press or highlight tap)
                 val targetBlock = selectionTargetBlock
                 if (targetBlock != null) {
+                    val existingHl = targetBlock.existingHighlight
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -988,24 +1201,32 @@ fun OmniReaderScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         ReaderSelectionHighlightMenu(
-                            selectedText = targetBlock.second,
-                            initialColorArgb = readerSettings.customHighlightColorArgb,
-                            onCopy = {
+                            paragraphText = targetBlock.paragraphText,
+                            initialStartOffset = existingHl?.startOffset ?: 0,
+                            initialEndOffset = existingHl?.endOffset ?: targetBlock.paragraphText.length,
+                            initialStyle = existingHl?.style ?: "HIGHLIGHT",
+                            initialColorArgb = existingHl?.colorArgb ?: liveReaderSettings.customHighlightColorArgb,
+                            initialNoteText = existingHl?.noteText.orEmpty(),
+                            onCopy = { selectedSlice ->
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Quote", targetBlock.second))
+                                cm.setPrimaryClip(ClipData.newPlainText("Quote", selectedSlice))
                                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                             },
-                            onHighlight = { style, colorArgb ->
+                            onHighlight = { startOff, endOff, selectedSlice, style, colorArgb ->
                                 scope.launch {
-                                    prefManager.setReaderThemeSettings(readerSettings.copy(customHighlightColorArgb = colorArgb))
+                                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                                    liveReaderSettings = updatedSettings
+                                    prefManager.setReaderThemeSettings(updatedSettings)
                                     repository.upsertReaderHighlight(
                                         ReaderHighlightEntity(
+                                            id = existingHl?.id ?: 0L,
                                             epubUri = epubUri,
                                             chapterIndex = currentChapterIndex,
-                                            blockIndex = targetBlock.first,
-                                            startOffset = 0,
-                                            endOffset = targetBlock.second.length,
-                                            selectedText = targetBlock.second,
+                                            blockIndex = targetBlock.blockIndex,
+                                            startOffset = startOff,
+                                            endOffset = endOff,
+                                            selectedText = selectedSlice,
+                                            noteText = existingHl?.noteText,
                                             colorArgb = colorArgb,
                                             style = if (style == "SOLID") "HIGHLIGHT" else style,
                                             progressPercent = overallProgressFraction * 100f,
@@ -1014,25 +1235,28 @@ fun OmniReaderScreen(
                                     )
                                 }
                             },
-                            onDictionary = {
-                                val firstWord = targetBlock.second.trim().substringBefore(' ')
+                            onDictionary = { selectedSlice ->
+                                val firstWord = selectedSlice.trim().substringBefore(' ')
                                 runCatching {
                                     context.startActivity(
                                         Intent(Intent.ACTION_VIEW, Uri.parse("https://en.wiktionary.org/wiki/$firstWord"))
                                     )
                                 }
                             },
-                            onSaveNote = { style, colorArgb, noteText ->
+                            onSaveNote = { startOff, endOff, selectedSlice, style, colorArgb, noteText ->
                                 scope.launch {
-                                    prefManager.setReaderThemeSettings(readerSettings.copy(customHighlightColorArgb = colorArgb))
+                                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                                    liveReaderSettings = updatedSettings
+                                    prefManager.setReaderThemeSettings(updatedSettings)
                                     repository.upsertReaderHighlight(
                                         ReaderHighlightEntity(
+                                            id = existingHl?.id ?: 0L,
                                             epubUri = epubUri,
                                             chapterIndex = currentChapterIndex,
-                                            blockIndex = targetBlock.first,
-                                            startOffset = 0,
-                                            endOffset = targetBlock.second.length,
-                                            selectedText = targetBlock.second,
+                                            blockIndex = targetBlock.blockIndex,
+                                            startOffset = startOff,
+                                            endOffset = endOff,
+                                            selectedText = selectedSlice,
                                             noteText = noteText.takeIf { it.isNotBlank() },
                                             colorArgb = colorArgb,
                                             style = if (style == "SOLID") "HIGHLIGHT" else style,
@@ -1042,19 +1266,24 @@ fun OmniReaderScreen(
                                     )
                                 }
                             },
-                            onShareMore = {
+                            onShareMore = { selectedSlice ->
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, targetBlock.second)
+                                    putExtra(Intent.EXTRA_TEXT, selectedSlice)
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share passage"))
+                            },
+                            onDelete = existingHl?.let { hl ->
+                                {
+                                    scope.launch { repository.deleteReaderHighlight(hl.id) }
+                                }
                             },
                             onDismiss = { selectionTargetBlock = null }
                         )
                     }
                 }
 
-                // Active Highlight Note Popup (auto-dismisses on scroll)
+                // Active Highlight Note Popup (floating speech-bubble; auto-dismisses on scroll)
                 val noteHl = activeNotePopup
                 if (noteHl != null) {
                     Box(
@@ -1064,6 +1293,20 @@ fun OmniReaderScreen(
                     ) {
                         ReaderNotePopupCard(
                             highlight = noteHl,
+                            onEdit = {
+                                activeNotePopup = null
+                                val paraBlock = blocks.getOrNull(noteHl.blockIndex) as? EpubBlock.Paragraph
+                                val fullParaText = if (paraBlock != null) {
+                                    ReaderTextReplacer.applyToParagraph(paraBlock, compiledReplaceRules).text
+                                } else {
+                                    noteHl.selectedText
+                                }
+                                selectionTargetBlock = SelectionTarget(
+                                    blockIndex = noteHl.blockIndex,
+                                    paragraphText = fullParaText,
+                                    existingHighlight = noteHl
+                                )
+                            },
                             onDelete = {
                                 scope.launch { repository.deleteReaderHighlight(noteHl.id) }
                             },
@@ -1171,6 +1414,14 @@ fun OmniReaderScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Name Replacement", color = Color.White) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showOverlay = false
+                                        showNameReplacement = true
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("All Illustrations", color = Color.White) },
                                     onClick = {
                                         showTopOverflowMenu = false
@@ -1181,17 +1432,15 @@ fun OmniReaderScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (readerSettings.keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF",
+                                            if (liveReaderSettings.keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF",
                                             color = Color.White
                                         )
                                     },
                                     onClick = {
                                         showTopOverflowMenu = false
-                                        scope.launch {
-                                            prefManager.setReaderThemeSettings(
-                                                readerSettings.copy(keepScreenAwake = !readerSettings.keepScreenAwake)
-                                            )
-                                        }
+                                        val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
+                                        liveReaderSettings = updated
+                                        scope.launch { prefManager.setReaderThemeSettings(updated) }
                                     }
                                 )
                                 if (mediaId > 0L && onOpenDetails != null) {
@@ -1358,14 +1607,14 @@ fun OmniReaderScreen(
                                 label = "Theme",
                                 onClick = {
                                     // Quick OLED / Sepia / Dark toggle
-                                    val nextBg = when (readerSettings.bgColorHex.uppercase()) {
+                                    val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
                                         "#000000" -> "#121212"
                                         "#121212" -> "#1A1612"
                                         else -> "#000000"
                                     }
-                                    scope.launch {
-                                        prefManager.setReaderThemeSettings(readerSettings.copy(bgColorHex = nextBg))
-                                    }
+                                    val updated = liveReaderSettings.copy(bgColorHex = nextBg)
+                                    liveReaderSettings = updated
+                                    scope.launch { prefManager.setReaderThemeSettings(updated) }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -1380,8 +1629,11 @@ fun OmniReaderScreen(
                             )
                             ReaderBottomActionIcon(
                                 icon = if (isCurrentPositionBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                label = "Bookmark",
-                                onClick = { toggleBookmarkAtCurrentPosition() },
+                                label = "Bookmarks",
+                                onClick = {
+                                    showOverlay = false
+                                    navOverlayInitialTab = 1
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                             ReaderBottomActionIcon(
@@ -1448,7 +1700,11 @@ fun OmniReaderScreen(
                         onDeleteBookmark = { bm -> scope.launch { repository.deleteReaderBookmarkById(bm.id) } },
                         onJumpToHighlight = { hl -> navigateToChapter(hl.chapterIndex, hl.blockIndex) },
                         onDeleteHighlight = { hl -> scope.launch { repository.deleteReaderHighlight(hl.id) } },
-                        onOpenIllustration = { illusIdx -> viewerIllustrationIndex = illusIdx },
+                        onOpenIllustration = { illusIdx ->
+                            viewerIllustrationPath = activeSession.getCurrentIllustrationsSnapshot()
+                                .getOrNull(illusIdx)
+                                ?.filePath
+                        },
                         onDismiss = { navOverlayInitialTab = null }
                     )
                 }
@@ -1465,17 +1721,32 @@ fun OmniReaderScreen(
                         onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchQuery(q) } },
                         onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
                         onJumpToMatch = { match -> navigateToChapter(match.chapterIndex, 0) },
-                        onDismiss = { showSearch = false }
+                        onDismiss = { showSearch = false },
+                        compiledReplaceRules = compiledReplaceRules
                     )
                 }
 
-                // Typography & Font Sheet
+                // Full-Screen Per-Book & Global Name Replacement Overlay
+                if (showNameReplacement) {
+                    ReaderNameReplacementScreen(
+                        bookTitle = activeSession.title,
+                        bookRuleKey = bookRuleKey,
+                        coverModel = activeSession.coverPath,
+                        onDismiss = { showNameReplacement = false }
+                    )
+                }
+
+                // Typography & Font Sheet (0 ms live RAM updates + commit on slider release)
                 if (showTypographySheet) {
                     ReaderTypographySheet(
                         coverModel = activeSession.coverPath,
-                        settings = readerSettings,
+                        settings = liveReaderSettings,
                         embeddedFontNames = activeSession.embeddedFonts.map { it.familyName },
                         onUpdateSettings = { next ->
+                            liveReaderSettings = next
+                        },
+                        onCommitSettings = { next ->
+                            liveReaderSettings = next
                             scope.launch { prefManager.setReaderThemeSettings(next) }
                         },
                         onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
@@ -1487,9 +1758,10 @@ fun OmniReaderScreen(
                 if (showAutoScrollSheet) {
                     ReaderAutoScrollSheet(
                         coverModel = activeSession.coverPath,
-                        settings = readerSettings,
+                        settings = liveReaderSettings,
                         isRunning = isAutoScrolling,
                         onUpdateSettings = { next ->
+                            liveReaderSettings = next
                             scope.launch { prefManager.setReaderThemeSettings(next) }
                         },
                         onToggleRunning = { isAutoScrolling = !isAutoScrolling },
@@ -1511,24 +1783,38 @@ fun OmniReaderScreen(
                     }
                     ReaderRsvpOverlay(
                         words = chapterWords,
-                        wpm = readerSettings.rsvpWpm,
-                        wordsPerChunk = readerSettings.rsvpWordsPerChunk,
+                        wpm = liveReaderSettings.rsvpWpm,
+                        wordsPerChunk = liveReaderSettings.rsvpWordsPerChunk,
                         onClose = { showRsvpOverlay = false }
                     )
                 }
 
-                // Full-Screen Zoomable Illustration Viewer
-                val illusIdx = viewerIllustrationIndex
-                if (illusIdx != null) {
-                    val illusList = activeSession.getCurrentIllustrationsSnapshot()
-                    if (illusList.isNotEmpty()) {
-                        ReaderIllustrationViewer(
-                            bookTitle = activeSession.title,
-                            illustrations = illusList,
-                            initialIndex = illusIdx,
-                            onDismiss = { viewerIllustrationIndex = null }
-                        )
+                // Full-Screen Zoomable Illustration Viewer (exact filePath lookup so it never opens the wrong image)
+                val targetIllusPath = viewerIllustrationPath
+                if (targetIllusPath != null) {
+                    val snapshot = activeSession.getCurrentIllustrationsSnapshot()
+                    val foundIdx = snapshot.indexOfFirst { it.filePath == targetIllusPath }
+                    val resolvedList = if (foundIdx >= 0) {
+                        snapshot
+                    } else {
+                        listOf(
+                            EpubIllustration(
+                                index = 0,
+                                chapterIndex = currentChapterIndex,
+                                chapterTitle = activeChapter.title,
+                                blockIndexInBook = 0,
+                                filePath = targetIllusPath,
+                                fileName = File(targetIllusPath).name
+                            )
+                        ) + snapshot
                     }
+                    val resolvedInitialIdx = if (foundIdx >= 0) foundIdx else 0
+                    ReaderIllustrationViewer(
+                        bookTitle = activeSession.title,
+                        illustrations = resolvedList,
+                        initialIndex = resolvedInitialIdx,
+                        onDismiss = { viewerIllustrationPath = null }
+                    )
                 }
             }
         }
@@ -1579,16 +1865,35 @@ private fun buildParagraphAnnotatedString(
             val e = (sp.end + offsetShift).coerceIn(s, fullText.length)
             if (e > s) {
                 val isLink = !sp.linkHref.isNullOrBlank()
+                val textDec = when {
+                    (isLink || sp.underline) && sp.strikethrough ->
+                        TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                    isLink || sp.underline -> TextDecoration.Underline
+                    sp.strikethrough -> TextDecoration.LineThrough
+                    else -> null
+                }
+                val effectiveScale = when {
+                    sp.isSuperscript || sp.isSubscript -> sp.fontSizeScale ?: 0.78f
+                    else -> sp.fontSizeScale
+                }
                 addStyle(
                     SpanStyle(
                         fontStyle = if (sp.italic) FontStyle.Italic else null,
                         fontWeight = if (sp.bold) FontWeight.Bold else null,
-                        textDecoration = when {
-                            isLink || sp.underline -> TextDecoration.Underline
+                        textDecoration = textDec,
+                        fontFamily = if (sp.monospace) FontFamily.Monospace else null,
+                        fontSize = if (effectiveScale != null) TextUnit(effectiveScale, TextUnitType.Em) else TextUnit.Unspecified,
+                        baselineShift = when {
+                            sp.isSuperscript -> BaselineShift.Superscript
+                            sp.isSubscript -> BaselineShift.Subscript
                             else -> null
                         },
-                        fontFamily = if (sp.monospace) FontFamily.Monospace else null,
-                        color = if (isLink) LINK_NIGHT_BLUE else Color.Unspecified
+                        fontFeatureSettings = if (sp.isSmallCaps) "smcp" else null,
+                        color = when {
+                            isLink -> LINK_NIGHT_BLUE
+                            sp.textColorArgb != null -> Color(sp.textColorArgb)
+                            else -> Color.Unspecified
+                        }
                     ),
                     start = s,
                     end = e

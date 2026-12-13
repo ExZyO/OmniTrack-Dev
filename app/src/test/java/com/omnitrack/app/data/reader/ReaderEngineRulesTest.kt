@@ -88,4 +88,120 @@ class ReaderEngineRulesTest {
         assertEquals(1, caseSensitive.size)
         assertEquals(1, caseSensitive.first().chapterIndex)
     }
+
+    @Test
+    fun htmlBlockParser_handlesOrvFieldsetDirectLinksFootnotesListsCenteredHeadingsAndIcons() {
+        val html = """
+            <html><body>
+              <img style="display:block;margin:auto" alt="icon" src="stigma.png"/>
+              <h2 style="text-align:center;">Chapter 1</h2>
+              <fieldset>
+                <p style="text-align: center; margin: 0;">[Main Scenario #1]</p>
+              </fieldset>
+              <fieldset>
+                <h3 style="text-align:center;">[Character Summary]</h3>
+                <p>Name: Yoo Joonghyuk.</p>
+              </fieldset>
+              <ul>
+                <li>Option A</li>
+                <li>Option B</li>
+              </ul>
+              <a href="#note1" epub:type="noteref">[NOTE 1]</a>
+              <aside id="note1" epub:type="footnote"><p>Note [1]: Official novel illustration</p></aside>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = html,
+            chapterIndex = 0,
+            fallbackTitle = "Chapter 1",
+            tocTitle = "Chapter 1",
+            cssStyles = emptyMap(),
+            onResolveImage = { _, _ -> 0 to "/tmp/stigma.png" }
+        )
+
+        val icons = parsed.blocks.filterIsInstance<EpubBlock.Illustration>()
+        assertEquals(1, icons.size)
+        assertTrue(icons.first().isIcon)
+
+        val headings = parsed.blocks.filterIsInstance<EpubBlock.Heading>()
+        assertEquals(1, headings.size)
+        assertTrue(headings.first().isCentered)
+
+        val boxes = parsed.blocks.filterIsInstance<EpubBlock.StyledBox>()
+        assertEquals(2, boxes.size)
+        assertEquals("[Main Scenario #1]", boxes[0].lines.first().text)
+        assertEquals("[Character Summary]", boxes[1].title)
+        assertEquals(1, boxes[1].lines.size)
+
+        val paras = parsed.blocks.filterIsInstance<EpubBlock.Paragraph>()
+        assertEquals(2, paras.count { it.listPrefix == "• " })
+        assertTrue(paras.any { p -> p.spans.any { it.linkHref == "#note1" } })
+        assertTrue(paras.any { it.isFootnote })
+        assertEquals("Note [1]: Official novel illustration", parsed.footnotesById["note1"])
+    }
+
+    @Test
+    fun htmlBlockParser_resolvesCssClassTypographyColorsInheritedAlignAndNbspSpacers() {
+        val css = listOf(
+            """
+            .s { text-align: center; }
+            .s2 { text-align: right; }
+            .it { font-style: italic; }
+            .bd { font-weight: bold; }
+            .ul { text-decoration: underline; }
+            .st { text-decoration: line-through; color: #cc2222; }
+            .sup { vertical-align: super; font-size: 0.75em; }
+            .sub { vertical-align: sub; }
+            .blk { color: #000; font-size: 1.33em; }
+            """.trimIndent()
+        )
+        val styles = EpubHtmlBlockParser.parseCssClassStyles(css)
+        val html = """
+            <html>
+              <head>
+                <style>.accentBlue { color: blue; }</style>
+              </head>
+              <body>
+                <div class="s"><p>&nbsp;</p><p><span class="ul">Introduction</span></p></div>
+                <div class="s2"><p><span class="it">Signed, October 31</span></p></div>
+                <p>
+                  The <span class="accentBlue">house</span> and
+                  <span class="st">Minotaur</span>
+                  <span class="sup">42</span>
+                  <span class="sub">a</span>
+                  <span class="blk">Heading</span>
+                </p>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = html,
+            chapterIndex = 0,
+            fallbackTitle = "Intro",
+            tocTitle = null,
+            cssStyles = styles
+        )
+
+        val paras = parsed.blocks.filterIsInstance<EpubBlock.Paragraph>()
+        // Blank &nbsp; spacer paragraph must be stripped
+        assertEquals(3, paras.size)
+
+        // Inherited center from parent <div class="s"> + underline class
+        assertTrue(paras[0].isCentered)
+        assertTrue(paras[0].spans.any { it.underline })
+
+        // Inherited right alignment from parent <div class="s2"> + italic class
+        assertTrue(paras[1].isRightAligned)
+        assertTrue(paras[1].spans.any { it.italic })
+
+        // Accent blue (from per-chapter <style>), red strikethrough, sup, sub, and #000 ignored for OLED legibility
+        val bodySpans = paras[2].spans
+        assertTrue(bodySpans.any { it.textColorArgb != null && !it.strikethrough })
+        assertTrue(bodySpans.any { it.strikethrough && it.textColorArgb != null })
+        assertTrue(bodySpans.any { it.isSuperscript })
+        assertTrue(bodySpans.any { it.isSubscript })
+        assertTrue(bodySpans.any { it.fontSizeScale != null && it.textColorArgb == null })
+    }
 }

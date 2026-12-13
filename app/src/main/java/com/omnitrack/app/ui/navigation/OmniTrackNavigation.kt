@@ -44,6 +44,8 @@ import com.omnitrack.app.ui.screens.settings.ChimanewBridgeSettingsScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
 import com.omnitrack.app.ui.screens.reader.LocalBookPickerScreen
 import com.omnitrack.app.ui.screens.reader.OmniReaderScreen
+import com.omnitrack.app.ui.screens.reader.ReaderBackupImportScreen
+import com.omnitrack.app.ui.screens.reader.ReaderNameReplacementScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ManageCategoriesScreen
 import com.omnitrack.app.ui.screens.settings.VisualPresentationScreen
@@ -64,6 +66,8 @@ object Routes {
     const val EXTERNAL_APPS_SETTINGS = "settings/external_apps"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
     const val LOCAL_BOOK_PICKER = "local_book_picker"
+    const val READER_BACKUP_IMPORT = "reader_backup_import"
+    const val READER_NAME_REPLACEMENT = "reader_name_replacement"
     const val READER = "reader?uri={uri}&mediaId={mediaId}"
     const val CHIMANEW_BRIDGE = "settings/chimanew_bridge"
     const val CATALOG_ADDONS = "settings/catalog_addons"
@@ -479,7 +483,24 @@ fun OmniTrackNavigation(
         ) {
             LocalBooksSettingsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenLocalBookPicker = { navigateDebounced(Routes.LOCAL_BOOK_PICKER) }
+                onOpenLocalBookPicker = { navigateDebounced(Routes.LOCAL_BOOK_PICKER) },
+                onOpenBackupImport = { navigateDebounced(Routes.READER_BACKUP_IMPORT) },
+                onOpenGlobalNameReplacement = { navigateDebounced(Routes.READER_NAME_REPLACEMENT) }
+            )
+        }
+
+        composable(route = Routes.READER_BACKUP_IMPORT) {
+            ReaderBackupImportScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(route = Routes.READER_NAME_REPLACEMENT) {
+            ReaderNameReplacementScreen(
+                bookTitle = null,
+                bookRuleKey = null,
+                coverModel = null,
+                onDismiss = { navController.popBackStack() }
             )
         }
 

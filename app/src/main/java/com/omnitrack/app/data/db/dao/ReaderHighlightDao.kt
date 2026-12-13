@@ -19,6 +19,9 @@ interface ReaderHighlightDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(highlight: ReaderHighlightEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ReaderHighlightEntity>)
+
     @Query("UPDATE reader_highlights SET noteText = :noteText, style = :style, colorArgb = :colorArgb WHERE id = :id")
     suspend fun updateStyleAndNote(id: Long, style: String, colorArgb: Int, noteText: String?)
 
@@ -27,4 +30,7 @@ interface ReaderHighlightDao {
 
     @Query("DELETE FROM reader_highlights WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
+
+    @Query("UPDATE reader_highlights SET epubUri = :targetUri WHERE epubUri = :pendingUri")
+    suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int
 }
