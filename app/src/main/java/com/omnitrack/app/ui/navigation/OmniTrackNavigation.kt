@@ -73,7 +73,13 @@ object Routes {
     fun detail(mediaId: Long) = "detail/$mediaId"
     fun groupDetail(groupId: Long) = "group_detail/$groupId"
     fun discoverSearch(query: String) = "discover_search?query=${Uri.encode(query)}"
-    fun reader(uri: String, mediaId: Long = -1L) = "reader?uri=${Uri.encode(uri)}&mediaId=$mediaId"
+    fun reader(uri: String, mediaId: Long = -1L): String {
+        val encoded = android.util.Base64.encodeToString(
+            uri.toByteArray(Charsets.UTF_8),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
+        )
+        return "reader?uri=$encoded&mediaId=$mediaId"
+    }
 }
 
 @Composable
@@ -508,7 +514,16 @@ fun OmniTrackNavigation(
             popExitTransition = { fadeOut(tween(180, easing = FastOutSlowInEasing)) }
         ) { backStackEntry ->
             val rawUri = backStackEntry.arguments?.getString("uri").orEmpty()
-            val decodedUri = runCatching { Uri.decode(rawUri) }.getOrDefault(rawUri)
+            val decodedUri = if (rawUri.startsWith("content://") || rawUri.startsWith("file://") || rawUri.startsWith("/")) {
+                rawUri
+            } else {
+                runCatching {
+                    String(
+                        android.util.Base64.decode(rawUri, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP),
+                        Charsets.UTF_8
+                    )
+                }.getOrDefault(rawUri)
+            }
             val mId = backStackEntry.arguments?.getLong("mediaId") ?: -1L
             OmniReaderScreen(
                 epubUri = decodedUri,

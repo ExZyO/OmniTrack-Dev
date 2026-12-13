@@ -3,9 +3,12 @@ package com.omnitrack.app.data.reader
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -145,7 +148,7 @@ object NativeEpubParser {
             }
         }
 
-        val uri = Uri.parse(uriString)
+        val uri = resolveReadableUri(context, uriString)
         val cacheKey = sha256(uriString).take(20)
         val cacheRoot = File(context.cacheDir, "omnitrack_epub_cache/$cacheKey").apply { mkdirs() }
         val localEpubFile = File(cacheRoot, "book.epub")
@@ -154,7 +157,7 @@ object NativeEpubParser {
 
         val sourceSize = queryFileSize(context, uri)
         if (!localEpubFile.exists() || (sourceSize > 0L && localEpubFile.length() != sourceSize)) {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            openReadableStream(context, uriString, uri)?.use { input ->
                 FileOutputStream(localEpubFile).use { out ->
                     input.copyTo(out, bufferSize = 64 * 1024)
                 }
@@ -182,13 +185,13 @@ object NativeEpubParser {
         uriString: String
     ): QuickEpubInfo = withContext(Dispatchers.IO) {
         runCatching {
-            val uri = Uri.parse(uriString)
+            val uri = resolveReadableUri(context, uriString)
             val cacheKey = sha256(uriString).take(20)
             val cacheRoot = File(context.cacheDir, "omnitrack_epub_cache/$cacheKey").apply { mkdirs() }
             val localEpubFile = File(cacheRoot, "book.epub")
             val sourceSize = queryFileSize(context, uri)
             if (!localEpubFile.exists() || (sourceSize > 0L && localEpubFile.length() != sourceSize)) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
+                openReadableStream(context, uriString, uri)?.use { input ->
                     FileOutputStream(localEpubFile).use { out -> input.copyTo(out, 64 * 1024) }
                 }
             }
@@ -860,7 +863,68 @@ object NativeEpubParser {
         return WORD_SPLIT_REGEX.split(trimmed).count { it.isNotBlank() }
     }
 
+    private fun resolveReadableUri(context: Context, uriString: String): Uri {
+        val raw = Uri.parse(uriString)
+        if (uriString.startsWith("/")) return Uri.fromFile(File(uriString))
+        if (raw.scheme == "file") return raw
+        val canReadDirect = runCatching {
+            context.contentResolver.openInputStream(raw)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (canReadDirect) return raw
+
+        val docId = extractDocumentIdSafe(raw, uriString) ?: return raw
+        val persisted = runCatching { context.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
+        for (perm in persisted) {
+            if (!perm.isReadPermission) continue
+            val treeUri = perm.uri
+            if (!DocumentsContract.isTreeUri(treeUri)) continue
+            val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
+            val matches = docId == treeDocId ||
+                docId.startsWith("$treeDocId/") ||
+                docId.startsWith("$treeDocId:")
+            if (!matches) continue
+            val candidate = runCatching {
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            }.getOrNull() ?: continue
+            val readable = runCatching {
+                context.contentResolver.openInputStream(candidate)?.use { true } ?: false
+            }.getOrDefault(false)
+            if (readable) return candidate
+        }
+        return raw
+    }
+
+    private fun openReadableStream(context: Context, uriString: String, resolvedUri: Uri): InputStream? {
+        if (uriString.startsWith("/")) {
+            val f = File(uriString)
+            if (f.exists()) return FileInputStream(f)
+        }
+        if (resolvedUri.scheme == "file") {
+            val p = resolvedUri.path
+            if (!p.isNullOrBlank()) {
+                val f = File(p)
+                if (f.exists()) return FileInputStream(f)
+            }
+        }
+        return context.contentResolver.openInputStream(resolvedUri)
+    }
+
+    private fun extractDocumentIdSafe(uri: Uri, uriString: String): String? {
+        runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        val marker = "/document/"
+        val idx = uriString.indexOf(marker)
+        if (idx >= 0) {
+            val tail = uriString.substring(idx + marker.length).substringBefore('?')
+            val decoded = runCatching { Uri.decode(tail) }.getOrDefault(tail)
+            if (decoded.isNotBlank()) return decoded
+        }
+        return null
+    }
+
     private fun queryFileSize(context: Context, uri: Uri): Long {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).takeIf(File::exists)?.length() } ?: -1L
+        }
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getLong(0) else -1L
