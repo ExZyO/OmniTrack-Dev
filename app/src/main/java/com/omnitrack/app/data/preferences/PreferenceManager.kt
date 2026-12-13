@@ -3660,7 +3660,7 @@ class PreferenceManager(private val context: Context) {
 
         val ALL_TRACKER_SYNC_KEYS: Set<String> = setOf(
             "ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT",
-            "MDBLIST", "TMDB", "HARDCOVER", "VNDB", "COMICK", "STEAM"
+            "MDBLIST", "TMDB", "HARDCOVER", "VNDB", "COMICK", "STEAM", "IGDB", "OPENLIBRARY"
         )
 
         fun isTrackerUnbound(mediaId: Long, trackerKey: String): Boolean {

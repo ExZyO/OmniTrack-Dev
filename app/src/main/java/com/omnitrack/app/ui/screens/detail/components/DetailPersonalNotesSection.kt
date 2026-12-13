@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -87,10 +89,24 @@ fun DetailPersonalNotesSection(
     var isEditingNote by remember(item.id) { mutableStateOf(false) }
     var pickingDateTarget by remember { mutableStateOf<String?>(null) } // "START" or "FINISH"
 
-    val hasLinkedTrackers = remember(item) {
-        item.anilistId != null || item.malId != null || item.bangumiId != null ||
-            item.traktId != null || item.simklId != null || !item.vndbId.isNullOrBlank() ||
-            !item.hardcoverId.isNullOrBlank()
+    val notesCtx = LocalContext.current
+    val unboundTrackerMap by remember(notesCtx) {
+        (notesCtx.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager.unboundTrackerKeys
+    }.collectAsState(initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedUnboundTrackerKeys)
+    val hasLinkedTrackers = remember(item, unboundTrackerMap) {
+        val suppressed = if (item.id > 0L) unboundTrackerMap[item.id] else null
+        fun isBound(key: String, hasId: Boolean): Boolean {
+            if (!hasId) return false
+            if (suppressed != null && ("*" in suppressed || key in suppressed)) return false
+            return true
+        }
+        isBound("ANILIST", item.anilistId != null) ||
+            isBound("MAL", item.malId != null) ||
+            isBound("BANGUMI", item.bangumiId != null) ||
+            isBound("TRAKT", item.traktId != null) ||
+            isBound("SIMKL", item.simklId != null) ||
+            isBound("VNDB", !item.vndbId.isNullOrBlank()) ||
+            isBound("HARDCOVER", !item.hardcoverId.isNullOrBlank())
     }
     val rewatchLabel = when (item.mediaType) {
         MediaType.MANGA, MediaType.COMIC, MediaType.NOVEL, MediaType.BOOK, MediaType.FANFICTION -> "Rereads"

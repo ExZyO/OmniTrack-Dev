@@ -4862,21 +4862,38 @@ private fun UnboxedStatsRow(
     onOpenTrackers: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val boundCount = remember(item) {
-        listOfNotNull(
-            item.anilistId,
-            item.malId,
-            item.traktId,
-            item.simklId,
-            item.tmdbId,
-            item.vndbId,
-            item.comickId,
-            item.bangumiId,
-            item.igdbId,
-            item.steamAppId,
-            item.openLibraryId,
-            item.hardcoverId
-        ).size
+    val statsCtx = LocalContext.current
+    val unboundTrackerMap by remember(statsCtx) {
+        (statsCtx.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager.unboundTrackerKeys
+    }.collectAsState(initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedUnboundTrackerKeys)
+    val boundCount = remember(item, unboundTrackerMap) {
+        val suppressed = if (item.id > 0L) unboundTrackerMap[item.id] else null
+        fun isBound(key: String, hasId: Boolean): Boolean {
+            if (!hasId) return false
+            if (suppressed != null && ("*" in suppressed || key in suppressed)) return false
+            return true
+        }
+        var count = 0
+        if (isBound("ANILIST", item.anilistId != null)) count++
+        if (isBound("MAL", item.malId != null)) count++
+        if (isBound("TRAKT", item.traktId != null)) count++
+        if (isBound("SIMKL", item.simklId != null)) count++
+        if (isBound("TMDB", item.tmdbId != null)) count++
+        if (isBound("VNDB", !item.vndbId.isNullOrBlank())) count++
+        if (isBound("COMICK", !item.comickId.isNullOrBlank())) count++
+        if (isBound("BANGUMI", item.bangumiId != null)) count++
+        if (isBound("IGDB", item.igdbId != null)) count++
+        if (isBound("STEAM", item.steamAppId != null)) count++
+        if (isBound("OPENLIBRARY", !item.openLibraryId.isNullOrBlank())) count++
+        if (isBound("HARDCOVER", !item.hardcoverId.isNullOrBlank())) count++
+        val isVideoForMdblist = item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME
+        if (isVideoForMdblist &&
+            com.omnitrack.app.data.preferences.PreferenceManager.cachedMdblistTrackerEnabled &&
+            isBound("MDBLIST", !item.imdbId.isNullOrBlank() || item.tmdbId != null)
+        ) {
+            count++
+        }
+        count
     }
 
     Row(

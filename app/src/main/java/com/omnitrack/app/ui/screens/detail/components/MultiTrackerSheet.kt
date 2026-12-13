@@ -333,7 +333,10 @@ fun MultiTrackerSheet(
                 val seg = if (src.mediaType == MediaType.MOVIE) "movie" else "tv"
                 "https://www.themoviedb.org/$seg/$id"
             },
-            onUpdateBoundId = { id -> src.copy(tmdbId = id?.toLongOrNull()) }
+            onUpdateBoundId = { id ->
+                val clean = id?.trim()
+                if (clean.isNullOrBlank()) src else src.copy(tmdbId = clean.toLongOrNull() ?: src.tmdbId)
+            }
         )
         "HARDCOVER" -> TrackerDef(
             key = "HARDCOVER",
@@ -419,11 +422,11 @@ fun MultiTrackerSheet(
         }
     }
 
-    val trackers = remember(displayedKeys, localItem, tokens) {
+    val trackers = remember(displayedKeys, localItem, tokens, unboundMap) {
         displayedKeys.map { buildTrackerDef(it, localItem) }
     }
 
-    val allEligibleUniversalKeys = remember(localItem, tokens) {
+    val allEligibleUniversalKeys = remember(localItem, tokens, unboundMap) {
         allOrderedKeys.map { buildTrackerDef(it, localItem) }
             .filter { it.boundId != null && it.isSignedIn && it.supportsPush }
             .map { it.key }
