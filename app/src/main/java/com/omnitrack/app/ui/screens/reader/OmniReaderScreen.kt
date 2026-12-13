@@ -206,6 +206,11 @@ fun OmniReaderScreen(
     var activeNotePopup by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
     var activeFootnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    // Auto-scroll runtime state
+    var isAutoScrolling by remember { mutableStateOf(false) }
+    var showRsvpOverlay by remember { mutableStateOf(false) }
+    var rollingBlindFraction by remember { mutableFloatStateOf(0f) }
+
     // Step-by-step Back navigation: dismiss topmost open layer instead of exiting the EPUB
     val hasAnyOverlayOpen = viewerIllustrationPath != null ||
         showRsvpOverlay ||
@@ -238,11 +243,6 @@ fun OmniReaderScreen(
             showOverlay -> showOverlay = false
         }
     }
-
-    // Auto-scroll runtime state
-    var isAutoScrolling by remember { mutableStateOf(false) }
-    var showRsvpOverlay by remember { mutableStateOf(false) }
-    var rollingBlindFraction by remember { mutableFloatStateOf(0f) }
 
     // Session metrics
     val sessionStartedAtMs = remember { System.currentTimeMillis() }

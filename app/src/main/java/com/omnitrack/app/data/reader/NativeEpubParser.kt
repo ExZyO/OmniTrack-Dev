@@ -1363,7 +1363,17 @@ object NativeEpubParser {
                     sb.append(normalized)
                     val end = sb.length
                     if (end > start && (italic || bold || underline || mono || ff != null)) {
-                        spans.add(EpubTextSpan(start, end, italic, bold, underline, mono, ff))
+                        spans.add(
+                            EpubTextSpan(
+                                start = start,
+                                end = end,
+                                italic = italic,
+                                bold = bold,
+                                underline = underline,
+                                monospace = mono,
+                                fontFamily = ff
+                            )
+                        )
                     }
                 }
                 is Element -> {

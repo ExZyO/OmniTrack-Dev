@@ -191,7 +191,7 @@ fun LibraryGroupDetailScreen(
             val childrenByParent = allGroups.groupBy { it.parentGroupId }
             fun collectDescendantMediaIds(gid: Long, seen: MutableSet<Long>, out: MutableList<Long>) {
                 if (!seen.add(gid)) return
-                membersByGid[gid].orEmpty().sortedBy { it.position }.forEach { out.add(it.mediaId) }
+                membersByGid[gid].orEmpty().sortedBy { it.sortOrder }.forEach { out.add(it.mediaId) }
                 childrenByParent[gid].orEmpty().forEach { child -> collectDescendantMediaIds(child.id, seen, out) }
             }
             childGroups.map { cg ->
