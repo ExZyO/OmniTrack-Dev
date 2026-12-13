@@ -277,6 +277,7 @@ fun LocalBooksSettingsScreen(
             val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
                 initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedReaderThemeSettings
             )
+            val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = false)
             Text(
                 text = "OMNITRACK BUILT-IN READER",
                 color = TextMuted,
@@ -302,6 +303,35 @@ fun LocalBooksSettingsScreen(
                     )
                 }
                 Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch { prefManager.setCombineBooksAndNovels(!combineBooksAndNovels) }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Combine Books, Light Novels & Web Novels", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Show Books, Light Novels, and Web Novels together under Books with subcategory filters",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = combineBooksAndNovels,
+                    onCheckedChange = { enabled ->
+                        scope.launch { prefManager.setCombineBooksAndNovels(enabled) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
             }
             Row(
                 modifier = Modifier

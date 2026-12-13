@@ -1,0 +1,411 @@
+package com.omnitrack.app.ui.screens.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/**
+ * Typography & Reading Style Sheet with Details cinematic blurred backdrop,
+ * dual font-size sliders (Coarse 1.0 sp + Fine 0.1 sp), Left/Justify alignment,
+ * embedded/custom fonts, and clean OLED reading toggles.
+ */
+@Composable
+fun ReaderTypographySheet(
+    coverModel: String?,
+    settings: ReaderThemeSettings,
+    embeddedFontNames: List<String>,
+    onUpdateSettings: (ReaderThemeSettings) -> Unit,
+    onPickCustomFontFolder: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val wholeSp = floor(settings.fontSizeSp.toDouble()).toInt().coerceIn(12, 42)
+    val fineTenth = (((settings.fontSizeSp - wholeSp) * 10f).roundToInt()).coerceIn(0, 9)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .clickable(enabled = false) {}
+        ) {
+            ReaderCinematicBackdrop(
+                coverModel = coverModel,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Typography & Reading",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Reset",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onUpdateSettings(ReaderThemeSettings()) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                    Spacer(Modifier.height(14.dp))
+
+                    // Coarse 1.0 sp Font Size Slider
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Font Size (1.0 steps)", color = Color.White, fontSize = 14.sp)
+                        Text(
+                            text = String.format(Locale.US, "%.1f sp", settings.fontSizeSp),
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StepButton("-1") {
+                            val next = (settings.fontSizeSp - 1f).coerceIn(12f, 42.9f)
+                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                        }
+                        Slider(
+                            value = wholeSp.toFloat(),
+                            onValueChange = { newWhole ->
+                                val combined = newWhole.roundToInt().coerceIn(12, 42) + fineTenth / 10f
+                                onUpdateSettings(settings.copy(fontSizeSp = combined))
+                            },
+                            valueRange = 12f..42f,
+                            steps = 29,
+                            colors = readerSliderColors(),
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+                        )
+                        StepButton("+1") {
+                            val next = (settings.fontSizeSp + 1f).coerceIn(12f, 42.9f)
+                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Fine 0.1 sp Font Size Slider
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Fine Font Size (0.1 steps)", color = Color.White, fontSize = 14.sp)
+                        Text(
+                            text = "+0.$fineTenth sp",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StepButton("-0.1") {
+                            val next = (settings.fontSizeSp - 0.1f).coerceIn(12f, 42.9f)
+                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                        }
+                        Slider(
+                            value = fineTenth.toFloat(),
+                            onValueChange = { newTenth ->
+                                val combined = wholeSp + newTenth.roundToInt().coerceIn(0, 9) / 10f
+                                onUpdateSettings(settings.copy(fontSizeSp = combined))
+                            },
+                            valueRange = 0f..9f,
+                            steps = 8,
+                            colors = readerSliderColors(),
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+                        )
+                        StepButton("+0.1") {
+                            val next = (settings.fontSizeSp + 0.1f).coerceIn(12f, 42.9f)
+                            onUpdateSettings(settings.copy(fontSizeSp = (next * 10f).roundToInt() / 10f))
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Alignment (Left / Justify)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TypographyOptionChip(
+                            label = "Align Left",
+                            selected = !settings.textJustified,
+                            onClick = { onUpdateSettings(settings.copy(textJustified = false)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TypographyOptionChip(
+                            label = "Justify Text",
+                            selected = settings.textJustified,
+                            onClick = { onUpdateSettings(settings.copy(textJustified = true)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Font Choice
+                    Text("Font Family", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    val baseFonts = listOf(
+                        "EPUB_DEFAULT" to "Book Default",
+                        "SERIF" to "Serif",
+                        "SANS" to "Sans",
+                        "MONOSPACE" to "Mono"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        baseFonts.forEach { (key, label) ->
+                            TypographyOptionChip(
+                                label = label,
+                                selected = settings.fontChoice == key,
+                                onClick = { onUpdateSettings(settings.copy(fontChoice = key)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (embeddedFontNames.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Embedded fonts: ${embeddedFontNames.distinct().take(4).joinToString(", ")}",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                            .clickable { onPickCustomFontFolder() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (settings.customFontFolderUri.isNullOrBlank()) {
+                                "Import Custom Font Folder (.ttf / .otf)"
+                            } else {
+                                "Custom Font Folder Connected (Tap to Change)"
+                            },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Line Height & Margins
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Line Spacing", color = Color.White, fontSize = 14.sp)
+                        Text(String.format(Locale.US, "%.2fx", settings.lineHeightMultiplier), color = Color.White, fontSize = 13.sp)
+                    }
+                    Slider(
+                        value = settings.lineHeightMultiplier,
+                        onValueChange = { onUpdateSettings(settings.copy(lineHeightMultiplier = it)) },
+                        valueRange = 1.1f..2.2f,
+                        colors = readerSliderColors()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Side Margins", color = Color.White, fontSize = 14.sp)
+                        Text("${settings.horizontalMarginDp} dp", color = Color.White, fontSize = 13.sp)
+                    }
+                    Slider(
+                        value = settings.horizontalMarginDp.toFloat(),
+                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(8, 48))) },
+                        valueRange = 8f..48f,
+                        colors = readerSliderColors()
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                    Spacer(Modifier.height(6.dp))
+
+                    // Clean Toggles
+                    TypographyToggleRow(
+                        label = "Pull at Chapter End to Switch",
+                        checked = settings.chapterPullToSwitch,
+                        onCheckedChange = { onUpdateSettings(settings.copy(chapterPullToSwitch = it)) }
+                    )
+                    TypographyToggleRow(
+                        label = "First-Line Paragraph Indent",
+                        checked = settings.paragraphIndent,
+                        onCheckedChange = { onUpdateSettings(settings.copy(paragraphIndent = it)) }
+                    )
+                    TypographyToggleRow(
+                        label = "Italic Body Text",
+                        checked = settings.italicBody,
+                        onCheckedChange = { onUpdateSettings(settings.copy(italicBody = it)) }
+                    )
+                    TypographyToggleRow(
+                        label = "HTML5 System Boxes & Tables",
+                        checked = settings.enableHtmlBoxStyling,
+                        onCheckedChange = { onUpdateSettings(settings.copy(enableHtmlBoxStyling = it)) }
+                    )
+                    TypographyToggleRow(
+                        label = "Keep Screen Awake",
+                        checked = settings.keepScreenAwake,
+                        onCheckedChange = { onUpdateSettings(settings.copy(keepScreenAwake = it)) }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun TypographyOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color.White else Color.White.copy(alpha = 0.12f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.Black else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun TypographyToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = Color.White,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color.White.copy(alpha = 0.22f)
+            )
+        )
+    }
+}
+
+@Composable
+private fun readerSliderColors() = SliderDefaults.colors(
+    thumbColor = Color.White,
+    activeTrackColor = Color.White,
+    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+)

@@ -657,8 +657,12 @@ fun MediaCard(
             if (showScoreBadge) {
                 val hideTracker = LocalHideUnratedPosterRatings.current
                 val hideUser = LocalHideUserPosterRatings.current
-                val dispScore = (if (!hideUser) item.userRating?.takeIf { it > 0f } else null)
-                    ?: (if (!hideTracker) item.communityScore?.takeIf { it > 0f } else null)
+                val dispScore = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.resolvePosterRating(
+                    userRating = item.userRating,
+                    trackerRating = item.communityScore,
+                    showUserRatings = !hideUser,
+                    showTrackerRatings = !hideTracker
+                )?.value
                 if (dispScore != null) {
                     val norm = if (dispScore > 10f) dispScore / 10f else dispScore
                     val formatted = String.format(java.util.Locale.US, "%.1f", norm)

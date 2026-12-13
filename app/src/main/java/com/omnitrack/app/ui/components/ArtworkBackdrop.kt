@@ -58,8 +58,9 @@ suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageB
     synchronized(backdropCache) {
         backdropCache[losslessUrl]?.let { return it }
     }
+    val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(imageUrl) ?: losslessUrl
     val request = ImageRequest.Builder(context)
-        .data(losslessUrl)
+        .data(model)
         .size(128)
         .precision(Precision.EXACT)
         .allowHardware(false)

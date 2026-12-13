@@ -1,7 +1,13 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,11 +18,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,26 +38,32 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +78,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,14 +86,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -86,749 +107,1428 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
-import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.EpubBlock
-import com.omnitrack.app.data.reader.NativeEpubParser
-import com.omnitrack.app.data.reader.ParsedEpubBook
-import com.omnitrack.app.ui.theme.AccentGold
-import com.omnitrack.app.ui.theme.TextPrimary
-import com.omnitrack.app.ui.theme.TextSecondary
+import com.omnitrack.app.data.reader.EpubBookIndex
+import com.omnitrack.app.data.reader.EpubBookSession
+import com.omnitrack.app.data.reader.EpubLinkTarget
+import com.omnitrack.app.data.reader.EpubSessionOpener
+import com.omnitrack.app.data.reader.ParsedChapterContent
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val LINK_NIGHT_BLUE = Color(0xFF6060E4)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OmniReaderScreen(
     epubUri: String,
     mediaId: Long,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenDetails: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
     val repository = app.repository
     val prefManager = app.preferenceManager
-    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
-    val themeSettings by prefManager.readerThemeSettings.collectAsState(
-        initial = PreferenceManager.cachedReaderThemeSettings
-    )
-    val bookmarks by remember(epubUri) {
-        repository.observeReaderBookmarks(epubUri)
-    }.collectAsState(initial = emptyList())
+    val readerSettings by prefManager.readerThemeSettings.collectAsState(initial = ReaderThemeSettings())
+    val bookmarks by repository.observeReaderBookmarks(epubUri).collectAsState(initial = emptyList())
+    val highlights by repository.observeReaderHighlights(epubUri).collectAsState(initial = emptyList())
+    val sessions by repository.observeReaderSessions(epubUri).collectAsState(initial = emptyList())
+    val searchHistory by prefManager.readerSearchHistory.collectAsState(initial = emptyList())
+    val mediaItem by remember(mediaId) {
+        if (mediaId > 0L) repository.getMediaById(mediaId) else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
 
-    var parsedBook by remember(epubUri) { mutableStateOf<ParsedEpubBook?>(null) }
-    var epubEntity by remember(epubUri) { mutableStateOf<LocalEpubFileEntity?>(null) }
-    var loadError by remember(epubUri) { mutableStateOf<String?>(null) }
-    var hasRestoredPosition by remember(epubUri) { mutableStateOf(false) }
+    var session by remember { mutableStateOf<EpubBookSession?>(null) }
+    var currentChapter by remember { mutableStateOf<ParsedChapterContent?>(null) }
+    var bookIndex by remember { mutableStateOf<EpubBookIndex?>(null) }
+    var indexProgress by remember { mutableStateOf(0 to 0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var localEpubEntity by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
 
+    var currentChapterIndex by remember { mutableIntStateOf(0) }
+    var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
+    var pendingBlockScrollOffset by remember { mutableIntStateOf(0) }
+
+    // Overlay / submenu visibility states
     var showOverlay by remember { mutableStateOf(false) }
-    var showThemeSheet by remember { mutableStateOf(false) }
-    var showTocSheet by remember { mutableStateOf(false) }
-    var tocInitialTab by remember { mutableIntStateOf(0) }
-    var showBookInfoSheet by remember { mutableStateOf(false) }
-    var zoomIllustrationIndex by remember { mutableStateOf<Int?>(null) }
-    var pinchToastSize by remember { mutableStateOf<Float?>(null) }
+    var showTopOverflowMenu by remember { mutableStateOf(false) }
+    var showBookInfo by remember { mutableStateOf(false) }
+    var navOverlayInitialTab by remember { mutableStateOf<Int?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showTypographySheet by remember { mutableStateOf(false) }
+    var showAutoScrollSheet by remember { mutableStateOf(false) }
+    var viewerIllustrationIndex by remember { mutableStateOf<Int?>(null) }
+
+    // Highlight, note, and footnote popups
+    var selectionTargetBlock by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var activeNotePopup by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
+    var activeFootnotePopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    // Auto-scroll runtime state
+    var isAutoScrolling by remember { mutableStateOf(false) }
+    var showRsvpOverlay by remember { mutableStateOf(false) }
+    var rollingBlindFraction by remember { mutableFloatStateOf(0f) }
+
+    // Session metrics
+    val sessionStartedAtMs = remember { System.currentTimeMillis() }
+    var sessionWordsVisited by remember { mutableIntStateOf(0) }
+    var lastChapterSwitchMs by remember { mutableLongStateOf(0L) }
 
     val listState = rememberLazyListState()
 
-    val pickFontFolderLauncher = rememberLauncherForActivityResult(
+    val customFontFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        scope.launch {
-            prefManager.updateReaderThemeSettings { it.copy(customFontFolderUri = uri.toString()) }
-            Toast.makeText(context, "Custom fonts folder saved", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    LaunchedEffect(epubUri) {
-        loadError = null
-        val row = repository.getLocalEpubByUri(epubUri)
-        epubEntity = row
-        val result = runCatching { NativeEpubParser.parseEpub(context, epubUri) }
-        result.onSuccess { book ->
-            parsedBook = book
-            if (row != null && row.wordCount == null && book.totalWords > 0) {
-                repository.updateLocalEpubWordCountAndPath(epubUri, book.totalWords, row.readablePath)
-                epubEntity = row.copy(wordCount = book.totalWords)
-            }
-        }.onFailure { err ->
-            loadError = err.message ?: "Could not open EPUB file"
-        }
-    }
-
-    LaunchedEffect(parsedBook, epubEntity) {
-        val book = parsedBook ?: return@LaunchedEffect
-        if (!hasRestoredPosition) {
-            val savedBlock = (epubEntity?.readerBlockIndex ?: 0).coerceIn(0, (book.blocks.lastIndex).coerceAtLeast(0))
-            val savedOffset = (epubEntity?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
-            if (savedBlock > 0 || savedOffset > 0) {
-                listState.scrollToItem(savedBlock, savedOffset)
-            }
-            hasRestoredPosition = true
-        }
-    }
-
-    // Build embedded FontFamily map from EPUB's bundled .ttf / .otf files
-    val embeddedFontFamilies = remember(parsedBook, themeSettings.useEmbeddedFonts) {
-        val book = parsedBook
-        if (book == null || !themeSettings.useEmbeddedFonts) emptyMap()
-        else buildMap<String, FontFamily> {
-            book.embeddedFonts.forEach { ef ->
-                runCatching {
-                    val tf = Typeface.createFromFile(File(ef.filePath))
-                    if (tf != null) {
-                        putIfAbsent(ef.familyName.lowercase(), FontFamily(tf))
-                    }
-                }
-            }
-        }
-    }
-
-    val primaryBodyFontFamily = remember(embeddedFontFamilies, themeSettings.useEmbeddedFonts) {
-        if (themeSettings.useEmbeddedFonts && embeddedFontFamilies.isNotEmpty()) {
-            embeddedFontFamilies.values.first()
-        } else {
-            FontFamily.Serif
-        }
-    }
-
-    val currentBlockIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
-    val currentScrollOffset by remember { derivedStateOf { listState.firstVisibleItemScrollOffset } }
-
-    val currentChapter by remember(parsedBook) {
-        derivedStateOf {
-            val book = parsedBook ?: return@derivedStateOf null
-            val idx = currentBlockIndex.coerceIn(0, book.blocks.lastIndex.coerceAtLeast(0))
-            val chapIdx = book.blocks.getOrNull(idx)?.chapterIndex ?: 0
-            book.chapters.getOrNull(chapIdx) ?: book.chapters.firstOrNull()
-        }
-    }
-
-    val progressFraction by remember(parsedBook) {
-        derivedStateOf {
-            val book = parsedBook ?: return@derivedStateOf 0f
-            val total = book.blocks.size.coerceAtLeast(1)
-            (currentBlockIndex.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-        }
-    }
-
-    val activeBookmarkAtSpot by remember(bookmarks) {
-        derivedStateOf {
-            bookmarks.firstOrNull { bm ->
-                abs(bm.blockIndex - currentBlockIndex) <= 1 &&
-                    (bm.blockIndex != currentBlockIndex || abs(bm.scrollOffsetPx - currentScrollOffset) <= 120)
-            }
-        }
-    }
-
-    fun persistCurrentPosition(forceSyncLibrary: Boolean = false) {
-        val book = parsedBook ?: return
-        val chap = currentChapter ?: return
-        val blockIdx = listState.firstVisibleItemIndex.coerceAtLeast(0)
-        val scrollPx = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
-        val pct = ((blockIdx.toFloat() / book.blocks.size.coerceAtLeast(1).toFloat()) * 100f).coerceIn(0f, 100f)
-
-        scope.launch {
-            repository.updateLocalEpubReaderPosition(
-                uri = epubUri,
-                chapterIndex = chap.index,
-                blockIndex = blockIdx,
-                scrollOffsetPx = scrollPx,
-                progressPercent = pct
-            )
-            val entity = epubEntity
-            if (entity != null) {
-                epubEntity = entity.copy(
-                    readerChapterIndex = chap.index,
-                    readerBlockIndex = blockIdx,
-                    readerScrollOffsetPx = scrollPx,
-                    readerProgressPercent = pct
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val targetMediaId = mediaId.takeIf { it > 0L } ?: entity?.mediaId ?: return@launch
-            val locked = entity?.manualProgressLocked == true
-            val mode = entity?.progressMode ?: "AUTO"
-            if (locked || mode == "LOCAL_ONLY") return@launch
-
-            val mediaItem = repository.getMediaByIdOnce(targetMediaId) ?: return@launch
-            val allEpubs = repository.getLocalEpubsForMediaOnce(targetMediaId)
-            val isMultiVolume = allEpubs.size > 1 && (mode == "AUTO" || mode == "VOLUMES")
-            val nextProgress: Double? = when {
-                isMultiVolume -> {
-                    val finishedCount = allEpubs.count {
-                        val p = if (it.uri == epubUri) pct else it.readerProgressPercent
-                        p >= 95f
-                    }
-                    finishedCount.takeIf { it > 0 }?.toDouble()
-                }
-                else -> {
-                    val offset = entity?.chapterOffset ?: 0
-                    val storyIndex = book.chapters.take(chap.index + 1).count { it.isStoryChapter }
-                    val detected = if (mode == "AUTO") (chap.detectedChapterNumber ?: storyIndex) else storyIndex
-                    (detected + offset).takeIf { it > 0 }?.toDouble()
-                }
+            scope.launch {
+                prefManager.setReaderThemeSettings(
+                    readerSettings.copy(customFontFolderUri = treeUri.toString())
+                )
             }
-            if (nextProgress != null && (forceSyncLibrary || nextProgress > mediaItem.currentProgress)) {
-                repository.updateMedia(mediaItem.copy(currentProgress = nextProgress))
-            }
+            Toast.makeText(context, "Custom font folder saved", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Debounced auto-save on scroll idle
-    LaunchedEffect(currentBlockIndex, currentScrollOffset, parsedBook) {
-        if (parsedBook == null || !hasRestoredPosition) return@LaunchedEffect
-        delay(1200L)
-        persistCurrentPosition(forceSyncLibrary = false)
-    }
-
-    DisposableEffect(Unit) {
+    // Keep screen awake toggle
+    DisposableEffect(readerSettings.keepScreenAwake) {
+        val window = (context as? Activity)?.window
+        if (readerSettings.keepScreenAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         onDispose {
-            persistCurrentPosition(forceSyncLibrary = false)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
-    LaunchedEffect(pinchToastSize) {
-        if (pinchToastSize != null) {
-            delay(900L)
-            pinchToastSize = null
+    // Open instant lazy EPUB session (< 150ms) and restore saved position
+    LaunchedEffect(epubUri) {
+        isLoading = true
+        loadError = null
+        runCatching {
+            val saved = repository.getLocalEpubByUri(epubUri)
+            localEpubEntity = saved
+            val opened = EpubSessionOpener.openSession(context, epubUri)
+            session = opened
+            val savedChapter = (saved?.lastChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
+            currentChapterIndex = savedChapter
+            val loadedChapter = opened.loadChapter(savedChapter)
+            currentChapter = loadedChapter
+            sessionWordsVisited += loadedChapter.wordCount
+            val savedBlock = (saved?.lastBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
+            pendingBlockScrollIndex = savedBlock
+            pendingBlockScrollOffset = saved?.lastScrollOffsetPx ?: 0
+            isLoading = false
+
+            // Prefetch adjacent chapters & build search/stats/illustration index in background
+            launch(Dispatchers.IO) {
+                opened.prefetchAdjacent(savedChapter)
+                val idx = opened.buildSearchAndStatsIndex { done, total ->
+                    indexProgress = done to total
+                }
+                bookIndex = idx
+            }
+        }.onFailure { err ->
+            loadError = err.message ?: "Failed to open EPUB"
+            isLoading = false
         }
     }
 
-    fun toggleTopRightBookmark() {
-        val book = parsedBook ?: return
-        val chap = currentChapter ?: return
-        val existing = activeBookmarkAtSpot
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    // Close session & log reading session on exit
+    DisposableEffect(epubUri) {
+        onDispose {
+            val activeSession = session
+            val elapsedSec = ((System.currentTimeMillis() - sessionStartedAtMs) / 1000L).coerceAtLeast(0L)
+            val totalChapters = activeSession?.chapters?.size?.coerceAtLeast(1) ?: 1
+            val endPct = ((currentChapterIndex + 0.5f) / totalChapters.toFloat()).coerceIn(0f, 1f)
+            if (elapsedSec >= 5L) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        repository.recordReaderSession(
+                            epubUri = epubUri,
+                            durationSecondsDelta = elapsedSec.toInt(),
+                            wordsReadDelta = sessionWordsVisited.coerceAtLeast(10),
+                            progressPercent = endPct * 100f
+                        )
+                    }
+                }
+            }
+            runCatching { activeSession?.close() }
+        }
+    }
+
+    // Apply pending block scroll when chapter changes
+    LaunchedEffect(currentChapter, pendingBlockScrollIndex) {
+        val ch = currentChapter ?: return@LaunchedEffect
+        if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
+            val target = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
+            listState.scrollToItem(target, pendingBlockScrollOffset.coerceAtLeast(0))
+            pendingBlockScrollIndex = -1
+            pendingBlockScrollOffset = 0
+        }
+    }
+
+    // Dismiss note popup automatically when user scrolls away
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            if (activeNotePopup != null) activeNotePopup = null
+            if (selectionTargetBlock != null) selectionTargetBlock = null
+        }
+    }
+
+    fun navigateToChapter(targetIdx: Int, blockIdx: Int = 0) {
+        val s = session ?: return
+        if (s.chapters.isEmpty()) return
+        val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
+        scope.launch {
+            val loaded = s.loadChapter(safeIdx)
+            currentChapterIndex = safeIdx
+            currentChapter = loaded
+            sessionWordsVisited += loaded.wordCount
+            pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            pendingBlockScrollOffset = 0
+            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
+        }
+    }
+
+    // Persist position whenever scroll settles
+    LaunchedEffect(
+        currentChapterIndex,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset
+    ) {
+        val s = session ?: return@LaunchedEffect
+        val ch = currentChapter ?: return@LaunchedEffect
+        delay(650L)
+        val totalCh = s.chapters.size.coerceAtLeast(1)
+        val chFrac = if (ch.blocks.isNotEmpty()) {
+            listState.firstVisibleItemIndex.toFloat() / ch.blocks.size.toFloat()
+        } else 0f
+        val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+        runCatching {
+            repository.updateLocalEpubReaderPosition(
+                uri = epubUri,
+                chapterIndex = currentChapterIndex,
+                blockIndex = listState.firstVisibleItemIndex,
+                scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+                progressPercent = overallPct * 100f
+            )
+        }
+    }
+
+    // Auto-scroll runtime loop
+    LaunchedEffect(isAutoScrolling, readerSettings.autoScrollMode, readerSettings.autoScrollSpeed, currentChapter) {
+        if (!isAutoScrolling) {
+            rollingBlindFraction = 0f
+            return@LaunchedEffect
+        }
+        val mode = AutoScrollMode.fromKey(readerSettings.autoScrollMode)
+        if (mode == AutoScrollMode.RSVP) {
+            showRsvpOverlay = true
+            isAutoScrolling = false
+            return@LaunchedEffect
+        }
+        val speed = readerSettings.autoScrollSpeed.coerceIn(1, 100)
+        while (isAutoScrolling) {
+            when (mode) {
+                AutoScrollMode.SCROLL_PIXEL -> {
+                    val px = (0.4f + (speed / 100f) * 5.2f)
+                    val consumed = listState.scrollBy(px)
+                    if (abs(consumed) < 0.1f) {
+                        val s = session
+                        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+                            navigateToChapter(currentChapterIndex + 1, 0)
+                        } else {
+                            isAutoScrolling = false
+                        }
+                    }
+                    delay(16L)
+                }
+                AutoScrollMode.SCROLL_LINE -> {
+                    val delayMs = (1600L - speed * 14L).coerceIn(180L, 1600L)
+                    delay(delayMs)
+                    val consumed = listState.scrollBy(56f)
+                    if (abs(consumed) < 0.1f) {
+                        val s = session
+                        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+                            navigateToChapter(currentChapterIndex + 1, 0)
+                        } else {
+                            isAutoScrolling = false
+                        }
+                    }
+                }
+                AutoScrollMode.SCROLL_PAGE -> {
+                    val delayMs = (12000L - speed * 100L).coerceIn(1800L, 12000L)
+                    delay(delayMs)
+                    val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(400)
+                    val consumed = listState.scrollBy(viewport * 0.88f)
+                    if (abs(consumed) < 0.1f) {
+                        val s = session
+                        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+                            navigateToChapter(currentChapterIndex + 1, 0)
+                        } else {
+                            isAutoScrolling = false
+                        }
+                    }
+                }
+                AutoScrollMode.ROLLING_BLIND_PIXEL -> {
+                    val step = (0.0008f + (speed / 100f) * 0.005f)
+                    rollingBlindFraction += step
+                    if (rollingBlindFraction >= 1f) {
+                        rollingBlindFraction = 0f
+                        val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(400)
+                        val consumed = listState.scrollBy(viewport * 0.9f)
+                        if (abs(consumed) < 0.1f) {
+                            val s = session
+                            if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+                                navigateToChapter(currentChapterIndex + 1, 0)
+                            } else {
+                                isAutoScrolling = false
+                            }
+                        }
+                    }
+                    delay(16L)
+                }
+                AutoScrollMode.ROLLING_BLIND_LINE -> {
+                    val delayMs = (1200L - speed * 10L).coerceIn(160L, 1200L)
+                    delay(delayMs)
+                    rollingBlindFraction += 0.055f
+                    if (rollingBlindFraction >= 1f) {
+                        rollingBlindFraction = 0f
+                        val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(400)
+                        val consumed = listState.scrollBy(viewport * 0.9f)
+                        if (abs(consumed) < 0.1f) {
+                            val s = session
+                            if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+                                navigateToChapter(currentChapterIndex + 1, 0)
+                            } else {
+                                isAutoScrolling = false
+                            }
+                        }
+                    }
+                }
+                AutoScrollMode.RSVP -> break
+            }
+        }
+    }
+
+    // Resolve body FontFamily (honoring embedded fonts when EPUB_DEFAULT)
+    val bodyFontFamily = remember(session?.embeddedFonts, readerSettings.fontChoice) {
+        when (readerSettings.fontChoice) {
+            "SERIF" -> FontFamily.Serif
+            "SANS" -> FontFamily.SansSerif
+            "MONOSPACE" -> FontFamily.Monospace
+            else -> {
+                val primaryFont = session?.embeddedFonts?.firstOrNull { !it.isItalic && !it.isBold }
+                    ?: session?.embeddedFonts?.firstOrNull()
+                if (primaryFont != null && File(primaryFont.filePath).exists()) {
+                    runCatching { FontFamily(Typeface.createFromFile(primaryFont.filePath)) }
+                        .getOrDefault(FontFamily.Serif)
+                } else {
+                    FontFamily.Serif
+                }
+            }
+        }
+    }
+
+    val canvasBgColor = remember(readerSettings.backgroundColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(readerSettings.backgroundColorHex)) }
+            .getOrDefault(Color.Black)
+    }
+    val canvasTextColor = remember(readerSettings.textColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(readerSettings.textColorHex)) }
+            .getOrDefault(Color.White)
+    }
+
+    val currentChapterHighlights = remember(highlights, currentChapterIndex) {
+        highlights.filter { it.chapterIndex == currentChapterIndex }
+    }
+
+    val isCurrentPositionBookmarked by remember(bookmarks, currentChapterIndex, listState.firstVisibleItemIndex) {
+        derivedStateOf {
+            bookmarks.any {
+                it.chapterIndex == currentChapterIndex &&
+                    abs(it.blockIndex - listState.firstVisibleItemIndex) <= 1
+            }
+        }
+    }
+
+    val overallProgressFraction by remember(session, currentChapter, currentChapterIndex, listState.firstVisibleItemIndex) {
+        derivedStateOf {
+            val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
+            val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
+            val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
+            ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    // Overscroll chapter switch connection (NO pull pill or chapter-end UI!)
+    var overscrollAccum by remember { mutableFloatStateOf(0f) }
+    val chapterSwitchNestedScroll = remember(session, currentChapterIndex, readerSettings.chapterPullToSwitch) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
+                    overscrollAccum += available.y
+                    val threshold = if (readerSettings.chapterPullToSwitch) 140f else 48f
+                    val now = System.currentTimeMillis()
+                    if (now - lastChapterSwitchMs > 600L) {
+                        val s = session
+                        if (s != null) {
+                            if (overscrollAccum < -threshold && currentChapterIndex < s.chapters.lastIndex) {
+                                lastChapterSwitchMs = now
+                                overscrollAccum = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                navigateToChapter(currentChapterIndex + 1, 0)
+                            } else if (overscrollAccum > threshold && currentChapterIndex > 0) {
+                                lastChapterSwitchMs = now
+                                overscrollAccum = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                navigateToChapter(currentChapterIndex - 1, 0)
+                            }
+                        }
+                    }
+                } else if (abs(consumed.y) > 2f) {
+                    overscrollAccum = 0f
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                overscrollAccum = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+
+    fun toggleBookmarkAtCurrentPosition() {
+        val ch = currentChapter ?: return
+        val curBlockIdx = listState.firstVisibleItemIndex
+        val existing = bookmarks.firstOrNull {
+            it.chapterIndex == currentChapterIndex && abs(it.blockIndex - curBlockIdx) <= 1
+        }
         scope.launch {
             if (existing != null) {
                 repository.deleteReaderBookmarkById(existing.id)
                 Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
             } else {
-                val snippet = when (val b = book.blocks.getOrNull(currentBlockIndex)) {
-                    is EpubBlock.Paragraph -> b.text.take(90)
-                    is EpubBlock.Heading -> b.text.take(90)
-                    else -> chap.title
-                }
+                val snippetText = (ch.blocks.getOrNull(curBlockIdx) as? EpubBlock.Paragraph)?.text?.take(120).orEmpty()
                 repository.insertReaderBookmark(
                     ReaderBookmarkEntity(
                         epubUri = epubUri,
-                        mediaId = mediaId.takeIf { it > 0L } ?: epubEntity?.mediaId,
-                        chapterIndex = chap.index,
-                        blockIndex = currentBlockIndex,
-                        scrollOffsetPx = currentScrollOffset,
-                        progressPercent = progressFraction * 100f,
-                        chapterTitle = chap.title,
-                        snippet = snippet
+                        mediaId = mediaId.takeIf { it > 0L },
+                        chapterIndex = currentChapterIndex,
+                        blockIndex = curBlockIdx,
+                        scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+                        progressPercent = overallProgressFraction,
+                        chapterTitle = ch.title,
+                        snippet = snippetText
                     )
                 )
-                Toast.makeText(context, "Bookmarked exact scroll spot", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    val bgColor = remember(themeSettings.bgColorHex) { parseReaderColor(themeSettings.bgColorHex, Color.Black) }
-    val textColor = remember(themeSettings.textColorHex) { parseReaderColor(themeSettings.textColorHex, Color(0xFFE2E4E8)) }
-    val footerColor = remember(themeSettings.footerColorHex) { parseReaderColor(themeSettings.footerColorHex, Color(0xFF767B86)) }
+    fun handleLinkClick(rawHref: String) {
+        val s = session ?: return
+        scope.launch {
+            when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
+                is EpubLinkTarget.Footnote -> {
+                    activeFootnotePopup = target.id to target.text
+                }
+                is EpubLinkTarget.InternalChapter -> {
+                    val destCh = s.loadChapter(target.chapterIndex)
+                    val destBlock = target.anchorId?.let { destCh.anchorToBlockIndex[it] } ?: 0
+                    navigateToChapter(target.chapterIndex, destBlock)
+                }
+                is EpubLinkTarget.ExternalUrl -> {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+                    }
+                }
+                null -> Unit
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(canvasBgColor)
     ) {
         when {
+            isLoading -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text("Opening book…", color = Color.White, fontSize = 14.sp)
+                }
+            }
+
             loadError != null -> {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Could not open EPUB", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(loadError.orEmpty(), color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                     Text(
-                        text = "Go Back",
-                        color = AccentGold,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clickable(onClick = onBack)
-                            .padding(8.dp)
+                        text = "Could not open EPUB",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-            }
-
-            parsedBook == null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                }
-            }
-
-            else -> {
-                val book = parsedBook!!
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Main Scrolling OLED Reading Canvas + 2-finger pinch-to-zoom font
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = loadError.orEmpty(),
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(18.dp))
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .pointerInput(themeSettings.fontSizeSp) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    var activeSize = themeSettings.fontSizeSp
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        if (event.changes.count { it.pressed } >= 2) {
-                                            val zoom = event.calculateZoom()
-                                            if (abs(zoom - 1f) > 0.015f) {
-                                                activeSize = (activeSize * zoom).coerceIn(12f, 28f)
-                                                pinchToastSize = activeSize
-                                                scope.launch {
-                                                    prefManager.updateReaderThemeSettings {
-                                                        it.copy(fontSizeSp = activeSize)
-                                                    }
-                                                }
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-                                    } while (event.changes.any { it.pressed })
-                                }
-                            }
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White)
+                            .clickable { onBack() }
+                            .padding(horizontal = 22.dp, vertical = 10.dp)
                     ) {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(
-                                start = themeSettings.horizontalMarginDp.dp,
-                                end = themeSettings.horizontalMarginDp.dp,
-                                top = 36.dp,
-                                bottom = 36.dp
-                            ),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .statusBarsPadding()
-                                .clickable(
-                                    interactionSource = null,
-                                    indication = null,
-                                    onClick = { showOverlay = !showOverlay }
-                                )
-                        ) {
-                            itemsIndexed(
-                                items = book.blocks,
-                                key = { idx, _ -> idx }
-                            ) { _, block ->
-                                when (block) {
-                                    is EpubBlock.Heading -> {
-                                        val ff = block.fontFamily?.lowercase()?.let { embeddedFontFamilies[it] }
-                                            ?: primaryBodyFontFamily
-                                        val sizeSp = when (block.level) {
-                                            1 -> themeSettings.fontSizeSp + 6f
-                                            2 -> themeSettings.fontSizeSp + 4f
-                                            else -> themeSettings.fontSizeSp + 2f
+                        Text("Go Back", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            session != null && currentChapter != null -> {
+                val activeSession = session!!
+                val activeChapter = currentChapter!!
+                val blocks = activeChapter.blocks
+                val textAlign = if (readerSettings.textJustified) TextAlign.Justify else TextAlign.Start
+                val baseFontStyle = if (readerSettings.italicBody) FontStyle.Italic else FontStyle.Normal
+                val indentPrefix = if (readerSettings.paragraphIndent) "\u2003\u2003" else ""
+
+                // Main Reading Canvas with 1.0 sp whole-number pinch-to-zoom
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(chapterSwitchNestedScroll)
+                        .pointerInput(readerSettings.fontSizeSp) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var zoomAccum = 1f
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val z = event.calculateZoom()
+                                        if (z != 1f) {
+                                            zoomAccum *= z
+                                            if (zoomAccum >= 1.08f) {
+                                                zoomAccum = 1f
+                                                val next = (readerSettings.fontSizeSp.roundToInt() + 1).coerceIn(12, 42).toFloat()
+                                                scope.launch {
+                                                    prefManager.setReaderThemeSettings(readerSettings.copy(fontSizeSp = next))
+                                                }
+                                            } else if (zoomAccum <= 0.92f) {
+                                                zoomAccum = 1f
+                                                val next = (readerSettings.fontSizeSp.roundToInt() - 1).coerceIn(12, 42).toFloat()
+                                                scope.launch {
+                                                    prefManager.setReaderThemeSettings(readerSettings.copy(fontSizeSp = next))
+                                                }
+                                            }
+                                            event.changes.forEach { it.consume() }
                                         }
-                                        Text(
-                                            text = block.text,
-                                            color = textColor,
-                                            fontFamily = ff,
-                                            fontSize = sizeSp.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = (sizeSp * 1.3f).sp,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 20.dp, bottom = 12.dp)
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(bottom = 38.dp),
+                        contentPadding = PaddingValues(
+                            start = readerSettings.horizontalMarginDp.dp,
+                            end = readerSettings.horizontalMarginDp.dp,
+                            top = 18.dp,
+                            bottom = 36.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(readerSettings.paragraphSpacingDp.dp)
+                    ) {
+                        itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
+                            when (block) {
+                                is EpubBlock.Heading -> {
+                                    val headingSize = when (block.level) {
+                                        1 -> readerSettings.fontSizeSp + 6f
+                                        2 -> readerSettings.fontSizeSp + 4f
+                                        else -> readerSettings.fontSizeSp + 2f
+                                    }
+                                    Text(
+                                        text = block.text,
+                                        color = canvasTextColor,
+                                        fontSize = headingSize.sp,
+                                        lineHeight = (headingSize * 1.32f).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = bodyFontFamily,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 12.dp, bottom = 6.dp)
+                                            .clickable {
+                                                if (isAutoScrolling) isAutoScrolling = false
+                                                else showOverlay = !showOverlay
+                                            }
+                                    )
+                                }
+
+                                is EpubBlock.Paragraph -> {
+                                    val blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx }
+                                    val annotated = remember(block, blockHighlights, indentPrefix) {
+                                        buildParagraphAnnotatedString(
+                                            block = block,
+                                            indentPrefix = if (block.isCentered) "" else indentPrefix,
+                                            highlights = blockHighlights
                                         )
                                     }
+                                    val hasLinks = block.spans.any { !it.linkHref.isNullOrBlank() }
+                                    val paragraphStyle = TextStyle(
+                                        color = canvasTextColor,
+                                        fontSize = readerSettings.fontSizeSp.sp,
+                                        lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                        fontFamily = bodyFontFamily,
+                                        fontStyle = baseFontStyle,
+                                        textAlign = if (block.isCentered) TextAlign.Center else textAlign
+                                    )
 
-                                    is EpubBlock.Paragraph -> {
-                                        val paraFf = block.fontFamily?.lowercase()?.let { embeddedFontFamilies[it] }
-                                            ?: primaryBodyFontFamily
-                                        val annotated = remember(block, themeSettings.italicBody, embeddedFontFamilies) {
-                                            buildAnnotatedString {
-                                                append(block.text)
-                                                block.spans.forEach { sp ->
-                                                    val s = sp.start.coerceIn(0, block.text.length)
-                                                    val e = sp.end.coerceIn(s, block.text.length)
-                                                    if (e > s) {
-                                                        val spanFf = when {
-                                                            sp.monospace -> FontFamily.Monospace
-                                                            sp.fontFamily != null -> embeddedFontFamilies[sp.fontFamily.lowercase()]
-                                                            else -> null
-                                                        }
-                                                        addStyle(
-                                                            SpanStyle(
-                                                                fontStyle = if (sp.italic) FontStyle.Italic else null,
-                                                                fontWeight = if (sp.bold) FontWeight.Bold else null,
-                                                                textDecoration = if (sp.underline) TextDecoration.Underline else null,
-                                                                fontFamily = spanFf
-                                                            ),
-                                                            start = s,
-                                                            end = e
-                                                        )
-                                                    }
+                                    if (hasLinks) {
+                                        ClickableText(
+                                            text = annotated,
+                                            style = paragraphStyle,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = { offset ->
+                                                val linkAnn = annotated.getStringAnnotations("EPUB_LINK", offset, offset).firstOrNull()
+                                                if (linkAnn != null) {
+                                                    handleLinkClick(linkAnn.item)
+                                                } else if (blockHighlights.isNotEmpty()) {
+                                                    activeNotePopup = blockHighlights.first()
+                                                } else if (isAutoScrolling) {
+                                                    isAutoScrolling = false
+                                                } else {
+                                                    showOverlay = !showOverlay
                                                 }
                                             }
-                                        }
+                                        )
+                                    } else {
                                         Text(
                                             text = annotated,
-                                            color = textColor,
-                                            fontFamily = paraFf,
-                                            fontStyle = if (themeSettings.italicBody) FontStyle.Italic else FontStyle.Normal,
-                                            fontSize = themeSettings.fontSizeSp.sp,
-                                            lineHeight = (themeSettings.fontSizeSp * themeSettings.lineHeightMultiplier).sp,
-                                            letterSpacing = 0.2.sp,
-                                            textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                                            style = paragraphStyle,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(bottom = if (block.tightNext) 2.dp else themeSettings.paragraphSpacingDp.dp)
-                                        )
-                                    }
-
-                                    is EpubBlock.Illustration -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 14.dp)
-                                                .clip(RoundedCornerShape(8.dp))
                                                 .combinedClickable(
-                                                    onClick = { showOverlay = !showOverlay },
+                                                    onClick = {
+                                                        if (blockHighlights.isNotEmpty()) {
+                                                            activeNotePopup = blockHighlights.first()
+                                                        } else if (isAutoScrolling) {
+                                                            isAutoScrolling = false
+                                                        } else {
+                                                            showOverlay = !showOverlay
+                                                        }
+                                                    },
                                                     onLongClick = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        zoomIllustrationIndex = block.illustrationIndex
+                                                        selectionTargetBlock = idx to block.text
                                                     }
-                                                ),
-                                            contentAlignment = Alignment.Center
+                                                )
+                                        )
+                                    }
+                                }
+
+                                is EpubBlock.StyledBox -> {
+                                    if (readerSettings.enableHtmlBoxStyling) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.White.copy(alpha = 0.06f))
+                                                .border(1.2.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    if (isAutoScrolling) isAutoScrolling = false
+                                                    else showOverlay = !showOverlay
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            AsyncImage(
-                                                model = File(block.filePath),
-                                                contentDescription = block.caption,
-                                                contentScale = ContentScale.FillWidth,
+                                            if (!block.title.isNullOrBlank()) {
+                                                Text(
+                                                    text = block.title,
+                                                    color = canvasTextColor,
+                                                    fontSize = (readerSettings.fontSizeSp + 1f).sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            block.lines.forEach { ln ->
+                                                val lnAnnotated = remember(ln) {
+                                                    buildParagraphAnnotatedString(ln, "", emptyList())
+                                                }
+                                                Text(
+                                                    text = lnAnnotated,
+                                                    color = canvasTextColor,
+                                                    fontSize = readerSettings.fontSizeSp.sp,
+                                                    lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                                    fontFamily = bodyFontFamily,
+                                                    textAlign = if (block.isCentered || ln.isCentered) TextAlign.Center else TextAlign.Start,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        block.lines.forEach { ln ->
+                                            Text(
+                                                text = ln.text,
+                                                color = canvasTextColor,
+                                                fontSize = readerSettings.fontSizeSp.sp,
+                                                lineHeight = (readerSettings.fontSizeSp * readerSettings.lineHeightMultiplier).sp,
+                                                fontFamily = bodyFontFamily,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
                                     }
+                                }
 
-                                    is EpubBlock.Divider -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 18.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            HorizontalDivider(
-                                                color = textColor.copy(alpha = 0.22f),
-                                                thickness = 0.8.dp,
-                                                modifier = Modifier.fillMaxWidth(0.32f)
-                                            )
+                                is EpubBlock.Table -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 6.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                    ) {
+                                        block.rows.forEachIndexed { rIdx, rowCells ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(
+                                                        if (rIdx == 0) Color.White.copy(alpha = 0.08f) else Color.Transparent
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                rowCells.forEach { cell ->
+                                                    Text(
+                                                        text = cell,
+                                                        color = canvasTextColor,
+                                                        fontSize = (readerSettings.fontSizeSp - 2f).coerceAtLeast(12f).sp,
+                                                        fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                            if (rIdx < block.rows.lastIndex) {
+                                                HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        // Top-right exact scroll-position bookmark hotspot
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .statusBarsPadding()
-                                .size(56.dp)
-                                .clickable(
-                                    interactionSource = null,
-                                    indication = null,
-                                    onClick = { toggleTopRightBookmark() }
-                                ),
-                            contentAlignment = Alignment.TopEnd
-                        ) {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = activeBookmarkAtSpot != null,
-                                enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
-                                exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 })
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bookmark,
-                                    contentDescription = "Bookmarked",
-                                    tint = AccentGold,
-                                    modifier = Modifier
-                                        .padding(top = 6.dp, end = 10.dp)
-                                        .size(22.dp)
-                                )
-                            }
-                        }
+                                is EpubBlock.Illustration -> {
+                                    val allIllus = activeSession.getCurrentIllustrationsSnapshot()
+                                    val resolvedIdx = allIllus.indexOfFirst { it.filePath == block.filePath }
+                                        .takeIf { it >= 0 } ?: block.illustrationIndex
+                                    AsyncImage(
+                                        model = File(block.filePath),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .combinedClickable(
+                                                onClick = { viewerIllustrationIndex = resolvedIdx },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewerIllustrationIndex = resolvedIdx
+                                                }
+                                            )
+                                    )
+                                }
 
-                        // Floating pinch font-size indicator
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = pinchToastSize != null,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier.align(Alignment.Center)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.Black.copy(alpha = 0.78f))
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "%.1f sp", pinchToastSize ?: themeSettings.fontSizeSp),
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                is EpubBlock.Divider -> {
+                                    HorizontalDivider(
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 36.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Exact Two-Tier Compact Bottom Status Footer
-                    ReaderTwoTierFooter(
-                        book = book,
-                        chapterIndex = currentChapter?.index ?: 0,
-                        currentBlockIndex = currentBlockIndex,
-                        bgColor = bgColor,
-                        footerColor = footerColor
-                    )
+                    // Rolling blind curtain overlay when active
+                    if (isAutoScrolling && rollingBlindFraction > 0f) {
+                        ReaderRollingBlindOverlay(progressFraction = rollingBlindFraction)
+                    }
+
+                    // Top-right corner quick-bookmark tap zone
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .size(56.dp)
+                            .clickable { toggleBookmarkAtCurrentPosition() },
+                        contentAlignment = Alignment.TopEnd
+                    ) {
+                        if (isCurrentPositionBookmarked) {
+                            Icon(
+                                imageVector = Icons.Filled.Bookmark,
+                                contentDescription = "Bookmarked",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(top = 6.dp, end = 10.dp)
+                                    .size(22.dp)
+                            )
+                        }
+                    }
+
+                    // Compact 2-tier OLED bottom status footer
+                    val totalWords = bookIndex?.totalWords ?: max(1, activeChapter.wordCount * activeSession.chapters.size)
+                    val totalPages = max(1, (totalWords / 250.0).roundToInt())
+                    val currentPage = (totalPages * overallProgressFraction).roundToInt().coerceIn(1, totalPages)
+                    val chPages = max(1, (activeChapter.wordCount / 250.0).roundToInt())
+                    val chFrac = if (blocks.isNotEmpty()) {
+                        listState.firstVisibleItemIndex.toFloat() / blocks.size.toFloat()
+                    } else 0f
+                    val curChPage = (chPages * chFrac).roundToInt().coerceIn(1, chPages)
+                    val chMinsLeft = max(1, ((activeChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
+                    val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
+                    val bookLeftLabel = if (bookMinsLeft >= 60) "${bookMinsLeft / 60}h ${bookMinsLeft % 60}m left" else "${bookMinsLeft}m left"
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(canvasBgColor)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$chMinsLeft min left in chapter",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 10.sp
+                            )
+                            Text(
+                                text = bookLeftLabel,
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 10.sp
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${activeChapter.title} · $curChPage/$chPages",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "$currentPage / $totalPages",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                 }
 
-                // Middle-Tap Dark Top Header
+                // Floating Highlight Selection Menu (on paragraph long-press)
+                val targetBlock = selectionTargetBlock
+                if (targetBlock != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { selectionTargetBlock = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ReaderSelectionHighlightMenu(
+                            selectedText = targetBlock.second,
+                            initialColorArgb = readerSettings.customHighlightColorArgb,
+                            onCopy = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Quote", targetBlock.second))
+                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                            },
+                            onHighlight = { style, colorArgb ->
+                                scope.launch {
+                                    prefManager.setReaderThemeSettings(readerSettings.copy(customHighlightColorArgb = colorArgb))
+                                    repository.upsertReaderHighlight(
+                                        ReaderHighlightEntity(
+                                            epubUri = epubUri,
+                                            chapterIndex = currentChapterIndex,
+                                            blockIndex = targetBlock.first,
+                                            startOffset = 0,
+                                            endOffset = targetBlock.second.length,
+                                            selectedText = targetBlock.second,
+                                            colorArgb = colorArgb,
+                                            style = if (style == "SOLID") "HIGHLIGHT" else style,
+                                            progressPercent = overallProgressFraction * 100f,
+                                            chapterTitle = activeChapter.title
+                                        )
+                                    )
+                                }
+                            },
+                            onDictionary = {
+                                val firstWord = targetBlock.second.trim().substringBefore(' ')
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://en.wiktionary.org/wiki/$firstWord"))
+                                    )
+                                }
+                            },
+                            onSaveNote = { style, colorArgb, noteText ->
+                                scope.launch {
+                                    prefManager.setReaderThemeSettings(readerSettings.copy(customHighlightColorArgb = colorArgb))
+                                    repository.upsertReaderHighlight(
+                                        ReaderHighlightEntity(
+                                            epubUri = epubUri,
+                                            chapterIndex = currentChapterIndex,
+                                            blockIndex = targetBlock.first,
+                                            startOffset = 0,
+                                            endOffset = targetBlock.second.length,
+                                            selectedText = targetBlock.second,
+                                            noteText = noteText.takeIf { it.isNotBlank() },
+                                            colorArgb = colorArgb,
+                                            style = if (style == "SOLID") "HIGHLIGHT" else style,
+                                            progressPercent = overallProgressFraction * 100f,
+                                            chapterTitle = activeChapter.title
+                                        )
+                                    )
+                                }
+                            },
+                            onShareMore = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, targetBlock.second)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share passage"))
+                            },
+                            onDismiss = { selectionTargetBlock = null }
+                        )
+                    }
+                }
+
+                // Active Highlight Note Popup (auto-dismisses on scroll)
+                val noteHl = activeNotePopup
+                if (noteHl != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 52.dp)
+                    ) {
+                        ReaderNotePopupCard(
+                            highlight = noteHl,
+                            onDelete = {
+                                scope.launch { repository.deleteReaderHighlight(noteHl.id) }
+                            },
+                            onDismiss = { activeNotePopup = null }
+                        )
+                    }
+                }
+
+                // Bottom Footnote Preview Sheet (on clicking footnote link)
+                val footnote = activeFootnotePopup
+                if (footnote != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF181818))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                            .padding(14.dp)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Footnote",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { activeFootnotePopup = null }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = footnote.second,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                }
+
+                // Top Header Overlay (Book Name -> Book Info + Distinct Top-Right Overflow Menu)
                 AnimatedVisibility(
                     visible = showOverlay,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
+                    enter = fadeIn() + slideInVertically { -it },
+                    exit = fadeOut() + slideOutVertically { -it },
                     modifier = Modifier.align(Alignment.TopCenter)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xF018191F))
+                            .background(Color(0xF0121212))
                             .statusBarsPadding()
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            persistCurrentPosition(forceSyncLibrary = false)
-                            onBack()
-                        }) {
+                        IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                         }
                         Text(
-                            text = currentChapter?.title?.takeIf { it.isNotBlank() } ?: book.title,
+                            text = activeSession.title,
                             color = Color.White,
-                            fontSize = 14.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    showOverlay = false
+                                    showBookInfo = true
+                                }
+                                .padding(vertical = 8.dp)
                         )
-                        IconButton(onClick = {
-                            showOverlay = false
-                            showBookInfoSheet = true
-                        }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Book Info", tint = Color.White)
+                        Box {
+                            IconButton(onClick = { showTopOverflowMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Menu", tint = Color.White)
+                            }
+                            DropdownMenu(
+                                expanded = showTopOverflowMenu,
+                                onDismissRequest = { showTopOverflowMenu = false },
+                                containerColor = Color(0xFF1A1A1A)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Book Information", color = Color.White) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showOverlay = false
+                                        showBookInfo = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Search in Book", color = Color.White) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showOverlay = false
+                                        showSearch = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("All Illustrations", color = Color.White) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showOverlay = false
+                                        navOverlayInitialTab = 3
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (readerSettings.keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF",
+                                            color = Color.White
+                                        )
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        scope.launch {
+                                            prefManager.setReaderThemeSettings(
+                                                readerSettings.copy(keepScreenAwake = !readerSettings.keepScreenAwake)
+                                            )
+                                        }
+                                    }
+                                )
+                                if (mediaId > 0L && onOpenDetails != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Open Entry Details", color = Color.White) },
+                                        onClick = {
+                                            showTopOverflowMenu = false
+                                            onOpenDetails(mediaId)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // Middle-Tap 3-Row Bottom Control Overlay
+                // Edge-to-Edge Bottom Control Panel (Live Scrubber + Exact 2x5 Button Grid)
                 AnimatedVisibility(
                     visible = showOverlay,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xF2121318))
+                            .background(Color(0xF5121212))
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(top = 8.dp, bottom = 8.dp)
                     ) {
-                        // Row 1: Progress Scrubber with Chevrons & %
-                        var scrubFraction by remember(progressFraction) { mutableFloatStateOf(progressFraction) }
+                        // Row 1: Live-Scrubbing Progress Bar
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
                                 onClick = {
-                                    val prevChap = ((currentChapter?.index ?: 0) - 1).coerceAtLeast(0)
-                                    val targetBlock = book.chapters.getOrNull(prevChap)?.startBlockIndex ?: 0
-                                    scope.launch { listState.scrollToItem(targetBlock, 0) }
+                                    if (currentChapterIndex > 0) navigateToChapter(currentChapterIndex - 1, 0)
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.ChevronLeft, contentDescription = "Previous Chapter", tint = Color.White)
+                                Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous chapter", tint = Color.White)
                             }
+
                             Slider(
-                                value = scrubFraction,
-                                onValueChange = { scrubFraction = it },
-                                onValueChangeFinished = {
-                                    val target = (scrubFraction * book.blocks.lastIndex.coerceAtLeast(0)).toInt()
-                                    scope.launch { listState.scrollToItem(target, 0) }
+                                value = overallProgressFraction,
+                                onValueChange = { frac ->
+                                    val totalCh = activeSession.chapters.size.coerceAtLeast(1)
+                                    val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
+                                    val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
+                                    val innerFrac = exactPos - targetCh
+                                    if (targetCh != currentChapterIndex) {
+                                        navigateToChapter(targetCh, 0)
+                                    } else if (blocks.isNotEmpty()) {
+                                        val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
+                                        scope.launch { listState.scrollToItem(targetBlk) }
+                                    }
                                 },
                                 colors = SliderDefaults.colors(
-                                    thumbColor = AccentGold,
-                                    activeTrackColor = AccentGold,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
+
                             IconButton(
                                 onClick = {
-                                    val nextChap = ((currentChapter?.index ?: 0) + 1).coerceAtMost(book.chapters.lastIndex.coerceAtLeast(0))
-                                    val targetBlock = book.chapters.getOrNull(nextChap)?.startBlockIndex ?: 0
-                                    scope.launch { listState.scrollToItem(targetBlock, 0) }
+                                    if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                                        navigateToChapter(currentChapterIndex + 1, 0)
+                                    }
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Next Chapter", tint = Color.White)
+                                Icon(Icons.Filled.ChevronRight, contentDescription = "Next chapter", tint = Color.White)
                             }
+
                             Text(
-                                text = "${(scrubFraction * 100f).toInt()}%",
+                                text = "${(overallProgressFraction * 100f).roundToInt()}%",
                                 color = Color.White,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(start = 4.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(end = 8.dp)
                             )
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
-                        // Row 2: 5 Quick Action Icons
+                        // Row 2 (Top 5 edge-to-edge): More | Info | Art | Font | Search
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OverlayToolButton(Icons.Default.MoreHoriz, "More") {
-                                showOverlay = false
-                                showBookInfoSheet = true
-                            }
-                            OverlayToolButton(Icons.Default.CloudDownload, "Pull") {
-                                val savedBlock = (epubEntity?.readerBlockIndex ?: 0).coerceIn(0, book.blocks.lastIndex.coerceAtLeast(0))
-                                val savedOffset = (epubEntity?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
-                                scope.launch { listState.scrollToItem(savedBlock, savedOffset) }
-                                Toast.makeText(context, "Restored saved reading position", Toast.LENGTH_SHORT).show()
-                            }
-                            OverlayToolButton(Icons.Default.CloudUpload, "Push") {
-                                persistCurrentPosition(forceSyncLibrary = true)
-                                Toast.makeText(context, "Reading position saved", Toast.LENGTH_SHORT).show()
-                            }
-                            OverlayToolButtonText("A±", "Theme") {
-                                showOverlay = false
-                                showThemeSheet = true
-                            }
-                            OverlayToolButton(Icons.Default.Search, "Search") {
-                                Toast.makeText(context, "Full-book instant search arrives in Milestone 2", Toast.LENGTH_SHORT).show()
-                            }
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.MoreHoriz,
+                                label = "More",
+                                onClick = {
+                                    showOverlay = false
+                                    showTypographySheet = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.Info,
+                                label = "Info",
+                                onClick = {
+                                    showOverlay = false
+                                    showBookInfo = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.Collections,
+                                label = "Art",
+                                onClick = {
+                                    showOverlay = false
+                                    navOverlayInitialTab = 3
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.TextFields,
+                                label = "Font",
+                                onClick = {
+                                    showOverlay = false
+                                    showTypographySheet = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.Search,
+                                label = "Search",
+                                onClick = {
+                                    showOverlay = false
+                                    showSearch = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-
-                        // Row 3: 5 Primary Toolbar Icons
+                        // Row 3 (Bottom 5 edge-to-edge): Speak | Theme | Auto-Scroll | Bookmark | Contents
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OverlayToolButton(Icons.AutoMirrored.Filled.VolumeUp, "Speak") {
-                                Toast.makeText(context, "Zero-Delay Read Aloud arrives in Milestone 2", Toast.LENGTH_SHORT).show()
-                            }
-                            OverlayToolButton(Icons.AutoMirrored.Filled.FormatAlignLeft, "Layout") {
-                                showOverlay = false
-                                showThemeSheet = true
-                            }
-                            OverlayToolButton(Icons.Default.SwapVert, "Scroll") {
-                                val nextChap = ((currentChapter?.index ?: 0) + 1).coerceAtMost(book.chapters.lastIndex.coerceAtLeast(0))
-                                val target = book.chapters.getOrNull(nextChap)?.startBlockIndex ?: 0
-                                scope.launch { listState.animateScrollToItem(target) }
-                            }
-                            OverlayToolButton(Icons.Outlined.BookmarkBorder, "Mark") {
-                                showOverlay = false
-                                tocInitialTab = 1
-                                showTocSheet = true
-                            }
-                            OverlayToolButton(Icons.AutoMirrored.Filled.List, "TOC") {
-                                showOverlay = false
-                                tocInitialTab = 0
-                                showTocSheet = true
-                            }
+                            ReaderBottomActionIcon(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                label = "Speak",
+                                onClick = {
+                                    Toast.makeText(context, "Read Aloud is coming in the next milestone", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.Contrast,
+                                label = "Theme",
+                                onClick = {
+                                    // Quick OLED / Sepia / Dark toggle
+                                    val nextBg = when (readerSettings.backgroundColorHex.uppercase()) {
+                                        "#000000" -> "#121212"
+                                        "#121212" -> "#1A1612"
+                                        else -> "#000000"
+                                    }
+                                    scope.launch {
+                                        prefManager.setReaderThemeSettings(readerSettings.copy(backgroundColorHex = nextBg))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.Filled.SwapVert,
+                                label = "Auto-Scroll",
+                                onClick = {
+                                    showOverlay = false
+                                    showAutoScrollSheet = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = if (isCurrentPositionBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                label = "Bookmark",
+                                onClick = { toggleBookmarkAtCurrentPosition() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReaderBottomActionIcon(
+                                icon = Icons.AutoMirrored.Filled.List,
+                                label = "Contents",
+                                onClick = {
+                                    showOverlay = false
+                                    navOverlayInitialTab = 0
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
 
-                // Sheets
-                if (showThemeSheet) {
-                    ReaderCustomThemeSheet(
-                        settings = themeSettings,
-                        embeddedFontNames = book.embeddedFonts.map { it.familyName }.distinct(),
-                        onUpdateSettings = { transform ->
-                            scope.launch { prefManager.updateReaderThemeSettings(transform) }
-                        },
-                        onPickCustomFontFolder = { pickFontFolderLauncher.launch(null) },
-                        onDismiss = { showThemeSheet = false }
-                    )
-                }
-
-                if (showTocSheet) {
-                    ReaderTocAndIllustrationsSheet(
-                        book = book,
-                        currentChapterIndex = currentChapter?.index ?: 0,
-                        bookmarks = bookmarks,
-                        initialTab = tocInitialTab,
-                        onJumpToBlock = { blockIdx, offsetPx ->
-                            val safe = blockIdx.coerceIn(0, book.blocks.lastIndex.coerceAtLeast(0))
-                            scope.launch { listState.scrollToItem(safe, offsetPx.coerceAtLeast(0)) }
-                        },
-                        onDeleteBookmark = { id ->
-                            scope.launch { repository.deleteReaderBookmarkById(id) }
-                        },
-                        onOpenIllustrationViewer = { illusIdx ->
-                            zoomIllustrationIndex = illusIdx
-                        },
-                        onDismiss = { showTocSheet = false }
-                    )
-                }
-
-                if (showBookInfoSheet) {
-                    ReaderBookInfoAndProgressSheet(
-                        book = book,
-                        epubEntity = epubEntity,
-                        onUpdateProgressSettings = { mode, offset, locked ->
+                // Full-Screen Book Information Overlay
+                if (showBookInfo) {
+                    ReaderBookInfoScreen(
+                        session = activeSession,
+                        bookIndex = bookIndex,
+                        currentChapterIndex = currentChapterIndex,
+                        currentChapterTitle = activeChapter.title,
+                        overallPercent = overallProgressFraction,
+                        sessions = sessions,
+                        userRatingOutOf10 = mediaItem?.userRating,
+                        isFavorite = mediaItem?.isFavorite == true,
+                        hasLinkedMediaEntry = mediaId > 0L,
+                        onSetRatingOutOf10 = { rating ->
+                            val cur = mediaItem ?: return@ReaderBookInfoScreen
                             scope.launch {
-                                repository.updateLocalEpubProgressSettings(epubUri, mode, offset, locked)
-                                epubEntity = epubEntity?.copy(
-                                    progressMode = mode,
-                                    chapterOffset = offset,
-                                    manualProgressLocked = locked
-                                )
+                                repository.updateMedia(cur.copy(userRating = rating))
                             }
                         },
-                        onDismiss = { showBookInfoSheet = false }
+                        onToggleFavorite = {
+                            val cur = mediaItem ?: return@ReaderBookInfoScreen
+                            scope.launch {
+                                repository.updateMedia(cur.copy(isFavorite = !cur.isFavorite))
+                            }
+                        },
+                        onOpenDetailsPage = if (mediaId > 0L && onOpenDetails != null) {
+                            {
+                                showBookInfo = false
+                                onOpenDetails(mediaId)
+                            }
+                        } else null,
+                        onDismiss = { showBookInfo = false }
                     )
                 }
 
-                zoomIllustrationIndex?.let { startIdx ->
-                    ReaderIllustrationViewer(
-                        bookTitle = book.title,
-                        illustrations = book.illustrations,
-                        initialIndex = startIdx,
-                        onDismiss = { zoomIllustrationIndex = null }
+                // Full-Screen Contents / Bookmarks / Highlights / Art Overlay
+                val navTab = navOverlayInitialTab
+                if (navTab != null) {
+                    ReaderNavigationScreen(
+                        bookTitle = activeSession.title,
+                        coverModel = activeSession.coverPath,
+                        initialTab = navTab,
+                        tocTree = activeSession.tocTree,
+                        currentChapterIndex = currentChapterIndex,
+                        bookmarks = bookmarks,
+                        highlights = highlights,
+                        illustrations = activeSession.getCurrentIllustrationsSnapshot(),
+                        onSelectChapter = { chIdx -> navigateToChapter(chIdx, 0) },
+                        onJumpToBookmark = { bm -> navigateToChapter(bm.chapterIndex, bm.blockIndex) },
+                        onDeleteBookmark = { bm -> scope.launch { repository.deleteReaderBookmarkById(bm.id) } },
+                        onJumpToHighlight = { hl -> navigateToChapter(hl.chapterIndex, hl.blockIndex) },
+                        onDeleteHighlight = { hl -> scope.launch { repository.deleteReaderHighlight(hl.id) } },
+                        onOpenIllustration = { illusIdx -> viewerIllustrationIndex = illusIdx },
+                        onDismiss = { navOverlayInitialTab = null }
                     )
+                }
+
+                // Full-Screen Instant Search Overlay
+                if (showSearch) {
+                    ReaderSearchScreen(
+                        coverModel = activeSession.coverPath,
+                        bookIndex = bookIndex,
+                        indexProgress = indexProgress,
+                        currentChapterIndex = currentChapterIndex,
+                        searchHistory = searchHistory,
+                        onAddSearchHistory = { q -> scope.launch { prefManager.addReaderSearchHistory(q) } },
+                        onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchHistoryItem(q) } },
+                        onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
+                        onJumpToMatch = { match -> navigateToChapter(match.chapterIndex, 0) },
+                        onDismiss = { showSearch = false }
+                    )
+                }
+
+                // Typography & Font Sheet
+                if (showTypographySheet) {
+                    ReaderTypographySheet(
+                        coverModel = activeSession.coverPath,
+                        settings = readerSettings,
+                        embeddedFontNames = activeSession.embeddedFonts.map { it.familyName },
+                        onUpdateSettings = { next ->
+                            scope.launch { prefManager.setReaderThemeSettings(next) }
+                        },
+                        onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
+                        onDismiss = { showTypographySheet = false }
+                    )
+                }
+
+                // Auto-Scroll Mode & Speed Sheet
+                if (showAutoScrollSheet) {
+                    ReaderAutoScrollSheet(
+                        coverModel = activeSession.coverPath,
+                        settings = readerSettings,
+                        isRunning = isAutoScrolling,
+                        onUpdateSettings = { next ->
+                            scope.launch { prefManager.setReaderThemeSettings(next) }
+                        },
+                        onToggleRunning = { isAutoScrolling = !isAutoScrolling },
+                        onDismiss = { showAutoScrollSheet = false }
+                    )
+                }
+
+                // RSVP Speed-Reading Overlay
+                if (showRsvpOverlay) {
+                    val chapterWords = remember(activeChapter) {
+                        activeChapter.blocks.mapNotNull { b ->
+                            when (b) {
+                                is EpubBlock.Paragraph -> b.text
+                                is EpubBlock.Heading -> b.text
+                                is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
+                                else -> null
+                            }
+                        }.joinToString(" ").split(Regex("\\s+")).filter { it.isNotBlank() }
+                    }
+                    ReaderRsvpOverlay(
+                        words = chapterWords,
+                        wpm = readerSettings.rsvpWpm,
+                        wordsPerChunk = readerSettings.rsvpWordsPerChunk,
+                        onClose = { showRsvpOverlay = false }
+                    )
+                }
+
+                // Full-Screen Zoomable Illustration Viewer
+                val illusIdx = viewerIllustrationIndex
+                if (illusIdx != null) {
+                    val illusList = activeSession.getCurrentIllustrationsSnapshot()
+                    if (illusList.isNotEmpty()) {
+                        ReaderIllustrationViewer(
+                            bookTitle = activeSession.title,
+                            illustrations = illusList,
+                            initialIndex = illusIdx,
+                            onDismiss = { viewerIllustrationIndex = null }
+                        )
+                    }
                 }
             }
         }
@@ -836,107 +1536,97 @@ fun OmniReaderScreen(
 }
 
 @Composable
-private fun ReaderTwoTierFooter(
-    book: ParsedEpubBook,
-    chapterIndex: Int,
-    currentBlockIndex: Int,
-    bgColor: Color,
-    footerColor: Color
-) {
-    val chap = book.chapters.getOrNull(chapterIndex) ?: book.chapters.firstOrNull()
-    val chapBlockCount = (chap?.blockCount ?: 1).coerceAtLeast(1)
-    val posInChap = (currentBlockIndex - (chap?.startBlockIndex ?: 0)).coerceIn(0, chapBlockCount)
-    val chapRatio = (posInChap.toFloat() / chapBlockCount.toFloat()).coerceIn(0f, 1f)
-
-    val chapWordsLeft = ((chap?.wordCount ?: 0) * (1f - chapRatio)).toInt().coerceAtLeast(0)
-    val chapMinsLeft = max(1, chapWordsLeft / 250)
-
-    val wordsReadTotal = (chap?.cumulativeWordsBefore ?: 0) + ((chap?.wordCount ?: 0) * chapRatio).toInt()
-    val bookWordsLeft = (book.totalWords - wordsReadTotal).coerceAtLeast(0)
-    val bookMinsLeft = max(1, bookWordsLeft / 250)
-    val bookTimeLabel = if (bookMinsLeft >= 60) {
-        "${bookMinsLeft / 60}h ${bookMinsLeft % 60}m left"
-    } else {
-        "$bookMinsLeft min left"
-    }
-
-    val chapTotalPages = max(1, (chap?.wordCount ?: 275) / 275)
-    val chapCurrentPage = ((chapRatio * chapTotalPages).toInt() + 1).coerceIn(1, chapTotalPages)
-    val bookTotalPages = max(1, book.totalWords / 275)
-    val bookCurrentPage = ((wordsReadTotal.toFloat() / book.totalWords.coerceAtLeast(1)) * bookTotalPages)
-        .toInt()
-        .coerceIn(1, bookTotalPages)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(bgColor)
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("$chapMinsLeft min left", color = footerColor, fontSize = 10.sp, maxLines = 1)
-            Text(bookTimeLabel, color = footerColor, fontSize = 10.sp, maxLines = 1)
-        }
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "${chap?.title ?: book.title} · $chapCurrentPage/$chapTotalPages",
-                color = footerColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 62.dp)
-            )
-            Text(
-                text = "$bookCurrentPage/$bookTotalPages",
-                color = footerColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
-        }
-    }
-}
-
-@Composable
-private fun OverlayToolButton(
+private fun ReaderBottomActionIcon(
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
-        Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            maxLines = 1
+        )
     }
 }
 
-@Composable
-private fun OverlayToolButtonText(
-    symbol: String,
-    label: String,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(symbol, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp)
+private fun buildParagraphAnnotatedString(
+    block: EpubBlock.Paragraph,
+    indentPrefix: String,
+    highlights: List<ReaderHighlightEntity>
+): AnnotatedString {
+    val offsetShift = indentPrefix.length
+    val fullText = indentPrefix + block.text
+    return buildAnnotatedString {
+        append(fullText)
+        block.spans.forEach { sp ->
+            val s = (sp.start + offsetShift).coerceIn(0, fullText.length)
+            val e = (sp.end + offsetShift).coerceIn(s, fullText.length)
+            if (e > s) {
+                val isLink = !sp.linkHref.isNullOrBlank()
+                addStyle(
+                    SpanStyle(
+                        fontStyle = if (sp.italic) FontStyle.Italic else null,
+                        fontWeight = if (sp.bold) FontWeight.Bold else null,
+                        textDecoration = when {
+                            isLink || sp.underline -> TextDecoration.Underline
+                            else -> null
+                        },
+                        fontFamily = if (sp.monospace) FontFamily.Monospace else null,
+                        color = if (isLink) LINK_NIGHT_BLUE else Color.Unspecified
+                    ),
+                    start = s,
+                    end = e
+                )
+                if (isLink) {
+                    addStringAnnotation(
+                        tag = "EPUB_LINK",
+                        annotation = sp.linkHref!!,
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+        }
+
+        highlights.forEach { hl ->
+            val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
+            val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
+            if (e > s) {
+                val hlColor = Color(hl.colorArgb)
+                when (hl.style) {
+                    "UNDERLINE", "WAVY" -> addStyle(
+                        SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor),
+                        start = s,
+                        end = e
+                    )
+                    "STRIKE" -> addStyle(
+                        SpanStyle(textDecoration = TextDecoration.LineThrough),
+                        start = s,
+                        end = e
+                    )
+                    else -> addStyle(
+                        SpanStyle(background = hlColor.copy(alpha = 0.42f)),
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+        }
     }
 }

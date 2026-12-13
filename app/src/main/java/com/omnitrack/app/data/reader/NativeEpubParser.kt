@@ -31,7 +31,8 @@ data class EpubTextSpan(
     val bold: Boolean = false,
     val underline: Boolean = false,
     val monospace: Boolean = false,
-    val fontFamily: String? = null
+    val fontFamily: String? = null,
+    val linkHref: String? = null
 )
 
 sealed interface EpubBlock {
@@ -58,6 +59,18 @@ sealed interface EpubBlock {
         val illustrationIndex: Int,
         val filePath: String,
         val caption: String = ""
+    ) : EpubBlock
+
+    data class StyledBox(
+        override val chapterIndex: Int,
+        val title: String? = null,
+        val lines: List<Paragraph>,
+        val isCentered: Boolean = false
+    ) : EpubBlock
+
+    data class Table(
+        override val chapterIndex: Int,
+        val rows: List<List<String>>
     ) : EpubBlock
 
     data class Divider(
@@ -102,7 +115,34 @@ data class ParsedEpubBook(
     val blocks: List<EpubBlock>,
     val illustrations: List<EpubIllustration>,
     val embeddedFonts: List<EpubEmbeddedFont>,
-    val cacheDirPath: String
+    val cacheDirPath: String,
+    val synopsis: String? = null,
+    val tocTree: List<EpubTocNode> = emptyList(),
+    val totalChars: Int = 0,
+    val coverPath: String? = null
+)
+
+sealed interface EpubLinkTarget {
+    data class Footnote(val id: String, val text: String) : EpubLinkTarget
+    data class InternalChapter(val chapterIndex: Int, val anchorId: String?) : EpubLinkTarget
+    data class ExternalUrl(val url: String) : EpubLinkTarget
+}
+
+data class EpubBookIndex(
+    val totalWords: Int,
+    val totalChars: Int,
+    val chapterWordCounts: IntArray,
+    val chapterCharCounts: IntArray,
+    val searchChapters: List<SearchableChapterText>,
+    val illustrations: List<EpubIllustration>
+)
+
+data class EpubChapterMeta(
+    val index: Int,
+    val href: String,
+    val title: String,
+    val detectedChapterNumber: Int?,
+    val isStoryChapter: Boolean
 )
 
 data class QuickEpubInfo(
@@ -211,7 +251,13 @@ object NativeEpubParser {
             }
 
             val resolvedUri = resolveReadableUri(context, uriString)
-            // Pass 1: find OPF and cover entry path without copying the full EPUB or reading chapters
+
+            // Fast path (~5ms): Open Zip Central Directory directly via ParcelFileDescriptor (no full-file streaming!)
+            extractCoverViaFastZipFd(context, uriString, resolvedUri, coverDir, cacheKey)?.let { fastPath ->
+                return@runCatching fastPath
+            }
+
+            // Fallback: streaming ZipInputStream for providers that don't expose seekable FDs
             var containerXml: String? = null
             var opfPathHint: String? = null
             var opfXml: String? = null
@@ -304,6 +350,105 @@ object NativeEpubParser {
                 }
             }
             null
+        }.getOrNull()
+    }
+
+    private fun extractCoverViaFastZipFd(
+        context: Context,
+        uriString: String,
+        resolvedUri: Uri,
+        coverDir: File,
+        cacheKey: String
+    ): String? {
+        fun extractFromZip(zip: ZipFile): String? {
+            val opfPath = findOpfPath(zip)
+            var targetCoverEntry: String? = null
+            if (opfPath != null) {
+                val opfDir = parentDir(opfPath)
+                val opfXml = readZipText(zip, opfPath)
+                if (opfXml != null) {
+                    val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
+                    val manifestById = HashMap<String, Pair<String, String>>()
+                    opfDoc.select("manifest > item").forEach { el ->
+                        val id = el.attr("id")
+                        val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                        val mediaType = el.attr("media-type").lowercase()
+                        if (id.isNotBlank() && href.isNotBlank()) {
+                            manifestById[id] = href to mediaType
+                        }
+                    }
+                    targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
+                }
+            }
+
+            val candidates = ArrayList<String>(8)
+            if (targetCoverEntry != null) candidates.add(targetCoverEntry)
+            val entries = zip.entries()
+            val otherImages = ArrayList<String>(8)
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (e.isDirectory) continue
+                val lower = e.name.lowercase()
+                if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+                    if (lower.substringAfterLast('/').contains("cover")) {
+                        if (e.name !in candidates) candidates.add(e.name)
+                    } else if (otherImages.size < 6) {
+                        otherImages.add(e.name)
+                    }
+                }
+            }
+            candidates.addAll(otherImages)
+
+            for (cand in candidates) {
+                val entry = zip.getEntry(cand)
+                    ?: zip.entries().asSequence().firstOrNull { it.name.equals(cand, ignoreCase = true) }
+                    ?: continue
+                if (entry.size > 12L * 1024L * 1024L) continue
+                val ext = cand.substringAfterLast('.', "jpg").lowercase()
+                    .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                val outFile = File(coverDir, "$cacheKey.$ext")
+                val copied = runCatching {
+                    zip.getInputStream(entry).use { inp ->
+                        FileOutputStream(outFile).use { out -> inp.copyTo(out, 32 * 1024) }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!copied || !outFile.exists() || outFile.length() < 512L) {
+                    outFile.delete()
+                    continue
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+                if (bounds.outWidth >= 120 && bounds.outHeight >= 120) {
+                    return outFile.absolutePath
+                }
+                // Accept smaller cover if it was explicitly declared in OPF
+                if (cand == targetCoverEntry && bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    return outFile.absolutePath
+                }
+                outFile.delete()
+            }
+            return null
+        }
+
+        if (uriString.startsWith("/")) {
+            val f = File(uriString)
+            if (f.exists()) return runCatching { ZipFile(f).use { extractFromZip(it) } }.getOrNull()
+        }
+        if (resolvedUri.scheme == "file") {
+            val p = resolvedUri.path
+            if (!p.isNullOrBlank()) {
+                val f = File(p)
+                if (f.exists()) return runCatching { ZipFile(f).use { extractFromZip(it) } }.getOrNull()
+            }
+        }
+        return runCatching {
+            context.contentResolver.openFileDescriptor(resolvedUri, "r")?.use { pfd ->
+                val fdFile = File("/proc/self/fd/${pfd.fd}")
+                if (fdFile.exists()) {
+                    ZipFile(fdFile).use { extractFromZip(it) }
+                } else null
+            }
         }.getOrNull()
     }
 
@@ -1280,7 +1425,7 @@ object NativeEpubParser {
         return map
     }
 
-    private fun findCoverHref(
+    internal fun findCoverHref(
         opfDoc: org.jsoup.nodes.Document,
         opfDir: String,
         manifestById: Map<String, Pair<String, String>>
@@ -1297,7 +1442,7 @@ object NativeEpubParser {
         }?.first
     }
 
-    private fun findOpfPath(zip: ZipFile): String? {
+    internal fun findOpfPath(zip: ZipFile): String? {
         val containerXml = readZipText(zip, "META-INF/container.xml")
         if (containerXml != null) {
             val doc = Jsoup.parse(containerXml, "", Parser.xmlParser())
@@ -1312,7 +1457,7 @@ object NativeEpubParser {
         return null
     }
 
-    private fun readZipText(zip: ZipFile, path: String): String? {
+    internal fun readZipText(zip: ZipFile, path: String): String? {
         val entry = zip.getEntry(path)
             ?: zip.entries().asSequence().firstOrNull { it.name.equals(path, ignoreCase = true) }
             ?: return null
@@ -1321,13 +1466,13 @@ object NativeEpubParser {
         }.getOrNull()
     }
 
-    private fun parentDir(path: String): String {
+    internal fun parentDir(path: String): String {
         val clean = path.trimStart('/')
         val idx = clean.lastIndexOf('/')
         return if (idx >= 0) clean.substring(0, idx) else ""
     }
 
-    private fun resolveZipPath(baseDir: String, relative: String): String {
+    internal fun resolveZipPath(baseDir: String, relative: String): String {
         val combined = if (baseDir.isBlank() || relative.startsWith("/")) {
             relative.trimStart('/')
         } else {
@@ -1344,7 +1489,7 @@ object NativeEpubParser {
         return parts.joinToString("/")
     }
 
-    private fun isStoryChapterTitle(title: String, wordCount: Int, spineIdx: Int): Boolean {
+    internal fun isStoryChapterTitle(title: String, wordCount: Int, spineIdx: Int): Boolean {
         val lower = title.lowercase().trim()
         if (FRONT_BACK_MATTER_KEYWORDS.any { lower == it || lower.startsWith("$it ") || lower.contains(it) }) {
             return false
@@ -1353,19 +1498,19 @@ object NativeEpubParser {
         return wordCount >= 30 || detectChapterNumber(title) != null
     }
 
-    private fun detectChapterNumber(title: String): Int? {
+    internal fun detectChapterNumber(title: String): Int? {
         EXPLICIT_CHAPTER_NUM_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
         LEADING_NUMBER_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
         return null
     }
 
-    private fun countWords(text: String): Int {
+    internal fun countWords(text: String): Int {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return 0
         return WORD_SPLIT_REGEX.split(trimmed).count { it.isNotBlank() }
     }
 
-    private fun resolveReadableUri(context: Context, uriString: String): Uri {
+    internal fun resolveReadableUri(context: Context, uriString: String): Uri {
         val raw = Uri.parse(uriString)
         if (uriString.startsWith("/")) return Uri.fromFile(File(uriString))
         if (raw.scheme == "file") return raw
@@ -1396,7 +1541,7 @@ object NativeEpubParser {
         return raw
     }
 
-    private fun openReadableStream(context: Context, uriString: String, resolvedUri: Uri): InputStream? {
+    internal fun openReadableStream(context: Context, uriString: String, resolvedUri: Uri): InputStream? {
         if (uriString.startsWith("/")) {
             val f = File(uriString)
             if (f.exists()) return FileInputStream(f)
@@ -1423,7 +1568,7 @@ object NativeEpubParser {
         return null
     }
 
-    private fun queryFileSize(context: Context, uri: Uri): Long {
+    internal fun queryFileSize(context: Context, uri: Uri): Long {
         if (uri.scheme == "file") {
             return uri.path?.let { File(it).takeIf(File::exists)?.length() } ?: -1L
         }
@@ -1434,7 +1579,7 @@ object NativeEpubParser {
         }.getOrDefault(-1L)
     }
 
-    private fun sha256(input: String): String {
+    internal fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
@@ -1442,7 +1587,7 @@ object NativeEpubParser {
     /**
      * Unpacks standard WOFF 1.0 font data into an Android-native SFNT (TTF/OTF) byte array.
      */
-    private fun decompressWoff1ToSfnt(woff: ByteArray): ByteArray? {
+    internal fun decompressWoff1ToSfnt(woff: ByteArray): ByteArray? {
         if (woff.size < 44) return null
         val header = ByteBuffer.wrap(woff).order(ByteOrder.BIG_ENDIAN)
         val signature = header.int

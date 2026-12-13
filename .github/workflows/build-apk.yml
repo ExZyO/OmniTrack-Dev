@@ -59,6 +59,12 @@ jobs:
             exit 1
           fi
 
+      - name: Run JVM Unit Tests
+        run: ./gradlew testDebugUnitTest --max-workers=2 --stacktrace
+
+      - name: Run Android Lint (Non-Blocking Report)
+        run: ./gradlew lintDebug --max-workers=2 || true
+
       - name: Build Release & Debug APKs
         run: |
           ./gradlew assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=2 --stacktrace

@@ -250,7 +250,17 @@ fun LocalBookPickerScreen(
                 fmtOk && sizeOk && qOk && dupOk
             }
             if (matchingFiles.isEmpty()) null
-            else folder.copy(files = matchingFiles)
+            else {
+                val sortedMatching = when (sortMode) {
+                    LocalBookSortMode.FILENAME -> matchingFiles.sortedBy { it.fileName.lowercase() }
+                    LocalBookSortMode.TIME -> matchingFiles.sortedByDescending { it.lastModifiedMs }
+                    LocalBookSortMode.LOCATION -> matchingFiles.sortedBy { it.relativePath.lowercase() }
+                }
+                folder.copy(
+                    latestModifiedMs = sortedMatching.maxOfOrNull { it.lastModifiedMs } ?: folder.latestModifiedMs,
+                    files = sortedMatching
+                )
+            }
         }
         when (sortMode) {
             LocalBookSortMode.FILENAME -> filtered.sortedBy { it.title.lowercase() }
@@ -262,7 +272,7 @@ fun LocalBookPickerScreen(
     val allVisibleFiles = remember(filteredFolders) {
         filteredFolders.flatMap { it.files }
     }
-    val flattenedRows = remember(filteredFolders) {
+    val flattenedRows = remember(filteredFolders, sortMode) {
         val dateFmt = SimpleDateFormat("MMM d", Locale.US)
         val rows = ArrayList<PickerListRow>(filteredFolders.size * 4)
         filteredFolders.forEach { folder ->
@@ -277,11 +287,17 @@ fun LocalBookPickerScreen(
             var lastSubGroup: String? = null
             folder.files.forEach { file ->
                 val sg = file.subfolderGroup
-                if (!sg.isNullOrBlank() && sg != lastSubGroup) {
+                if (sortMode != LocalBookSortMode.TIME && !sg.isNullOrBlank() && sg != lastSubGroup) {
                     rows.add(PickerListRow.SubGroupHeader(folder.title, sg))
                 }
                 lastSubGroup = sg
-                rows.add(PickerListRow.FileRow(file, formatPickerFileSize(file.sizeBytes)))
+                val fSize = formatPickerFileSize(file.sizeBytes)
+                val fMeta = if (sortMode == LocalBookSortMode.TIME && file.lastModifiedMs > 0L) {
+                    "$fSize · ${dateFmt.format(Date(file.lastModifiedMs))}"
+                } else {
+                    fSize
+                }
+                rows.add(PickerListRow.FileRow(file, fMeta))
             }
             rows.add(PickerListRow.FolderDivider(folder.title))
         }

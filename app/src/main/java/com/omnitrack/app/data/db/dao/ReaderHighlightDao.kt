@@ -1,0 +1,30 @@
+package com.omnitrack.app.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReaderHighlightDao {
+
+    @Query("SELECT * FROM reader_highlights WHERE epubUri = :epubUri ORDER BY chapterIndex ASC, blockIndex ASC, startOffset ASC")
+    fun observeForEpub(epubUri: String): Flow<List<ReaderHighlightEntity>>
+
+    @Query("SELECT * FROM reader_highlights WHERE epubUri = :epubUri ORDER BY chapterIndex ASC, blockIndex ASC, startOffset ASC")
+    suspend fun getForEpubOnce(epubUri: String): List<ReaderHighlightEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(highlight: ReaderHighlightEntity): Long
+
+    @Query("UPDATE reader_highlights SET noteText = :noteText, style = :style, colorArgb = :colorArgb WHERE id = :id")
+    suspend fun updateStyleAndNote(id: Long, style: String, colorArgb: Int, noteText: String?)
+
+    @Query("DELETE FROM reader_highlights WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM reader_highlights WHERE epubUri = :epubUri")
+    suspend fun deleteAllForEpub(epubUri: String)
+}

@@ -10,11 +10,21 @@ import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 
+data class EpubTocNode(
+    val title: String,
+    val href: String,
+    val chapterIndex: Int,
+    val depth: Int,
+    val children: List<EpubTocNode> = emptyList()
+)
+
 internal interface EpubContainerSource : AutoCloseable {
     val title: String
     val author: String?
+    val synopsis: String?
     val readingOrderHrefs: List<String>
     val tocTitleByHref: Map<String, String>
+    val tocTree: List<EpubTocNode>
     val cssHrefs: List<String>
     val fontHrefs: List<String>
     val coverHref: String?
@@ -90,8 +100,22 @@ private class ReadiumPublicationSource(
         ?.trim()
         ?.takeIf { it.isNotBlank() }
 
+    override val synopsis: String? = publication.metadata.description
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+
     override val readingOrderHrefs: List<String> = publication.readingOrder.map {
         normalizeHref(it.href.toString().substringBefore('#').substringBefore('?'))
+    }
+
+    private val chapterIndexByHref: Map<String, Int> = HashMap<String, Int>(readingOrderHrefs.size * 2).apply {
+        readingOrderHrefs.forEachIndexed { idx, href ->
+            putIfAbsent(href.lowercase(), idx)
+            val decoded = runCatching { Uri.decode(href) }.getOrDefault(href).lowercase()
+            putIfAbsent(decoded, idx)
+            val tail = decoded.substringAfterLast('/')
+            if (tail.isNotBlank()) putIfAbsent(tail, idx)
+        }
     }
 
     override val tocTitleByHref: Map<String, String> = HashMap<String, String>().apply {
@@ -111,6 +135,33 @@ private class ReadiumPublicationSource(
             }
         }
         collect(publication.tableOfContents)
+    }
+
+    override val tocTree: List<EpubTocNode> = buildTocNodes(publication.tableOfContents, 0)
+
+    private fun buildTocNodes(links: List<Link>, depth: Int): List<EpubTocNode> {
+        return links.mapNotNull { link ->
+            val label = link.title?.trim().orEmpty()
+            val rawHref = link.href.toString().substringBefore('#').substringBefore('?')
+            val norm = normalizeHref(rawHref)
+            val decoded = runCatching { Uri.decode(norm) }.getOrDefault(norm).lowercase()
+            val chIdx = chapterIndexByHref[norm.lowercase()]
+                ?: chapterIndexByHref[decoded]
+                ?: chapterIndexByHref[decoded.substringAfterLast('/')]
+                ?: -1
+            val kids = if (link.children.isNotEmpty() && depth < 5) {
+                buildTocNodes(link.children, depth + 1)
+            } else emptyList()
+            val resolvedIdx = if (chIdx >= 0) chIdx else kids.firstOrNull { it.chapterIndex >= 0 }?.chapterIndex ?: 0
+            if (label.isBlank() && kids.isEmpty()) null
+            else EpubTocNode(
+                title = label.ifBlank { "Section ${resolvedIdx + 1}" },
+                href = norm,
+                chapterIndex = resolvedIdx,
+                depth = depth,
+                children = kids
+            )
+        }
     }
 
     override val cssHrefs: List<String> = publication.resources
@@ -175,7 +226,6 @@ private class ReadiumPublicationSource(
         linkByNormalizedHref[clean.lowercase()]?.let { return it }
         val decoded = runCatching { Uri.decode(clean) }.getOrDefault(clean).lowercase()
         linkByNormalizedHref[decoded]?.let { return it }
-        // Suffix fallback if OPF relative paths omit a leading folder segment
         val fileName = decoded.substringAfterLast('/')
         if (fileName.isNotBlank()) {
             return allLinks.firstOrNull { candidate ->

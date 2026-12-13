@@ -141,6 +141,7 @@ fun LibraryGroupDetailScreen(
     viewModel: HomeViewModel,
     onBack: () -> Unit,
     onItemClick: (Long) -> Unit,
+    onGroupClick: (Long) -> Unit = {},
     onNavigateToManageCategories: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -174,6 +175,12 @@ fun LibraryGroupDetailScreen(
     val effectiveDisplayMode = effectiveSettings.resolvedDisplayMode()
 
     val group = remember(allGroups, groupId) { allGroups.firstOrNull { it.id == groupId } }
+    val childGroups = remember(allGroups, groupId) {
+        allGroups.filter { it.parentGroupId == groupId }.sortedBy { it.name.lowercase() }
+    }
+    val memberCountByGroupId = remember(allMemberships) {
+        allMemberships.groupingBy { it.groupId }.eachCount()
+    }
     val memberItems = remember(homeUiState.allMediaSummaries, allMemberships, groupId) {
         val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
         allMemberships
@@ -463,6 +470,53 @@ fun LibraryGroupDetailScreen(
             )
         }
 
+        if (childGroups.isNotEmpty() && !isReorderMode && group != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Subgroups",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
+                childGroups.forEach { child ->
+                    val childCount = memberCountByGroupId[child.id] ?: 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DarkSurfaceCard)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(10.dp))
+                            .clickable { onGroupClick(child.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = child.name,
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "$childCount ${if (childCount == 1) "item" else "items"}",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
         when {
             group == null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -483,7 +537,7 @@ fun LibraryGroupDetailScreen(
                 )
             }
 
-            displayedMembers.isEmpty() -> {
+            displayedMembers.isEmpty() && childGroups.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

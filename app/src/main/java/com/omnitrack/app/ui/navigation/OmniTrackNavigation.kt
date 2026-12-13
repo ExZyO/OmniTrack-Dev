@@ -272,6 +272,9 @@ fun OmniTrackNavigation(
                 onItemClick = { mediaId ->
                     navigateDebounced(Routes.detail(mediaId))
                 },
+                onGroupClick = { childGroupId ->
+                    navigateDebounced(Routes.libraryGroupDetail(childGroupId))
+                },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)
                 }
@@ -528,7 +531,10 @@ fun OmniTrackNavigation(
             OmniReaderScreen(
                 epubUri = decodedUri,
                 mediaId = mId,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenDetails = { targetMediaId ->
+                    navigateDebounced(Routes.detail(targetMediaId))
+                }
             )
         }
 

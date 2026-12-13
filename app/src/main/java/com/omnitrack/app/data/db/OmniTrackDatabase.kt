@@ -18,6 +18,8 @@ import com.omnitrack.app.data.db.dao.LibraryGroupDao
 import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
+import com.omnitrack.app.data.db.dao.ReaderHighlightDao
+import com.omnitrack.app.data.db.dao.ReaderSessionDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
 import com.omnitrack.app.data.db.dao.VnRouteDao
@@ -33,6 +35,8 @@ import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
@@ -53,10 +57,12 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         LibraryGroupEntity::class,
         LibraryGroupItemEntity::class,
         LocalEpubFileEntity::class,
-        ReaderBookmarkEntity::class
+        ReaderBookmarkEntity::class,
+        ReaderHighlightEntity::class,
+        ReaderSessionEntity::class
     ],
-    version = 33,
-    exportSchema = false
+    version = 34,
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class OmniTrackDatabase : RoomDatabase() {
@@ -75,6 +81,8 @@ abstract class OmniTrackDatabase : RoomDatabase() {
     abstract fun libraryGroupDao(): LibraryGroupDao
     abstract fun localEpubDao(): LocalEpubDao
     abstract fun readerBookmarkDao(): ReaderBookmarkDao
+    abstract fun readerHighlightDao(): ReaderHighlightDao
+    abstract fun readerSessionDao(): ReaderSessionDao
 
     companion object {
         @Volatile
@@ -509,6 +517,57 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE library_groups ADD COLUMN parentGroupId INTEGER DEFAULT NULL")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS reader_highlights (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        epubUri TEXT NOT NULL,
+                        chapterIndex INTEGER NOT NULL,
+                        blockIndex INTEGER NOT NULL,
+                        startOffset INTEGER NOT NULL DEFAULT 0,
+                        endOffset INTEGER NOT NULL DEFAULT 0,
+                        selectedText TEXT NOT NULL,
+                        style TEXT NOT NULL DEFAULT 'HIGHLIGHT',
+                        colorArgb INTEGER NOT NULL DEFAULT -5874532,
+                        noteText TEXT DEFAULT NULL,
+                        progressPercent REAL NOT NULL DEFAULT 0.0,
+                        chapterTitle TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reader_highlights_epubUri ON reader_highlights(epubUri)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS reader_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        epubUri TEXT NOT NULL,
+                        dateEpochDay INTEGER NOT NULL,
+                        durationSeconds INTEGER NOT NULL DEFAULT 0,
+                        wordsRead INTEGER NOT NULL DEFAULT 0,
+                        avgWpm INTEGER NOT NULL DEFAULT 0,
+                        progressPercent REAL NOT NULL DEFAULT 0.0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reader_sessions_epubUri ON reader_sessions(epubUri)")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
+            MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
+            MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
+            MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
+            MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
+        )
+
         fun getDatabase(context: Context): OmniTrackDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -516,7 +575,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
                     OmniTrackDatabase::class.java,
                     "omnitrack.db"
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33)
+                    .addMigrations(*ALL_MIGRATIONS)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : RoomDatabase.Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
@@ -531,7 +590,6 @@ abstract class OmniTrackDatabase : RoomDatabase() {
                             } catch (_: Exception) {}
                         }
                     })
-                    .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance
                 instance

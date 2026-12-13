@@ -8,6 +8,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +33,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,26 +43,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.omnitrack.app.data.reader.EpubIllustration
 import com.omnitrack.app.data.reader.ReaderImageExporter
-import com.omnitrack.app.ui.theme.AccentGold
-import com.omnitrack.app.ui.theme.TextPrimary
-import com.omnitrack.app.ui.theme.TextSecondary
 import java.io.File
 import kotlinx.coroutines.launch
-import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
-import me.saket.telephoto.zoomable.rememberZoomableImageState
-import me.saket.telephoto.zoomable.rememberZoomableState
 
+/**
+ * Full-screen illustration viewer matching OmniTrack's Home/Details cover viewer feel:
+ * silky 1x..5x pinch zoom, double-tap 2.5x zoom, smooth 2D pan without HorizontalPager
+ * gesture fights, unobtrusive page counter, zero captions/arrows, and hold-to-save.
+ */
 @Composable
 fun ReaderIllustrationViewer(
     bookTitle: String,
@@ -74,9 +82,15 @@ fun ReaderIllustrationViewer(
     val safeInitial = initialIndex.coerceIn(0, illustrations.lastIndex)
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { illustrations.size })
 
+    var currentScale by remember { mutableFloatStateOf(1f) }
     var showSaveSheet by remember { mutableStateOf(false) }
     var isSavingAll by remember { mutableStateOf(false) }
     var saveProgressText by remember { mutableStateOf("") }
+
+    // Reset zoom flag whenever page changes
+    LaunchedEffect(pagerState.currentPage) {
+        currentScale = 1f
+    }
 
     val currentIllus = illustrations[pagerState.currentPage]
 
@@ -87,199 +101,224 @@ fun ReaderIllustrationViewer(
     ) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = currentScale <= 1.02f,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val illus = illustrations[page]
-            val zoomableState = rememberZoomableState()
-            val imageState = rememberZoomableImageState(zoomableState)
+            var scale by remember(page) { mutableFloatStateOf(1f) }
+            var offset by remember(page) { mutableStateOf(Offset.Zero) }
+            var containerSize by remember(page) { mutableStateOf(IntSize.Zero) }
 
-            ZoomableAsyncImage(
-                model = File(illus.filePath),
-                contentDescription = illus.caption.ifBlank { illus.chapterTitle },
-                contentScale = ContentScale.Fit,
-                state = imageState,
-                onClick = {
-                    if (showSaveSheet) showSaveSheet = false
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showSaveSheet = true
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            LaunchedEffect(pagerState.currentPage) {
+                if (pagerState.currentPage != page) {
+                    scale = 1f
+                    offset = Offset.Zero
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { containerSize = it }
+                    .pointerInput(page) {
+                        detectTapGestures(
+                            onTap = {
+                                if (showSaveSheet) showSaveSheet = false
+                            },
+                            onDoubleTap = { tapOffset ->
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                    currentScale = 1f
+                                } else {
+                                    val targetScale = 2.5f
+                                    val maxX = (containerSize.width * (targetScale - 1f)) / 2f
+                                    val maxY = (containerSize.height * (targetScale - 1f)) / 2f
+                                    val dx = ((containerSize.width / 2f - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxX, maxX)
+                                    val dy = ((containerSize.height / 2f - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxY, maxY)
+                                    scale = targetScale
+                                    offset = Offset(dx, dy)
+                                    currentScale = targetScale
+                                }
+                            },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showSaveSheet = true
+                            }
+                        )
+                    }
+                    .pointerInput(page) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            if (newScale > 1.02f) {
+                                val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                val nextOffset = Offset(
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                                scale = newScale
+                                offset = nextOffset
+                                currentScale = newScale
+                            } else {
+                                scale = 1f
+                                offset = Offset.Zero
+                                currentScale = 1f
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = File(illus.filePath),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }
+                )
+            }
         }
 
-        // Minimal floating top counter & close button (no arrow buttons)
+        // Subtle unobtrusive top counter & close icon (no captions, no arrow buttons)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
+            Text(
+                text = "${pagerState.currentPage + 1} / ${illustrations.size}",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = "#${pagerState.currentPage + 1} / ${illustrations.size} · ${currentIllus.chapterTitle}",
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .clickable(onClick = onDismiss),
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { onDismiss() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Filled.Close,
                     contentDescription = "Close",
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // Subtle bottom caption
-        if (!showSaveSheet) {
-            Text(
-                text = currentIllus.caption.ifBlank { "Hold image to save" },
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-            )
-        }
-
-        // Hold-to-Save Frameless Bottom Action Sheet
+        // Hold-to-Save Bottom Sheet
         AnimatedVisibility(
             visible = showSaveSheet,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF5101116))
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .background(Color(0xFF141414))
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
                 if (isSavingAll) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 14.dp),
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(
-                            color = AccentGold,
+                            color = Color.White,
                             strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = saveProgressText.ifBlank { "Saving images..." },
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            text = saveProgressText.ifBlank { "Saving illustrations…" },
+                            color = Color.White,
+                            fontSize = 14.sp
                         )
                     }
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable {
-                                showSaveSheet = false
                                 scope.launch {
-                                    val res = ReaderImageExporter.saveSingleIllustration(context, bookTitle, currentIllus)
-                                    val msg = if (res.isSuccess) "Saved image to Pictures/OmniTrack" else "Could not save image"
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .padding(vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text("Save Image", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                isSavingAll = true
-                                saveProgressText = "Saving 0 / ${illustrations.size}..."
-                                scope.launch {
-                                    val res = ReaderImageExporter.saveAllIllustrations(
+                                    val saved = ReaderImageExporter.saveSingleIllustrationToGallery(
                                         context = context,
                                         bookTitle = bookTitle,
-                                        illustrations = illustrations,
-                                        onProgress = { cur, tot ->
-                                            saveProgressText = "Saving $cur / $tot..."
-                                        }
+                                        illustration = currentIllus
                                     )
-                                    isSavingAll = false
                                     showSaveSheet = false
-                                    val savedCount = res.getOrDefault(0)
                                     Toast.makeText(
                                         context,
-                                        "Saved $savedCount image${if (savedCount == 1) "" else "s"} to Pictures/OmniTrack",
+                                        if (saved) "Image saved to Gallery" else "Failed to save image",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
                             }
-                            .padding(vertical = 14.dp),
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Collections,
-                            contentDescription = null,
-                            tint = AccentGold,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Save All Images in This EPUB (${illustrations.size})",
-                            color = TextPrimary,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
+                        Text("Save Image", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
 
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showSaveSheet = false }
-                            .padding(vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                isSavingAll = true
+                                saveProgressText = "Saving ${illustrations.size} illustrations…"
+                                scope.launch {
+                                    val count = ReaderImageExporter.saveAllIllustrationsToGallery(
+                                        context = context,
+                                        bookTitle = bookTitle,
+                                        illustrations = illustrations
+                                    )
+                                    isSavingAll = false
+                                    showSaveSheet = false
+                                    Toast.makeText(
+                                        context,
+                                        "Saved $count of ${illustrations.size} illustrations to Gallery",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Cancel", color = TextSecondary, fontSize = 14.sp)
+                        Icon(Icons.Filled.Collections, contentDescription = null, tint = Color.White)
+                        Text(
+                            text = "Save All Images in This Book (${illustrations.size})",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }

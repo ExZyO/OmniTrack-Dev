@@ -85,6 +85,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".crash.CrashRecoveryActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@style/Theme.OmniTrack" />
+
         <!-- Chimanew Live Bridge Broadcast Receiver -->
         <receiver
             android:name=".data.chimanew.ChimanewBridgeReceiver"

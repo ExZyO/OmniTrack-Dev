@@ -11,6 +11,8 @@ import com.omnitrack.app.data.db.dao.LibraryGroupDao
 import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
+import com.omnitrack.app.data.db.dao.ReaderHighlightDao
+import com.omnitrack.app.data.db.dao.ReaderSessionDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
 import com.omnitrack.app.data.db.dao.VnRouteDao
@@ -27,6 +29,8 @@ import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
@@ -50,8 +54,89 @@ class MediaRepository(
     private val seasonMetaDao: SeasonMetaDao? = null,
     private val libraryGroupDao: LibraryGroupDao? = null,
     private val localEpubDao: LocalEpubDao? = null,
-    private val readerBookmarkDao: ReaderBookmarkDao? = null
+    private val readerBookmarkDao: ReaderBookmarkDao? = null,
+    private val readerHighlightDao: ReaderHighlightDao? = null,
+    private val readerSessionDao: ReaderSessionDao? = null
 ) {
+    fun observeReaderHighlights(epubUri: String): Flow<List<ReaderHighlightEntity>> =
+        (readerHighlightDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getReaderHighlightsOnce(epubUri: String): List<ReaderHighlightEntity> =
+        readerHighlightDao?.getForEpubOnce(epubUri).orEmpty()
+
+    suspend fun upsertReaderHighlight(highlight: ReaderHighlightEntity): Long =
+        readerHighlightDao?.upsert(highlight) ?: 0L
+
+    suspend fun updateReaderHighlightStyleAndNote(id: Long, style: String, colorArgb: Int, noteText: String?) {
+        readerHighlightDao?.updateStyleAndNote(id, style, colorArgb, noteText)
+    }
+
+    suspend fun deleteReaderHighlight(id: Long) {
+        readerHighlightDao?.deleteById(id)
+    }
+
+    fun observeReaderSessions(epubUri: String): Flow<List<ReaderSessionEntity>> =
+        (readerSessionDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getReaderSessionsOnce(epubUri: String): List<ReaderSessionEntity> =
+        readerSessionDao?.getForEpubOnce(epubUri).orEmpty()
+
+    suspend fun recordReaderSession(
+        epubUri: String,
+        durationSecondsDelta: Int,
+        wordsReadDelta: Int,
+        progressPercent: Float
+    ) {
+        val dao = readerSessionDao ?: return
+        if (durationSecondsDelta <= 0 && wordsReadDelta <= 0) return
+        val epochDay = System.currentTimeMillis() / 86_400_000L
+        val existing = dao.getForEpubAndDay(epubUri, epochDay)
+        val totalSec = (existing?.durationSeconds ?: 0) + durationSecondsDelta.coerceAtLeast(0)
+        val totalWords = (existing?.wordsRead ?: 0) + wordsReadDelta.coerceAtLeast(0)
+        val avgWpm = if (totalSec >= 10 && totalWords > 0) {
+            ((totalWords.toDouble() / totalSec.toDouble()) * 60.0).toInt().coerceIn(40, 1500)
+        } else {
+            existing?.avgWpm ?: 0
+        }
+        dao.upsert(
+            ReaderSessionEntity(
+                id = existing?.id ?: 0L,
+                epubUri = epubUri,
+                dateEpochDay = epochDay,
+                durationSeconds = totalSec,
+                wordsRead = totalWords,
+                avgWpm = avgWpm,
+                progressPercent = progressPercent.coerceIn(0f, 100f),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun observeChildGroups(parentId: Long): Flow<List<LibraryGroupEntity>> =
+        (libraryGroupDao?.observeChildGroups(parentId) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAllLibraryGroupsOnce(): List<LibraryGroupEntity> =
+        libraryGroupDao?.getAllGroupsOnce().orEmpty()
+
+    suspend fun createOrGetLibraryGroup(name: String, parentGroupId: Long? = null): Long {
+        val dao = libraryGroupDao ?: return 0L
+        val trimmed = name.trim()
+        val existing = dao.getAllGroupsOnce().firstOrNull {
+            it.name.equals(trimmed, ignoreCase = true) && it.parentGroupId == parentGroupId
+        }
+        if (existing != null) return existing.id
+        return dao.insertGroup(
+            LibraryGroupEntity(
+                name = trimmed,
+                parentGroupId = parentGroupId
+            )
+        )
+    }
+
+    suspend fun assignMediaIdsToLibraryGroup(groupId: Long, mediaIds: List<Long>) {
+        if (groupId <= 0L || mediaIds.isEmpty()) return
+        libraryGroupDao?.assignMediaIdsToGroup(groupId, mediaIds)
+    }
     fun observeLocalEpubsForMedia(mediaId: Long): Flow<List<LocalEpubFileEntity>> =
         (localEpubDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
 

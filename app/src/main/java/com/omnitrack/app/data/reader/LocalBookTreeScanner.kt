@@ -220,42 +220,44 @@ object LocalBookTreeScanner {
             var lastProgressEmitMs = 0L
 
             for ((folderTitle, files) in groupedByTitle) {
-                val existing = existingByLowerTitle[folderTitle.trim().lowercase()]
-                val firstEpub = files.firstOrNull { it.extension == "epub" } ?: files.first()
-                val mediaId: Long = if (existing != null) {
-                    if (existing.localEpubUri.isNullOrBlank()) {
-                        repository.updateMedia(
-                            existing.copy(
-                                localEpubUri = firstEpub.uri,
-                                localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
+                val isSingleDirectFile = files.size == 1 && files.first().subfolderGroup.isNullOrBlank()
+                if (isSingleDirectFile) {
+                    val file = files.first()
+                    val existing = existingByLowerTitle[folderTitle.trim().lowercase()]
+                    val mediaId: Long = if (existing != null) {
+                        if (existing.localEpubUri.isNullOrBlank()) {
+                            repository.updateMedia(
+                                existing.copy(
+                                    localEpubUri = file.uri,
+                                    localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
+                                )
                             )
+                        }
+                        if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && file.extension == "epub") {
+                            coversToExtract.add(existing.id to file.uri)
+                        }
+                        existing.id
+                    } else {
+                        val newItem = MediaItemEntity(
+                            title = folderTitle,
+                            mediaType = MediaType.BOOK,
+                            status = TrackingStatus.PLAN_TO_TRACK,
+                            coverUrl = "",
+                            customCoverPath = null,
+                            isCustomEntry = true,
+                            localEpubUri = file.uri,
+                            localEpubFolderId = rootFolderId,
+                            platform = "Local Book"
                         )
+                        createdEntries++
+                        val insertedId = repository.insertMedia(newItem)
+                        existingByLowerTitle[folderTitle.trim().lowercase()] = newItem.copy(id = insertedId)
+                        if (file.extension == "epub") {
+                            coversToExtract.add(insertedId to file.uri)
+                        }
+                        insertedId
                     }
-                    if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && firstEpub.extension == "epub") {
-                        coversToExtract.add(existing.id to firstEpub.uri)
-                    }
-                    existing.id
-                } else {
-                    val newItem = MediaItemEntity(
-                        title = folderTitle,
-                        mediaType = MediaType.BOOK,
-                        status = TrackingStatus.PLAN_TO_TRACK,
-                        coverUrl = "",
-                        customCoverPath = null,
-                        isCustomEntry = true,
-                        localEpubUri = firstEpub.uri,
-                        localEpubFolderId = rootFolderId,
-                        platform = "Local Book"
-                    )
-                    createdEntries++
-                    val insertedId = repository.insertMedia(newItem)
-                    if (firstEpub.extension == "epub") {
-                        coversToExtract.add(insertedId to firstEpub.uri)
-                    }
-                    insertedId
-                }
 
-                files.forEach { file ->
                     importedFiles++
                     val now = System.currentTimeMillis()
                     if (now - lastProgressEmitMs >= 80L || importedFiles == total) {
@@ -282,10 +284,109 @@ object LocalBookTreeScanner {
                             seriesTitle = folderTitle,
                             lastModifiedMs = file.lastModifiedMs,
                             fileSizeBytes = file.sizeBytes,
-                            subfolderGroup = file.subfolderGroup,
+                            subfolderGroup = null,
                             readablePath = file.relativePath
                         )
                     )
+                } else {
+                    // Smart Hybrid 1B: Folder with multiple ebooks or subfolders -> LibraryGroup + nested child groups,
+                    // with every individual ebook imported as its own MediaType.BOOK entry!
+                    val parentGroupId = repository.createOrGetLibraryGroup(
+                        name = folderTitle,
+                        parentGroupId = null
+                    )
+                    val directMediaIds = ArrayList<Long>()
+                    val childGroupMediaIds = LinkedHashMap<Long, MutableList<Long>>()
+
+                    for (file in files) {
+                        val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
+                        val existing = existingByLowerTitle[cleanDisplay.trim().lowercase()]
+                        val mediaId: Long = if (existing != null) {
+                            if (existing.localEpubUri.isNullOrBlank()) {
+                                repository.updateMedia(
+                                    existing.copy(
+                                        localEpubUri = file.uri,
+                                        localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
+                                    )
+                                )
+                            }
+                            if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && file.extension == "epub") {
+                                coversToExtract.add(existing.id to file.uri)
+                            }
+                            existing.id
+                        } else {
+                            val newItem = MediaItemEntity(
+                                title = cleanDisplay,
+                                mediaType = MediaType.BOOK,
+                                status = TrackingStatus.PLAN_TO_TRACK,
+                                coverUrl = "",
+                                customCoverPath = null,
+                                isCustomEntry = true,
+                                localEpubUri = file.uri,
+                                localEpubFolderId = rootFolderId,
+                                platform = "Local Book"
+                            )
+                            createdEntries++
+                            val insertedId = repository.insertMedia(newItem)
+                            existingByLowerTitle[cleanDisplay.trim().lowercase()] = newItem.copy(id = insertedId)
+                            if (file.extension == "epub") {
+                                coversToExtract.add(insertedId to file.uri)
+                            }
+                            insertedId
+                        }
+
+                        val subPath = file.subfolderGroup?.trim().orEmpty()
+                        if (subPath.isNotBlank()) {
+                            var curParentId = parentGroupId
+                            subPath.split('/').map { it.trim() }.filter { it.isNotBlank() }.forEach { seg ->
+                                curParentId = repository.createOrGetLibraryGroup(
+                                    name = seg,
+                                    parentGroupId = curParentId
+                                )
+                            }
+                            childGroupMediaIds.getOrPut(curParentId) { mutableListOf() }.add(mediaId)
+                        } else {
+                            directMediaIds.add(mediaId)
+                        }
+
+                        importedFiles++
+                        val now = System.currentTimeMillis()
+                        if (now - lastProgressEmitMs >= 80L || importedFiles == total) {
+                            lastProgressEmitMs = now
+                            withContext(Dispatchers.Main.immediate) {
+                                onProgress(importedFiles, total, file.fileName)
+                            }
+                        }
+
+                        val existingRow = existingEpubsByUri[file.uri]
+                        allEntitiesToUpsert.add(
+                            (existingRow ?: LocalEpubFileEntity(
+                                uri = file.uri,
+                                folderId = rootFolderId,
+                                mediaId = mediaId,
+                                fileName = file.fileName,
+                                displayTitle = cleanDisplay,
+                                seriesTitle = folderTitle
+                            )).copy(
+                                folderId = rootFolderId,
+                                mediaId = mediaId,
+                                fileName = file.fileName,
+                                displayTitle = existingRow?.displayTitle ?: cleanDisplay,
+                                seriesTitle = folderTitle,
+                                lastModifiedMs = file.lastModifiedMs,
+                                fileSizeBytes = file.sizeBytes,
+                                subfolderGroup = file.subfolderGroup,
+                                readablePath = file.relativePath
+                            )
+                        )
+                    }
+
+                    if (directMediaIds.isNotEmpty()) {
+                        repository.assignMediaIdsToLibraryGroup(parentGroupId, directMediaIds)
+                    }
+                    childGroupMediaIds.forEach { (childGid, mIds) ->
+                        repository.assignMediaIdsToLibraryGroup(childGid, mIds)
+                    }
                 }
             }
 

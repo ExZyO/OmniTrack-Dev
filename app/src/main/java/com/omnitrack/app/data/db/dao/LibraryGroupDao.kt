@@ -24,6 +24,12 @@ interface LibraryGroupDao {
     @Query("SELECT * FROM library_groups WHERE id = :groupId LIMIT 1")
     suspend fun getGroupByIdOnce(groupId: Long): LibraryGroupEntity?
 
+    @Query("SELECT * FROM library_groups WHERE parentGroupId = :parentId ORDER BY name COLLATE NOCASE ASC")
+    fun observeChildGroups(parentId: Long): Flow<List<LibraryGroupEntity>>
+
+    @Query("SELECT * FROM library_groups WHERE parentGroupId = :parentId ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getChildGroupsOnce(parentId: Long): List<LibraryGroupEntity>
+
     @Query("SELECT * FROM library_group_items ORDER BY groupId ASC, sortOrder ASC, addedAtMs ASC")
     fun getAllMemberships(): Flow<List<LibraryGroupItemEntity>>
 

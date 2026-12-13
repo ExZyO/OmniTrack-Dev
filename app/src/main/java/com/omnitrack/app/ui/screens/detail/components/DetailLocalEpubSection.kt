@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,7 +110,7 @@ fun DetailLocalEpubSection(
     var editingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var movingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
     var moveTargets by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
-    var isExpanded by remember(epubs.firstOrNull()?.mediaId) { mutableStateOf(false) }
+    var isExpanded by rememberSaveable(epubs.firstOrNull()?.mediaId) { mutableStateOf(false) }
     var showReorderSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 

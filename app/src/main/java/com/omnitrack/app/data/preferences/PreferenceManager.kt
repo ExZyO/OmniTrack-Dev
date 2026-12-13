@@ -835,16 +835,26 @@ data class ReaderThemeSettings(
     val customFontFolderUri: String? = null,
     val overrideFontName: String? = null,
     val bgColorHex: String = "#000000",
-    val textColorHex: String = "#E2E4E8",
-    val footerColorHex: String = "#767B86",
-    val highlightColorHex: String = "#F5C65C",
-    val fontSizeSp: Float = 17f,
+    val textColorHex: String = "#FFFFFF",
+    val footerColorHex: String = "#B8BCC6",
+    val highlightColorHex: String = "#A65C9C",
+    val fontSizeSp: Float = 21f,
     val lineHeightMultiplier: Float = 1.56f,
     val paragraphSpacingDp: Float = 14f,
-    val horizontalMarginDp: Float = 20f,
+    val horizontalMarginDp: Float = 22f,
     val italicBody: Boolean = false,
     val fontWeight: Int = 400,
-    val useBuiltInReaderByDefault: Boolean = true
+    val useBuiltInReaderByDefault: Boolean = true,
+    val textJustified: Boolean = true,
+    val paragraphIndent: Boolean = true,
+    val chapterPullToSwitch: Boolean = true,
+    val enableHtmlBoxStyling: Boolean = true,
+    val autoScrollMode: String = "SCROLL_PIXEL",
+    val autoScrollSpeed: Int = 62,
+    val rsvpWpm: Int = 300,
+    val rsvpWordsPerChunk: Int = 1,
+    val keepScreenAwake: Boolean = true,
+    val customHighlightColorArgb: Int = 0xFFA65C9C.toInt()
 )
 
 class PreferenceManager(private val context: Context) {
@@ -965,6 +975,8 @@ class PreferenceManager(private val context: Context) {
         val UNBOUND_TRACKER_KEYS_JSON = stringPreferencesKey("unbound_tracker_keys_json")
         val READER_THEME_SETTINGS_JSON = stringPreferencesKey("reader_theme_settings_json")
         val PINNED_SUBFOLDER_GROUPS_JSON = stringPreferencesKey("pinned_subfolder_groups_json")
+        val COMBINE_BOOKS_AND_NOVELS = booleanPreferencesKey("combine_books_and_novels")
+        val READER_SEARCH_HISTORY_JSON = stringPreferencesKey("reader_search_history_json")
         val TRACKER_AUTO_BIND_ENABLED = booleanPreferencesKey("tracker_auto_bind_enabled")
         val TRACKER_AUTO_PULL_ENABLED = booleanPreferencesKey("tracker_auto_pull_enabled")
         val TRACKER_AUTO_PUSH_ENABLED = booleanPreferencesKey("tracker_auto_push_enabled")
@@ -3584,6 +3596,53 @@ class PreferenceManager(private val context: Context) {
             val updated = transform(current)
             cachedReaderThemeSettings = updated
             prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    val combineBooksAndNovels: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.COMBINE_BOOKS_AND_NOVELS] ?: false }
+
+    suspend fun setCombineBooksAndNovels(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.COMBINE_BOOKS_AND_NOVELS] = enabled
+        }
+    }
+
+    val readerSearchHistory: Flow<List<String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.READER_SEARCH_HISTORY_JSON]
+            if (raw.isNullOrBlank()) emptyList()
+            else runCatching { prefJson.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+        }
+
+    suspend fun addReaderSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.READER_SEARCH_HISTORY_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty()
+            val updated = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) }).take(50)
+            prefs[PreferencesKeys.READER_SEARCH_HISTORY_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeReaderSearchQuery(query: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.READER_SEARCH_HISTORY_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty()
+            val updated = current.filterNot { it == query }
+            if (updated.isEmpty()) prefs.remove(PreferencesKeys.READER_SEARCH_HISTORY_JSON)
+            else prefs[PreferencesKeys.READER_SEARCH_HISTORY_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearReaderSearchHistory() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(PreferencesKeys.READER_SEARCH_HISTORY_JSON)
         }
     }
 

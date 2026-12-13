@@ -1,0 +1,27 @@
+package com.omnitrack.app.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.omnitrack.app.data.db.entity.ReaderSessionEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReaderSessionDao {
+
+    @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri ORDER BY dateEpochDay DESC, updatedAtMs DESC")
+    fun observeForEpub(epubUri: String): Flow<List<ReaderSessionEntity>>
+
+    @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri ORDER BY dateEpochDay DESC, updatedAtMs DESC")
+    suspend fun getForEpubOnce(epubUri: String): List<ReaderSessionEntity>
+
+    @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri AND dateEpochDay = :dateEpochDay LIMIT 1")
+    suspend fun getForEpubAndDay(epubUri: String, dateEpochDay: Long): ReaderSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(session: ReaderSessionEntity): Long
+
+    @Query("DELETE FROM reader_sessions WHERE epubUri = :epubUri")
+    suspend fun deleteAllForEpub(epubUri: String)
+}

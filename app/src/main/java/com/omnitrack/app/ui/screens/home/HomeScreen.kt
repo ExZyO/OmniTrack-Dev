@@ -378,6 +378,7 @@ fun HomeScreen(
     val perTabLibraryFilters by prefManager.perTabLibraryFilters.collectAsState(initial = PreferenceManager.cachedPerTabLibraryFilters)
     val hideUnratedPosterRatings by prefManager.hideUnratedPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUnratedPosterRatings)
     val hideUserPosterRatings by prefManager.hideUserPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUserPosterRatings)
+    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = false)
     val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
@@ -470,12 +471,14 @@ fun HomeScreen(
         mediaCategoryPrefs,
         allCategories,
         uiState.allMediaSummaries,
-        categoryAssignments
+        categoryAssignments,
+        combineBooksAndNovels
     ) {
         when (libSettings.groupMode) {
             LibraryGroupMode.BY_MEDIA_TYPE -> buildList {
                 add(LibraryGroupTab(key = "MT_ALL", label = "All", mediaTypeFilter = MediaType.ALL))
                 mediaCategoryPrefs.visibleTabKeys().forEach { tabKey ->
+                    if (combineBooksAndNovels && tabKey.mediaType == MediaType.NOVEL) return@forEach
                     val key = when (tabKey) {
                         MediaTabKey.LIGHT_NOVEL -> "MT_NOVEL_LN"
                         MediaTabKey.WEB_NOVEL -> "MT_NOVEL_WN"
@@ -1193,6 +1196,7 @@ private fun LibraryTabScaffoldContent(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
+    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = false)
 
     val libraryBaseKey = remember(
         dynamicTabs,
@@ -1209,6 +1213,7 @@ private fun LibraryTabScaffoldContent(
         libFilters.selectedGameCompletion,
         libFilters.selectedBookFormat,
         libFilters.selectedBookCategory,
+        combineBooksAndNovels,
         libFilters.selectedComicPublisher,
         libFilters.selectedComicFormat,
         libFilters.selectedFanficSitesRaw,
@@ -1298,6 +1303,7 @@ private fun LibraryTabScaffoldContent(
                     selectedGameCompletion = libFilters.selectedGameCompletion,
                     selectedBookFormat = libFilters.selectedBookFormat,
                     selectedBookCategory = libFilters.selectedBookCategory,
+                    combineBooksAndNovels = combineBooksAndNovels,
                     selectedComicPublisher = libFilters.selectedComicPublisher,
                     selectedComicFormat = libFilters.selectedComicFormat,
                     selectedFanficSites = libFilters.selectedFanficSites,
@@ -1365,6 +1371,7 @@ private fun LibraryTabScaffoldContent(
                     selectedGameCompletion = libFilters.selectedGameCompletion,
                     selectedBookFormat = libFilters.selectedBookFormat,
                     selectedBookCategory = libFilters.selectedBookCategory,
+                    combineBooksAndNovels = combineBooksAndNovels,
                     selectedComicPublisher = libFilters.selectedComicPublisher,
                     selectedComicFormat = libFilters.selectedComicFormat,
                     selectedFanficSites = libFilters.selectedFanficSites,
@@ -1392,6 +1399,7 @@ private fun LibraryTabScaffoldContent(
                 selectedGameCompletion = libFilters.selectedGameCompletion,
                 selectedBookFormat = libFilters.selectedBookFormat,
                 selectedBookCategory = libFilters.selectedBookCategory,
+                combineBooksAndNovels = combineBooksAndNovels,
                 selectedComicPublisher = libFilters.selectedComicPublisher,
                 selectedComicFormat = libFilters.selectedComicFormat,
                 selectedFanficSites = libFilters.selectedFanficSites,
@@ -1418,6 +1426,7 @@ private fun LibraryTabScaffoldContent(
         libFilters.selectedGameCompletion,
         libFilters.selectedBookFormat,
         libFilters.selectedBookCategory,
+        combineBooksAndNovels,
         libFilters.selectedComicPublisher,
         libFilters.selectedComicFormat,
         libFilters.selectedFanficSitesRaw,
@@ -1688,6 +1697,7 @@ private fun LibraryTabScaffoldContent(
                             selectedGameCompletion = libFilters.selectedGameCompletion,
                             selectedBookFormat = libFilters.selectedBookFormat,
                             selectedBookCategory = libFilters.selectedBookCategory,
+                            combineBooksAndNovels = combineBooksAndNovels,
                             selectedComicPublisher = libFilters.selectedComicPublisher,
                             selectedComicFormat = libFilters.selectedComicFormat,
                             selectedFanficSites = libFilters.selectedFanficSites,
@@ -1895,6 +1905,7 @@ private fun LibraryTabScaffoldContent(
                         scrollerSortMode = scrollerSortMode,
                         tabGridStates = tabGridStates,
                         tabListStates = tabListStates,
+                        combineBooksAndNovels = combineBooksAndNovels,
                         onItemClick = onItemClick,
                         onOpenGroupDetail = onOpenGroupDetail
                     )
@@ -1932,6 +1943,7 @@ private fun LibraryPagerPageContent(
     scrollerSortMode: String,
     tabGridStates: MutableMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>,
     tabListStates: MutableMap<String, LazyListState>,
+    combineBooksAndNovels: Boolean = false,
     onItemClick: (Long) -> Unit,
     onOpenGroupDetail: (Long) -> Unit
 ) {
@@ -1963,6 +1975,7 @@ private fun LibraryPagerPageContent(
                     selectedGameCompletion = libFilters.selectedGameCompletion,
                     selectedBookFormat = libFilters.selectedBookFormat,
                     selectedBookCategory = libFilters.selectedBookCategory,
+                    combineBooksAndNovels = combineBooksAndNovels,
                     selectedComicPublisher = libFilters.selectedComicPublisher,
                     selectedComicFormat = libFilters.selectedComicFormat,
                     selectedFanficSites = libFilters.selectedFanficSites,
@@ -1992,6 +2005,7 @@ private fun LibraryPagerPageContent(
                 selectedGameCompletion = libFilters.selectedGameCompletion,
                 selectedBookFormat = libFilters.selectedBookFormat,
                 selectedBookCategory = libFilters.selectedBookCategory,
+                combineBooksAndNovels = combineBooksAndNovels,
                 selectedComicPublisher = libFilters.selectedComicPublisher,
                 selectedComicFormat = libFilters.selectedComicFormat,
                 selectedFanficSites = libFilters.selectedFanficSites,
@@ -2019,7 +2033,7 @@ private fun LibraryPagerPageContent(
         val q = modalState.debouncedSearchQuery.trim().lowercase()
         val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
 
-        val models = allLibraryGroups.mapNotNull { g ->
+        val models = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
             val members = orderedMembersByGroupId[g.id].orEmpty()
             val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
             val showInTab = if (q.isNotEmpty()) {
@@ -2083,6 +2097,40 @@ private fun LibraryPagerPageContent(
                 } else Modifier
             )
     ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (combineBooksAndNovels && pageTab.mediaTypeFilter == MediaType.BOOK) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "ALL" to "All",
+                        "BOOK" to "Books",
+                        "LIGHT_NOVEL" to "Light Novels",
+                        "WEB_NOVEL" to "Web Novels"
+                    ).forEach { (key, label) ->
+                        val selected = libFilters.selectedBookCategory == key
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) AccentGold else Color.White.copy(alpha = 0.08f))
+                                .clickable { libFilters.selectedBookCategory = key }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) OnAccentColor else TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (pageGroupModels.isEmpty() && pageLooseItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -2243,6 +2291,8 @@ private fun LibraryPagerPageContent(
                     }
                 }
                 LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, gridState = pageGridState, columnsCount = resolvedCols)
+            }
+        }
             }
         }
     }
@@ -3149,6 +3199,7 @@ private fun computeLibraryTabItems(
     selectedGameCompletion: String = "ALL",
     selectedBookFormat: String = "ALL",
     selectedBookCategory: String = "ALL",
+    combineBooksAndNovels: Boolean = false,
     selectedComicPublisher: String = "ALL",
     selectedComicFormat: String = "ALL",
     selectedFanficSites: Set<String> = emptySet(),
@@ -3173,7 +3224,9 @@ private fun computeLibraryTabItems(
         }
         val tabMatches = when {
             tab.mediaTypeFilter != null -> {
-                val typeMatch = tab.mediaTypeFilter == MediaType.ALL || item.mediaType == tab.mediaTypeFilter
+                val typeMatch = tab.mediaTypeFilter == MediaType.ALL ||
+                    item.mediaType == tab.mediaTypeFilter ||
+                    (combineBooksAndNovels && tab.mediaTypeFilter == MediaType.BOOK && item.mediaType == MediaType.NOVEL)
                 val novelSplitMatch = tab.novelSubtypeFilter == null ||
                     (item.mediaType == MediaType.NOVEL &&
                         inferNovelSubtype(item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title, item.fanficSourceSite) == tab.novelSubtypeFilter)
@@ -3201,7 +3254,18 @@ private fun computeLibraryTabItems(
                     else -> true
                 }) &&
                 (pageMediaType != MediaType.BOOK || selectedBookFormat == "ALL" || com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) == selectedBookFormat) &&
-                (pageMediaType != MediaType.BOOK || selectedBookCategory == "ALL" || com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) == selectedBookCategory) &&
+                (pageMediaType != MediaType.BOOK || selectedBookCategory == "ALL" || when (selectedBookCategory) {
+                    "BOOK", "LIGHT_NOVEL", "WEB_NOVEL" -> {
+                        val sub = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.classifyBookSubcategoryFromSummary(
+                            mediaType = item.mediaType,
+                            platform = item.platform,
+                            originCountry = item.originCountry,
+                            fanficSourceSite = item.fanficSourceSite
+                        )
+                        sub.name == selectedBookCategory
+                    }
+                    else -> com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) == selectedBookCategory
+                }) &&
                 (pageMediaType != MediaType.COMIC || selectedComicPublisher == "ALL" || com.omnitrack.app.data.model.normalizeComicPublisherGroup(item.comicPublisher, item.platform) == selectedComicPublisher) &&
                 (pageMediaType != MediaType.COMIC || selectedComicFormat == "ALL" || com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat) == selectedComicFormat) &&
                 (pageMediaType != MediaType.FANFICTION || selectedFanficSites.isEmpty() || selectedFanficSites.any { site -> item.fanficSourceSite.equals(site, ignoreCase = true) }) &&
