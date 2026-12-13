@@ -2191,7 +2191,7 @@ private fun LazyListScope.detailTopHeaderItem(
                     pinnedGroups = pinnedSubfolderGroupsMap[item.id].orEmpty(),
                     onTogglePinEpub = { epub ->
                         coroutineScope.launch {
-                            app.repository.updateLocalEpubPinState(epub.uri, !epub.isPinned)
+                            (context.applicationContext as com.omnitrack.app.OmniTrackApplication).repository.updateLocalEpubPinState(epub.uri, !epub.isPinned)
                         }
                     },
                     onTogglePinGroup = { groupName ->

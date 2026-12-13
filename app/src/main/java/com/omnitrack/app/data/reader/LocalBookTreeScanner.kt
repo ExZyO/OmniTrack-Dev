@@ -160,8 +160,8 @@ object LocalBookTreeScanner {
                 val newItem = MediaItemEntity(
                     title = folderTitle,
                     mediaType = MediaType.BOOK,
-                    status = TrackingStatus.PLAN_TO_WATCH,
-                    coverUrl = quickCover,
+                    status = TrackingStatus.PLAN_TO_TRACK,
+                    coverUrl = quickCover.orEmpty(),
                     customCoverPath = quickCover,
                     isCustomEntry = true,
                     localEpubUri = firstEpub.uri,

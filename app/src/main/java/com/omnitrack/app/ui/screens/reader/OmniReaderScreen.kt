@@ -266,7 +266,7 @@ fun OmniReaderScreen(
             val mode = entity?.progressMode ?: "AUTO"
             if (locked || mode == "LOCAL_ONLY") return@launch
 
-            val mediaItem = repository.getMediaById(targetMediaId) ?: return@launch
+            val mediaItem = repository.getMediaByIdOnce(targetMediaId) ?: return@launch
             val allEpubs = repository.getLocalEpubsForMediaOnce(targetMediaId)
             val isMultiVolume = allEpubs.size > 1 && (mode == "AUTO" || mode == "VOLUMES")
             val nextProgress: Double? = when {
@@ -553,7 +553,7 @@ fun OmniReaderScreen(
                                 ),
                             contentAlignment = Alignment.TopEnd
                         ) {
-                            AnimatedVisibility(
+                            androidx.compose.animation.AnimatedVisibility(
                                 visible = activeBookmarkAtSpot != null,
                                 enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
                                 exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 })
@@ -570,7 +570,7 @@ fun OmniReaderScreen(
                         }
 
                         // Floating pinch font-size indicator
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = pinchToastSize != null,
                             enter = fadeIn(),
                             exit = fadeOut(),
