@@ -922,160 +922,16 @@ fun FanficImportSheet(
                             }
                         }
 
-                        // Asianfanfics Bookmarks, Subscriptions & Favorites import card
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(DarkSurfaceCard)
-                                .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Asianfanfics Bookmarks & Subscriptions", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Sign in to Asianfanfics above for Bookmarks & Subscriptions, or enter a username for profile Favorites.",
-                                color = TextSecondary,
-                                fontSize = 11.5.sp
-                            )
-                            OutlinedTextField(
-                                value = affUsername,
-                                onValueChange = { affUsername = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                label = { Text("Asianfanfics Username (optional)") },
-                                placeholder = { Text("username") },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = AccentGold,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary
-                                )
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf("bookmarks" to "Bookmarks", "subscriptions" to "Subscriptions", "favorites" to "Favorites").forEach { (mode, label) ->
-                                    val canRun = !isBulkImporting && (
-                                        FanficSite.ASIANFANFICS.code in connectedSites ||
-                                            (mode == "favorites" && affUsername.isNotBlank())
-                                        )
-                                    Button(
-                                        enabled = canRun,
-                                        onClick = {
-                                            scope.launch {
-                                                isBulkImporting = true
-                                                val cleanU = affUsername.trim().removePrefix("@")
-                                                if (cleanU.isNotBlank()) app.trackerTokenManager.saveAffUsername(cleanU)
-                                                bulkImportStatus = "Fetching Asianfanfics $mode..."
-                                                val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.ASIANFANFICS)
-                                                val res = FanficSiteEngine.fetchAsianfanficsAccountWorks(
-                                                    username = cleanU,
-                                                    mode = mode,
-                                                    cookie = cookie,
-                                                    maxPages = 3,
-                                                    onProgress = { status ->
-                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                                            bulkImportStatus = status
-                                                        }
-                                                    }
-                                                )
-                                                res.onSuccess { works ->
-                                                    var added = 0
-                                                    var updated = 0
-                                                    works.forEach { w ->
-                                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                            work = w,
-                                                            initialStatus = if (mode == "subscriptions") TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
-                                                            targetMediaType = MediaType.FANFICTION,
-                                                            forceTargetMediaType = true
-                                                        )
-                                                        if (created) added++ else updated++
-                                                    }
-                                                    bulkImportStatus = "Asianfanfics $mode: imported $added new, updated $updated existing stories."
-                                                }.onFailure { err ->
-                                                    bulkImportStatus = err.message ?: "Failed to fetch Asianfanfics $mode"
-                                                }
-                                                isBulkImporting = false
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
-                                    ) {
-                                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Forum Watched Threads import
-                        val connectedForums = listOf(FanficSite.SB, FanficSite.SV, FanficSite.QQ)
-                            .filter { it.code in connectedSites }
-                        if (connectedForums.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(DarkSurfaceCard)
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("Forum Watched Threads", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    connectedForums.forEach { forum ->
-                                        Button(
-                                            enabled = !isBulkImporting,
-                                            onClick = {
-                                                scope.launch {
-                                                    isBulkImporting = true
-                                                    bulkImportStatus = "Scanning ${forum.displayName} watched threads..."
-                                                    val cookie = app.trackerTokenManager.getFanficCookie(forum).orEmpty()
-                                                    val listRes = FanficSiteEngine.fetchXenForoWatchedThreads(forum, cookie)
-                                                    listRes.onSuccess { links ->
-                                                        var added = 0
-                                                        var updated = 0
-                                                        var skipped = 0
-                                                        for ((idx, pair) in links.take(30).withIndex()) {
-                                                            bulkImportStatus = "Importing ${forum.shortBadge} (${idx + 1}/${links.take(30).size}): ${pair.second}"
-                                                            when (val fetched = FanficSiteEngine.fetchFromUrl(pair.first) { app.trackerTokenManager.getFanficCookie(it) }) {
-                                                                is FanficFetchResult.Success -> {
-                                                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                                        work = fetched.work,
-                                                                        initialStatus = TrackingStatus.IN_PROGRESS,
-                                                                        targetMediaType = MediaType.FANFICTION,
-                                                                        forceTargetMediaType = true
-                                                                    )
-                                                                    if (created) added++ else updated++
-                                                                }
-                                                                else -> skipped++
-                                                            }
-                                                        }
-                                                        bulkImportStatus = "${forum.shortBadge}: imported $added new, updated $updated, skipped $skipped."
-                                                    }.onFailure { err ->
-                                                        bulkImportStatus = err.message ?: "Failed to fetch watched threads"
-                                                    }
-                                                    isBulkImporting = false
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(forum.accentHex), contentColor = Color.White)
-                                        ) {
-                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(5.dp))
-                                            Text("Import ${forum.shortBadge} Watched Threads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        FanficAffAndForumsImportCards(
+                            affUsername = affUsername,
+                            onAffUsernameChange = { affUsername = it },
+                            connectedSites = connectedSites,
+                            isBulkImporting = isBulkImporting,
+                            onSetBulkImporting = { isBulkImporting = it },
+                            onStatusChange = { bulkImportStatus = it },
+                            app = app,
+                            scope = scope
+                        )
 
                         if (!bulkImportStatus.isNullOrBlank()) {
                             Row(
@@ -1119,5 +975,171 @@ fun FanficImportSheet(
             },
             onDismiss = { webViewTarget = null }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FanficAffAndForumsImportCards(
+    affUsername: String,
+    onAffUsernameChange: (String) -> Unit,
+    connectedSites: Set<String>,
+    isBulkImporting: Boolean,
+    onSetBulkImporting: (Boolean) -> Unit,
+    onStatusChange: (String?) -> Unit,
+    app: com.omnitrack.app.OmniTrackApplication,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(DarkSurfaceCard)
+            .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Asianfanfics Bookmarks & Subscriptions", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = "Sign in to Asianfanfics above for Bookmarks & Subscriptions, or enter a username for profile Favorites.",
+            color = TextSecondary,
+            fontSize = 11.5.sp
+        )
+        OutlinedTextField(
+            value = affUsername,
+            onValueChange = onAffUsernameChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Asianfanfics Username (optional)") },
+            placeholder = { Text("username") },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AccentGold,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("bookmarks" to "Bookmarks", "subscriptions" to "Subscriptions", "favorites" to "Favorites").forEach { (mode, label) ->
+                val canRun = !isBulkImporting && (
+                    FanficSite.ASIANFANFICS.code in connectedSites ||
+                        (mode == "favorites" && affUsername.isNotBlank())
+                    )
+                Button(
+                    enabled = canRun,
+                    onClick = {
+                        scope.launch {
+                            onSetBulkImporting(true)
+                            val cleanU = affUsername.trim().removePrefix("@")
+                            if (cleanU.isNotBlank()) app.trackerTokenManager.saveAffUsername(cleanU)
+                            onStatusChange("Fetching Asianfanfics $mode...")
+                            val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.ASIANFANFICS)
+                            val res = FanficSiteEngine.fetchAsianfanficsAccountWorks(
+                                username = cleanU,
+                                mode = mode,
+                                cookie = cookie,
+                                maxPages = 3,
+                                onProgress = { status ->
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                        onStatusChange(status)
+                                    }
+                                }
+                            )
+                            res.onSuccess { works ->
+                                var added = 0
+                                var updated = 0
+                                works.forEach { w ->
+                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                        work = w,
+                                        initialStatus = if (mode == "subscriptions") TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                                        targetMediaType = MediaType.FANFICTION,
+                                        forceTargetMediaType = true
+                                    )
+                                    if (created) added++ else updated++
+                                }
+                                onStatusChange("Asianfanfics $mode: imported $added new, updated $updated existing stories.")
+                            }.onFailure { err ->
+                                onStatusChange(err.message ?: "Failed to fetch Asianfanfics $mode")
+                            }
+                            onSetBulkImporting(false)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
+                ) {
+                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+
+    val connectedForums = listOf(FanficSite.SB, FanficSite.SV, FanficSite.QQ)
+        .filter { it.code in connectedSites }
+    if (connectedForums.isNotEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(DarkSurfaceCard)
+                .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Forum Watched Threads", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                connectedForums.forEach { forum ->
+                    Button(
+                        enabled = !isBulkImporting,
+                        onClick = {
+                            scope.launch {
+                                onSetBulkImporting(true)
+                                onStatusChange("Scanning ${forum.displayName} watched threads...")
+                                val cookie = app.trackerTokenManager.getFanficCookie(forum).orEmpty()
+                                val listRes = FanficSiteEngine.fetchXenForoWatchedThreads(forum, cookie)
+                                listRes.onSuccess { links ->
+                                    var added = 0
+                                    var updated = 0
+                                    var skipped = 0
+                                    for ((idx, pair) in links.take(30).withIndex()) {
+                                        onStatusChange("Importing ${forum.shortBadge} (${idx + 1}/${links.take(30).size}): ${pair.second}")
+                                        when (val fetched = FanficSiteEngine.fetchFromUrl(pair.first) { app.trackerTokenManager.getFanficCookie(it) }) {
+                                            is FanficFetchResult.Success -> {
+                                                val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                    work = fetched.work,
+                                                    initialStatus = TrackingStatus.IN_PROGRESS,
+                                                    targetMediaType = MediaType.FANFICTION,
+                                                    forceTargetMediaType = true
+                                                )
+                                                if (created) added++ else updated++
+                                            }
+                                            else -> skipped++
+                                        }
+                                    }
+                                    onStatusChange("${forum.shortBadge}: imported $added new, updated $updated, skipped $skipped.")
+                                }.onFailure { err ->
+                                    onStatusChange(err.message ?: "Failed to fetch watched threads")
+                                }
+                                onSetBulkImporting(false)
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(forum.accentHex), contentColor = Color.White)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Import ${forum.shortBadge} Watched Threads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 }

@@ -1389,6 +1389,7 @@ class HomeViewModel(
         existingCached: CachedMultiRatings?,
         preferenceManager: PreferenceManager
     ) {
+        if (item.isCustomEntry) return
         val key = com.omnitrack.app.data.preferences.heroRatingsCacheKey(item.id, item.mediaType, item.title)
         prefetchHeroRatingsCore(
             cacheKey = key,
@@ -1495,7 +1496,7 @@ class HomeViewModel(
                     preferenceManager.mergeCachedMultiRatings(cacheKey, fetched)
                     if (mediaId != null && mediaId > 0L && (mediaType == MediaType.SHOW || mediaType == MediaType.MOVIE)) {
                         val current = repository.getMediaByIdOnce(mediaId)
-                        if (current != null) {
+                        if (current != null && !current.isCustomEntry) {
                             val updated = current.copy(
                                 imdbScore = current.imdbScore ?: fetched.imdbScore,
                                 communityScore = current.communityScore ?: fetched.tmdbScore,
@@ -1535,7 +1536,6 @@ class HomeViewModel(
             val nextRole = if (latest.artworkRole == "BANNER_AS_COVER") "DEFAULT" else latest.artworkRole
             repository.updateMedia(
                 latest.copy(
-                    coverUrl = newCoverUrl,
                     customCoverPath = newCoverUrl,
                     artworkRole = nextRole
                 )
@@ -1567,7 +1567,6 @@ class HomeViewModel(
             }
             repository.updateMedia(
                 latest.copy(
-                    bannerUrl = newBannerUrl,
                     customBannerPath = newBannerUrl,
                     artworkRole = nextRole
                 )
@@ -1609,7 +1608,7 @@ class HomeViewModel(
             } else {
                 latest.artworkRole
             }
-            repository.updateMedia(latest.copy(bannerUrl = null, customBannerPath = null, artworkRole = nextRole))
+            repository.updateMedia(latest.copy(customBannerPath = null, artworkRole = nextRole))
         }
     }
 

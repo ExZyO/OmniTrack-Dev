@@ -218,7 +218,7 @@ fun MultiSelectBottomActionDock(
                 FlushBottomBarAction(
                     icon = Icons.Default.RemoveDone,
                     label = "Mark Unread",
-                    tint = TextPrimary,
+                    tint = AccentGold,
                     enabled = enabled,
                     onClick = onMarkUnread,
                     modifier = Modifier.weight(1f)
@@ -236,7 +236,7 @@ fun MultiSelectBottomActionDock(
                     FlushBottomBarAction(
                         icon = Icons.Default.Folder,
                         label = "Categories",
-                        tint = TextPrimary,
+                        tint = AccentGold,
                         enabled = enabled,
                         onClick = onOpenCategories,
                         modifier = Modifier.weight(1f)
@@ -245,7 +245,7 @@ fun MultiSelectBottomActionDock(
                     FlushBottomBarAction(
                         icon = Icons.Default.VisibilityOff,
                         label = "Hide",
-                        tint = TextPrimary,
+                        tint = AccentGold,
                         enabled = enabled,
                         onClick = onHideFromHistory,
                         modifier = Modifier.weight(1f)
@@ -265,7 +265,7 @@ fun MultiSelectBottomActionDock(
                     FlushBottomBarAction(
                         icon = Icons.Default.Tune,
                         label = "Status",
-                        tint = TextPrimary,
+                        tint = AccentGold,
                         enabled = enabled,
                         onClick = { showStatusSheet = true },
                         modifier = Modifier.weight(1f)
@@ -276,7 +276,7 @@ fun MultiSelectBottomActionDock(
                     FlushBottomBarAction(
                         icon = Icons.Default.Add,
                         label = "+1",
-                        tint = TextPrimary,
+                        tint = AccentGold,
                         enabled = enabled,
                         onClick = onIncrementProgress,
                         modifier = Modifier.weight(1f)
@@ -297,7 +297,7 @@ fun MultiSelectBottomActionDock(
                 FlushBottomBarAction(
                     icon = Icons.Default.MoreVert,
                     label = "More",
-                    tint = TextPrimary,
+                    tint = AccentGold,
                     enabled = enabled,
                     onClick = { showMoreSheet = true },
                     modifier = Modifier.weight(1f)
@@ -460,7 +460,7 @@ fun MultiSelectBottomActionDock(
                 SheetActionRow(
                     icon = Icons.Default.RemoveDone,
                     label = "Mark Unread (Reset to 0)",
-                    tint = TextPrimary,
+                    tint = AccentGold,
                     onClick = {
                         showMoreSheet = false
                         onMarkUnread()
@@ -472,7 +472,7 @@ fun MultiSelectBottomActionDock(
                     SheetActionRow(
                         icon = Icons.Default.Sync,
                         label = "Sync to Trackers",
-                        tint = TextPrimary,
+                        tint = AccentGold,
                         onClick = {
                             showMoreSheet = false
                             onSyncTrackers()
@@ -485,7 +485,7 @@ fun MultiSelectBottomActionDock(
                     SheetActionRow(
                         icon = Icons.Default.VisibilityOff,
                         label = "Hide from History",
-                        tint = TextSecondary,
+                        tint = AccentGold,
                         onClick = {
                             showMoreSheet = false
                             onHideFromHistory()

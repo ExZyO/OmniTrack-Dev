@@ -919,6 +919,7 @@ class PreferenceManager(private val context: Context) {
         val SHOW_HERO_TITLE_LOGOS = booleanPreferencesKey("show_hero_title_logos")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val HAS_ACCEPTED_DANTOTSU_RULES = booleanPreferencesKey("has_accepted_dantotsu_rules")
+        val HAS_SEEN_DISCORD_INVITE_PROMPT = booleanPreferencesKey("has_seen_discord_invite_prompt")
         val CROSS_MEDIUM_EDITION_ORDERS = stringPreferencesKey("cross_medium_edition_orders")
         val HERO_CLEAR_LOGO_CACHE = stringPreferencesKey("hero_clear_logo_cache")
         val HERO_MULTI_RATINGS_CACHE = stringPreferencesKey("hero_multi_ratings_cache")
@@ -1041,8 +1042,16 @@ class PreferenceManager(private val context: Context) {
             if (exception is IOException || exception is ClassCastException) emit(emptyPreferences()) else throw exception
         }
         .map { prefs ->
+            val savedThemeName = prefs[PreferencesKeys.APP_THEME]
+            val resolvedTheme = if (savedThemeName != null) {
+                OmniAppTheme.fromName(savedThemeName)
+            } else {
+                val isExistingInstall = prefs[PreferencesKeys.HAS_COMPLETED_ONBOARDING] == true ||
+                    prefs.asMap().isNotEmpty()
+                if (isExistingInstall) OmniAppTheme.GOLD else OmniAppTheme.WHITE
+            }
             val resolved = OmniThemeSettings(
-                theme = OmniAppTheme.fromName(prefs[PreferencesKeys.APP_THEME]),
+                theme = resolvedTheme,
                 amoledBlack = prefs[PreferencesKeys.APP_AMOLED_BLACK] ?: true,
                 customFirstHex = prefs[PreferencesKeys.APP_CUSTOM_FIRST_HEX] ?: "#E8C26A",
                 customSecondHex = prefs[PreferencesKeys.APP_CUSTOM_SECOND_HEX] ?: "#35D6E8"
@@ -1051,6 +1060,21 @@ class PreferenceManager(private val context: Context) {
             resolved
         }
         .distinctUntilChanged()
+
+    suspend fun ensureDefaultThemeInitialized(isExistingInstall: Boolean) {
+        context.dataStore.edit { prefs ->
+            if (prefs[PreferencesKeys.APP_THEME] == null) {
+                val existing = isExistingInstall ||
+                    prefs[PreferencesKeys.HAS_COMPLETED_ONBOARDING] == true ||
+                    prefs.asMap().isNotEmpty()
+                prefs[PreferencesKeys.APP_THEME] = if (existing) {
+                    OmniAppTheme.GOLD.name
+                } else {
+                    OmniAppTheme.WHITE.name
+                }
+            }
+        }
+    }
 
     suspend fun updateAppTheme(theme: OmniAppTheme) {
         context.dataStore.edit { it[PreferencesKeys.APP_THEME] = theme.name }
@@ -2764,6 +2788,15 @@ class PreferenceManager(private val context: Context) {
     suspend fun setHasAcceptedDantotsuRules(accepted: Boolean) {
         cachedHasAcceptedDantotsuRules = accepted
         context.dataStore.edit { it[PreferencesKeys.HAS_ACCEPTED_DANTOTSU_RULES] = accepted }
+    }
+
+    val hasSeenDiscordInvitePrompt: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { it[PreferencesKeys.HAS_SEEN_DISCORD_INVITE_PROMPT] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setHasSeenDiscordInvitePrompt(seen: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.HAS_SEEN_DISCORD_INVITE_PROMPT] = seen }
     }
 
     private fun parseEditionOrders(raw: String?): Map<String, List<Long>> {

@@ -145,6 +145,140 @@ fun MediaItemEntity.toSummary(): MediaCardSummary = MediaCardSummary(
 
 val LocalCustomPosterPattern = androidx.compose.runtime.compositionLocalOf { "" }
 
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.MediaCardLandscapeClearlogoOverlay(
+    clearartUrl: String,
+    title: String,
+    hardwareBitmaps: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.35f to Color.Transparent,
+                        0.70f to Color.Black.copy(alpha = 0.65f),
+                        1.0f to Color.Black.copy(alpha = 0.92f)
+                    )
+                )
+            )
+    )
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 10.dp, bottom = 10.dp, end = 44.dp)
+    ) {
+        val clearlogoRequest = rememberBoundedArtworkRequest(
+            model = clearartUrl,
+            widthPx = 360,
+            heightPx = 120,
+            scale = Scale.FIT,
+            allowHardware = hardwareBitmaps,
+            crossfade = false
+        )
+        AsyncImage(
+            model = clearlogoRequest ?: clearartUrl,
+            contentDescription = title,
+            modifier = Modifier
+                .fillMaxWidth(0.70f)
+                .height(38.dp),
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomStart
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.MediaCardTopStartBadgeOverlay(
+    item: MediaCardSummary,
+    currentBadgeText: String?,
+    currentBadgeColor: Color,
+    isSelectionMode: Boolean,
+    showRemainingBadge: Boolean,
+    showTypeBadge: Boolean,
+    isDenseGrid: Boolean
+) {
+    if (currentBadgeText != null) {
+        Box(
+            modifier = Modifier
+                .padding(6.dp)
+                .align(Alignment.TopStart)
+                .clip(RoundedCornerShape(6.dp))
+                .background(AmoledBlack.copy(alpha = 0.82f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = currentBadgeText.uppercase(),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = currentBadgeColor
+            )
+        }
+    } else if (!isSelectionMode && (showRemainingBadge || showTypeBadge)) {
+        val tot = item.totalProgress?.toInt() ?: 0
+        val cur = item.currentProgress.toInt()
+        val remaining = if (showRemainingBadge && item.mediaType != MediaType.GAME && item.mediaType != MediaType.VISUAL_NOVEL && tot > cur) {
+            (tot - cur).coerceAtLeast(0)
+        } else 0
+        if (remaining > 0 || showTypeBadge) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (remaining > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AmoledBlack.copy(alpha = 0.80f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = "+$remaining",
+                            color = AccentGold,
+                            fontSize = if (isDenseGrid) 8.5.sp else 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (showTypeBadge) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AmoledBlack.copy(alpha = 0.78f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        val shortMediaBadge = when (item.mediaType) {
+                            MediaType.VISUAL_NOVEL -> "VN"
+                            MediaType.FANFICTION -> "Fanfic"
+                            MediaType.ANIME -> "Anime"
+                            MediaType.MANGA -> "Manga"
+                            MediaType.NOVEL -> "Novel"
+                            MediaType.BOOK -> "Book"
+                            MediaType.SHOW -> "Show"
+                            MediaType.MOVIE -> "Movie"
+                            MediaType.GAME -> "Game"
+                            MediaType.COMIC -> "Comic"
+                            else -> item.mediaType.displayName
+                        }
+                        Text(
+                            text = shortMediaBadge,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = if (isDenseGrid) 8.sp else 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaCard(
@@ -472,125 +606,25 @@ fun MediaCard(
             }
             val hasClearart = isLandscape && showLandscapeClearlogo && !item.clearartUrl.isNullOrBlank()
             if (hasClearart) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.35f to Color.Transparent,
-                                    0.70f to Color.Black.copy(alpha = 0.65f),
-                                    1.0f to Color.Black.copy(alpha = 0.92f)
-                                )
-                            )
-                        )
+                MediaCardLandscapeClearlogoOverlay(
+                    clearartUrl = item.clearartUrl!!,
+                    title = item.title,
+                    hardwareBitmaps = perf.hardwareBitmaps
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 10.dp, bottom = 10.dp, end = 44.dp)
-                ) {
-                    val clearlogoRequest = rememberBoundedArtworkRequest(
-                        model = item.clearartUrl,
-                        widthPx = 360,
-                        heightPx = 120,
-                        scale = Scale.FIT,
-                        allowHardware = perf.hardwareBitmaps,
-                        crossfade = false
-                    )
-                    AsyncImage(
-                        model = clearlogoRequest ?: item.clearartUrl,
-                        contentDescription = item.title,
-                        modifier = Modifier
-                            .fillMaxWidth(0.70f)
-                            .height(38.dp),
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.BottomStart
-                    )
-                }
             }
 
             // Optional Top-Start Badge (e.g. Discover source provider or Chimanew overlay tags)
             val currentBadgeText = if (isAddedToLibrary && isDiscoverAdd) "IN LIBRARY" else badgeText
             val currentBadgeColor = if (isAddedToLibrary && isDiscoverAdd) AccentJade else badgeColor
-            if (currentBadgeText != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(6.dp)
-                        .align(Alignment.TopStart)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(AmoledBlack.copy(alpha = 0.82f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = currentBadgeText.uppercase(),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = currentBadgeColor
-                    )
-                }
-            } else if (!isSelectionMode && (showRemainingBadge || showTypeBadge)) {
-                val tot = item.totalProgress?.toInt() ?: 0
-                val cur = item.currentProgress.toInt()
-                val remaining = if (showRemainingBadge && item.mediaType != MediaType.GAME && item.mediaType != MediaType.VISUAL_NOVEL && tot > cur) {
-                    (tot - cur).coerceAtLeast(0)
-                } else 0
-                if (remaining > 0 || showTypeBadge) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (remaining > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(AmoledBlack.copy(alpha = 0.80f))
-                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                            ) {
-                                Text(
-                                    text = "+$remaining",
-                                    color = AccentGold,
-                                    fontSize = if (isDenseGrid) 8.5.sp else 9.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        if (showTypeBadge) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(AmoledBlack.copy(alpha = 0.78f))
-                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                            ) {
-                                val shortMediaBadge = when (item.mediaType) {
-                                    MediaType.VISUAL_NOVEL -> "VN"
-                                    MediaType.FANFICTION -> "Fanfic"
-                                    MediaType.ANIME -> "Anime"
-                                    MediaType.MANGA -> "Manga"
-                                    MediaType.NOVEL -> "Novel"
-                                    MediaType.BOOK -> "Book"
-                                    MediaType.SHOW -> "Show"
-                                    MediaType.MOVIE -> "Movie"
-                                    MediaType.GAME -> "Game"
-                                    MediaType.COMIC -> "Comic"
-                                    else -> item.mediaType.displayName
-                                }
-                                Text(
-                                    text = shortMediaBadge,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    fontSize = if (isDenseGrid) 8.sp else 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            MediaCardTopStartBadgeOverlay(
+                item = item,
+                currentBadgeText = currentBadgeText,
+                currentBadgeColor = currentBadgeColor,
+                isSelectionMode = isSelectionMode,
+                showRemainingBadge = showRemainingBadge,
+                showTypeBadge = showTypeBadge,
+                isDenseGrid = isDenseGrid
+            )
 
 
             // Progress text overlay - positioned neatly at Top-End away from bottom logo

@@ -90,6 +90,204 @@ import com.omnitrack.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
 @Composable
+private fun WideHeroBannerBlurSection(
+    presentationSettings: PresentationSettings,
+    prefManager: PreferenceManager
+) {
+    val scope = rememberCoroutineScope()
+    PresentationSectionTitle("WIDE HERO BANNER BLUR (HOME, DISCOVER & DETAILS)")
+    var selectedBlurCategory by remember { mutableStateOf(MediaType.ANIME) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Universal Banner Blur",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Default blur applied to wide hero banners unless overridden by a category",
+                    fontSize = 11.5.sp,
+                    color = TextSecondary
+                )
+            }
+            if (presentationSettings.categoryBannerBlurOverrides.isNotEmpty()) {
+                Text(
+                    text = "Reset (${presentationSettings.categoryBannerBlurOverrides.size})",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold,
+                    modifier = Modifier
+                        .clickable {
+                            scope.launch { prefManager.clearAllCategoryHeroBannerBlurOverrides() }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            HeroBannerBlurLevel.entries.forEach { level ->
+                val active = presentationSettings.universalBannerBlur == level
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                        .border(
+                            0.7.dp,
+                            if (active) AccentGold else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable {
+                            scope.launch { prefManager.updateUniversalHeroBannerBlur(level) }
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = level.shortLabel,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) AccentGold else TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        Text(
+            text = "Per-Category Override",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MediaType.filterTabs.filter { it != MediaType.ALL }.forEach { cat ->
+                val hasOverride = presentationSettings.categoryBannerBlurOverrides.containsKey(cat.name)
+                val isSelected = selectedBlurCategory == cat
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            when {
+                                isSelected -> AccentGold.copy(alpha = 0.18f)
+                                hasOverride -> AccentGold.copy(alpha = 0.07f)
+                                else -> Color.White.copy(alpha = 0.04f)
+                            }
+                        )
+                        .border(
+                            0.7.dp,
+                            when {
+                                isSelected -> AccentGold
+                                hasOverride -> AccentGold.copy(alpha = 0.40f)
+                                else -> Color.White.copy(alpha = 0.07f)
+                            },
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { selectedBlurCategory = cat }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    val overrideLvl = presentationSettings.categoryBannerBlurOverrides[cat.name]
+                    Text(
+                        text = if (overrideLvl != null) "${cat.displayName} \u00B7 ${overrideLvl.shortLabel}" else cat.displayName,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected || hasOverride) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected || hasOverride) AccentGold else TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        val currentCatOverride = presentationSettings.categoryBannerBlurOverrides[selectedBlurCategory.name]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val inheritActive = currentCatOverride == null
+            Box(
+                modifier = Modifier
+                    .weight(1.45f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (inheritActive) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                    .border(
+                        0.7.dp,
+                        if (inheritActive) AccentGold else Color.White.copy(alpha = 0.08f),
+                        RoundedCornerShape(6.dp)
+                    )
+                    .clickable {
+                        scope.launch { prefManager.updateCategoryHeroBannerBlurOverride(selectedBlurCategory, null) }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Inherit (${presentationSettings.universalBannerBlur.shortLabel})",
+                    fontSize = 11.sp,
+                    fontWeight = if (inheritActive) FontWeight.Bold else FontWeight.Medium,
+                    color = if (inheritActive) AccentGold else TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HeroBannerBlurLevel.entries.forEach { level ->
+                val active = currentCatOverride == level
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                        .border(
+                            0.7.dp,
+                            if (active) AccentGold else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable {
+                            scope.launch { prefManager.updateCategoryHeroBannerBlurOverride(selectedBlurCategory, level) }
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = level.shortLabel,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) AccentGold else TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun VisualPresentationScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -400,196 +598,10 @@ fun VisualPresentationScreen(
             }
 
             // Section 3B: Wide Hero Banner Blur (Universal + Per-Category Overrides)
-            PresentationSectionTitle("WIDE HERO BANNER BLUR (HOME, DISCOVER & DETAILS)")
-            var selectedBlurCategory by remember { mutableStateOf(MediaType.ANIME) }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Universal Banner Blur",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Default blur applied to wide hero banners unless overridden by a category",
-                            fontSize = 11.5.sp,
-                            color = TextSecondary
-                        )
-                    }
-                    if (presentationSettings.categoryBannerBlurOverrides.isNotEmpty()) {
-                        Text(
-                            text = "Reset (${presentationSettings.categoryBannerBlurOverrides.size})",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentGold,
-                            modifier = Modifier
-                                .clickable {
-                                    scope.launch { prefManager.clearAllCategoryHeroBannerBlurOverrides() }
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HeroBannerBlurLevel.entries.forEach { level ->
-                        val active = presentationSettings.universalBannerBlur == level
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .border(
-                                    0.7.dp,
-                                    if (active) AccentGold else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .clickable {
-                                    scope.launch { prefManager.updateUniversalHeroBannerBlur(level) }
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = level.shortLabel,
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) AccentGold else TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                Text(
-                    text = "Per-Category Override",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MediaType.filterTabs.filter { it != MediaType.ALL }.forEach { cat ->
-                        val hasOverride = presentationSettings.categoryBannerBlurOverrides.containsKey(cat.name)
-                        val isSelected = selectedBlurCategory == cat
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    when {
-                                        isSelected -> AccentGold.copy(alpha = 0.18f)
-                                        hasOverride -> AccentGold.copy(alpha = 0.07f)
-                                        else -> Color.White.copy(alpha = 0.04f)
-                                    }
-                                )
-                                .border(
-                                    0.7.dp,
-                                    when {
-                                        isSelected -> AccentGold
-                                        hasOverride -> AccentGold.copy(alpha = 0.40f)
-                                        else -> Color.White.copy(alpha = 0.07f)
-                                    },
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .clickable { selectedBlurCategory = cat }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            val overrideLvl = presentationSettings.categoryBannerBlurOverrides[cat.name]
-                            Text(
-                                text = if (overrideLvl != null) "${cat.displayName} \u00B7 ${overrideLvl.shortLabel}" else cat.displayName,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isSelected || hasOverride) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected || hasOverride) AccentGold else TextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                val currentCatOverride = presentationSettings.categoryBannerBlurOverrides[selectedBlurCategory.name]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val inheritActive = currentCatOverride == null
-                    Box(
-                        modifier = Modifier
-                            .weight(1.45f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (inheritActive) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                            .border(
-                                0.7.dp,
-                                if (inheritActive) AccentGold else Color.White.copy(alpha = 0.08f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable {
-                                scope.launch { prefManager.updateCategoryHeroBannerBlurOverride(selectedBlurCategory, null) }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Inherit (${presentationSettings.universalBannerBlur.shortLabel})",
-                            fontSize = 11.sp,
-                            fontWeight = if (inheritActive) FontWeight.Bold else FontWeight.Medium,
-                            color = if (inheritActive) AccentGold else TextPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    HeroBannerBlurLevel.entries.forEach { level ->
-                        val active = currentCatOverride == level
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .border(
-                                    0.7.dp,
-                                    if (active) AccentGold else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .clickable {
-                                    scope.launch { prefManager.updateCategoryHeroBannerBlurOverride(selectedBlurCategory, level) }
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = level.shortLabel,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) AccentGold else TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
+            WideHeroBannerBlurSection(
+                presentationSettings = presentationSettings,
+                prefManager = prefManager
+            )
 
             // Section 4: Preferred Title Localization
             PresentationSectionTitle("PREFERRED TITLE LOCALIZATION")

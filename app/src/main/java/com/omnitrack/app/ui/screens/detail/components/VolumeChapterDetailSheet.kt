@@ -2,6 +2,8 @@ package com.omnitrack.app.ui.screens.detail.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -272,29 +274,77 @@ fun VolumeChapterDetailSheet(
             }
         }
     ) {
+        val swipeScope = rememberCoroutineScope()
+        val swipeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val swipeThresholdPx = remember(swipeDensity) { with(swipeDensity) { 56.dp.toPx() } }
+        val swipeMaxVisualPx = remember(swipeDensity) { with(swipeDensity) { 64.dp.toPx() } }
+        val swipeFlickPx = remember(swipeDensity) { with(swipeDensity) { 500.dp.toPx() } }
+        val swipeVisualOffsetX = remember { androidx.compose.animation.core.Animatable(0f) }
+        val latestEpisodesSize by androidx.compose.runtime.rememberUpdatedState(episodes.size)
+        val latestCurrentIndex by androidx.compose.runtime.rememberUpdatedState(currentIndex)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(episodes.size, currentIndex) {
-                    var totalDragX = 0f
+                .graphicsLayer { translationX = swipeVisualOffsetX.value }
+                .pointerInput(Unit) {
+                    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    var rawDragX = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { totalDragX = 0f },
+                        onDragStart = {
+                            tracker.resetTracking()
+                            rawDragX = 0f
+                        },
                         onDragEnd = {
-                            if (totalDragX < -55f && currentIndex < episodes.size - 1) {
+                            val vx = tracker.calculateVelocity().x
+                            val idx = latestCurrentIndex
+                            val count = latestEpisodesSize
+                            if ((rawDragX < -swipeThresholdPx || (rawDragX < -16f && vx < -swipeFlickPx)) && idx < count - 1) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 persistCurrentEdits()
-                                currentIndex++
-                            } else if (totalDragX > 55f && currentIndex > 0) {
+                                currentIndex = idx + 1
+                            } else if ((rawDragX > swipeThresholdPx || (rawDragX > 16f && vx > swipeFlickPx)) && idx > 0) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 persistCurrentEdits()
-                                currentIndex--
+                                currentIndex = idx - 1
                             }
-                            totalDragX = 0f
+                            swipeScope.launch {
+                                swipeVisualOffsetX.animateTo(
+                                    0f,
+                                    androidx.compose.animation.core.tween(
+                                        200,
+                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                    )
+                                )
+                            }
+                            rawDragX = 0f
+                        },
+                        onDragCancel = {
+                            swipeScope.launch {
+                                swipeVisualOffsetX.animateTo(
+                                    0f,
+                                    androidx.compose.animation.core.tween(
+                                        200,
+                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                    )
+                                )
+                            }
+                            rawDragX = 0f
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (!change.isConsumed) {
                                 change.consume()
-                                totalDragX += dragAmount
+                                rawDragX += dragAmount
+                                tracker.addPosition(change.uptimeMillis, androidx.compose.ui.geometry.Offset(rawDragX, 0f))
+                                val canGoNext = latestCurrentIndex < latestEpisodesSize - 1
+                                val canGoPrev = latestCurrentIndex > 0
+                                val damped = when {
+                                    rawDragX < 0f && !canGoNext -> rawDragX * 0.18f
+                                    rawDragX > 0f && !canGoPrev -> rawDragX * 0.18f
+                                    else -> rawDragX * 0.42f
+                                }.coerceIn(-swipeMaxVisualPx, swipeMaxVisualPx)
+                                swipeScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    swipeVisualOffsetX.snapTo(damped)
+                                }
                             }
                         }
                     )
@@ -883,161 +933,192 @@ fun VolumeChapterDetailSheet(
                 }
 
                 // 5. Custom Chapter / Arc Label + Personal Notes / Quotes
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (isMangaMode && !isLightNovelVolumeMode) {
-                        OutlinedTextField(
-                            value = customLabelDraft,
-                            onValueChange = {
-                                customLabelDraft = it
-                                noteSavedFeedback = false
-                            },
-                            singleLine = true,
-                            label = { Text("Custom Chapter / Arc Label (Optional)", color = Color.White, fontSize = 12.sp) },
-                            placeholder = { Text("e.g. Arc 3: Traveler / Gehrman Sparrow", color = Color.White, fontSize = 12.5.sp) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AccentArctic,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = AccentArctic
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                VolumeChapterNotesSection(
+                    isMangaMode = isMangaMode,
+                    isLightNovelVolumeMode = isLightNovelVolumeMode,
+                    customLabelDraft = customLabelDraft,
+                    onCustomLabelChange = {
+                        customLabelDraft = it
+                        noteSavedFeedback = false
+                    },
+                    isNoteSpoilerState = isNoteSpoilerState,
+                    onToggleSpoiler = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isNoteSpoilerState = !isNoteSpoilerState
+                        noteSavedFeedback = false
+                    },
+                    noteSavedFeedback = noteSavedFeedback,
+                    onSaveClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        persistCurrentEdits()
+                        onSaveMetadata(
+                            ep.seasonNumber,
+                            ep.episodeNumber,
+                            personalRating,
+                            noteDraft.trim().takeIf { it.isNotBlank() },
+                            isBookmarkedState,
+                            customLabelDraft.trim().takeIf { it.isNotBlank() },
+                            isNoteSpoilerState
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = null,
-                                tint = AccentArctic,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Personal Notes & Quotes",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isNoteSpoilerState) Color(0xFFEF4444).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        isNoteSpoilerState = !isNoteSpoilerState
-                                        noteSavedFeedback = false
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = if (isNoteSpoilerState) "Spoiler ✓" else "Spoiler",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isNoteSpoilerState) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.72f)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (noteSavedFeedback) AccentJade.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.30f))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        persistCurrentEdits()
-                                        onSaveMetadata(
-                                            ep.seasonNumber,
-                                            ep.episodeNumber,
-                                            personalRating,
-                                            noteDraft.trim().takeIf { it.isNotBlank() },
-                                            isBookmarkedState,
-                                            customLabelDraft.trim().takeIf { it.isNotBlank() },
-                                            isNoteSpoilerState
-                                        )
-                                        noteSavedFeedback = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = if (noteSavedFeedback) "Saved ✓" else "Save",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (noteSavedFeedback) AccentJade else Color.White
-                                )
-                            }
+                        noteSavedFeedback = true
+                    },
+                    noteDraft = noteDraft,
+                    onNoteDraftChange = {
+                        noteDraft = it
+                        noteSavedFeedback = false
+                    },
+                    showShareToTrakt = !isMangaMode && onShareCommentToTrakt != null && "Trakt" in connectedEpisodeRatingTrackers,
+                    onShareToTrakt = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onShareCommentToTrakt?.invoke(
+                            ep.seasonNumber,
+                            ep.episodeNumber,
+                            noteDraft.trim(),
+                            isNoteSpoilerState
+                        ) { msg ->
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
-
-                    OutlinedTextField(
-                        value = noteDraft,
-                        onValueChange = {
-                            noteDraft = it
-                            noteSavedFeedback = false
-                        },
-                        minLines = 3,
-                        maxLines = 6,
-                        placeholder = {
-                            Text(
-                                text = "Write thoughts, favorite quotes, plot twists, or cliffhanger notes...",
-                                color = Color.White,
-                                fontSize = 12.5.sp
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentJade,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            cursorColor = AccentJade
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (!isMangaMode && onShareCommentToTrakt != null && "Trakt" in connectedEpisodeRatingTrackers) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .clickable(enabled = noteDraft.trim().length >= 5) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onShareCommentToTrakt(
-                                            ep.seasonNumber,
-                                            ep.episodeNumber,
-                                            noteDraft.trim(),
-                                            isNoteSpoilerState
-                                        ) { msg ->
-                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = if (isNoteSpoilerState) "Share to Trakt (Spoiler)" else "Share to Trakt",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (noteDraft.trim().length >= 5) AccentGold else Color.White.copy(alpha = 0.40f)
-                                )
-                            }
-                        }
-                    }
-                }
+                )
 
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumeChapterNotesSection(
+    isMangaMode: Boolean,
+    isLightNovelVolumeMode: Boolean,
+    customLabelDraft: String,
+    onCustomLabelChange: (String) -> Unit,
+    isNoteSpoilerState: Boolean,
+    onToggleSpoiler: () -> Unit,
+    noteSavedFeedback: Boolean,
+    onSaveClick: () -> Unit,
+    noteDraft: String,
+    onNoteDraftChange: (String) -> Unit,
+    showShareToTrakt: Boolean,
+    onShareToTrakt: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (isMangaMode && !isLightNovelVolumeMode) {
+            OutlinedTextField(
+                value = customLabelDraft,
+                onValueChange = onCustomLabelChange,
+                singleLine = true,
+                label = { Text("Custom Chapter / Arc Label (Optional)", color = Color.White, fontSize = 12.sp) },
+                placeholder = { Text("e.g. Arc 3: Traveler / Gehrman Sparrow", color = Color.White, fontSize = 12.5.sp) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = AccentArctic,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = AccentArctic
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = null,
+                    tint = AccentArctic,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Personal Notes & Quotes",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isNoteSpoilerState) Color(0xFFEF4444).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onToggleSpoiler)
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (isNoteSpoilerState) "Spoiler ✓" else "Spoiler",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isNoteSpoilerState) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.72f)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (noteSavedFeedback) AccentJade.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.30f))
+                        .clickable(onClick = onSaveClick)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (noteSavedFeedback) "Saved ✓" else "Save",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (noteSavedFeedback) AccentJade else Color.White
+                    )
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = noteDraft,
+            onValueChange = onNoteDraftChange,
+            minLines = 3,
+            maxLines = 6,
+            placeholder = {
+                Text(
+                    text = "Write thoughts, favorite quotes, plot twists, or cliffhanger notes...",
+                    color = Color.White,
+                    fontSize = 12.5.sp
+                )
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AccentJade,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                cursorColor = AccentJade
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (showShareToTrakt) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable(enabled = noteDraft.trim().length >= 5, onClick = onShareToTrakt)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (isNoteSpoilerState) "Share to Trakt (Spoiler)" else "Share to Trakt",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (noteDraft.trim().length >= 5) AccentGold else Color.White.copy(alpha = 0.40f)
+                    )
+                }
             }
         }
     }

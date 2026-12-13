@@ -206,6 +206,10 @@ class MainActivity : ComponentActivity() {
                         runCatching {
                             val completed = app.preferenceManager.hasCompletedOnboarding.firstOrNull() ?: false
                             val summaries = app.repository.getAllMediaSummaries().firstOrNull().orEmpty()
+                            app.preferenceManager.ensureDefaultThemeInitialized(
+                                isExistingInstall = completed || summaries.isNotEmpty()
+                            )
+                            app.preferenceManager.themeSettings.firstOrNull()
                             if (summaries.isNotEmpty()) {
                                 PreferenceManager.cachedStartupSummaries = summaries
                             }

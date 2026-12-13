@@ -1,9 +1,8 @@
 package com.omnitrack.app.ui.screens.detail.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,10 +44,14 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.omnitrack.app.ui.theme.AmoledBlack
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 /**
  * Reusable Poweramp-style pull-down-to-step-back physics modifier.
@@ -56,28 +60,30 @@ import com.omnitrack.app.ui.theme.AmoledBlack
 fun Modifier.powerampPullDownToBack(
     isAtTop: () -> Boolean,
     onBack: () -> Unit,
-    dismissThresholdPx: Float = 155f
+    dismissThresholdDp: Dp = 76.dp
 ): Modifier = composed {
     val latestIsAtTop by rememberUpdatedState(isAtTop)
     val latestOnBack by rememberUpdatedState(onBack)
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density, dismissThresholdDp) { with(density) { dismissThresholdDp.toPx() } }
+    val deadZonePx = remember(density) { with(density) { 8.dp.toPx() } }
+    val flickVelocityPx = remember(density) { with(density) { 500.dp.toPx() } }
+    val scope = rememberCoroutineScope()
 
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val offsetY = remember { Animatable(0f) }
     var isPullDownArmed by remember { mutableStateOf(false) }
     var scrollConsumedInGesture by remember { mutableFloatStateOf(0f) }
 
-    val animatedOffsetY by animateFloatAsState(
-        targetValue = dragOffsetY,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "powerampPullDownOffset"
-    )
-
-    val nestedScrollConnection = remember {
+    val nestedScrollConnection = remember(dismissThresholdPx, deadZonePx, flickVelocityPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!latestIsAtTop()) {
+                if (offsetY.value > 0f && available.y < 0f) {
+                    val nextY = (offsetY.value + available.y * 0.65f).coerceAtLeast(0f)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
+                    if (nextY == 0f) isPullDownArmed = false
+                    return Offset(0f, available.y)
+                }
+                if (!latestIsAtTop() && offsetY.value == 0f) {
                     isPullDownArmed = false
                 }
                 return Offset.Zero
@@ -88,39 +94,54 @@ fun Modifier.powerampPullDownToBack(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (consumed.y != 0f) {
+                if (consumed.y != 0f && offsetY.value == 0f) {
                     scrollConsumedInGesture += kotlin.math.abs(consumed.y)
                 }
                 if (source == NestedScrollSource.UserInput &&
-                    scrollConsumedInGesture == 0f &&
+                    scrollConsumedInGesture < 24f &&
                     latestIsAtTop() &&
                     available.y > 0f
                 ) {
                     isPullDownArmed = true
                 }
                 if (isPullDownArmed && available.y > 0f && latestIsAtTop()) {
-                    dragOffsetY += available.y * 0.55f
+                    val nextY = offsetY.value + available.y * 0.62f
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                val shouldDismiss = isPullDownArmed && dragOffsetY > dismissThresholdPx
+                val curY = offsetY.value
+                val armed = isPullDownArmed
                 isPullDownArmed = false
-                dragOffsetY = 0f
                 scrollConsumedInGesture = 0f
+                if (curY <= 0f) return Velocity.Zero
+
+                val shouldDismiss = armed && (
+                    curY >= dismissThresholdPx ||
+                        (curY >= deadZonePx && available.y >= flickVelocityPx)
+                    )
                 if (shouldDismiss) {
+                    scope.launch { offsetY.snapTo(0f) }
                     latestOnBack()
+                } else {
+                    scope.launch {
+                        offsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                        )
+                    }
                 }
-                return Velocity.Zero
+                return Velocity(0f, available.y)
             }
         }
     }
 
     this
         .graphicsLayer {
-            val safeY = animatedOffsetY.coerceAtLeast(0f)
+            val safeY = offsetY.value.coerceAtLeast(0f)
             translationY = safeY
             val scale = (1f - (safeY / 1100f * 0.10f)).coerceIn(0.90f, 1f)
             scaleX = scale
@@ -149,12 +170,11 @@ fun InWindowBottomSheet(
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
-    var handleDragY by remember { mutableFloatStateOf(0f) }
-    val animatedHandleDragY by animateFloatAsState(
-        targetValue = handleDragY,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "sheetHandleDrag"
-    )
+    val handleScope = rememberCoroutineScope()
+    val handleDensity = LocalDensity.current
+    val handleDismissPx = remember(handleDensity) { with(handleDensity) { 76.dp.toPx() } }
+    val handleFlickPx = remember(handleDensity) { with(handleDensity) { 500.dp.toPx() } }
+    val handleDragAnim = remember { Animatable(0f) }
 
     Box(modifier = modifier.fillMaxSize()) {
         // Translucent backdrop scrim
@@ -190,7 +210,7 @@ fun InWindowBottomSheet(
             }
 
             val containerModifier = sizeModifier
-                .graphicsLayer { translationY = animatedHandleDragY.coerceAtLeast(0f) }
+                .graphicsLayer { translationY = handleDragAnim.value.coerceAtLeast(0f) }
                 .powerampPullDownToBack(isAtTop = isAtTop, onBack = onDismiss)
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(containerColor)
@@ -217,18 +237,40 @@ fun InWindowBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerInput(Unit) {
+                                    val tracker = VelocityTracker()
+                                    var rawY = 0f
                                     detectVerticalDragGestures(
+                                        onDragStart = {
+                                            tracker.resetTracking()
+                                            rawY = 0f
+                                        },
                                         onDragEnd = {
-                                            if (handleDragY > 140f) {
-                                                handleDragY = 0f
+                                            val vy = tracker.calculateVelocity().y
+                                            val cur = handleDragAnim.value
+                                            if (cur >= handleDismissPx || (cur > 12f && vy >= handleFlickPx)) {
+                                                handleScope.launch { handleDragAnim.snapTo(0f) }
                                                 onDismiss()
                                             } else {
-                                                handleDragY = 0f
+                                                handleScope.launch {
+                                                    handleDragAnim.animateTo(
+                                                        0f,
+                                                        tween(220, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
                                             }
                                         },
-                                        onDragCancel = { handleDragY = 0f },
-                                        onVerticalDrag = { _, dragAmount ->
-                                            handleDragY = (handleDragY + dragAmount * 0.7f).coerceAtLeast(0f)
+                                        onDragCancel = {
+                                            handleScope.launch {
+                                                handleDragAnim.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            rawY += dragAmount
+                                            tracker.addPosition(change.uptimeMillis, Offset(0f, rawY))
+                                            val next = (handleDragAnim.value + dragAmount * 0.78f).coerceAtLeast(0f)
+                                            handleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                handleDragAnim.snapTo(next)
+                                            }
                                         }
                                     )
                                 }

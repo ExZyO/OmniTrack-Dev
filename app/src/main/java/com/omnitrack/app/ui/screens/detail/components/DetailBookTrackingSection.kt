@@ -72,6 +72,147 @@ private fun iconForBookFormat(format: BookFormat): Int? = when (format) {
 }
 
 @Composable
+private fun BookProgressDialog(
+    activeMode: BookTrackingMode,
+    currentProgress: Double,
+    currentAudioMins: Int,
+    totalPages: Double?,
+    totalAudioMins: Int?,
+    onUpdateAudioMinutes: (Int, Int?) -> Unit,
+    onSetProgressExact: (Double, Double?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var primaryInput by remember(activeMode, currentProgress, currentAudioMins, totalPages) {
+        mutableStateOf(
+            when (activeMode) {
+                BookTrackingMode.AUDIO_MINUTES -> (currentAudioMins / 60).toString()
+                BookTrackingMode.PERCENT -> {
+                    val pct = if (totalPages != null && totalPages > 0.0) {
+                        ((currentProgress / totalPages) * 100.0).roundToInt().coerceIn(0, 100)
+                    } else currentProgress.roundToInt().coerceIn(0, 100)
+                    pct.toString()
+                }
+                BookTrackingMode.PAGES -> currentProgress.toInt().toString()
+            }
+        )
+    }
+    var secondaryInput by remember(activeMode, currentAudioMins, totalPages) {
+        mutableStateOf(
+            when (activeMode) {
+                BookTrackingMode.AUDIO_MINUTES -> (currentAudioMins % 60).toString()
+                else -> totalPages?.toInt()?.toString().orEmpty()
+            }
+        )
+    }
+    var tertiaryInput by remember(totalAudioMins) {
+        mutableStateOf(totalAudioMins?.let { String.format(Locale.US, "%.1f", it / 60.0) }.orEmpty())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141417),
+        title = {
+            Text(
+                text = when (activeMode) {
+                    BookTrackingMode.AUDIO_MINUTES -> "Update Audiobook Time"
+                    BookTrackingMode.PERCENT -> "Set Progress (%)"
+                    BookTrackingMode.PAGES -> "Update Page Progress"
+                },
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = primaryInput,
+                    onValueChange = { primaryInput = it },
+                    label = {
+                        Text(
+                            when (activeMode) {
+                                BookTrackingMode.AUDIO_MINUTES -> "Hours listened"
+                                BookTrackingMode.PERCENT -> "Percentage (0–100)"
+                                BookTrackingMode.PAGES -> "Current page"
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = AccentGold,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                    )
+                )
+                OutlinedTextField(
+                    value = secondaryInput,
+                    onValueChange = { secondaryInput = it },
+                    label = {
+                        Text(
+                            when (activeMode) {
+                                BookTrackingMode.AUDIO_MINUTES -> "Minutes (0–59)"
+                                else -> "Total pages (optional)"
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = AccentGold,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                    )
+                )
+                if (activeMode == BookTrackingMode.AUDIO_MINUTES) {
+                    OutlinedTextField(
+                        value = tertiaryInput,
+                        onValueChange = { tertiaryInput = it },
+                        label = { Text("Total audiobook hours (optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = AccentGold,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                        )
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when (activeMode) {
+                        BookTrackingMode.AUDIO_MINUTES -> {
+                            val h = primaryInput.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                            val m = secondaryInput.trim().toIntOrNull()?.coerceIn(0, 59) ?: 0
+                            val totM = tertiaryInput.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 60.0).roundToInt() }
+                            onUpdateAudioMinutes(h * 60 + m, totM)
+                        }
+                        else -> {
+                            val v = primaryInput.trim().toDoubleOrNull() ?: 0.0
+                            val t = secondaryInput.trim().toDoubleOrNull()?.takeIf { it > 0 }
+                            onSetProgressExact(v, t)
+                        }
+                    }
+                    onDismiss()
+                }
+            ) {
+                Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Color.White.copy(alpha = 0.65f))
+            }
+        }
+    )
+}
+
+@Composable
 fun DetailBookTrackingSection(
     item: MediaItemEntity,
     bookDetailMeta: BookDetailMeta,
@@ -468,133 +609,15 @@ fun DetailBookTrackingSection(
     }
 
     if (showProgressDialog) {
-        var primaryInput by remember(activeMode, item.currentProgress, currentAudioMins, totalPages) {
-            mutableStateOf(
-                when (activeMode) {
-                    BookTrackingMode.AUDIO_MINUTES -> (currentAudioMins / 60).toString()
-                    BookTrackingMode.PERCENT -> {
-                        val pct = if (totalPages != null && totalPages > 0.0) {
-                            ((item.currentProgress / totalPages) * 100.0).roundToInt().coerceIn(0, 100)
-                        } else item.currentProgress.roundToInt().coerceIn(0, 100)
-                        pct.toString()
-                    }
-                    BookTrackingMode.PAGES -> item.currentProgress.toInt().toString()
-                }
-            )
-        }
-        var secondaryInput by remember(activeMode, currentAudioMins, totalPages) {
-            mutableStateOf(
-                when (activeMode) {
-                    BookTrackingMode.AUDIO_MINUTES -> (currentAudioMins % 60).toString()
-                    else -> totalPages?.toInt()?.toString().orEmpty()
-                }
-            )
-        }
-        var tertiaryInput by remember(totalAudioMins) {
-            mutableStateOf(totalAudioMins?.let { String.format(Locale.US, "%.1f", it / 60.0) }.orEmpty())
-        }
-
-        AlertDialog(
-            onDismissRequest = { showProgressDialog = false },
-            containerColor = Color(0xFF141417),
-            title = {
-                Text(
-                    text = when (activeMode) {
-                        BookTrackingMode.AUDIO_MINUTES -> "Update Audiobook Time"
-                        BookTrackingMode.PERCENT -> "Set Progress (%)"
-                        BookTrackingMode.PAGES -> "Update Page Progress"
-                    },
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = primaryInput,
-                        onValueChange = { primaryInput = it },
-                        label = {
-                            Text(
-                                when (activeMode) {
-                                    BookTrackingMode.AUDIO_MINUTES -> "Hours listened"
-                                    BookTrackingMode.PERCENT -> "Percentage (0–100)"
-                                    BookTrackingMode.PAGES -> "Current page"
-                                }
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = AccentGold,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                        )
-                    )
-                    OutlinedTextField(
-                        value = secondaryInput,
-                        onValueChange = { secondaryInput = it },
-                        label = {
-                            Text(
-                                when (activeMode) {
-                                    BookTrackingMode.AUDIO_MINUTES -> "Minutes (0–59)"
-                                    else -> "Total pages (optional)"
-                                }
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = AccentGold,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                        )
-                    )
-                    if (activeMode == BookTrackingMode.AUDIO_MINUTES) {
-                        OutlinedTextField(
-                            value = tertiaryInput,
-                            onValueChange = { tertiaryInput = it },
-                            label = { Text("Total audiobook hours (optional)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = AccentGold,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
-                            )
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        when (activeMode) {
-                            BookTrackingMode.AUDIO_MINUTES -> {
-                                val h = primaryInput.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
-                                val m = secondaryInput.trim().toIntOrNull()?.coerceIn(0, 59) ?: 0
-                                val totM = tertiaryInput.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 60.0).roundToInt() }
-                                onUpdateAudioMinutes(h * 60 + m, totM)
-                            }
-                            else -> {
-                                val v = primaryInput.trim().toDoubleOrNull() ?: 0.0
-                                val t = secondaryInput.trim().toDoubleOrNull()?.takeIf { it > 0 }
-                                onSetProgressExact(v, t)
-                            }
-                        }
-                        showProgressDialog = false
-                    }
-                ) {
-                    Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showProgressDialog = false }) {
-                    Text("Cancel", color = Color.White.copy(alpha = 0.65f))
-                }
-            }
+        BookProgressDialog(
+            activeMode = activeMode,
+            currentProgress = item.currentProgress,
+            currentAudioMins = currentAudioMins,
+            totalPages = totalPages,
+            totalAudioMins = totalAudioMins,
+            onUpdateAudioMinutes = onUpdateAudioMinutes,
+            onSetProgressExact = onSetProgressExact,
+            onDismiss = { showProgressDialog = false }
         )
     }
 

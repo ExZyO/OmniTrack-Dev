@@ -103,6 +103,231 @@ private fun gameEntryShortCode(rawType: String): String = when (GameEntryType.fr
 }
 
 @Composable
+private fun GameDlcAndPlaythroughsSection(
+    entries: List<GameEntryEntity>,
+    showAddBar: Boolean,
+    onToggleShowAddBar: () -> Unit,
+    newEntryName: String,
+    onNewEntryNameChange: (String) -> Unit,
+    newEntryType: String,
+    onNewEntryTypeChange: (String) -> Unit,
+    onSubmitAddEntry: () -> Unit,
+    onToggleEntryCompleted: (GameEntryEntity) -> Unit,
+    onOpenEntryDetail: (GameEntryEntity) -> Unit
+) {
+    val completedCount = entries.count { it.isCompleted }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "DLCs & Playthroughs",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                letterSpacing = (-0.3).sp
+            )
+            if (entries.isNotEmpty()) {
+                Text(
+                    text = "($completedCount / ${entries.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        }
+        Text(
+            text = if (showAddBar) "Close" else "+ Log Entry",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier
+                .clickable(onClick = onToggleShowAddBar)
+                .padding(vertical = 2.dp)
+        )
+    }
+
+    if (showAddBar) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                GameEntryType.entries.forEach { t ->
+                    val selected = newEntryType == t.name
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .clickable { onNewEntryTypeChange(t.name) },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = t.label,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.50f),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (selected) Color.White else Color.Transparent)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    BasicTextField(
+                        value = newEntryName,
+                        onValueChange = onNewEntryNameChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onSubmitAddEntry() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        decorationBox = { inner ->
+                            if (newEntryName.isEmpty()) {
+                                Text(
+                                    text = "Add expansion, NG+ run, or milestone...",
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    fontSize = 13.sp
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.24f))
+                    )
+                }
+                Text(
+                    text = "Add",
+                    color = AccentJade,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable(onClick = onSubmitAddEntry)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        entries.forEachIndexed { index, entry ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenEntryDetail(entry) }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = gameEntryShortCode(entry.entryType),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White.copy(alpha = 0.80f),
+                        letterSpacing = 0.4.sp
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.entryName,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    val subParts = buildList {
+                        add(formatGameEntryTypeLabel(entry.entryType))
+                        val tier = GameCompletionTier.fromName(entry.completionTier)
+                        if (tier != GameCompletionTier.NONE) add(tier.label)
+                        entry.hoursSpent?.takeIf { it > 0.0 }?.let {
+                            add(String.format(Locale.US, "%.1fh", it))
+                        }
+                        entry.difficulty?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        entry.userRating?.let { add(String.format(Locale.US, "★ %.1f", it)) }
+                        if (entry.isBookmarked) add("Bookmarked")
+                        if (!entry.userNote.isNullOrBlank()) add("Note")
+                    }
+                    Text(
+                        text = subParts.joinToString(" · "),
+                        fontSize = 11.5.sp,
+                        color = Color.White.copy(alpha = 0.65f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(if (entry.isCompleted) AccentJade.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.22f))
+                        .border(
+                            width = 1.4.dp,
+                            color = if (entry.isCompleted) AccentJade else Color.White.copy(alpha = 0.72f),
+                            shape = CircleShape
+                        )
+                        .clickable { onToggleEntryCompleted(entry) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (entry.isCompleted) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Completed",
+                            tint = AccentJade,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            if (index < entries.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun DetailGameTrackingSection(
     item: MediaItemEntity,
     gameMeta: GameDetailMeta,
@@ -374,230 +599,25 @@ fun DetailGameTrackingSection(
         Spacer(modifier = Modifier.height(2.dp))
 
         // 5. DLCs, Expansions & Playthroughs Checklist
-        val completedCount = entries.count { it.isCompleted }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "DLCs & Playthroughs",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    letterSpacing = (-0.3).sp
-                )
-                if (entries.isNotEmpty()) {
-                    Text(
-                        text = "($completedCount / ${entries.size})",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
+        GameDlcAndPlaythroughsSection(
+            entries = entries,
+            showAddBar = showAddBar,
+            onToggleShowAddBar = { showAddBar = !showAddBar },
+            newEntryName = newEntryName,
+            onNewEntryNameChange = { newEntryName = it },
+            newEntryType = newEntryType,
+            onNewEntryTypeChange = { newEntryType = it },
+            onSubmitAddEntry = {
+                val trimmed = newEntryName.trim()
+                if (trimmed.isNotEmpty()) {
+                    onAddCustomEntry(trimmed, newEntryType)
+                    newEntryName = ""
+                    showAddBar = false
                 }
-            }
-            Text(
-                text = if (showAddBar) "Close" else "+ Log Entry",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier
-                    .clickable { showAddBar = !showAddBar }
-                    .padding(vertical = 2.dp)
-            )
-        }
-
-        if (showAddBar) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    GameEntryType.entries.forEach { t ->
-                        val selected = newEntryType == t.name
-                        Column(
-                            modifier = Modifier
-                                .width(IntrinsicSize.Max)
-                                .clickable { newEntryType = t.name },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = t.label,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.50f),
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp)
-                                    .background(if (selected) Color.White else Color.Transparent)
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        BasicTextField(
-                            value = newEntryName,
-                            onValueChange = { newEntryName = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontSize = 13.5.sp),
-                            cursorBrush = SolidColor(Color.White),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                val trimmed = newEntryName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onAddCustomEntry(trimmed, newEntryType)
-                                    newEntryName = ""
-                                    showAddBar = false
-                                }
-                            }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            decorationBox = { inner ->
-                                if (newEntryName.isEmpty()) {
-                                    Text(
-                                        text = "Add expansion, NG+ run, or milestone...",
-                                        color = Color.White.copy(alpha = 0.45f),
-                                        fontSize = 13.sp
-                                    )
-                                }
-                                inner()
-                            }
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.24f))
-                        )
-                    }
-                    Text(
-                        text = "Add",
-                        color = AccentJade,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clickable {
-                                val trimmed = newEntryName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onAddCustomEntry(trimmed, newEntryType)
-                                    newEntryName = ""
-                                    showAddBar = false
-                                }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
-        Column(modifier = Modifier.fillMaxWidth()) {
-            entries.forEachIndexed { index, entry ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenEntryDetail(entry) }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = gameEntryShortCode(entry.entryType),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White.copy(alpha = 0.80f),
-                            letterSpacing = 0.4.sp
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = entry.entryName,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        val subParts = buildList {
-                            add(formatGameEntryTypeLabel(entry.entryType))
-                            val tier = GameCompletionTier.fromName(entry.completionTier)
-                            if (tier != GameCompletionTier.NONE) add(tier.label)
-                            entry.hoursSpent?.takeIf { it > 0.0 }?.let {
-                                add(String.format(Locale.US, "%.1fh", it))
-                            }
-                            entry.difficulty?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            entry.userRating?.let { add(String.format(Locale.US, "★ %.1f", it)) }
-                            if (entry.isBookmarked) add("Bookmarked")
-                            if (!entry.userNote.isNullOrBlank()) add("Note")
-                        }
-                        Text(
-                            text = subParts.joinToString(" · "),
-                            fontSize = 11.5.sp,
-                            color = Color.White.copy(alpha = 0.65f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(if (entry.isCompleted) AccentJade.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.22f))
-                            .border(
-                                width = 1.4.dp,
-                                color = if (entry.isCompleted) AccentJade else Color.White.copy(alpha = 0.72f),
-                                shape = CircleShape
-                            )
-                            .clickable { onToggleEntryCompleted(entry) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (entry.isCompleted) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Completed",
-                                tint = AccentJade,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (index < entries.lastIndex) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.08f))
-                    )
-                }
-            }
-        }
+            },
+            onToggleEntryCompleted = onToggleEntryCompleted,
+            onOpenEntryDetail = onOpenEntryDetail
+        )
     }
 
     if (showHoursDialog) {

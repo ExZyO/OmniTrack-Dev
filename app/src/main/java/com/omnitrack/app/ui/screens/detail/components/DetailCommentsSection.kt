@@ -342,131 +342,15 @@ fun DetailCommentsSection(
     }
 
     if (showDantotsuRulesDialog) {
-        val rules = remember {
-            listOf(
-                "Keep comments in English so moderators and readers can follow.",
-                "No NSFW, explicit, or inappropriate content.",
-                "No spam, self-promotion, or repetitive flooding.",
-                "No hate speech, harassment, or personal attacks.",
-                "Always wrap plot spoilers inside spoiler tags.",
-                "Do not share piracy links or extension repositories.",
-                "Stay on topic for the title or episode being discussed.",
-                "Respect moderators and community guidelines.",
-                "Your AniList account is used to post; violations can lead to a comment ban.",
-                "Be kind and contribute constructively."
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { showDantotsuRulesDialog = false },
-            containerColor = AmoledBlack,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Community Comment Rules",
-                        color = TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Please read and accept before posting comments",
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 310.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        rules.forEachIndexed { idx, ruleText ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 7.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    color = AccentGold,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.width(20.dp)
-                                )
-                                Text(
-                                    text = ruleText,
-                                    color = TextPrimary.copy(alpha = 0.9f),
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (idx < rules.lastIndex) {
-                                HorizontalDivider(
-                                    color = Color.White.copy(alpha = 0.08f),
-                                    thickness = 0.5.dp
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { dantotsuRulesChecked = !dantotsuRulesChecked }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Checkbox(
-                            checked = dantotsuRulesChecked,
-                            onCheckedChange = { dantotsuRulesChecked = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = AccentGold,
-                                checkmarkColor = OnAccentColor,
-                                uncheckedColor = TextMuted
-                            )
-                        )
-                        Text(
-                            text = "I agree to follow these community rules",
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            prefManager.setHasAcceptedDantotsuRules(true)
-                            showDantotsuRulesDialog = false
-                            performSubmitComment()
-                        }
-                    },
-                    enabled = dantotsuRulesChecked,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AccentGold,
-                        contentColor = OnAccentColor,
-                        disabledContainerColor = Color.White.copy(alpha = 0.1f),
-                        disabledContentColor = TextMuted
-                    )
-                ) {
-                    Text("Agree & Post", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDantotsuRulesDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+        DantotsuRulesConsentDialog(
+            checked = dantotsuRulesChecked,
+            onCheckedChange = { dantotsuRulesChecked = it },
+            onDismiss = { showDantotsuRulesDialog = false },
+            onConfirm = {
+                scope.launch {
+                    prefManager.setHasAcceptedDantotsuRules(true)
+                    showDantotsuRulesDialog = false
+                    performSubmitComment()
                 }
             }
         )
@@ -916,6 +800,137 @@ fun DetailCommentsSection(
  * Individual comment node rendered with flattened indentation, Dartotsu like/dislike capsule,
  * 3-dots menu, and hold-to-copy.
  */
+@Composable
+private fun DantotsuRulesConsentDialog(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val rules = remember {
+        listOf(
+            "Keep comments in English so moderators and readers can follow.",
+            "No NSFW, explicit, or inappropriate content.",
+            "No spam, self-promotion, or repetitive flooding.",
+            "No hate speech, harassment, or personal attacks.",
+            "Always wrap plot spoilers inside spoiler tags.",
+            "Do not share piracy links or extension repositories.",
+            "Stay on topic for the title or episode being discussed.",
+            "Respect moderators and community guidelines.",
+            "Your AniList account is used to post; violations can lead to a comment ban.",
+            "Be kind and contribute constructively."
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AmoledBlack,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Community Comment Rules",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Please read and accept before posting comments",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    rules.forEachIndexed { idx, ruleText ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = "${idx + 1}.",
+                                color = AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(20.dp)
+                            )
+                            Text(
+                                text = ruleText,
+                                color = TextPrimary.copy(alpha = 0.9f),
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (idx < rules.lastIndex) {
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.08f),
+                                thickness = 0.5.dp
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onCheckedChange(!checked) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = onCheckedChange,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = AccentGold,
+                            checkmarkColor = OnAccentColor,
+                            uncheckedColor = TextMuted
+                        )
+                    )
+                    Text(
+                        text = "I agree to follow these community rules",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = checked,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentGold,
+                    contentColor = OnAccentColor,
+                    disabledContainerColor = Color.White.copy(alpha = 0.1f),
+                    disabledContentColor = TextMuted
+                )
+            ) {
+                Text("Agree & Post", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
+}
+
 @Composable
 private fun CommentNodeRow(
     node: FlattenedCommentNode,

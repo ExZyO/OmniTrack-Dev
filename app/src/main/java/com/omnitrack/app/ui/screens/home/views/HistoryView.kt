@@ -750,7 +750,7 @@ fun HistoryView(
                 HistorySheetActionRow(
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                     label = "Open Details Page",
-                    tint = TextPrimary,
+                    tint = AccentGold,
                     onClick = {
                         val id = sheetTarget.id
                         actionTarget = null
@@ -778,7 +778,7 @@ fun HistoryView(
                 HistorySheetActionRow(
                     icon = Icons.Default.RemoveDone,
                     label = "Mark Unread (Reset to 0)",
-                    tint = TextSecondary,
+                    tint = AccentGold,
                     onClick = {
                         val id = sheetTarget.id
                         actionTarget = null
@@ -830,7 +830,7 @@ fun HistoryView(
                 HistorySheetActionRow(
                     icon = Icons.Default.VisibilityOff,
                     label = "Hide from History",
-                    tint = TextSecondary,
+                    tint = AccentGold,
                     onClick = {
                         actionTarget = null
                         onRemoveFromHistory(sheetTarget)

@@ -404,36 +404,42 @@ fun LibraryGroupDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            IconButton(
-                onClick = {
-                    if (isReorderMode) isReorderMode = false else onBack()
-                }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (isReorderMode) isReorderMode = false else onBack()
+                    },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = TextPrimary
+                    tint = TextPrimary,
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = group != null && !isReorderMode) {
                         showRenameDialog = true
                     }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = group?.name ?: "Group",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    lineHeight = 21.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -444,7 +450,9 @@ fun LibraryGroupDetailScreen(
                         else -> "${memberItems.size} entries"
                     },
                     color = TextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -458,99 +466,128 @@ fun LibraryGroupDetailScreen(
                     )
                 }
             } else {
-                IconButton(
-                    onClick = {
-                        val next = !isSearchVisible
-                        if (!next) {
-                            focusManager.clearFocus(force = true)
-                            searchQuery = ""
-                        } else {
-                            searchFocusTrigger++
-                        }
-                        isSearchVisible = next
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
-                        contentDescription = if (isSearchVisible) "Close Search" else "Search Group",
-                        tint = if (isSearchVisible) AccentGold else TextPrimary
-                    )
-                }
-
-                IconButton(onClick = { showGroupOptionsSheet = true }) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Group Filter, Sort & Display",
-                        tint = if (hasActiveFilters) AccentGold else TextPrimary
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        val nextMode = if (effectiveDisplayMode == LibraryDisplayMode.LIST) {
-                            LibraryDisplayMode.COMFORTABLE_GRID.name
-                        } else {
-                            LibraryDisplayMode.LIST.name
-                        }
-                        coroutineScope.launch {
-                            prefManager.updatePerGroupSettings(groupId) { it.copy(displayMode = nextMode) }
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (effectiveDisplayMode != LibraryDisplayMode.LIST) Icons.Default.ViewAgenda else Icons.Default.GridView,
-                        contentDescription = if (effectiveDisplayMode != LibraryDisplayMode.LIST) "Switch to Vertical View" else "Switch to Grid View",
-                        tint = TextPrimary
-                    )
-                }
-
-                if (memberItems.size > 1) {
-                    IconButton(onClick = { isReorderMode = true }) {
-                        Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = "Reorder Entries",
-                            tint = TextPrimary
-                        )
-                    }
-                }
-
-                Box {
-                    IconButton(onClick = { showOverflowMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Group Actions",
-                            tint = TextPrimary
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { showOverflowMenu = false },
-                        containerColor = DarkSurfaceElevated
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val next = !isSearchVisible
+                                if (!next) {
+                                    focusManager.clearFocus(force = true)
+                                    searchQuery = ""
+                                } else {
+                                    searchFocusTrigger++
+                                }
+                                isSearchVisible = next
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Add Entries", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showAddEntriesSheet = true
-                            }
+                        Icon(
+                            imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = if (isSearchVisible) "Close Search" else "Search Group",
+                            tint = if (isSearchVisible) AccentGold else TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
-                        DropdownMenuItem(
-                            text = { Text("Rename Group", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Edit, null, tint = TextSecondary) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showRenameDialog = true
-                            }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable { showGroupOptionsSheet = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Group Filter, Sort & Display",
+                            tint = if (hasActiveFilters) AccentGold else TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
-                        DropdownMenuItem(
-                            text = { Text("Delete Group", color = Color(0xFFFCA5A5)) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color(0xFFFCA5A5)) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showDeleteConfirm = true
-                            }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val nextMode = if (effectiveDisplayMode == LibraryDisplayMode.LIST) {
+                                    LibraryDisplayMode.COMFORTABLE_GRID.name
+                                } else {
+                                    LibraryDisplayMode.LIST.name
+                                }
+                                coroutineScope.launch {
+                                    prefManager.updatePerGroupSettings(groupId) { it.copy(displayMode = nextMode) }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (effectiveDisplayMode != LibraryDisplayMode.LIST) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                            contentDescription = if (effectiveDisplayMode != LibraryDisplayMode.LIST) "Switch to Vertical View" else "Switch to Grid View",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
+                    }
+
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable { showOverflowMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Group Actions",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            containerColor = DarkSurfaceElevated
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Add Entries", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showAddEntriesSheet = true
+                                }
+                            )
+                            if (memberItems.size > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("Reorder Entries", color = TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.SwapVert, null, tint = AccentGold) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        isReorderMode = true
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Rename Group", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = AccentGold) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showRenameDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Group", color = Color(0xFFFCA5A5)) },
+                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color(0xFFFCA5A5)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showDeleteConfirm = true
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1018,9 +1055,72 @@ fun LibraryGroupDetailScreen(
         }
     }
 
+    LibraryGroupDialogsHost(
+        groupId = group?.id,
+        groupName = group?.name,
+        selectedIds = selectedIds,
+        allLibrary = homeUiState.allMediaSummaries,
+        memberItems = memberItems,
+        showBatchDeleteConfirm = showBatchDeleteConfirm,
+        onDismissBatchDelete = { showBatchDeleteConfirm = false },
+        onConfirmBatchDelete = { ids ->
+            showBatchDeleteConfirm = false
+            viewModel.batchDeleteItems(ids)
+            Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
+            isMultiSelect = false
+            selectedIds = emptySet()
+        },
+        showRenameDialog = showRenameDialog,
+        onDismissRename = { showRenameDialog = false },
+        onConfirmRename = { gId, newName ->
+            viewModel.renameLibraryGroup(gId, newName)
+            showRenameDialog = false
+        },
+        showDeleteConfirm = showDeleteConfirm,
+        onDismissDelete = { showDeleteConfirm = false },
+        onConfirmDelete = { gId ->
+            showDeleteConfirm = false
+            viewModel.deleteLibraryGroup(gId)
+            onBack()
+        },
+        showAddEntriesSheet = showAddEntriesSheet,
+        onDismissAddEntries = { showAddEntriesSheet = false },
+        onConfirmAddEntries = { gId, ids ->
+            if (ids.isNotEmpty()) {
+                viewModel.updateBatchMediaGroups(
+                    mediaIds = ids.toList(),
+                    addGroupIds = setOf(gId),
+                    removeGroupIds = emptySet()
+                )
+            }
+            showAddEntriesSheet = false
+        }
+    )
+}
+
+@Composable
+private fun LibraryGroupDialogsHost(
+    groupId: Long?,
+    groupName: String?,
+    selectedIds: Set<Long>,
+    allLibrary: List<MediaCardSummary>,
+    memberItems: List<MediaCardSummary>,
+    showBatchDeleteConfirm: Boolean,
+    onDismissBatchDelete: () -> Unit,
+    onConfirmBatchDelete: (Set<Long>) -> Unit,
+    showRenameDialog: Boolean,
+    onDismissRename: () -> Unit,
+    onConfirmRename: (Long, String) -> Unit,
+    showDeleteConfirm: Boolean,
+    onDismissDelete: () -> Unit,
+    onConfirmDelete: (Long) -> Unit,
+    showAddEntriesSheet: Boolean,
+    onDismissAddEntries: () -> Unit,
+    onConfirmAddEntries: (Long, Set<Long>) -> Unit
+) {
     if (showBatchDeleteConfirm) {
         AlertDialog(
-            onDismissRequest = { showBatchDeleteConfirm = false },
+            onDismissRequest = onDismissBatchDelete,
             containerColor = AmoledBlack,
             title = {
                 Text("Delete ${selectedIds.size} Selected Items?", color = TextPrimary, fontWeight = FontWeight.Bold)
@@ -1033,31 +1133,22 @@ fun LibraryGroupDetailScreen(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        val ids = selectedIds
-                        showBatchDeleteConfirm = false
-                        viewModel.batchDeleteItems(ids)
-                        Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
-                        isMultiSelect = false
-                        selectedIds = emptySet()
-                    }
-                ) {
+                TextButton(onClick = { onConfirmBatchDelete(selectedIds) }) {
                     Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBatchDeleteConfirm = false }) {
+                TextButton(onClick = onDismissBatchDelete) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
         )
     }
 
-    if (showRenameDialog && group != null) {
-        var nameInput by remember(group.name) { mutableStateOf(group.name) }
+    if (showRenameDialog && groupId != null && groupName != null) {
+        var nameInput by remember(groupName) { mutableStateOf(groupName) }
         AlertDialog(
-            onDismissRequest = { showRenameDialog = false },
+            onDismissRequest = onDismissRename,
             containerColor = DarkSurface,
             title = { Text("Rename Group", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
@@ -1079,27 +1170,24 @@ fun LibraryGroupDetailScreen(
             confirmButton = {
                 TextButton(
                     enabled = nameInput.trim().isNotBlank(),
-                    onClick = {
-                        viewModel.renameLibraryGroup(group.id, nameInput.trim())
-                        showRenameDialog = false
-                    }
+                    onClick = { onConfirmRename(groupId, nameInput.trim()) }
                 ) {
                     Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) {
+                TextButton(onClick = onDismissRename) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
         )
     }
 
-    if (showDeleteConfirm && group != null) {
+    if (showDeleteConfirm && groupId != null && groupName != null) {
         AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
+            onDismissRequest = onDismissDelete,
             containerColor = DarkSurface,
-            title = { Text("Delete \"${group.name}\"?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Delete \"$groupName\"?", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     text = "Entries inside this group will stay safe in your main Library and won't be deleted.",
@@ -1108,41 +1196,26 @@ fun LibraryGroupDetailScreen(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteLibraryGroup(group.id)
-                        onBack()
-                    }
-                ) {
+                TextButton(onClick = { onConfirmDelete(groupId) }) {
                     Text("Delete Group", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(onClick = onDismissDelete) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
         )
     }
 
-    if (showAddEntriesSheet && group != null) {
+    if (showAddEntriesSheet && groupId != null && groupName != null) {
         val currentMemberIds = remember(memberItems) { memberItems.map { it.id }.toSet() }
         AddEntriesToGroupSheet(
-            groupName = group.name,
-            allLibrary = homeUiState.allMediaSummaries,
+            groupName = groupName,
+            allLibrary = allLibrary,
             alreadyInGroupIds = currentMemberIds,
-            onAddSelected = { selectedIds ->
-                if (selectedIds.isNotEmpty()) {
-                    viewModel.updateBatchMediaGroups(
-                        mediaIds = selectedIds.toList(),
-                        addGroupIds = setOf(group.id),
-                        removeGroupIds = emptySet()
-                    )
-                }
-                showAddEntriesSheet = false
-            },
-            onDismiss = { showAddEntriesSheet = false }
+            onAddSelected = { ids -> onConfirmAddEntries(groupId, ids) },
+            onDismiss = onDismissAddEntries
         )
     }
 }

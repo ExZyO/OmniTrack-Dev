@@ -747,147 +747,161 @@ fun PosterCustomizationSheet(
             // ----------------------------------------------------
             // 1:1 NUVIO CUSTOM POSTER URL ENGINE
             // ----------------------------------------------------
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "CUSTOM POSTER SOURCE",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGold,
-                        letterSpacing = 1.sp
-                    )
-                    if (currentCustomPosterPattern.isNotBlank()) {
-                        Text(
-                            text = "✓ ACTIVE",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentGold
-                        )
-                    }
+            CustomPosterUrlEngineSection(
+                currentCustomPosterPattern = currentCustomPosterPattern,
+                editingPattern = editingPattern,
+                onEditingPatternChange = { editingPattern = it },
+                onSavePattern = { pattern ->
+                    scope.launch { preferenceManager.updateCustomPosterUrlPattern(pattern) }
+                },
+                onClearPattern = {
+                    editingPattern = ""
+                    scope.launch { preferenceManager.updateCustomPosterUrlPattern("") }
                 }
-
-                Text(
-                    text = "Provide a poster URL pattern from an external service (e.g. BetterPosters, RPDB). Default remains standard unadorned art. If a placeholder has no value or an image fails to load, the original poster is used automatically. Manually selected covers and banners always override this template.",
-                    fontSize = 11.5.sp,
-                    color = TextSecondary,
-                    lineHeight = 16.sp
-                )
-
-                OutlinedTextField(
-                    value = editingPattern,
-                    onValueChange = { editingPattern = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(
-                            text = "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg?tag=none&rs=IM",
-                            fontSize = 12.sp,
-                            color = TextSecondary.copy(alpha = 0.7f)
-                        )
-                    },
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = Color.White
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentGold,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                        focusedContainerColor = Color.White.copy(alpha = 0.04f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    minLines = 2,
-                    maxLines = 4
-                )
-
-                // Quick Token Insert Chips
-                Text(
-                    text = "Tap to insert token:",
-                    fontSize = 10.5.sp,
-                    color = TextSecondary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf("{imdb_id}", "{tmdb_id}", "{type}", "{typed_id}", "{id}", "{anilist_id}", "{mal_id}").forEach { token ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .clickable {
-                                    editingPattern += token
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = token,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = AccentGold
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                preferenceManager.updateCustomPosterUrlPattern(editingPattern)
-                            }
-                        },
-                        enabled = editingPattern.trim() != currentCustomPosterPattern,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentGold,
-                            contentColor = OnAccentColor
-                        ),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "Save Template",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (currentCustomPosterPattern.isNotBlank()) {
-                        Button(
-                            onClick = {
-                                editingPattern = ""
-                                scope.launch {
-                                    preferenceManager.updateCustomPosterUrlPattern("")
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White.copy(alpha = 0.12f),
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "Clear",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
+            )
 
             Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomPosterUrlEngineSection(
+    currentCustomPosterPattern: String,
+    editingPattern: String,
+    onEditingPatternChange: (String) -> Unit,
+    onSavePattern: (String) -> Unit,
+    onClearPattern: () -> Unit
+) {
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "CUSTOM POSTER SOURCE",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = AccentGold,
+                letterSpacing = 1.sp
+            )
+            if (currentCustomPosterPattern.isNotBlank()) {
+                Text(
+                    text = "✓ ACTIVE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold
+                )
+            }
+        }
+
+        Text(
+            text = "Provide a poster URL pattern from an external service (e.g. BetterPosters, RPDB). Default remains standard unadorned art. If a placeholder has no value or an image fails to load, the original poster is used automatically. Manually selected covers and banners always override this template.",
+            fontSize = 11.5.sp,
+            color = TextSecondary,
+            lineHeight = 16.sp
+        )
+
+        OutlinedTextField(
+            value = editingPattern,
+            onValueChange = onEditingPatternChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(
+                    text = "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg?tag=none&rs=IM",
+                    fontSize = 12.sp,
+                    color = TextSecondary.copy(alpha = 0.7f)
+                )
+            },
+            textStyle = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = Color.White
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AccentGold,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                focusedContainerColor = Color.White.copy(alpha = 0.04f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+            ),
+            shape = RoundedCornerShape(8.dp),
+            minLines = 2,
+            maxLines = 4
+        )
+
+        // Quick Token Insert Chips
+        Text(
+            text = "Tap to insert token:",
+            fontSize = 10.5.sp,
+            color = TextSecondary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("{imdb_id}", "{tmdb_id}", "{type}", "{typed_id}", "{id}", "{anilist_id}", "{mal_id}").forEach { token ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .clickable {
+                            onEditingPatternChange(editingPattern + token)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = token,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AccentGold
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { onSavePattern(editingPattern) },
+                enabled = editingPattern.trim() != currentCustomPosterPattern,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentGold,
+                    contentColor = OnAccentColor
+                ),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "Save Template",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (currentCustomPosterPattern.isNotBlank()) {
+                Button(
+                    onClick = onClearPattern,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Clear",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }

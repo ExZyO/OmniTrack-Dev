@@ -261,7 +261,7 @@ private fun ExternalAppRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = TextPrimary.copy(alpha = 0.88f),
+            tint = AccentGold,
             modifier = Modifier.size(21.dp)
         )
         Column(modifier = Modifier.weight(1f)) {

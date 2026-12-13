@@ -119,6 +119,230 @@ data class LibraryCategorySubFilters(
     val onOpenFanficImport: () -> Unit = {}
 )
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChimanewFilterTabContent(
+    settings: ChimanewLibrarySettings,
+    selectedStatus: TrackingStatus,
+    categories: List<CategoryEntity>,
+    visibleMediaTypes: List<MediaType>,
+    subFilters: LibraryCategorySubFilters,
+    onSelectStatus: (TrackingStatus) -> Unit,
+    onToggleTriStateFilter: (String, TriStateFilter) -> Unit,
+    onSetFilterMediaTypes: (Set<String>) -> Unit,
+    onSetFilterTrackers: (Set<String>) -> Unit,
+    onSetCategoryFilterSets: (Set<Long>, Set<Long>) -> Unit,
+    onToggleGroupsOnly: (Boolean) -> Unit,
+    onToggleLocalEpubsOnly: (Boolean) -> Unit,
+    onOpenManageCategories: () -> Unit
+) {
+    // Contextual per-category sub-filters right at top when inside a specific media tab
+    val activeCat = subFilters.activeMediaTabType
+    if (activeCat != null &&
+        activeCat != MediaType.ALL &&
+        activeCat !in setOf(MediaType.ANIME, MediaType.SHOW, MediaType.MOVIE) &&
+        !(activeCat == MediaType.NOVEL && subFilters.isNovelTabSplit)
+    ) {
+        CategorySubFiltersBlock(activeCat = activeCat, subFilters = subFilters)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+    }
+
+    // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Status + Categories + Media Types + Trackers)
+    LibSwitchRow(
+        title = "Show Groups Only",
+        subtitle = "Show only your Library groups and hide loose entries",
+        checked = settings.filterGroupsOnly,
+        onCheckedChange = onToggleGroupsOnly
+    )
+
+    LibSwitchRow(
+        title = "Local EPUBs Only",
+        subtitle = "Show only entries linked to local EPUB files",
+        checked = settings.filterLocalEpubsOnly,
+        onCheckedChange = onToggleLocalEpubsOnly
+    )
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+    SheetSectionLabel("QUICK FILTERS (TAP TO CYCLE INCLUDE / EXCLUDE)")
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(
+            Triple("STARTED", "Started", settings.filterStarted),
+            Triple("COMPLETED", "Completed", settings.filterCompleted),
+            Triple("UNREAD", "Unread Left", settings.filterUnread),
+            Triple("RATED", "Rated", settings.filterRated),
+            Triple("FAVORITE", "Favorites", settings.filterFavorite)
+        ).forEach { (key, label, state) ->
+            TriStateChip(
+                label = label,
+                state = state,
+                onClick = { onToggleTriStateFilter(key, state.next()) }
+            )
+        }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+    SheetSectionLabel("TRACKING STATUS")
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TrackingStatus.filterChips.forEach { st ->
+            LibChoiceChip(
+                label = st.labelFor(subFilters.activeMediaTabType),
+                selected = selectedStatus == st,
+                onClick = { onSelectStatus(st) }
+            )
+        }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SheetSectionLabel("CUSTOM CATEGORIES")
+        Text(
+            text = "Manage \u2192",
+            color = AccentGold,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    onOpenManageCategories()
+                }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+    if (categories.isEmpty()) {
+        Text(
+            text = "No custom categories created yet. Tap Manage \u2192 to create one.",
+            fontSize = 12.sp,
+            color = TextMuted
+        )
+    } else {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            categories.forEach { cat ->
+                val catState = when {
+                    cat.id in settings.filterIncludeCategoryIds -> TriStateFilter.INCLUDE
+                    cat.id in settings.filterExcludeCategoryIds -> TriStateFilter.EXCLUDE
+                    else -> TriStateFilter.OFF
+                }
+                TriStateChip(
+                    label = cat.name,
+                    state = catState,
+                    onClick = {
+                        val inc = settings.filterIncludeCategoryIds.toMutableSet()
+                        val exc = settings.filterExcludeCategoryIds.toMutableSet()
+                        when (catState) {
+                            TriStateFilter.OFF -> {
+                                exc.remove(cat.id)
+                                inc.add(cat.id)
+                            }
+                            TriStateFilter.INCLUDE -> {
+                                inc.remove(cat.id)
+                                exc.add(cat.id)
+                            }
+                            TriStateFilter.EXCLUDE -> {
+                                inc.remove(cat.id)
+                                exc.remove(cat.id)
+                            }
+                        }
+                        onSetCategoryFilterSets(inc, exc)
+                    }
+                )
+            }
+        }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SheetSectionLabel("MEDIA VERTICALS (EMPTY = ALL)")
+        Text(
+            text = "Hide / Reorder \u2192",
+            color = AccentGold,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    onOpenManageCategories()
+                }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        visibleMediaTypes
+            .filter { it != MediaType.ALL }
+            .forEach { mt ->
+                val sel = mt.name in settings.filterMediaTypes
+                LibChoiceChip(
+                    label = mt.displayName,
+                    selected = sel,
+                    onClick = {
+                        val next = settings.filterMediaTypes.toMutableSet()
+                        if (sel) next.remove(mt.name) else next.add(mt.name)
+                        onSetFilterMediaTypes(next)
+                    }
+                )
+            }
+    }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+    SheetSectionLabel("CONNECTED TRACKERS (EMPTY = ALL)")
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(
+            "ANILIST" to "AniList",
+            "MAL" to "MAL",
+            "TMDB" to "TMDb",
+            "TRAKT" to "Trakt",
+            "SIMKL" to "Simkl",
+            "STEAM" to "Steam",
+            "VNDB" to "VNDB",
+            "HARDCOVER" to "Hardcover",
+            "LOCAL" to "Local Only"
+        ).forEach { (key, label) ->
+            val sel = key in settings.filterTrackers
+            LibChoiceChip(
+                label = label,
+                selected = sel,
+                onClick = {
+                    val next = settings.filterTrackers.toMutableSet()
+                    if (sel) next.remove(key) else next.add(key)
+                    onSetFilterTrackers(next)
+                }
+            )
+        }
+    }
+}
+
 /**
  * 4-Tab Chimanew Library Settings Sheet (Filter, Sort, Display, Group) in Option A Frameless AMOLED style.
  */
@@ -284,211 +508,21 @@ fun ChimanewLibrarySheet(
             ) {
                 when (safeTab) {
                     0 -> {
-                        // Contextual per-category sub-filters right at top when inside a specific media tab
-                        val activeCat = subFilters.activeMediaTabType
-                        if (activeCat != null &&
-                            activeCat != MediaType.ALL &&
-                            activeCat !in setOf(MediaType.ANIME, MediaType.SHOW, MediaType.MOVIE) &&
-                            !(activeCat == MediaType.NOVEL && subFilters.isNovelTabSplit)
-                        ) {
-                            CategorySubFiltersBlock(activeCat = activeCat, subFilters = subFilters)
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                        }
-
-                        // TAB 0: FILTER (Tri-state Quick Filters + Groups Only + Status + Categories + Media Types + Trackers)
-                        LibSwitchRow(
-                            title = "Show Groups Only",
-                            subtitle = "Show only your Library groups and hide loose entries",
-                            checked = settings.filterGroupsOnly,
-                            onCheckedChange = onToggleGroupsOnly
+                        ChimanewFilterTabContent(
+                            settings = settings,
+                            selectedStatus = selectedStatus,
+                            categories = categories,
+                            visibleMediaTypes = visibleMediaTypes,
+                            subFilters = subFilters,
+                            onSelectStatus = onSelectStatus,
+                            onToggleTriStateFilter = onToggleTriStateFilter,
+                            onSetFilterMediaTypes = onSetFilterMediaTypes,
+                            onSetFilterTrackers = onSetFilterTrackers,
+                            onSetCategoryFilterSets = onSetCategoryFilterSets,
+                            onToggleGroupsOnly = onToggleGroupsOnly,
+                            onToggleLocalEpubsOnly = onToggleLocalEpubsOnly,
+                            onOpenManageCategories = onOpenManageCategories
                         )
-
-                        LibSwitchRow(
-                            title = "Local EPUBs Only",
-                            subtitle = "Show only entries linked to local EPUB files",
-                            checked = settings.filterLocalEpubsOnly,
-                            onCheckedChange = onToggleLocalEpubsOnly
-                        )
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                        SheetSectionLabel("QUICK FILTERS (TAP TO CYCLE INCLUDE / EXCLUDE)")
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                Triple("STARTED", "Started", settings.filterStarted),
-                                Triple("COMPLETED", "Completed", settings.filterCompleted),
-                                Triple("UNREAD", "Unread Left", settings.filterUnread),
-                                Triple("RATED", "Rated", settings.filterRated),
-                                Triple("FAVORITE", "Favorites", settings.filterFavorite)
-                            ).forEach { (key, label, state) ->
-                                TriStateChip(
-                                    label = label,
-                                    state = state,
-                                    onClick = { onToggleTriStateFilter(key, state.next()) }
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                        SheetSectionLabel("TRACKING STATUS")
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TrackingStatus.filterChips.forEach { st ->
-                                LibChoiceChip(
-                                    label = st.labelFor(subFilters.activeMediaTabType),
-                                    selected = selectedStatus == st,
-                                    onClick = { onSelectStatus(st) }
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SheetSectionLabel("CUSTOM CATEGORIES")
-                            Text(
-                                text = "Manage \u2192",
-                                color = AccentGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        onOpenManageCategories()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (categories.isEmpty()) {
-                            Text(
-                                text = "No custom categories created yet. Tap Manage \u2192 to create one.",
-                                fontSize = 12.sp,
-                                color = TextMuted
-                            )
-                        } else {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                categories.forEach { cat ->
-                                    val catState = when {
-                                        cat.id in settings.filterIncludeCategoryIds -> TriStateFilter.INCLUDE
-                                        cat.id in settings.filterExcludeCategoryIds -> TriStateFilter.EXCLUDE
-                                        else -> TriStateFilter.OFF
-                                    }
-                                    TriStateChip(
-                                        label = cat.name,
-                                        state = catState,
-                                        onClick = {
-                                            val inc = settings.filterIncludeCategoryIds.toMutableSet()
-                                            val exc = settings.filterExcludeCategoryIds.toMutableSet()
-                                            when (catState) {
-                                                TriStateFilter.OFF -> {
-                                                    exc.remove(cat.id)
-                                                    inc.add(cat.id)
-                                                }
-                                                TriStateFilter.INCLUDE -> {
-                                                    inc.remove(cat.id)
-                                                    exc.add(cat.id)
-                                                }
-                                                TriStateFilter.EXCLUDE -> {
-                                                    inc.remove(cat.id)
-                                                    exc.remove(cat.id)
-                                                }
-                                            }
-                                            onSetCategoryFilterSets(inc, exc)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SheetSectionLabel("MEDIA VERTICALS (EMPTY = ALL)")
-                            Text(
-                                text = "Hide / Reorder \u2192",
-                                color = AccentGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        onOpenManageCategories()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            visibleMediaTypes
-                                .filter { it != MediaType.ALL }
-                                .forEach { mt ->
-                                    val sel = mt.name in settings.filterMediaTypes
-                                    LibChoiceChip(
-                                        label = mt.displayName,
-                                        selected = sel,
-                                        onClick = {
-                                            val next = settings.filterMediaTypes.toMutableSet()
-                                            if (sel) next.remove(mt.name) else next.add(mt.name)
-                                            onSetFilterMediaTypes(next)
-                                        }
-                                    )
-                                }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-                        SheetSectionLabel("CONNECTED TRACKERS (EMPTY = ALL)")
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                "ANILIST" to "AniList",
-                                "MAL" to "MAL",
-                                "TMDB" to "TMDb",
-                                "TRAKT" to "Trakt",
-                                "SIMKL" to "Simkl",
-                                "STEAM" to "Steam",
-                                "VNDB" to "VNDB",
-                                "HARDCOVER" to "Hardcover",
-                                "LOCAL" to "Local Only"
-                            ).forEach { (key, label) ->
-                                val sel = key in settings.filterTrackers
-                                LibChoiceChip(
-                                    label = label,
-                                    selected = sel,
-                                    onClick = {
-                                        val next = settings.filterTrackers.toMutableSet()
-                                        if (sel) next.remove(key) else next.add(key)
-                                        onSetFilterTrackers(next)
-                                    }
-                                )
-                            }
-                        }
                     }
 
                     1 -> {

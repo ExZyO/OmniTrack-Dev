@@ -10,6 +10,8 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.maxBitmapSize
+import coil3.size.Size
 import com.omnitrack.app.data.ai.AiQueryEngine
 import com.omnitrack.app.data.cache.CoverCache
 import com.omnitrack.app.data.coil.CoverCacheMapper
@@ -182,8 +184,9 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
             .crossfade(true)
             .allowHardware(true)
-            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(12))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(6))
+            .maxBitmapSize(Size(2048, 2048))
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
             .build()
     }
 }

@@ -67,6 +67,232 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
+@Composable
+private fun ComicIssueChecklistSection(
+    title: String,
+    issues: List<ComicIssueEntity>,
+    tot: Int?,
+    episodeLayoutMode: EpisodeLayoutMode,
+    onCycleLayoutMode: (() -> Unit)?,
+    onSeedIssues: (Int) -> Unit,
+    onOpenAddIssue: () -> Unit,
+    onToggleIssueRead: (ComicIssueEntity) -> Unit,
+    onDeleteIssue: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Issue Checklist (${issues.count { it.isRead }}/${issues.size})",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onCycleLayoutMode != null) {
+                IconButton(
+                    onClick = onCycleLayoutMode,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (episodeLayoutMode == EpisodeLayoutMode.TEXT_ONLY) {
+                            Icons.AutoMirrored.Filled.FormatListBulleted
+                        } else {
+                            Icons.Default.ViewAgenda
+                        },
+                        contentDescription = "Toggle Checklist Layout",
+                        tint = AccentGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable {
+                        runCatching {
+                            val url = "https://leagueofcomicgeeks.com/search?keyword=${Uri.encode(title)}"
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.OpenInBrowser,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "LoCG",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+            }
+            if (issues.isEmpty() && (tot ?: 0) > 0) {
+                Text(
+                    text = "Seed 1..${(tot ?: 12).coerceAtMost(50)}",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(AccentGold.copy(alpha = 0.14f))
+                        .clickable { onSeedIssues((tot ?: 12).coerceAtMost(50)) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(onClick = onOpenAddIssue)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = AccentGold,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Add",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold
+                )
+            }
+        }
+    }
+
+    if (issues.isEmpty()) {
+        Text(
+            text = "Tap + Add or Seed to start tracking issues, or connect Comic Vine / Metron for automatic run metadata.",
+            fontSize = 12.5.sp,
+            color = TextSecondary
+        )
+    } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            issues.forEachIndexed { idx, issue ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleIssueRead(issue) }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (episodeLayoutMode != EpisodeLayoutMode.TEXT_ONLY) {
+                        if (!issue.coverUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = issue.coverUrl,
+                                contentDescription = "#${issue.issueNumber}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .aspectRatio(0.68f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.07f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "#${issue.issueNumber}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentGold
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = buildString {
+                                append("#${issue.issueNumber}")
+                                if (!issue.issueTitle.isNullOrBlank()) append(" · ${issue.issueTitle}")
+                            },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (issue.isRead) TextSecondary else TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val sub = listOfNotNull(
+                            issue.storyArc?.takeIf { it.isNotBlank() },
+                            issue.storeDate?.takeIf { it.isNotBlank() } ?: issue.coverDate?.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                        if (sub.isNotBlank()) {
+                            Text(
+                                text = sub,
+                                fontSize = 11.5.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { onDeleteIssue(issue.id) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            tint = TextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(if (issue.isRead) AccentGold else Color.White.copy(alpha = 0.10f))
+                            .clickable { onToggleIssueRead(issue) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (issue.isRead) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Read",
+                                tint = AmoledBlack,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+                if (idx < issues.lastIndex) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                }
+            }
+        }
+    }
+}
+
 /**
  * Frameless Book-style Comics Tracking & Issue Checklist Section.
  * Zero boxy cards or opaque colored borders — crisp underline tabs, large numeric readout,
@@ -343,217 +569,17 @@ fun DetailComicTrackingSection(
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
         // 6. Issue / Volume Checklist Header (Frameless + League of Comic Geeks link)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Issue Checklist (${issues.count { it.isRead }}/${issues.size})",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (onCycleLayoutMode != null) {
-                    IconButton(
-                        onClick = onCycleLayoutMode,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (episodeLayoutMode == EpisodeLayoutMode.TEXT_ONLY) {
-                                Icons.AutoMirrored.Filled.FormatListBulleted
-                            } else {
-                                Icons.Default.ViewAgenda
-                            },
-                            contentDescription = "Toggle Checklist Layout",
-                            tint = AccentGold,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable {
-                            runCatching {
-                                val url = "https://leagueofcomicgeeks.com/search?keyword=${Uri.encode(item.title)}"
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.OpenInBrowser,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "LoCG",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
-                    )
-                }
-                if (issues.isEmpty() && (tot ?: 0) > 0) {
-                    Text(
-                        text = "Seed 1..${(tot ?: 12).coerceAtMost(50)}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(AccentGold.copy(alpha = 0.14f))
-                            .clickable { onSeedIssues((tot ?: 12).coerceAtMost(50)) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { showAddIssueDialog = true }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        tint = AccentGold,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Add",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentGold
-                    )
-                }
-            }
-        }
-
-        if (issues.isEmpty()) {
-            Text(
-                text = "Tap + Add or Seed to start tracking issues, or connect Comic Vine / Metron for automatic run metadata.",
-                fontSize = 12.5.sp,
-                color = TextSecondary
-            )
-        } else {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                issues.forEachIndexed { idx, issue ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleIssueRead(issue) }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (episodeLayoutMode != EpisodeLayoutMode.TEXT_ONLY) {
-                            if (!issue.coverUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = issue.coverUrl,
-                                    contentDescription = "#${issue.issueNumber}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(34.dp)
-                                        .aspectRatio(0.68f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .width(34.dp)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.07f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "#${issue.issueNumber}",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AccentGold
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = buildString {
-                                    append("#${issue.issueNumber}")
-                                    if (!issue.issueTitle.isNullOrBlank()) append(" · ${issue.issueTitle}")
-                                },
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (issue.isRead) TextSecondary else TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val sub = listOfNotNull(
-                                issue.storyArc?.takeIf { it.isNotBlank() },
-                                issue.storeDate?.takeIf { it.isNotBlank() } ?: issue.coverDate?.takeIf { it.isNotBlank() }
-                            ).joinToString(" · ")
-                            if (sub.isNotBlank()) {
-                                Text(
-                                    text = sub,
-                                    fontSize = 11.5.sp,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { onDeleteIssue(issue.id) },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete",
-                                tint = TextSecondary.copy(alpha = 0.7f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(if (issue.isRead) AccentGold else Color.White.copy(alpha = 0.10f))
-                                .clickable { onToggleIssueRead(issue) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (issue.isRead) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Read",
-                                    tint = AmoledBlack,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (idx < issues.lastIndex) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                    }
-                }
-            }
-        }
+        ComicIssueChecklistSection(
+            title = item.title,
+            issues = issues,
+            tot = tot,
+            episodeLayoutMode = episodeLayoutMode,
+            onCycleLayoutMode = onCycleLayoutMode,
+            onSeedIssues = onSeedIssues,
+            onOpenAddIssue = { showAddIssueDialog = true },
+            onToggleIssueRead = onToggleIssueRead,
+            onDeleteIssue = onDeleteIssue
+        )
     }
 
     if (showExactDialog) {

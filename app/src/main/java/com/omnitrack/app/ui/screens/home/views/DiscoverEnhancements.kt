@@ -280,26 +280,33 @@ fun DailyCriticsPickCard(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (!mediumLabel.isNullOrBlank()) "DAILY CRITICS' PICK · ${mediumLabel.uppercase(Locale.US)}" else "DAILY CRITICS' PICK",
-                        color = AccentGold,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (!mediumLabel.isNullOrBlank()) "DAILY CRITICS' PICK · ${mediumLabel.uppercase(Locale.US)}" else "DAILY CRITICS' PICK",
+                            color = AccentGold,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            lineHeight = 13.sp,
+                            maxLines = 2
+                        )
+                    }
                     item.communityScore?.let { sc ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(start = 6.dp)
                         ) {
                             Icon(Icons.Default.Star, contentDescription = null, tint = AccentGold, modifier = Modifier.size(12.dp))
                             Text(
@@ -316,9 +323,10 @@ fun DailyCriticsPickCard(
                 Text(
                     text = item.title,
                     color = TextPrimary,
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    lineHeight = 19.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 item.synopsis?.let { syn ->
@@ -331,24 +339,25 @@ fun DailyCriticsPickCard(
                         lineHeight = 15.sp
                     )
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (libraryMatch != null) Color.White.copy(alpha = 0.14f) else AccentGold)
-                    .clickable {
-                        if (libraryMatch != null) onOpenDetails() else onAddToLibrary()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    text = if (libraryMatch != null) "Open" else "+ Library",
-                    color = if (libraryMatch != null) TextPrimary else OnAccentColor,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (libraryMatch != null) Color.White.copy(alpha = 0.14f) else AccentGold)
+                        .clickable {
+                            if (libraryMatch != null) onOpenDetails() else onAddToLibrary()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (libraryMatch != null) "Open" else "+ Library",
+                        color = if (libraryMatch != null) TextPrimary else OnAccentColor,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

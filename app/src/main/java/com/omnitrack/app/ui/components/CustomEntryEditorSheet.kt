@@ -1409,6 +1409,68 @@ fun CustomEntryEditorSheet(
         }
     }
 
+    val activeDraftEditIdx = editingDraftPhotoIndex
+    if (showDraftRoutePhotoPicker || activeDraftEditIdx != null) {
+        CustomEntryDraftRoutePhotoHost(
+            existingItem = existingItem,
+            title = title,
+            selectedType = selectedType,
+            coverUrlInput = coverUrlInput,
+            bannerUrlInput = bannerUrlInput,
+            customCoverPath = customCoverPath,
+            customBannerPath = customBannerPath,
+            vnMeta = vnMeta,
+            vnRouteDrafts = vnRouteDrafts,
+            activeDraftEditIdx = activeDraftEditIdx,
+            draftRouteName = draftRouteName,
+            draftRoutePhoto = draftRoutePhoto,
+            onUpdateDrafts = { vnRouteDrafts = it },
+            onUpdateDraftPhoto = { draftRoutePhoto = it },
+            onDismiss = {
+                showDraftRoutePhotoPicker = false
+                editingDraftPhotoIndex = null
+            }
+        )
+    }
+
+    if (showParentPickerDialog) {
+        CustomEntryParentPickerDialog(
+            linkableSeries = linkableSeries,
+            existingItemId = existingItem?.id,
+            parentPickerQuery = parentPickerQuery,
+            onQueryChange = { parentPickerQuery = it },
+            linkedParentMediaId = linkedParentMediaId,
+            fieldColors = fieldColors,
+            onSelectParent = { id ->
+                linkedParentMediaId = id
+                if (linkedSeasonNumberStr.isBlank()) {
+                    linkedSeasonNumberStr = "2"
+                }
+                showParentPickerDialog = false
+            },
+            onDismiss = { showParentPickerDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun CustomEntryDraftRoutePhotoHost(
+    existingItem: MediaItemEntity?,
+    title: String,
+    selectedType: MediaType,
+    coverUrlInput: String,
+    bannerUrlInput: String,
+    customCoverPath: String?,
+    customBannerPath: String?,
+    vnMeta: com.omnitrack.app.data.model.VnDetailMeta,
+    vnRouteDrafts: List<CustomVnRouteDraft>,
+    activeDraftEditIdx: Int?,
+    draftRouteName: String,
+    draftRoutePhoto: VnRoutePhotoSelection,
+    onUpdateDrafts: (List<CustomVnRouteDraft>) -> Unit,
+    onUpdateDraftPhoto: (VnRoutePhotoSelection) -> Unit,
+    onDismiss: () -> Unit
+) {
     val draftPhotoExtraChoices = remember(customCoverPath, coverUrlInput, customBannerPath, bannerUrlInput) {
         buildList {
             customBannerPath?.takeIf { it.isNotBlank() && it != "NONE" }?.let {
@@ -1425,42 +1487,40 @@ fun CustomEntryEditorSheet(
             }
         }
     }
-
-    val activeDraftEditIdx = editingDraftPhotoIndex
-    if (showDraftRoutePhotoPicker || activeDraftEditIdx != null) {
-        val editingDraft = activeDraftEditIdx?.let { vnRouteDrafts.getOrNull(it) }
-        val initialSel = if (editingDraft != null) {
-            VnRoutePhotoSelection(
-                imageUrl = editingDraft.imageUrl,
-                focalX = editingDraft.imageFocalX,
-                focalY = editingDraft.imageFocalY,
-                zoom = editingDraft.imageZoom
+    val editingDraft = activeDraftEditIdx?.let { vnRouteDrafts.getOrNull(it) }
+    val initialSel = if (editingDraft != null) {
+        VnRoutePhotoSelection(
+            imageUrl = editingDraft.imageUrl,
+            focalX = editingDraft.imageFocalX,
+            focalY = editingDraft.imageFocalY,
+            zoom = editingDraft.imageZoom
+        )
+    } else {
+        draftRoutePhoto
+    }
+    val sheetTitle = editingDraft?.routeName ?: draftRouteName.ifBlank { "New Route" }
+    val previewEntity = remember(existingItem, title, selectedType, coverUrlInput, bannerUrlInput, customCoverPath, customBannerPath) {
+        existingItem ?: title.trim().takeIf { it.isNotBlank() }?.let { t ->
+            MediaItemEntity(
+                title = t,
+                coverUrl = coverUrlInput.trim(),
+                bannerUrl = bannerUrlInput.trim().takeIf { it.isNotBlank() },
+                customCoverPath = customCoverPath,
+                customBannerPath = customBannerPath,
+                mediaType = selectedType
             )
-        } else {
-            draftRoutePhoto
         }
-        val sheetTitle = editingDraft?.routeName ?: draftRouteName.ifBlank { "New Route" }
-        val previewEntity = remember(existingItem, title, selectedType, coverUrlInput, bannerUrlInput, customCoverPath, customBannerPath) {
-            existingItem ?: title.trim().takeIf { it.isNotBlank() }?.let { t ->
-                MediaItemEntity(
-                    title = t,
-                    coverUrl = coverUrlInput.trim(),
-                    bannerUrl = bannerUrlInput.trim().takeIf { it.isNotBlank() },
-                    customCoverPath = customCoverPath,
-                    customBannerPath = customBannerPath,
-                    mediaType = selectedType
-                )
-            }
-        }
-        VnRoutePhotoPickerSheet(
-            routeTitle = sheetTitle,
-            initialSelection = initialSel,
-            mediaItem = previewEntity,
-            vnMeta = vnMeta,
-            extraImageCandidates = draftPhotoExtraChoices,
-            onApply = { sel ->
-                if (activeDraftEditIdx != null && activeDraftEditIdx in vnRouteDrafts.indices) {
-                    vnRouteDrafts = vnRouteDrafts.mapIndexed { i, d ->
+    }
+    VnRoutePhotoPickerSheet(
+        routeTitle = sheetTitle,
+        initialSelection = initialSel,
+        mediaItem = previewEntity,
+        vnMeta = vnMeta,
+        extraImageCandidates = draftPhotoExtraChoices,
+        onApply = { sel ->
+            if (activeDraftEditIdx != null && activeDraftEditIdx in vnRouteDrafts.indices) {
+                onUpdateDrafts(
+                    vnRouteDrafts.mapIndexed { i, d ->
                         if (i == activeDraftEditIdx) {
                             d.copy(
                                 imageUrl = sel.imageUrl,
@@ -1470,115 +1530,116 @@ fun CustomEntryEditorSheet(
                             )
                         } else d
                     }
-                } else {
-                    draftRoutePhoto = sel
-                }
-            },
-            onDismiss = {
-                showDraftRoutePhotoPicker = false
-                editingDraftPhotoIndex = null
-            }
-        )
-    }
-
-    if (showParentPickerDialog) {
-        val dialogParents = remember(linkableSeries, existingItem?.id, parentPickerQuery) {
-            val q = parentPickerQuery.trim()
-            linkableSeries.filter { s ->
-                s.id > 0L &&
-                    s.id != existingItem?.id &&
-                    s.linkedParentMediaId == null &&
-                    (q.isEmpty() || s.title.contains(q, ignoreCase = true) || s.mediaType.displayName.contains(q, ignoreCase = true))
-            }.take(80)
-        }
-        AlertDialog(
-            onDismissRequest = { showParentPickerDialog = false },
-            containerColor = Color(0xFF141418),
-            title = {
-                Text(
-                    text = "Select Parent Series",
-                    color = TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
                 )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = parentPickerQuery,
-                        onValueChange = { parentPickerQuery = it },
-                        placeholder = { Text("Search your library...", color = TextMuted) },
-                        singleLine = true,
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (dialogParents.isEmpty()) {
-                            Text(
-                                text = "No matching library titles found",
-                                color = TextMuted,
-                                fontSize = 12.5.sp,
-                                modifier = Modifier.padding(vertical = 12.dp)
-                            )
-                        } else {
-                            dialogParents.forEach { candidate ->
-                                val isChosen = candidate.id == linkedParentMediaId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isChosen) AccentGold.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
-                                        .clickable {
-                                            linkedParentMediaId = candidate.id
-                                            if (linkedSeasonNumberStr.isBlank()) {
-                                                linkedSeasonNumberStr = "2"
-                                            }
-                                            showParentPickerDialog = false
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = candidate.title,
-                                            color = if (isChosen) AccentGold else TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = candidate.mediaType.displayName,
-                                            color = TextMuted,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    if (isChosen) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = AccentGold,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+            } else {
+                onUpdateDraftPhoto(sel)
+            }
+        },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun CustomEntryParentPickerDialog(
+    linkableSeries: List<MediaItemEntity>,
+    existingItemId: Long?,
+    parentPickerQuery: String,
+    onQueryChange: (String) -> Unit,
+    linkedParentMediaId: Long?,
+    fieldColors: androidx.compose.material3.TextFieldColors,
+    onSelectParent: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dialogParents = remember(linkableSeries, existingItemId, parentPickerQuery) {
+        val q = parentPickerQuery.trim()
+        linkableSeries.filter { s ->
+            s.id > 0L &&
+                s.id != existingItemId &&
+                s.linkedParentMediaId == null &&
+                (q.isEmpty() || s.title.contains(q, ignoreCase = true) || s.mediaType.displayName.contains(q, ignoreCase = true))
+        }.take(80)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141418),
+        title = {
+            Text(
+                text = "Select Parent Series",
+                color = TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = parentPickerQuery,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text("Search your library...", color = TextMuted) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (dialogParents.isEmpty()) {
+                        Text(
+                            text = "No matching library titles found",
+                            color = TextMuted,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        dialogParents.forEach { candidate ->
+                            val isChosen = candidate.id == linkedParentMediaId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isChosen) AccentGold.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                    .clickable { onSelectParent(candidate.id) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = candidate.title,
+                                        color = if (isChosen) AccentGold else TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = candidate.mediaType.displayName,
+                                        color = TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (isChosen) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = AccentGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showParentPickerDialog = false }) {
-                    Text("Close", color = AccentGold)
-                }
             }
-        )
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = AccentGold)
+            }
+        }
+    )
 }

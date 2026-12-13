@@ -569,304 +569,41 @@ fun LocalBooksSettingsScreen(
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-            // Section 2: External Reader Progress Sync
-            Text(
-                text = "EXTERNAL READER PROGRESS SYNC",
-                color = TextMuted,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.9.sp,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp)
-            )
-
-            // Moon+ Reader Pro (.Moon+) folder row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Moon+ Reader Pro (.Moon+)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = settings.moonSyncFolderName ?: "Not linked yet",
-                        color = if (settings.moonSyncFolderUri != null) TextSecondary else TextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (settings.moonSyncFolderUri != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable(enabled = !isSyncingMoon) {
-                                scope.launch {
-                                    isSyncingMoon = true
-                                    localStatusText = "Syncing Moon+ Reader Pro..."
-                                    val res = runCatching {
-                                        MoonReaderSyncParser.syncFromMoonFolder(
-                                            context,
-                                            settings.moonSyncFolderUri!!,
-                                            repository,
-                                            prefManager
-                                        )
-                                    }.getOrNull()
-                                    if (res != null) {
-                                        moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
-                                        prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
-                                        localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
-                                    }
-                                    isSyncingMoon = false
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        if (isSyncingMoon) {
-                            CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                        } else {
-                            Text("Sync Now", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            LocalBooksMoonSyncSection(
+                settings = settings,
+                prefManager = prefManager,
+                isSyncingMoon = isSyncingMoon,
+                moonShelfCount = moonShelfCount,
+                onSyncMoonNow = {
+                    scope.launch {
+                        isSyncingMoon = true
+                        localStatusText = "Syncing Moon+ Reader Pro..."
+                        val res = runCatching {
+                            MoonReaderSyncParser.syncFromMoonFolder(
+                                context,
+                                settings.moonSyncFolderUri!!,
+                                repository,
+                                prefManager
+                            )
+                        }.getOrNull()
+                        if (res != null) {
+                            moonShelfCount = MoonReaderSyncParser.loadMoonShelfBooks(context).size
+                            prefManager.updateLocalBooksSettings { it.copy(moonLastSyncedMs = System.currentTimeMillis()) }
+                            localStatusText = "Synced: ${res.shelfBooksFound} Moon+ books \u00B7 ${res.matchedBooks} matched \u00B7 ${res.updatedEntries} updated"
                         }
+                        isSyncingMoon = false
                     }
+                },
+                onPickMoonFolder = { pickMoonFolderLauncher.launch(null) },
+                onImportMrpro = { importMrproLauncher.launch(arrayOf("*/*")) },
+                onStatusMessage = { localStatusText = it },
+                onUpdateSettings = { transform ->
+                    scope.launch { prefManager.updateLocalBooksSettings(transform) }
+                },
+                onSetFilterByMoonShelf = { on ->
+                    scope.launch { prefManager.setLocalEpubFilterByMoonShelf(on) }
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { pickMoonFolderLauncher.launch(null) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = if (settings.moonSyncFolderUri != null) "Change" else "Link",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
             )
-
-            // Direct .mrpro Backup Import (works straight from Google Drive via OpenDocument!)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !isSyncingMoon) {
-                        importMrproLauncher.launch(arrayOf("*/*"))
-                    }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Import .mrpro Backup File", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Pick from device or Google Drive", color = TextMuted, fontSize = 12.sp)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Text("Import", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-
-            val filterByMoonShelf by prefManager.localEpubFilterByMoonShelf.collectAsState(initial = false)
-
-            // Only Include Books in Moon+ Reader Shelf
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Only include books in Moon+ Reader",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (moonShelfCount > 0) {
-                            "$moonShelfCount books detected from your latest backup"
-                        } else {
-                            "Import a .mrpro backup first to filter your Books folder"
-                        },
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Switch(
-                    checked = filterByMoonShelf,
-                    enabled = moonShelfCount > 0 || filterByMoonShelf,
-                    onCheckedChange = { on ->
-                        scope.launch { prefManager.setLocalEpubFilterByMoonShelf(on) }
-                        localStatusText = "Tap Rescan above to apply the Moon+ Reader filter"
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-
-            // Sync Moon+ Shelves as Categories
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Sync Moon+ Shelves & Groups",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Syncs Moon+ custom shelves as Library Categories and Moon+ book groups as Library Groups",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Switch(
-                    checked = settings.syncMoonShelvesAsCategories,
-                    onCheckedChange = { on ->
-                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(syncMoonShelvesAsCategories = on) } }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-
-            // Auto-Sync on Startup & Return
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Auto-Sync on Startup & Return",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Quietly updates progress and shelves in the background",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Switch(
-                    checked = settings.autoSyncOnReturn,
-                    onCheckedChange = { on ->
-                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(autoSyncOnReturn = on) } }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-
-            // Hide Sync Loading Banner (errors still appear)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Hide Sync Loading Banner",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Hides the top syncing bar during background syncs; errors still appear",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Switch(
-                    checked = settings.hideSyncLoadingBanner,
-                    onCheckedChange = { on ->
-                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(hideSyncLoadingBanner = on) } }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-
-            // Default EPUB Reader
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-                Text("Default EPUB Reader", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    InlineUnderlineChoice(
-                        label = "Moon+ Reader Pro",
-                        selected = settings.preferMoonReader,
-                        onClick = {
-                            scope.launch { prefManager.updateLocalBooksSettings { it.copy(preferMoonReader = true) } }
-                        }
-                    )
-                    InlineUnderlineChoice(
-                        label = "System Chooser",
-                        selected = !settings.preferMoonReader,
-                        onClick = {
-                            scope.launch { prefManager.updateLocalBooksSettings { it.copy(preferMoonReader = false) } }
-                        }
-                    )
-                }
-            }
         }
     }
 
@@ -883,6 +620,280 @@ fun LocalBooksSettingsScreen(
                 scope.launch { prefManager.updateLocalBooksSettings { it.copy(hasSeenLocalBooksTutorial = true) } }
             }
         )
+    }
+}
+
+@Composable
+private fun LocalBooksMoonSyncSection(
+    settings: LocalBooksSettings,
+    prefManager: com.omnitrack.app.data.preferences.PreferenceManager,
+    isSyncingMoon: Boolean,
+    moonShelfCount: Int,
+    onSyncMoonNow: () -> Unit,
+    onPickMoonFolder: () -> Unit,
+    onImportMrpro: () -> Unit,
+    onStatusMessage: (String) -> Unit,
+    onUpdateSettings: ((LocalBooksSettings) -> LocalBooksSettings) -> Unit,
+    onSetFilterByMoonShelf: (Boolean) -> Unit
+) {
+    Text(
+        text = "EXTERNAL READER PROGRESS SYNC",
+        color = TextMuted,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.9.sp,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Moon+ Reader Pro (.Moon+)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = settings.moonSyncFolderName ?: "Not linked yet",
+                color = if (settings.moonSyncFolderUri != null) TextSecondary else TextMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (settings.moonSyncFolderUri != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(enabled = !isSyncingMoon, onClick = onSyncMoonNow)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                if (isSyncingMoon) {
+                    CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                } else {
+                    Text("Sync Now", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickable(onClick = onPickMoonFolder)
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = if (settings.moonSyncFolderUri != null) "Change" else "Link",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isSyncingMoon, onClick = onImportMrpro)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Import .mrpro Backup File", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Pick from device or Google Drive", color = TextMuted, fontSize = 12.sp)
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text("Import", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    val filterByMoonShelf by prefManager.localEpubFilterByMoonShelf.collectAsState(initial = false)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Only include books in Moon+ Reader",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = if (moonShelfCount > 0) {
+                    "$moonShelfCount books detected from your latest backup"
+                } else {
+                    "Import a .mrpro backup first to filter your Books folder"
+                },
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = filterByMoonShelf,
+            enabled = moonShelfCount > 0 || filterByMoonShelf,
+            onCheckedChange = { on ->
+                onSetFilterByMoonShelf(on)
+                onStatusMessage("Tap Rescan above to apply the Moon+ Reader filter")
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Sync Moon+ Shelves & Groups",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Syncs Moon+ custom shelves as Library Categories and Moon+ book groups as Library Groups",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = settings.syncMoonShelvesAsCategories,
+            onCheckedChange = { on -> onUpdateSettings { it.copy(syncMoonShelvesAsCategories = on) } },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Auto-Sync on Startup & Return",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Quietly updates progress and shelves in the background",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = settings.autoSyncOnReturn,
+            onCheckedChange = { on -> onUpdateSettings { it.copy(autoSyncOnReturn = on) } },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Hide Sync Loading Banner",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Hides the top syncing bar during background syncs; errors still appear",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = settings.hideSyncLoadingBanner,
+            onCheckedChange = { on -> onUpdateSettings { it.copy(hideSyncLoadingBanner = on) } },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Text("Default EPUB Reader", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            InlineUnderlineChoice(
+                label = "Moon+ Reader Pro",
+                selected = settings.preferMoonReader,
+                onClick = { onUpdateSettings { it.copy(preferMoonReader = true) } }
+            )
+            InlineUnderlineChoice(
+                label = "System Chooser",
+                selected = !settings.preferMoonReader,
+                onClick = { onUpdateSettings { it.copy(preferMoonReader = false) } }
+            )
+        }
     }
 }
 

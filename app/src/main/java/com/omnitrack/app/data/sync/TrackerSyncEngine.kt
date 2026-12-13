@@ -374,6 +374,7 @@ class TrackerSyncEngine(
                 }
             }
             if (targets.isEmpty()) {
+                AppLogger.d("TrackerSync", "pushItemToTrackers '${item.title}': skipped (no signed-in & bound trackers)")
                 return@withLock listOf(TrackerSyncOutcome("NONE", false, null, "No signed-in & bound trackers selected"))
             }
 
@@ -389,6 +390,10 @@ class TrackerSyncEngine(
                                 outcome = pushSingleTrackerInternal(key, item, tokens, null)
                             }
                         }
+                        AppLogger.i(
+                            "TrackerSync",
+                            "service=$key op=push title='${item.title}' ok=${outcome.success} http=${outcome.httpCode ?: "-"} msg=${outcome.message}"
+                        )
                         outcome
                     }
                 }.awaitAll()

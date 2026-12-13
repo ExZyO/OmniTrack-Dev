@@ -121,6 +121,138 @@ private fun resolveDocumentMeta(context: Context, uri: Uri): Pair<String, Long?>
     return resolvedName to fileSize
 }
 
+@Composable
+private fun BackupCreateTabContent(
+    createOptions: BackupModuleOptions,
+    onCreateOptionsChange: (BackupModuleOptions) -> Unit,
+    createCredentialsPassword: String,
+    onPasswordChange: (String) -> Unit,
+    showCreatePassword: Boolean,
+    onToggleShowPassword: () -> Unit,
+    isProcessing: Boolean,
+    anyCreateSelected: Boolean,
+    onLaunchExport: (String) -> Unit
+) {
+    // Quick Presets Row
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "PRESETS",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            color = TextSecondary,
+            letterSpacing = 1.sp,
+            modifier = Modifier.weight(1f)
+        )
+        PresetPill(
+            label = "Select All (1-File Full)",
+            isSelected = createOptions.includeLibrary &&
+                createOptions.includeSubEntries &&
+                createOptions.includeSettings &&
+                createOptions.includeCredentials &&
+                createOptions.includeCustomArtwork &&
+                createOptions.includeCachedCovers,
+            onClick = {
+                onCreateOptionsChange(
+                    BackupModuleOptions(
+                        includeLibrary = true,
+                        includeSubEntries = true,
+                        includeSettings = true,
+                        includeCredentials = true,
+                        includeCustomArtwork = true,
+                        includeCachedCovers = true
+                    )
+                )
+            }
+        )
+        PresetPill(
+            label = "Essential",
+            isSelected = createOptions.includeLibrary &&
+                createOptions.includeSubEntries &&
+                createOptions.includeSettings &&
+                createOptions.includeCredentials &&
+                createOptions.includeCustomArtwork &&
+                !createOptions.includeCachedCovers,
+            onClick = {
+                onCreateOptionsChange(
+                    BackupModuleOptions(
+                        includeLibrary = true,
+                        includeSubEntries = true,
+                        includeSettings = true,
+                        includeCredentials = true,
+                        includeCustomArtwork = true,
+                        includeCachedCovers = false
+                    )
+                )
+            }
+        )
+    }
+
+    // Create Module Toggles
+    BackupModuleList(
+        options = createOptions,
+        onChange = onCreateOptionsChange
+    )
+
+    if (createOptions.includeCredentials) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = createCredentialsPassword,
+                onValueChange = onPasswordChange,
+                label = { Text("Optional Password", fontSize = 12.sp) },
+                placeholder = { Text("Leave blank for no password (any length)", fontSize = 12.sp) },
+                singleLine = true,
+                visualTransformation = if (showCreatePassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = onToggleShowPassword) {
+                        Icon(
+                            imageVector = if (showCreatePassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showCreatePassword) "Hide password" else "Show password",
+                            tint = TextSecondary
+                        )
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = AccentGold,
+                    unfocusedBorderColor = GlassBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    focusedLabelColor = AccentGold,
+                    unfocusedLabelColor = TextSecondary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    Button(
+        onClick = {
+            val timestamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date())
+            onLaunchExport("omnitrack_backup_$timestamp.omnibk")
+        },
+        enabled = !isProcessing && anyCreateSelected,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AccentGold,
+            contentColor = AmoledBlack
+        )
+    ) {
+        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "Create .omnibk Backup",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupRestoreSheet(
@@ -445,120 +577,17 @@ fun BackupRestoreSheet(
             }
 
             if (selectedTab == 0) {
-                // Quick Presets Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "PRESETS",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        color = TextSecondary,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PresetPill(
-                        label = "Select All (1-File Full)",
-                        isSelected = createOptions.includeLibrary &&
-                            createOptions.includeSubEntries &&
-                            createOptions.includeSettings &&
-                            createOptions.includeCredentials &&
-                            createOptions.includeCustomArtwork &&
-                            createOptions.includeCachedCovers,
-                        onClick = {
-                            createOptions = BackupModuleOptions(
-                                includeLibrary = true,
-                                includeSubEntries = true,
-                                includeSettings = true,
-                                includeCredentials = true,
-                                includeCustomArtwork = true,
-                                includeCachedCovers = true
-                            )
-                        }
-                    )
-                    PresetPill(
-                        label = "Essential",
-                        isSelected = createOptions.includeLibrary &&
-                            createOptions.includeSubEntries &&
-                            createOptions.includeSettings &&
-                            createOptions.includeCredentials &&
-                            createOptions.includeCustomArtwork &&
-                            !createOptions.includeCachedCovers,
-                        onClick = {
-                            createOptions = BackupModuleOptions(
-                                includeLibrary = true,
-                                includeSubEntries = true,
-                                includeSettings = true,
-                                includeCredentials = true,
-                                includeCustomArtwork = true,
-                                includeCachedCovers = false
-                            )
-                        }
-                    )
-                }
-
-                // Create Module Toggles
-                BackupModuleList(
-                    options = createOptions,
-                    onChange = { createOptions = it }
+                BackupCreateTabContent(
+                    createOptions = createOptions,
+                    onCreateOptionsChange = { createOptions = it },
+                    createCredentialsPassword = createCredentialsPassword,
+                    onPasswordChange = { createCredentialsPassword = it },
+                    showCreatePassword = showCreatePassword,
+                    onToggleShowPassword = { showCreatePassword = !showCreatePassword },
+                    isProcessing = isProcessing,
+                    anyCreateSelected = anyCreateSelected,
+                    onLaunchExport = { filename -> exportFileLauncher.launch(filename) }
                 )
-
-                if (createOptions.includeCredentials) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = createCredentialsPassword,
-                            onValueChange = { createCredentialsPassword = it },
-                            label = { Text("Optional Password", fontSize = 12.sp) },
-                            placeholder = { Text("Leave blank for no password (any length)", fontSize = 12.sp) },
-                            singleLine = true,
-                            visualTransformation = if (showCreatePassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showCreatePassword = !showCreatePassword }) {
-                                    Icon(
-                                        imageVector = if (showCreatePassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (showCreatePassword) "Hide password" else "Show password",
-                                        tint = TextSecondary
-                                    )
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AccentGold,
-                                unfocusedBorderColor = GlassBorder,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                focusedLabelColor = AccentGold,
-                                unfocusedLabelColor = TextSecondary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                    Button(
-                        onClick = {
-                            val timestamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date())
-                            exportFileLauncher.launch("omnitrack_backup_$timestamp.omnibk")
-                        },
-                        enabled = !isProcessing && anyCreateSelected,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentGold,
-                            contentColor = AmoledBlack
-                        )
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Create .omnibk Backup",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
             } else if (selectedTab == 1) {
                 // Restore Tab: File Picker
                 Row(

@@ -203,7 +203,7 @@ class ArtworkWaterfallRepository(
             val snapshot = synchronized(lock) {
                 for (cand in cleaned) {
                     val prev = accumulated[cand.url]
-                    if (prev == null || (cand.sourceName != "Default" && prev.sourceName == "Default")) {
+                    if (prev == null) {
                         accumulated[cand.url] = cand
                     }
                 }
@@ -241,18 +241,31 @@ class ArtworkWaterfallRepository(
         val igdbSecret = preferenceManager?.igdbClientSecret?.firstOrNull()?.ifBlank { null }
 
         fun CoroutineScope.launchProvider(
+            providerName: String,
             timeoutMs: Long = 4500L,
             block: suspend () -> List<ArtworkCandidate>
         ) = launch {
-            val batch = withTimeoutOrNull(timeoutMs) {
+            val startMs = System.currentTimeMillis()
+            var errorMsg: String? = null
+            val result = withTimeoutOrNull(timeoutMs) {
                 try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    errorMsg = e.javaClass.simpleName + ": " + (e.message ?: "unknown")
                     emptyList()
                 }
-            }.orEmpty()
+            }
+            val elapsedMs = System.currentTimeMillis() - startMs
+            if (result == null) {
+                com.omnitrack.app.util.AppLogger.d("ArtworkWaterfall", "$providerName [$mediaType '$clean']: TIMEOUT (${elapsedMs}ms)")
+            } else if (errorMsg != null) {
+                com.omnitrack.app.util.AppLogger.d("ArtworkWaterfall", "$providerName [$mediaType '$clean']: ERROR $errorMsg (${elapsedMs}ms)")
+            } else {
+                com.omnitrack.app.util.AppLogger.d("ArtworkWaterfall", "$providerName [$mediaType '$clean']: count=${result.size} (${elapsedMs}ms)")
+            }
+            val batch = result.orEmpty()
             if (batch.isNotEmpty()) {
                 mergeAndEmit(batch)
             }
@@ -318,18 +331,18 @@ class ArtworkWaterfallRepository(
 
                     if (mediaType == MediaType.NOVEL) {
                         val hcToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken
-                        launchProvider { fetchAppleBooksCovers(title, bookAuthor) }
-                        launchProvider { fetchOpenLibraryEditionCovers(title, openLibraryId) }
-                        launchProvider { fetchGoogleBooksCovers(title) }
+                        launchProvider("AppleBooks") { fetchAppleBooksCovers(title, bookAuthor) }
+                        launchProvider("OpenLibrary") { fetchOpenLibraryEditionCovers(title, openLibraryId) }
+                        launchProvider("GoogleBooks") { fetchGoogleBooksCovers(title) }
                         if (hcToken.isNotBlank()) {
-                            launchProvider { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
+                            launchProvider("Hardcover") { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
                         }
-                        launchProvider { fetchRanobeDbCovers(clean, effNative) }
+                        launchProvider("RanobeDB") { fetchRanobeDbCovers(clean, effNative) }
                         if (bridge.candidates.none { it.isBanner }) {
-                            launchProvider { fetchAniListAdaptationBanners(clean, effNative ?: wdNative?.firstOrNull()) }
+                            launchProvider("AniListAdaptation") { fetchAniListAdaptationBanners(clean, effNative ?: wdNative?.firstOrNull()) }
                         }
                     }
-                    launchProvider {
+                    launchProvider("MangaDex") {
                         fetchMangaDexCovers(
                             rawTitle = clean,
                             altTitle = altMangaDexTitle,
@@ -339,24 +352,24 @@ class ArtworkWaterfallRepository(
                         )
                     }
                     if (japaneseQuery != null && !containsHangul(japaneseQuery) && effOrigin != "KR" && effOrigin != "CN") {
-                        launchProvider { fetchBookWalkerCovers(japaneseQuery) }
+                        launchProvider("BookWalker") { fetchBookWalkerCovers(japaneseQuery) }
                     }
-                    launchProvider { fetchBangumiCovers(japaneseQuery ?: chineseQuery ?: koreanQuery ?: clean, type = 1) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(japaneseQuery ?: chineseQuery ?: koreanQuery ?: clean, type = 1) }
                     if (koreanQuery != null) {
                         val globalQuery = listOfNotNull(
                             bridge.englishTitle,
                             effRomaji,
                             clean
                         ).firstOrNull { !containsHangul(it) }
-                        launchProvider { fetchNaverWebtoonCovers(koreanQuery, globalQuery) }
+                        launchProvider("NaverWebtoon") { fetchNaverWebtoonCovers(koreanQuery, globalQuery) }
                     }
                     if (chineseQuery != null) {
-                        launchProvider { fetchKuaikanCovers(chineseQuery) }
+                        launchProvider("Kuaikan") { fetchKuaikanCovers(chineseQuery) }
                     }
-                    launchProvider { fetchKitsuCovers(clean, isAnime = false) }
-                    launchProvider { fetchComickCovers(clean) }
+                    launchProvider("Kitsu") { fetchKitsuCovers(clean, isAnime = false) }
+                    launchProvider("Comick") { fetchComickCovers(clean) }
                     if (effMalId != null && effMalId > 0) {
-                        launchProvider { fetchJikanMangaPictures(effMalId) }
+                        launchProvider("Jikan") { fetchJikanMangaPictures(effMalId) }
                     }
                 }
 
@@ -372,9 +385,9 @@ class ArtworkWaterfallRepository(
                     if (bridge.candidates.isNotEmpty()) {
                         mergeAndEmit(bridge.candidates)
                     }
-                    launchProvider { fetchBangumiCovers(bridge.nativeTitle ?: bridge.romajiTitle ?: clean, type = 2) }
-                    launchProvider { fetchKitsuCovers(clean, isAnime = true) }
-                    launchProvider {
+                    launchProvider("Bangumi") { fetchBangumiCovers(bridge.nativeTitle ?: bridge.romajiTitle ?: clean, type = 2) }
+                    launchProvider("Kitsu") { fetchKitsuCovers(clean, isAnime = true) }
+                    launchProvider("MangaDex") {
                         fetchMangaDexCovers(
                             rawTitle = clean,
                             altTitle = bridge.romajiTitle ?: romajiTitle,
@@ -383,41 +396,41 @@ class ArtworkWaterfallRepository(
                             mangadexId = mangadexId
                         )
                     }
-                    launchProvider { fetchTmdbArtwork(clean, isMovie = false) }
+                    launchProvider("TMDB") { fetchTmdbArtwork(clean, isMovie = false) }
                 }
 
                 MediaType.BOOK -> {
-                    launchProvider { fetchAppleBooksCovers(title, bookAuthor) }
-                    launchProvider { fetchOpenLibraryEditionCovers(title, openLibraryId) }
-                    launchProvider { fetchWikimediaBookIllustrations(title, bookAuthor) }
+                    launchProvider("AppleBooks") { fetchAppleBooksCovers(title, bookAuthor) }
+                    launchProvider("OpenLibrary") { fetchOpenLibraryEditionCovers(title, openLibraryId) }
+                    launchProvider("Wikimedia") { fetchWikimediaBookIllustrations(title, bookAuthor) }
                     val hcToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken
                     if (hcToken.isNotBlank()) {
-                        launchProvider { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
+                        launchProvider("Hardcover") { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
                     }
-                    launchProvider { fetchGoogleBooksCovers(title) }
+                    launchProvider("GoogleBooks") { fetchGoogleBooksCovers(title) }
                 }
 
                 MediaType.COMIC -> {
-                    launchProvider {
+                    launchProvider("ComicSources") {
                         com.omnitrack.app.data.enrichment.ComicEnrichmentSource(client)
                             .fetchComicArtworkCandidates(title, comicVineId, openLibraryId)
                     }
                 }
 
                 MediaType.SHOW, MediaType.MOVIE -> {
-                    launchProvider { fetchTvMazeCovers(title) }
-                    launchProvider { fetchBangumiCovers(title, type = 2) }
-                    launchProvider { fetchTmdbArtwork(title, isMovie = (mediaType == MediaType.MOVIE)) }
+                    launchProvider("TVMaze") { fetchTvMazeCovers(title) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(title, type = 2) }
+                    launchProvider("TMDB") { fetchTmdbArtwork(title, isMovie = (mediaType == MediaType.MOVIE)) }
                 }
 
                 MediaType.GAME -> {
-                    launchProvider { fetchSteamCovers(title, steamAppId) }
-                    launchProvider { fetchBangumiCovers(nativeTitle ?: romajiTitle ?: title, type = 4) }
+                    launchProvider("Steam") { fetchSteamCovers(title, steamAppId) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(nativeTitle ?: romajiTitle ?: title, type = 4) }
                     if (!sgdbKey.isNullOrBlank()) {
-                        launchProvider { fetchSteamGridDbArtwork(title, steamAppId, sgdbKey) }
+                        launchProvider("SteamGridDB") { fetchSteamGridDbArtwork(title, steamAppId, sgdbKey) }
                     }
                     if (!igdbId.isNullOrBlank() && !igdbSecret.isNullOrBlank()) {
-                        launchProvider {
+                        launchProvider("IGDB") {
                             IgdbApiClient(client).fetchGameArtwork(igdbId, igdbSecret, title, null)
                                 ?.toArtworkCandidates().orEmpty()
                         }
@@ -435,14 +448,14 @@ class ArtworkWaterfallRepository(
                         ?: clean
                     val bestNative = nativeTitle?.takeIf { it.isNotBlank() } ?: vndbBundle?.nativeTitle
 
-                    launchProvider { fetchSteamCovers(bestEnTitle) }
-                    launchProvider { fetchAniListAdaptationBanners(bestEnTitle, bestNative) }
-                    launchProvider { fetchBangumiCovers(bestNative ?: romajiTitle ?: clean, type = 4) }
+                    launchProvider("Steam") { fetchSteamCovers(bestEnTitle) }
+                    launchProvider("AniListAdaptation") { fetchAniListAdaptationBanners(bestEnTitle, bestNative) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(bestNative ?: romajiTitle ?: clean, type = 4) }
                     if (!sgdbKey.isNullOrBlank()) {
-                        launchProvider { fetchSteamGridDbArtwork(bestEnTitle, vndbBundle?.steamAppId, sgdbKey) }
+                        launchProvider("SteamGridDB") { fetchSteamGridDbArtwork(bestEnTitle, vndbBundle?.steamAppId, sgdbKey) }
                     }
                     if (!igdbId.isNullOrBlank() && !igdbSecret.isNullOrBlank()) {
-                        launchProvider {
+                        launchProvider("IGDB") {
                             IgdbApiClient(client).fetchGameArtwork(igdbId, igdbSecret, bestEnTitle, vndbBundle?.igdbSlug)
                                 ?.toArtworkCandidates().orEmpty()
                         }
@@ -451,23 +464,23 @@ class ArtworkWaterfallRepository(
 
                 MediaType.FANFICTION -> {
                     val fandomQuery = clean.ifBlank { title }
-                    launchProvider { fetchAniListCovers(fandomQuery, isAnime = true) }
-                    launchProvider { fetchAniListCovers(fandomQuery, isAnime = false) }
-                    launchProvider { fetchTmdbArtwork(fandomQuery, isMovie = false) }
-                    launchProvider { fetchTmdbArtwork(fandomQuery, isMovie = true) }
-                    launchProvider { fetchBangumiCovers(fandomQuery, type = 1) }
+                    launchProvider("AniListAnime") { fetchAniListCovers(fandomQuery, isAnime = true) }
+                    launchProvider("AniListManga") { fetchAniListCovers(fandomQuery, isAnime = false) }
+                    launchProvider("TMDBShow") { fetchTmdbArtwork(fandomQuery, isMovie = false) }
+                    launchProvider("TMDBMovie") { fetchTmdbArtwork(fandomQuery, isMovie = true) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(fandomQuery, type = 1) }
                     if (!sgdbKey.isNullOrBlank()) {
-                        launchProvider { fetchSteamGridDbArtwork(fandomQuery, null, sgdbKey) }
+                        launchProvider("SteamGridDB") { fetchSteamGridDbArtwork(fandomQuery, null, sgdbKey) }
                     }
-                    launchProvider { fetchOpenLibraryEditionCovers(fandomQuery, null) }
+                    launchProvider("OpenLibrary") { fetchOpenLibraryEditionCovers(fandomQuery, null) }
                 }
 
                 MediaType.ALL -> {
-                    launchProvider { fetchAniListCovers(title, isAnime = true) }
-                    launchProvider { fetchTvMazeCovers(title) }
-                    launchProvider { fetchSteamCovers(title) }
-                    launchProvider { fetchBangumiCovers(title, type = 1) }
-                    launchProvider { fetchTmdbArtwork(title, isMovie = true) }
+                    launchProvider("AniList") { fetchAniListCovers(title, isAnime = true) }
+                    launchProvider("TVMaze") { fetchTvMazeCovers(title) }
+                    launchProvider("Steam") { fetchSteamCovers(title) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(title, type = 1) }
+                    launchProvider("TMDB") { fetchTmdbArtwork(title, isMovie = true) }
                 }
             }
         }

@@ -272,6 +272,7 @@ private class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
     var showDiagnostics by mutableStateOf(false)
     var availableUpdate by mutableStateOf<AppRelease?>(null)
     var showUpdateSheet by mutableStateOf(false)
+    var showDiscordInviteSheet by mutableStateOf(false)
     var showHomeCustomizerSheet by mutableStateOf(false)
     var showDiscoverCustomizerSheet by mutableStateOf(false)
     var showActivityHeatmapSheet by mutableStateOf(false)
@@ -421,6 +422,19 @@ fun HomeScreen(
             modalState.availableUpdate = release
             if (!release.isBuilding) {
                 modalState.showUpdateSheet = true
+            }
+        }
+        val seenDiscord = prefManager.hasSeenDiscordInvitePrompt.firstOrNull() ?: true
+        if (!seenDiscord && !modalState.showUpdateSheet) {
+            modalState.showDiscordInviteSheet = true
+        }
+    }
+
+    LaunchedEffect(modalState.showUpdateSheet) {
+        if (!modalState.showUpdateSheet && !modalState.showDiscordInviteSheet) {
+            val seenDiscord = prefManager.hasSeenDiscordInvitePrompt.firstOrNull() ?: true
+            if (!seenDiscord) {
+                modalState.showDiscordInviteSheet = true
             }
         }
     }
@@ -1196,12 +1210,14 @@ private fun LibraryTabScaffoldContent(
             }
         }
     }
+    var unsearchedTabRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(libraryBaseKey) {
         if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey &&
             viewModel.cachedLibraryUnsearchedItems.keys.containsAll(dynamicTabs.map { it.key })
         ) {
             if (unsearchedItemsByTabKey.isEmpty()) {
                 unsearchedItemsByTabKey.putAll(viewModel.cachedLibraryUnsearchedItems)
+                unsearchedTabRevision++
             }
             return@LaunchedEffect
         }
@@ -1247,12 +1263,14 @@ private fun LibraryTabScaffoldContent(
             }
             computed[tab.key] = list
             unsearchedItemsByTabKey[tab.key] = list
+            unsearchedTabRevision++
         }
         unsearchedItemsByTabKey.keys.toList().forEach { k ->
             if (k !in activeKeySet) unsearchedItemsByTabKey.remove(k)
         }
         viewModel.cachedLibraryUnsearchedKey = libraryBaseKey
         viewModel.cachedLibraryUnsearchedItems = computed
+        unsearchedTabRevision++
     }
 
     val settledTabIndex = pagerState.settledPage.coerceIn(0, (dynamicTabs.size - 1).coerceAtLeast(0))
@@ -1560,12 +1578,22 @@ private fun LibraryTabScaffoldContent(
             libSettings.showTabItemCounts,
             modalState.debouncedSearchQuery,
             libraryBaseKey,
-            unsearchedItemsByTabKey.size
+            unsearchedItemsByTabKey.size,
+            unsearchedTabRevision
         ) {
             value = if (!libSettings.showTabItemCounts) {
                 emptyMap()
             } else if (modalState.debouncedSearchQuery.isBlank()) {
-                unsearchedItemsByTabKey.mapValues { it.value.size }
+                val cachedFallback = if (viewModel.cachedLibraryUnsearchedKey == libraryBaseKey) {
+                    viewModel.cachedLibraryUnsearchedItems
+                } else {
+                    emptyMap()
+                }
+                dynamicTabs.mapNotNull { tab ->
+                    val count = unsearchedItemsByTabKey[tab.key]?.size
+                        ?: cachedFallback[tab.key]?.size
+                    if (count != null) tab.key to count else null
+                }.toMap()
             } else {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     dynamicTabs.associate { tab ->
@@ -2408,6 +2436,20 @@ private fun HomeScreenSecondaryModalsHost(
                 onRoleSelected = { newRole -> viewModel.updateItemArtworkRole(artItem.id, newRole) }
             )
         }
+    }
+
+    if (modalState.showDiscordInviteSheet) {
+        com.omnitrack.app.ui.components.DiscordCommunityBottomSheet(
+            onJoin = {
+                modalState.showDiscordInviteSheet = false
+                coroutineScope.launch { prefManager.setHasSeenDiscordInvitePrompt(true) }
+                com.omnitrack.app.ui.components.openDiscordInvite(context)
+            },
+            onDismiss = {
+                modalState.showDiscordInviteSheet = false
+                coroutineScope.launch { prefManager.setHasSeenDiscordInvitePrompt(true) }
+            }
+        )
     }
 
     if (modalState.showBatchDeleteConfirm) {

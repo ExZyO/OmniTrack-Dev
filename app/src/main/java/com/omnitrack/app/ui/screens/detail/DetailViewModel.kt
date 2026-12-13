@@ -2721,12 +2721,8 @@ class DetailViewModel(
 
     private fun loadRecommendationsAndReviews(item: MediaItemEntity, force: Boolean = false) {
         if (item.isCustomEntry && !force) {
-            if ((item.totalProgress ?: 0.0) > 0.0) {
-                when (item.mediaType) {
-                    MediaType.NOVEL -> launchNovelSeriesFetch(item)
-                    MediaType.MANGA -> launchMangaSeriesFetch(item)
-                    else -> Unit
-                }
+            if (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.MANGA) {
+                populateLocalCustomSeries(item)
             }
             val gen = activeTransitionGen
             markTransitionAuxReady(gen)
@@ -2750,8 +2746,8 @@ class DetailViewModel(
             if (!alreadyActiveOrLoaded) {
                 activeSeriesFetchKey = seriesKey
                 when {
-                    isMangaSeries -> launchMangaSeriesFetch(item)
-                    isNovelSeries -> launchNovelSeriesFetch(item)
+                    isMangaSeries -> launchMangaSeriesFetch(item, allowCustomOnline = force)
+                    isNovelSeries -> launchNovelSeriesFetch(item, allowCustomOnline = force)
                     else -> launchSeriesFetch(item)
                 }
             }
@@ -2941,445 +2937,199 @@ class DetailViewModel(
             }
 
             if (item.mediaType == MediaType.VISUAL_NOVEL) {
-                val sgdbKey = preferenceManager?.steamGridDbApiKey?.firstOrNull()?.ifBlank { null }
-                val igdbClientId = preferenceManager?.igdbClientId?.firstOrNull()?.ifBlank { null }
-                val igdbClientSecret = preferenceManager?.igdbClientSecret?.firstOrNull()?.ifBlank { null }
-                val vnData = visualNovelEnrichmentSource.fetchFullVisualNovelData(
-                    item = item,
-                    steamGridDbApiKey = sgdbKey,
-                    igdbClientId = igdbClientId,
-                    igdbClientSecret = igdbClientSecret
-                )
-                if (!isStillCurrentItem()) return@launch
-                if (vnData != null) {
-                    _vnDetailMeta.value = vnData.vnDetailMeta
-                    _animeCharacters.value = vnData.characters
-                    _animeStaff.value = vnData.staff
-                    _animeRelations.value = vnData.relations
-                    _companies.value = vnData.companies
-                    _tags.value = vnData.tags
-                    _synonyms.value = vnData.synonyms
-                    _externalLinks.value = vnData.externalLinks
-                    _trailers.value = vnData.trailers
-                    if (vnData.discussionComments.isNotEmpty()) {
-                        _discussionComments.value = vnData.discussionComments
-                    }
-                    vnData.englishTitle?.let { _englishTitle.value = it }
-                    vnData.romajiTitle?.let { _romajiTitle.value = it }
-                    vnData.originCountry?.let { _countryOfOrigin.value = it }
-                    vnData.startDate?.let { _startDate.value = it }
-                    vnData.runtimeMinutes?.let { _durationMinutes.value = it }
-                    _format.value = "VISUAL_NOVEL"
-                    if (vnData.bangumiScore != null) {
-                        _novelDetailMeta.value = _novelDetailMeta.value.copy(bangumiScore = vnData.bangumiScore)
-                    }
-                    persistHeroMultiRatings(
-                        item,
-                        CachedMultiRatings(
-                            vndbScore = vnData.vnDetailMeta.vndbScore,
-                            steamPositivePct = vnData.vnDetailMeta.steamPositivePct,
-                            bangumiScore = vnData.bangumiScore,
-                            metacriticScore = vnData.metacriticScore
-                        )
-                    )
-                    if (!vnData.clearLogoUrl.isNullOrBlank()) {
-                        EnrichmentRepository.putCachedClearart(item, vnData.clearLogoUrl)
-                        _heroClearLogoUrl.value = vnData.clearLogoUrl
-                    }
-
-                    val prefLang = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
-                    val preferredTitle = when (prefLang) {
-                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH ->
-                            vnData.englishTitle ?: vnData.romajiTitle ?: vnData.nativeTitle
-                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI ->
-                            vnData.romajiTitle ?: vnData.englishTitle ?: vnData.nativeTitle
-                        com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE ->
-                            vnData.nativeTitle ?: vnData.romajiTitle ?: vnData.englishTitle
-                    }
-                    val knownTitles = listOfNotNull(vnData.englishTitle, vnData.romajiTitle, vnData.nativeTitle)
-                    fun resolveUpdatedTitle(currentTitle: String): String {
-                        val trimmed = currentTitle.trim()
-                        return if (preferredTitle != null && knownTitles.any { it.equals(trimmed, ignoreCase = true) }) {
-                            preferredTitle
-                        } else currentTitle
-                    }
-
-                    if (item.id > 0L) {
-                        val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                        val excluded = latest.excludedArtSet()
-                        val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
-                        val allowedVnBanner = vnData.bannerUrl?.takeUnless {
-                            isArtSourceExcluded(it, excluded, "VNDB") || ArtworkModelResolver.isAutoScreenshotUrl(it)
-                        }
-                        val hasStaleAutoShotBanner = latest.customBannerPath.isNullOrBlank() &&
-                            ArtworkModelResolver.isAutoScreenshotUrl(latest.bannerUrl)
-                        val shouldUpgradeBanner = !bannerDisabled && latest.customBannerPath.isNullOrBlank() && (
-                            (allowedVnBanner != null && (latest.bannerUrl.isNullOrBlank() || hasStaleAutoShotBanner)) ||
-                                hasStaleAutoShotBanner
-                            )
-                        val updated = latest.copy(
-                            title = resolveUpdatedTitle(latest.title),
-                            vndbId = vnData.resolvedVndbId ?: latest.vndbId,
-                            bangumiId = vnData.resolvedBangumiId ?: latest.bangumiId,
-                            nativeTitle = latest.nativeTitle ?: vnData.nativeTitle,
-                            originCountry = vnData.originCountry ?: latest.originCountry,
-                            runtimeMinutes = vnData.runtimeMinutes ?: latest.runtimeMinutes,
-                            contentRating = vnData.contentRating ?: latest.contentRating,
-                            releaseYear = vnData.releaseYear ?: latest.releaseYear,
-                            airStatus = vnData.airStatus ?: latest.airStatus,
-                            studioOrNetwork = vnData.studioOrNetwork ?: latest.studioOrNetwork,
-                            platforms = vnData.platformsSummary ?: latest.platforms,
-                            clearartUrl = vnData.clearLogoUrl ?: latest.clearartUrl,
-                            communityScore = vnData.communityScore ?: latest.communityScore,
-                            metacriticScore = vnData.metacriticScore ?: latest.metacriticScore,
-                            synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
-                            bannerUrl = if (shouldUpgradeBanner) allowedVnBanner else latest.bannerUrl
-                        )
-                        if (isStillCurrentItem() && updated != latest) {
-                            repository.updateMedia(updated)
-                        }
-                        if (isStillCurrentItem()) {
-                            autoSeedVnRoutesIfEmpty(latest.id, vnData.characters)
-                        }
-                    } else if (isStillCurrentItem()) {
-                        val currentPreview = _previewItem.value
-                        if (currentPreview != null) {
-                            val cleanPreviewVnBanner = vnData.bannerUrl?.takeUnless {
-                                ArtworkModelResolver.isAutoScreenshotUrl(it)
-                            }
-                            val previewHasStaleAutoShot = currentPreview.customBannerPath.isNullOrBlank() &&
-                                ArtworkModelResolver.isAutoScreenshotUrl(currentPreview.bannerUrl)
-                            val shouldUpgradePreviewBanner = currentPreview.customBannerPath.isNullOrBlank() && (
-                                (cleanPreviewVnBanner != null && (currentPreview.bannerUrl.isNullOrBlank() || previewHasStaleAutoShot)) ||
-                                    previewHasStaleAutoShot
-                                )
-                            val updatedPreview = currentPreview.copy(
-                                title = resolveUpdatedTitle(currentPreview.title),
-                                vndbId = vnData.resolvedVndbId ?: currentPreview.vndbId,
-                                bangumiId = vnData.resolvedBangumiId ?: currentPreview.bangumiId,
-                                nativeTitle = currentPreview.nativeTitle ?: vnData.nativeTitle,
-                                originCountry = vnData.originCountry ?: currentPreview.originCountry,
-                                runtimeMinutes = vnData.runtimeMinutes ?: currentPreview.runtimeMinutes,
-                                contentRating = vnData.contentRating ?: currentPreview.contentRating,
-                                releaseYear = vnData.releaseYear ?: currentPreview.releaseYear,
-                                airStatus = vnData.airStatus ?: currentPreview.airStatus,
-                                studioOrNetwork = vnData.studioOrNetwork ?: currentPreview.studioOrNetwork,
-                                platforms = vnData.platformsSummary ?: currentPreview.platforms,
-                                clearartUrl = vnData.clearLogoUrl ?: currentPreview.clearartUrl,
-                                communityScore = vnData.communityScore ?: currentPreview.communityScore,
-                                metacriticScore = vnData.metacriticScore ?: currentPreview.metacriticScore,
-                                synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
-                                bannerUrl = if (shouldUpgradePreviewBanner) cleanPreviewVnBanner else currentPreview.bannerUrl
-                            )
-                            _previewItem.value = updatedPreview
-                            _previewStack.update { stack ->
-                                if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
-                            }
-                        }
-                    }
-                }
-                markTransitionAuxReady(auxGen)
-                persistAuxCache()
+                loadVisualNovelAux(item, auxGen, ::isStillCurrentItem, ::persistAuxCache)
                 return@launch
             }
-
             if (item.mediaType == MediaType.GAME) {
-                val igdbClientId = preferenceManager?.igdbClientId?.firstOrNull()?.ifBlank { null }
-                    ?: PreferenceManager.cachedIgdbClientId.ifBlank { null }
-                val igdbClientSecret = preferenceManager?.igdbClientSecret?.firstOrNull()?.ifBlank { null }
-                    ?: PreferenceManager.cachedIgdbClientSecret.ifBlank { null }
-                val sgdbKey = preferenceManager?.steamGridDbApiKey?.firstOrNull()?.ifBlank { null }
-                    ?: PreferenceManager.cachedSteamGridDbApiKey.ifBlank { null }
-                val tokens = trackerTokenManager?.tokens?.firstOrNull()
-                val steamApiKey = tokens?.steamApiKey?.ifBlank { null }
-                val rawSteamId64 = tokens?.steamId64?.ifBlank { null }
-                val steamId64 = if (steamApiKey != null && rawSteamId64 != null) {
-                    com.omnitrack.app.data.sync.TrackerAccountVerifier.resolveSteamId(rawSteamId64, steamApiKey) ?: rawSteamId64
-                } else null
-
-                val gameData = gameEnrichmentSource.fetchFullGameData(
-                    item = item,
-                    igdbClientId = igdbClientId,
-                    igdbClientSecret = igdbClientSecret,
-                    steamGridDbApiKey = sgdbKey,
-                    steamApiKey = steamApiKey,
-                    steamId64 = steamId64
-                )
-                if (!isStillCurrentItem()) return@launch
-
-                if (gameData != null) {
-                    _gameDetailMeta.value = gameData.gameDetailMeta
-                    persistHeroMultiRatings(
-                        item,
-                        CachedMultiRatings(
-                            igdbUserScore = gameData.gameDetailMeta.igdbUserRating,
-                            igdbCriticScore = gameData.gameDetailMeta.igdbCriticRating,
-                            steamPositivePct = gameData.gameDetailMeta.steamPositivePct,
-                            metacriticScore = gameData.metacriticScore ?: gameData.gameDetailMeta.metacriticScore,
-                            bangumiScore = gameData.gameDetailMeta.bangumiScore
-                        )
-                    )
-                    _companies.value = gameData.companies
-                    _animeRelations.value = gameData.relations
-                    _recommendations.value = gameData.similarGames
-                    _tags.value = gameData.tags
-                    _synonyms.value = gameData.synonyms
-                    _externalLinks.value = gameData.externalLinks
-                    _trailers.value = gameData.trailers
-                    gameData.title?.let { _englishTitle.value = it }
-                    gameData.startDate?.let { _startDate.value = it }
-                    gameData.runtimeMinutes?.let { _durationMinutes.value = it }
-                    _format.value = "GAME"
-                    if (gameData.discussionComments.isNotEmpty()) {
-                        _discussionComments.value = gameData.discussionComments
-                    }
-                    if (!gameData.clearLogoUrl.isNullOrBlank()) {
-                        EnrichmentRepository.putCachedClearart(item, gameData.clearLogoUrl)
-                        _heroClearLogoUrl.value = gameData.clearLogoUrl
-                    }
-
-                    if (item.id > 0L) {
-                        val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                        val excluded = latest.excludedArtSet()
-                        val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
-                        val allowedGameBanner = gameData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
-                        val allowedGameCover = gameData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
-                        val shouldUpgradeBanner = !bannerDisabled && latest.customBannerPath.isNullOrBlank() &&
-                            allowedGameBanner != null && (
-                            latest.bannerUrl.isNullOrBlank() ||
-                                (latest.bannerUrl.contains("header.jpg") && !allowedGameBanner.contains("header.jpg"))
-                            )
-                        val shouldUpgradeCover = latest.customCoverPath.isNullOrBlank() &&
-                            (latest.coverUrl.isBlank() || latest.coverUrl.contains("placeholder")) &&
-                            !allowedGameCover.isNullOrBlank()
-                        val nextPlaytime = if (gameData.steamPlaytimeHours != null && gameData.steamPlaytimeHours > latest.playtimeHours) {
-                            gameData.steamPlaytimeHours
-                        } else latest.playtimeHours
-                        val nextProgress = maxOf(latest.currentProgress, nextPlaytime)
-                        val updated = latest.copy(
-                            igdbId = gameData.resolvedIgdbId ?: latest.igdbId,
-                            steamAppId = gameData.resolvedSteamAppId ?: latest.steamAppId,
-                            synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
-                            coverUrl = if (shouldUpgradeCover) allowedGameCover!! else latest.coverUrl,
-                            bannerUrl = if (shouldUpgradeBanner) (allowedGameBanner ?: latest.bannerUrl) else latest.bannerUrl,
-                            clearartUrl = gameData.clearLogoUrl ?: latest.clearartUrl,
-                            communityScore = gameData.communityScore ?: latest.communityScore,
-                            metacriticScore = gameData.metacriticScore ?: latest.metacriticScore,
-                            releaseYear = gameData.releaseYear ?: latest.releaseYear,
-                            contentRating = gameData.contentRating ?: latest.contentRating,
-                            runtimeMinutes = gameData.runtimeMinutes ?: latest.runtimeMinutes,
-                            studioOrNetwork = gameData.studioOrNetwork ?: latest.studioOrNetwork,
-                            platforms = latest.platforms?.takeIf { it.isNotBlank() } ?: gameData.platformsSummary,
-                            steamAchievementsUnlocked = gameData.gameDetailMeta.achievementsUnlocked ?: latest.steamAchievementsUnlocked,
-                            steamAchievementsTotal = gameData.gameDetailMeta.achievementsTotal ?: latest.steamAchievementsTotal,
-                            playtimeHours = nextPlaytime,
-                            currentProgress = nextProgress
-                        )
-                        if (isStillCurrentItem() && updated != latest) {
-                            repository.updateMedia(updated)
-                        }
-                        if (isStillCurrentItem()) {
-                            autoSeedGameEntriesIfEmpty(latest.id, gameData.gameDetailMeta.expansionSeeds)
-                        }
-                    } else if (isStillCurrentItem()) {
-                        val currentPreview = _previewItem.value
-                        if (currentPreview != null) {
-                            val shouldUpgradePreviewBanner = currentPreview.bannerUrl.isNullOrBlank() ||
-                                (currentPreview.bannerUrl.contains("header.jpg") && !gameData.bannerUrl.isNullOrBlank() && !gameData.bannerUrl.contains("header.jpg"))
-                            val updatedPreview = currentPreview.copy(
-                                igdbId = gameData.resolvedIgdbId ?: currentPreview.igdbId,
-                                steamAppId = gameData.resolvedSteamAppId ?: currentPreview.steamAppId,
-                                synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
-                                bannerUrl = if (shouldUpgradePreviewBanner) (gameData.bannerUrl ?: currentPreview.bannerUrl) else currentPreview.bannerUrl,
-                                clearartUrl = gameData.clearLogoUrl ?: currentPreview.clearartUrl,
-                                communityScore = gameData.communityScore ?: currentPreview.communityScore,
-                                metacriticScore = gameData.metacriticScore ?: currentPreview.metacriticScore,
-                                releaseYear = gameData.releaseYear ?: currentPreview.releaseYear,
-                                contentRating = gameData.contentRating ?: currentPreview.contentRating,
-                                runtimeMinutes = gameData.runtimeMinutes ?: currentPreview.runtimeMinutes,
-                                studioOrNetwork = gameData.studioOrNetwork ?: currentPreview.studioOrNetwork,
-                                platforms = currentPreview.platforms?.takeIf { it.isNotBlank() } ?: gameData.platformsSummary,
-                                steamAchievementsUnlocked = gameData.gameDetailMeta.achievementsUnlocked ?: currentPreview.steamAchievementsUnlocked,
-                                steamAchievementsTotal = gameData.gameDetailMeta.achievementsTotal ?: currentPreview.steamAchievementsTotal
-                            )
-                            _previewItem.value = updatedPreview
-                            _previewStack.update { stack ->
-                                if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
-                            }
-                        }
-                    }
-                }
-                markTransitionAuxReady(auxGen)
-                persistAuxCache()
+                loadGameAux(item, auxGen, ::isStillCurrentItem, ::persistAuxCache)
                 return@launch
             }
-
             if (item.mediaType == MediaType.BOOK) {
-                val effectiveTmdbKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
-                    ?: PreferenceManager.cachedTmdbApiKey.trim()
-                val bookData = bookEnrichmentSource.fetchFullBookData(
-                    item = item,
-                    hardcoverToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken,
-                    tmdbApiKey = effectiveTmdbKey
-                )
-                if (!isStillCurrentItem()) return@launch
-                if (bookData != null) {
-                    _bookDetailMeta.value = bookData.bookDetailMeta
-                    persistHeroMultiRatings(
-                        item,
-                        CachedMultiRatings(
-                            hardcoverRating = bookData.bookDetailMeta.hardcoverRating,
-                            openLibraryRating = bookData.bookDetailMeta.openLibraryRating,
-                            appleBooksRating = bookData.bookDetailMeta.appleBooksRating
-                        )
-                    )
-                    if (bookData.tags.isNotEmpty()) _tags.value = bookData.tags
-                    if (bookData.relations.isNotEmpty()) _animeRelations.value = bookData.relations
-                    if (bookData.similarBooks.isNotEmpty()) _recommendations.value = bookData.similarBooks
-                    if (bookData.externalLinks.isNotEmpty()) _externalLinks.value = bookData.externalLinks
-                    _format.value = bookData.literaryFormLabel
-                    _countryOfOrigin.value = bookData.bookDetailMeta.originalLanguage
-                    if (bookData.discussionComments.isNotEmpty() && isStillCurrentItem()) {
-                        _discussionComments.value = bookData.discussionComments
-                    }
-                    if (item.id > 0L) {
-                        val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                        val excluded = latest.excludedArtSet()
-                        val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
-                        val allowedBookBanner = bookData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded, "WIKIMEDIA COMMONS") }
-                        val allowedBookCover = bookData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
-                        val isLocalBook = !latest.localEpubUri.isNullOrBlank() ||
-                            !latest.localEpubFolderId.isNullOrBlank() ||
-                            latest.platform.equals("Local EPUB", ignoreCase = true)
-                        val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
-                            ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
-                        val nextBanner = latest.bannerUrl
-                        val nextCover = latest.coverUrl.takeIf { it.isNotBlank() }
-                            ?: if (!isLocalBook || allowLocalOnlineArt) allowedBookCover.orEmpty() else ""
-                        val updated = latest.copy(
-                            openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId,
-                            hardcoverId = latest.hardcoverId?.takeIf { it.isNotBlank() } ?: bookData.resolvedHardcoverId,
-                            isbn = latest.isbn?.takeIf { it.isNotBlank() } ?: bookData.resolvedIsbn,
-                            bookAuthor = latest.bookAuthor?.takeIf { it.isNotBlank() } ?: bookData.authorName,
-                            bookTranslator = latest.bookTranslator?.takeIf { it.isNotBlank() } ?: bookData.translator,
-                            bookEditionLabel = latest.bookEditionLabel?.takeIf { it.isNotBlank() } ?: bookData.editionName,
-                            studioOrNetwork = latest.studioOrNetwork?.takeIf { it.isNotBlank() } ?: bookData.publisher ?: bookData.authorName,
-                            synopsis = latest.synopsis?.takeIf { it.isNotBlank() && it.length >= (bookData.synopsis?.length ?: 0) }
-                                ?: bookData.synopsis
-                                ?: latest.synopsis,
-                            coverUrl = nextCover,
-                            bannerUrl = nextBanner,
-                            releaseYear = latest.releaseYear?.takeIf { it.isNotBlank() } ?: bookData.releaseYear,
-                            totalProgress = latest.totalProgress ?: bookData.totalPages?.toDouble(),
-                            bookTotalAudioMinutes = latest.bookTotalAudioMinutes ?: bookData.totalAudioMinutes,
-                            communityScore = bookData.communityScore ?: latest.communityScore
-                        )
-                        if (isStillCurrentItem() && updated != latest) {
-                            repository.updateMedia(updated)
-                        }
-                        if (isStillCurrentItem()) {
-                            autoSeedBookEntriesIfEmpty(
-                                mediaId = latest.id,
-                                sectionSeedTitles = bookData.sectionSeedTitles,
-                                form = bookData.bookDetailMeta.literaryForm
-                            )
-                        }
-                    } else if (isStillCurrentItem()) {
-                        val currentPreview = _previewItem.value
-                        if (currentPreview != null) {
-                            val updatedPreview = currentPreview.copy(
-                                openLibraryId = currentPreview.openLibraryId ?: bookData.resolvedOpenLibraryId,
-                                hardcoverId = currentPreview.hardcoverId ?: bookData.resolvedHardcoverId,
-                                isbn = currentPreview.isbn ?: bookData.resolvedIsbn,
-                                bookAuthor = currentPreview.bookAuthor ?: bookData.authorName,
-                                bookTranslator = currentPreview.bookTranslator ?: bookData.translator,
-                                bookEditionLabel = currentPreview.bookEditionLabel ?: bookData.editionName,
-                                studioOrNetwork = currentPreview.studioOrNetwork ?: bookData.publisher ?: bookData.authorName,
-                                synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: bookData.synopsis,
-                                coverUrl = currentPreview.coverUrl.takeIf { it.isNotBlank() } ?: bookData.coverUrl.orEmpty(),
-                                bannerUrl = currentPreview.bannerUrl,
-                                releaseYear = currentPreview.releaseYear ?: bookData.releaseYear,
-                                totalProgress = currentPreview.totalProgress ?: bookData.totalPages?.toDouble(),
-                                bookTotalAudioMinutes = currentPreview.bookTotalAudioMinutes ?: bookData.totalAudioMinutes,
-                                communityScore = bookData.communityScore ?: currentPreview.communityScore
-                            )
-                            _previewItem.value = updatedPreview
-                            _previewStack.update { stack ->
-                                if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
-                            }
-                        }
-                    }
-                }
-                markTransitionAuxReady(auxGen)
-                persistAuxCache()
+                loadBookAux(item, auxGen, ::isStillCurrentItem, ::persistAuxCache)
                 return@launch
             }
-
             if (item.mediaType == MediaType.COMIC) {
-                val comicData = comicEnrichmentSource.fetchFullComicData(item)
-                if (!isStillCurrentItem()) return@launch
-                _comicDetailMeta.value = comicData.comicDetailMeta
+                loadComicAux(item, auxGen, ::isStillCurrentItem, ::persistAuxCache)
+                return@launch
+            }
+            if (item.mediaType == MediaType.FANFICTION ||
+                (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
+            ) {
+                loadFanficAux(item, auxGen, ::isStillCurrentItem, ::persistAuxCache)
+                return@launch
+            }
+            if (item.tmdbId != null) {
+                val (collName, collParts) = loadTmdbAux(
+                    item = item,
+                    tmdbKey = tmdbKey,
+                    recs = recs,
+                    revs = revs,
+                    castMembers = castMembers,
+                    trailerList = trailerList,
+                    compList = compList,
+                    initialCollName = fetchedCollName,
+                    initialCollParts = fetchedCollParts,
+                    isStillCurrentItem = ::isStillCurrentItem,
+                    persistAuxCache = ::persistAuxCache
+                )
+                fetchedCollName = collName
+                fetchedCollParts = collParts
+            }
+            loadAniListAndRemainingAux(
+                item = item,
+                auxGen = auxGen,
+                tmdbKey = tmdbKey,
+                recs = recs,
+                revs = revs,
+                castMembers = castMembers,
+                trailerList = trailerList,
+                compList = compList,
+                fetchedCollName = fetchedCollName,
+                fetchedCollParts = fetchedCollParts,
+                isStillCurrentItem = ::isStillCurrentItem,
+                persistAuxCache = ::persistAuxCache
+            )
+            } finally {
+                markTransitionAuxReady(auxGen)
+            }
+        }
+    }
+
+    private suspend fun loadVisualNovelAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+            val sgdbKey = preferenceManager?.steamGridDbApiKey?.firstOrNull()?.ifBlank { null }
+            val igdbClientId = preferenceManager?.igdbClientId?.firstOrNull()?.ifBlank { null }
+            val igdbClientSecret = preferenceManager?.igdbClientSecret?.firstOrNull()?.ifBlank { null }
+            val vnData = visualNovelEnrichmentSource.fetchFullVisualNovelData(
+                item = item,
+                steamGridDbApiKey = sgdbKey,
+                igdbClientId = igdbClientId,
+                igdbClientSecret = igdbClientSecret
+            )
+            if (!isStillCurrentItem()) return
+            if (vnData != null) {
+                _vnDetailMeta.value = vnData.vnDetailMeta
+                _animeCharacters.value = vnData.characters
+                _animeStaff.value = vnData.staff
+                _animeRelations.value = vnData.relations
+                _companies.value = vnData.companies
+                _tags.value = vnData.tags
+                _synonyms.value = vnData.synonyms
+                _externalLinks.value = vnData.externalLinks
+                _trailers.value = vnData.trailers
+                if (vnData.discussionComments.isNotEmpty()) {
+                    _discussionComments.value = vnData.discussionComments
+                }
+                vnData.englishTitle?.let { _englishTitle.value = it }
+                vnData.romajiTitle?.let { _romajiTitle.value = it }
+                vnData.originCountry?.let { _countryOfOrigin.value = it }
+                vnData.startDate?.let { _startDate.value = it }
+                vnData.runtimeMinutes?.let { _durationMinutes.value = it }
+                _format.value = "VISUAL_NOVEL"
+                if (vnData.bangumiScore != null) {
+                    _novelDetailMeta.value = _novelDetailMeta.value.copy(bangumiScore = vnData.bangumiScore)
+                }
                 persistHeroMultiRatings(
                     item,
                     CachedMultiRatings(
-                        appleBooksRating = comicData.comicDetailMeta.appleBooksRating,
-                        openLibraryRating = comicData.comicDetailMeta.openLibraryRating
+                        vndbScore = vnData.vnDetailMeta.vndbScore,
+                        steamPositivePct = vnData.vnDetailMeta.steamPositivePct,
+                        bangumiScore = vnData.bangumiScore,
+                        metacriticScore = vnData.metacriticScore
                     )
                 )
-                if (comicData.tags.isNotEmpty()) _tags.value = comicData.tags
-                if (comicData.similarComics.isNotEmpty()) _recommendations.value = comicData.similarComics
-                if (comicData.externalLinks.isNotEmpty()) _externalLinks.value = comicData.externalLinks
+                if (!vnData.clearLogoUrl.isNullOrBlank()) {
+                    EnrichmentRepository.putCachedClearart(item, vnData.clearLogoUrl)
+                    _heroClearLogoUrl.value = vnData.clearLogoUrl
+                }
+
+                val prefLang = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                val preferredTitle = when (prefLang) {
+                    com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH ->
+                        vnData.englishTitle ?: vnData.romajiTitle ?: vnData.nativeTitle
+                    com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI ->
+                        vnData.romajiTitle ?: vnData.englishTitle ?: vnData.nativeTitle
+                    com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE ->
+                        vnData.nativeTitle ?: vnData.romajiTitle ?: vnData.englishTitle
+                }
+                val knownTitles = listOfNotNull(vnData.englishTitle, vnData.romajiTitle, vnData.nativeTitle)
+                fun resolveUpdatedTitle(currentTitle: String): String {
+                    val trimmed = currentTitle.trim()
+                    return if (preferredTitle != null && knownTitles.any { it.equals(trimmed, ignoreCase = true) }) {
+                        preferredTitle
+                    } else currentTitle
+                }
+
                 if (item.id > 0L) {
                     val latest = repository.getMediaById(item.id).firstOrNull() ?: item
                     val excluded = latest.excludedArtSet()
                     val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
-                    val allowedComicCover = comicData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
-                    val allowedComicBanner = comicData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
-                    val nextBanner = if (!bannerDisabled && latest.customBannerPath.isNullOrBlank() && latest.bannerUrl.isNullOrBlank()) {
-                        allowedComicBanner
-                    } else {
-                        latest.bannerUrl
+                    val allowedVnBanner = vnData.bannerUrl?.takeUnless {
+                        isArtSourceExcluded(it, excluded, "VNDB") || ArtworkModelResolver.isAutoScreenshotUrl(it)
                     }
-                    val nextCover = latest.coverUrl.takeIf { it.isNotBlank() } ?: allowedComicCover.orEmpty()
+                    val hasStaleAutoShotBanner = latest.customBannerPath.isNullOrBlank() &&
+                        ArtworkModelResolver.isAutoScreenshotUrl(latest.bannerUrl)
+                    val shouldUpgradeBanner = !bannerDisabled && latest.customBannerPath.isNullOrBlank() && (
+                        (allowedVnBanner != null && (latest.bannerUrl.isNullOrBlank() || hasStaleAutoShotBanner)) ||
+                            hasStaleAutoShotBanner
+                        )
                     val updated = latest.copy(
-                        comicVineId = latest.comicVineId ?: comicData.resolvedComicVineId,
-                        metronId = latest.metronId ?: comicData.resolvedMetronId,
-                        openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: comicData.resolvedOpenLibraryId,
-                        comicPublisher = latest.comicPublisher?.takeIf { it.isNotBlank() } ?: comicData.publisher,
-                        studioOrNetwork = latest.studioOrNetwork?.takeIf { it.isNotBlank() } ?: comicData.publisher,
-                        synopsis = latest.synopsis?.takeIf { it.isNotBlank() && it.length >= (comicData.synopsis?.length ?: 0) }
-                            ?: comicData.synopsis
-                            ?: latest.synopsis,
-                        coverUrl = nextCover,
-                        bannerUrl = nextBanner,
-                        releaseYear = latest.releaseYear?.takeIf { it.isNotBlank() } ?: comicData.releaseYear,
-                        totalProgress = latest.totalProgress ?: comicData.totalIssues?.toDouble(),
-                        communityScore = comicData.communityScore ?: latest.communityScore
+                        title = resolveUpdatedTitle(latest.title),
+                        vndbId = vnData.resolvedVndbId ?: latest.vndbId,
+                        bangumiId = vnData.resolvedBangumiId ?: latest.bangumiId,
+                        nativeTitle = latest.nativeTitle ?: vnData.nativeTitle,
+                        originCountry = vnData.originCountry ?: latest.originCountry,
+                        runtimeMinutes = vnData.runtimeMinutes ?: latest.runtimeMinutes,
+                        contentRating = vnData.contentRating ?: latest.contentRating,
+                        releaseYear = vnData.releaseYear ?: latest.releaseYear,
+                        airStatus = vnData.airStatus ?: latest.airStatus,
+                        studioOrNetwork = vnData.studioOrNetwork ?: latest.studioOrNetwork,
+                        platforms = vnData.platformsSummary ?: latest.platforms,
+                        clearartUrl = vnData.clearLogoUrl ?: latest.clearartUrl,
+                        communityScore = vnData.communityScore ?: latest.communityScore,
+                        metacriticScore = vnData.metacriticScore ?: latest.metacriticScore,
+                        synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
+                        bannerUrl = if (shouldUpgradeBanner) allowedVnBanner else latest.bannerUrl
                     )
                     if (isStillCurrentItem() && updated != latest) {
                         repository.updateMedia(updated)
                     }
                     if (isStillCurrentItem()) {
-                        autoSeedComicIssuesIfEmpty(
-                            mediaId = latest.id,
-                            seedIssues = comicData.seedIssues
-                        )
+                        autoSeedVnRoutesIfEmpty(latest.id, vnData.characters)
                     }
                 } else if (isStillCurrentItem()) {
                     val currentPreview = _previewItem.value
                     if (currentPreview != null) {
+                        val cleanPreviewVnBanner = vnData.bannerUrl?.takeUnless {
+                            ArtworkModelResolver.isAutoScreenshotUrl(it)
+                        }
+                        val previewHasStaleAutoShot = currentPreview.customBannerPath.isNullOrBlank() &&
+                            ArtworkModelResolver.isAutoScreenshotUrl(currentPreview.bannerUrl)
+                        val shouldUpgradePreviewBanner = currentPreview.customBannerPath.isNullOrBlank() && (
+                            (cleanPreviewVnBanner != null && (currentPreview.bannerUrl.isNullOrBlank() || previewHasStaleAutoShot)) ||
+                                previewHasStaleAutoShot
+                            )
                         val updatedPreview = currentPreview.copy(
-                            comicVineId = currentPreview.comicVineId ?: comicData.resolvedComicVineId,
-                            metronId = currentPreview.metronId ?: comicData.resolvedMetronId,
-                            openLibraryId = currentPreview.openLibraryId ?: comicData.resolvedOpenLibraryId,
-                            comicPublisher = currentPreview.comicPublisher ?: comicData.publisher,
-                            studioOrNetwork = currentPreview.studioOrNetwork ?: comicData.publisher,
-                            synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: comicData.synopsis,
-                            coverUrl = currentPreview.coverUrl.takeIf { it.isNotBlank() } ?: comicData.coverUrl.orEmpty(),
-                            bannerUrl = currentPreview.bannerUrl?.takeIf { it.isNotBlank() } ?: comicData.bannerUrl,
-                            releaseYear = currentPreview.releaseYear ?: comicData.releaseYear,
-                            totalProgress = currentPreview.totalProgress ?: comicData.totalIssues?.toDouble(),
-                            communityScore = comicData.communityScore ?: currentPreview.communityScore
+                            title = resolveUpdatedTitle(currentPreview.title),
+                            vndbId = vnData.resolvedVndbId ?: currentPreview.vndbId,
+                            bangumiId = vnData.resolvedBangumiId ?: currentPreview.bangumiId,
+                            nativeTitle = currentPreview.nativeTitle ?: vnData.nativeTitle,
+                            originCountry = vnData.originCountry ?: currentPreview.originCountry,
+                            runtimeMinutes = vnData.runtimeMinutes ?: currentPreview.runtimeMinutes,
+                            contentRating = vnData.contentRating ?: currentPreview.contentRating,
+                            releaseYear = vnData.releaseYear ?: currentPreview.releaseYear,
+                            airStatus = vnData.airStatus ?: currentPreview.airStatus,
+                            studioOrNetwork = vnData.studioOrNetwork ?: currentPreview.studioOrNetwork,
+                            platforms = vnData.platformsSummary ?: currentPreview.platforms,
+                            clearartUrl = vnData.clearLogoUrl ?: currentPreview.clearartUrl,
+                            communityScore = vnData.communityScore ?: currentPreview.communityScore,
+                            metacriticScore = vnData.metacriticScore ?: currentPreview.metacriticScore,
+                            synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: vnData.synopsis,
+                            bannerUrl = if (shouldUpgradePreviewBanner) cleanPreviewVnBanner else currentPreview.bannerUrl
                         )
                         _previewItem.value = updatedPreview
                         _previewStack.update { stack ->
@@ -3387,819 +3137,1222 @@ class DetailViewModel(
                         }
                     }
                 }
-                markTransitionAuxReady(auxGen)
-                persistAuxCache()
-                return@launch
             }
+            markTransitionAuxReady(auxGen)
+            persistAuxCache()
+            return
+    }
 
-            if (item.mediaType == MediaType.FANFICTION ||
-                (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
-            ) {
-                val meta = decodeFanficMeta(item.fanficMetaJson)
-                var linkId = 1L
-                val links = buildList {
-                    item.fanficSourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                        val site = FanficSite.fromCode(item.fanficSourceSite)
-                        add(ExternalLinkItem(id = linkId++, url = url, site = site.displayName, type = "FANFICTION"))
+    private suspend fun loadGameAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+            val igdbClientId = preferenceManager?.igdbClientId?.firstOrNull()?.ifBlank { null }
+                ?: PreferenceManager.cachedIgdbClientId.ifBlank { null }
+            val igdbClientSecret = preferenceManager?.igdbClientSecret?.firstOrNull()?.ifBlank { null }
+                ?: PreferenceManager.cachedIgdbClientSecret.ifBlank { null }
+            val sgdbKey = preferenceManager?.steamGridDbApiKey?.firstOrNull()?.ifBlank { null }
+                ?: PreferenceManager.cachedSteamGridDbApiKey.ifBlank { null }
+            val tokens = trackerTokenManager?.tokens?.firstOrNull()
+            val steamApiKey = tokens?.steamApiKey?.ifBlank { null }
+            val rawSteamId64 = tokens?.steamId64?.ifBlank { null }
+            val steamId64 = if (steamApiKey != null && rawSteamId64 != null) {
+                com.omnitrack.app.data.sync.TrackerAccountVerifier.resolveSteamId(rawSteamId64, steamApiKey) ?: rawSteamId64
+            } else null
+
+            val gameData = gameEnrichmentSource.fetchFullGameData(
+                item = item,
+                igdbClientId = igdbClientId,
+                igdbClientSecret = igdbClientSecret,
+                steamGridDbApiKey = sgdbKey,
+                steamApiKey = steamApiKey,
+                steamId64 = steamId64
+            )
+            if (!isStillCurrentItem()) return
+
+            if (gameData != null) {
+                _gameDetailMeta.value = gameData.gameDetailMeta
+                persistHeroMultiRatings(
+                    item,
+                    CachedMultiRatings(
+                        igdbUserScore = gameData.gameDetailMeta.igdbUserRating,
+                        igdbCriticScore = gameData.gameDetailMeta.igdbCriticRating,
+                        steamPositivePct = gameData.gameDetailMeta.steamPositivePct,
+                        metacriticScore = gameData.metacriticScore ?: gameData.gameDetailMeta.metacriticScore,
+                        bangumiScore = gameData.gameDetailMeta.bangumiScore
+                    )
+                )
+                _companies.value = gameData.companies
+                _animeRelations.value = gameData.relations
+                _recommendations.value = gameData.similarGames
+                _tags.value = gameData.tags
+                _synonyms.value = gameData.synonyms
+                _externalLinks.value = gameData.externalLinks
+                _trailers.value = gameData.trailers
+                gameData.title?.let { _englishTitle.value = it }
+                gameData.startDate?.let { _startDate.value = it }
+                gameData.runtimeMinutes?.let { _durationMinutes.value = it }
+                _format.value = "GAME"
+                if (gameData.discussionComments.isNotEmpty()) {
+                    _discussionComments.value = gameData.discussionComments
+                }
+                if (!gameData.clearLogoUrl.isNullOrBlank()) {
+                    EnrichmentRepository.putCachedClearart(item, gameData.clearLogoUrl)
+                    _heroClearLogoUrl.value = gameData.clearLogoUrl
+                }
+
+                if (item.id > 0L) {
+                    val latest = repository.getMediaById(item.id).firstOrNull() ?: item
+                    val excluded = latest.excludedArtSet()
+                    val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
+                    val allowedGameBanner = gameData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                    val allowedGameCover = gameData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                    val shouldUpgradeBanner = !bannerDisabled && latest.customBannerPath.isNullOrBlank() &&
+                        allowedGameBanner != null && (
+                        latest.bannerUrl.isNullOrBlank() ||
+                            (latest.bannerUrl.contains("header.jpg") && !allowedGameBanner.contains("header.jpg"))
+                        )
+                    val shouldUpgradeCover = latest.customCoverPath.isNullOrBlank() &&
+                        (latest.coverUrl.isBlank() || latest.coverUrl.contains("placeholder")) &&
+                        !allowedGameCover.isNullOrBlank()
+                    val nextPlaytime = if (gameData.steamPlaytimeHours != null && gameData.steamPlaytimeHours > latest.playtimeHours) {
+                        gameData.steamPlaytimeHours
+                    } else latest.playtimeHours
+                    val nextProgress = maxOf(latest.currentProgress, nextPlaytime)
+                    val updated = latest.copy(
+                        igdbId = gameData.resolvedIgdbId ?: latest.igdbId,
+                        steamAppId = gameData.resolvedSteamAppId ?: latest.steamAppId,
+                        synopsis = latest.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
+                        coverUrl = if (shouldUpgradeCover) allowedGameCover!! else latest.coverUrl,
+                        bannerUrl = if (shouldUpgradeBanner) (allowedGameBanner ?: latest.bannerUrl) else latest.bannerUrl,
+                        clearartUrl = gameData.clearLogoUrl ?: latest.clearartUrl,
+                        communityScore = gameData.communityScore ?: latest.communityScore,
+                        metacriticScore = gameData.metacriticScore ?: latest.metacriticScore,
+                        releaseYear = gameData.releaseYear ?: latest.releaseYear,
+                        contentRating = gameData.contentRating ?: latest.contentRating,
+                        runtimeMinutes = gameData.runtimeMinutes ?: latest.runtimeMinutes,
+                        studioOrNetwork = gameData.studioOrNetwork ?: latest.studioOrNetwork,
+                        platforms = latest.platforms?.takeIf { it.isNotBlank() } ?: gameData.platformsSummary,
+                        steamAchievementsUnlocked = gameData.gameDetailMeta.achievementsUnlocked ?: latest.steamAchievementsUnlocked,
+                        steamAchievementsTotal = gameData.gameDetailMeta.achievementsTotal ?: latest.steamAchievementsTotal,
+                        playtimeHours = nextPlaytime,
+                        currentProgress = nextProgress
+                    )
+                    if (isStillCurrentItem() && updated != latest) {
+                        repository.updateMedia(updated)
                     }
-                    meta.mirrorSources.forEach { m ->
-                        if (!m.url.equals(item.fanficSourceUrl, ignoreCase = true)) {
-                            add(ExternalLinkItem(id = linkId++, url = m.url, site = FanficSite.fromCode(m.site).displayName, type = "FANFICTION"))
+                    if (isStillCurrentItem()) {
+                        autoSeedGameEntriesIfEmpty(latest.id, gameData.gameDetailMeta.expansionSeeds)
+                    }
+                } else if (isStillCurrentItem()) {
+                    val currentPreview = _previewItem.value
+                    if (currentPreview != null) {
+                        val shouldUpgradePreviewBanner = currentPreview.bannerUrl.isNullOrBlank() ||
+                            (currentPreview.bannerUrl.contains("header.jpg") && !gameData.bannerUrl.isNullOrBlank() && !gameData.bannerUrl.contains("header.jpg"))
+                        val updatedPreview = currentPreview.copy(
+                            igdbId = gameData.resolvedIgdbId ?: currentPreview.igdbId,
+                            steamAppId = gameData.resolvedSteamAppId ?: currentPreview.steamAppId,
+                            synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: gameData.synopsis,
+                            bannerUrl = if (shouldUpgradePreviewBanner) (gameData.bannerUrl ?: currentPreview.bannerUrl) else currentPreview.bannerUrl,
+                            clearartUrl = gameData.clearLogoUrl ?: currentPreview.clearartUrl,
+                            communityScore = gameData.communityScore ?: currentPreview.communityScore,
+                            metacriticScore = gameData.metacriticScore ?: currentPreview.metacriticScore,
+                            releaseYear = gameData.releaseYear ?: currentPreview.releaseYear,
+                            contentRating = gameData.contentRating ?: currentPreview.contentRating,
+                            runtimeMinutes = gameData.runtimeMinutes ?: currentPreview.runtimeMinutes,
+                            studioOrNetwork = gameData.studioOrNetwork ?: currentPreview.studioOrNetwork,
+                            platforms = currentPreview.platforms?.takeIf { it.isNotBlank() } ?: gameData.platformsSummary,
+                            steamAchievementsUnlocked = gameData.gameDetailMeta.achievementsUnlocked ?: currentPreview.steamAchievementsUnlocked,
+                            steamAchievementsTotal = gameData.gameDetailMeta.achievementsTotal ?: currentPreview.steamAchievementsTotal
+                        )
+                        _previewItem.value = updatedPreview
+                        _previewStack.update { stack ->
+                            if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
                         }
                     }
                 }
-                if (links.isNotEmpty()) {
-                    _externalLinks.value = links
-                }
+            }
+            markTransitionAuxReady(auxGen)
+            persistAuxCache()
+            return
+    }
 
-                val existingChaps = if (item.id > 0L) {
-                    repository.getFanficChaptersOnce(item.id)
-                } else {
-                    _fanficAuxState.value.previewChapters
+    private suspend fun loadBookAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+            val effectiveTmdbKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                ?: PreferenceManager.cachedTmdbApiKey.trim()
+            val bookData = bookEnrichmentSource.fetchFullBookData(
+                item = item,
+                hardcoverToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken,
+                tmdbApiKey = effectiveTmdbKey
+            )
+            if (!isStillCurrentItem()) return
+            if (bookData != null) {
+                _bookDetailMeta.value = bookData.bookDetailMeta
+                persistHeroMultiRatings(
+                    item,
+                    CachedMultiRatings(
+                        hardcoverRating = bookData.bookDetailMeta.hardcoverRating,
+                        openLibraryRating = bookData.bookDetailMeta.openLibraryRating,
+                        appleBooksRating = bookData.bookDetailMeta.appleBooksRating
+                    )
+                )
+                if (bookData.tags.isNotEmpty()) _tags.value = bookData.tags
+                if (bookData.relations.isNotEmpty()) _animeRelations.value = bookData.relations
+                if (bookData.similarBooks.isNotEmpty()) _recommendations.value = bookData.similarBooks
+                if (bookData.externalLinks.isNotEmpty()) _externalLinks.value = bookData.externalLinks
+                _format.value = bookData.literaryFormLabel
+                _countryOfOrigin.value = bookData.bookDetailMeta.originalLanguage
+                if (bookData.discussionComments.isNotEmpty() && isStillCurrentItem()) {
+                    _discussionComments.value = bookData.discussionComments
                 }
-                if (existingChaps.isEmpty() && !item.fanficSourceUrl.isNullOrBlank()) {
-                    val tm = trackerTokenManager ?: com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
-                    when (val fetched = FanficSiteEngine.fetchFromUrl(item.fanficSourceUrl) { tm.getFanficCookie(it) }) {
-                        is FanficFetchResult.Success -> {
-                            if (isStillCurrentItem()) {
-                                val parsed = fetched.work
-                                if (item.id > 0L) {
-                                    val latest = repository.getMediaByIdOnce(item.id) ?: item
-                                    val updated = parsed.toMediaItemEntity(status = latest.status, existing = latest)
-                                    repository.updateMedia(updated)
-                                    val mapped = parsed.toChapterEntities(item.id)
-                                    if (mapped.isNotEmpty()) {
-                                        repository.upsertFanficChaptersPreservingReadState(item.id, mapped)
+                if (item.id > 0L) {
+                    val latest = repository.getMediaById(item.id).firstOrNull() ?: item
+                    val excluded = latest.excludedArtSet()
+                    val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
+                    val allowedBookBanner = bookData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded, "WIKIMEDIA COMMONS") }
+                    val allowedBookCover = bookData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                    val isLocalBook = !latest.localEpubUri.isNullOrBlank() ||
+                        !latest.localEpubFolderId.isNullOrBlank() ||
+                        latest.platform.equals("Local EPUB", ignoreCase = true)
+                    val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
+                        ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
+                    val nextBanner = latest.bannerUrl
+                    val nextCover = latest.coverUrl.takeIf { it.isNotBlank() }
+                        ?: if (!isLocalBook || allowLocalOnlineArt) allowedBookCover.orEmpty() else ""
+                    val updated = latest.copy(
+                        openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: bookData.resolvedOpenLibraryId,
+                        hardcoverId = latest.hardcoverId?.takeIf { it.isNotBlank() } ?: bookData.resolvedHardcoverId,
+                        isbn = latest.isbn?.takeIf { it.isNotBlank() } ?: bookData.resolvedIsbn,
+                        bookAuthor = latest.bookAuthor?.takeIf { it.isNotBlank() } ?: bookData.authorName,
+                        bookTranslator = latest.bookTranslator?.takeIf { it.isNotBlank() } ?: bookData.translator,
+                        bookEditionLabel = latest.bookEditionLabel?.takeIf { it.isNotBlank() } ?: bookData.editionName,
+                        studioOrNetwork = latest.studioOrNetwork?.takeIf { it.isNotBlank() } ?: bookData.publisher ?: bookData.authorName,
+                        synopsis = latest.synopsis?.takeIf { it.isNotBlank() && it.length >= (bookData.synopsis?.length ?: 0) }
+                            ?: bookData.synopsis
+                            ?: latest.synopsis,
+                        coverUrl = nextCover,
+                        bannerUrl = nextBanner,
+                        releaseYear = latest.releaseYear?.takeIf { it.isNotBlank() } ?: bookData.releaseYear,
+                        totalProgress = latest.totalProgress ?: bookData.totalPages?.toDouble(),
+                        bookTotalAudioMinutes = latest.bookTotalAudioMinutes ?: bookData.totalAudioMinutes,
+                        communityScore = bookData.communityScore ?: latest.communityScore
+                    )
+                    if (isStillCurrentItem() && updated != latest) {
+                        repository.updateMedia(updated)
+                    }
+                    if (isStillCurrentItem()) {
+                        autoSeedBookEntriesIfEmpty(
+                            mediaId = latest.id,
+                            sectionSeedTitles = bookData.sectionSeedTitles,
+                            form = bookData.bookDetailMeta.literaryForm
+                        )
+                    }
+                } else if (isStillCurrentItem()) {
+                    val currentPreview = _previewItem.value
+                    if (currentPreview != null) {
+                        val updatedPreview = currentPreview.copy(
+                            openLibraryId = currentPreview.openLibraryId ?: bookData.resolvedOpenLibraryId,
+                            hardcoverId = currentPreview.hardcoverId ?: bookData.resolvedHardcoverId,
+                            isbn = currentPreview.isbn ?: bookData.resolvedIsbn,
+                            bookAuthor = currentPreview.bookAuthor ?: bookData.authorName,
+                            bookTranslator = currentPreview.bookTranslator ?: bookData.translator,
+                            bookEditionLabel = currentPreview.bookEditionLabel ?: bookData.editionName,
+                            studioOrNetwork = currentPreview.studioOrNetwork ?: bookData.publisher ?: bookData.authorName,
+                            synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: bookData.synopsis,
+                            coverUrl = currentPreview.coverUrl.takeIf { it.isNotBlank() } ?: bookData.coverUrl.orEmpty(),
+                            bannerUrl = currentPreview.bannerUrl,
+                            releaseYear = currentPreview.releaseYear ?: bookData.releaseYear,
+                            totalProgress = currentPreview.totalProgress ?: bookData.totalPages?.toDouble(),
+                            bookTotalAudioMinutes = currentPreview.bookTotalAudioMinutes ?: bookData.totalAudioMinutes,
+                            communityScore = bookData.communityScore ?: currentPreview.communityScore
+                        )
+                        _previewItem.value = updatedPreview
+                        _previewStack.update { stack ->
+                            if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
+                        }
+                    }
+                }
+            }
+            markTransitionAuxReady(auxGen)
+            persistAuxCache()
+            return
+    }
+
+    private suspend fun loadComicAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+            val comicData = comicEnrichmentSource.fetchFullComicData(item)
+            if (!isStillCurrentItem()) return
+            _comicDetailMeta.value = comicData.comicDetailMeta
+            persistHeroMultiRatings(
+                item,
+                CachedMultiRatings(
+                    appleBooksRating = comicData.comicDetailMeta.appleBooksRating,
+                    openLibraryRating = comicData.comicDetailMeta.openLibraryRating
+                )
+            )
+            if (comicData.tags.isNotEmpty()) _tags.value = comicData.tags
+            if (comicData.similarComics.isNotEmpty()) _recommendations.value = comicData.similarComics
+            if (comicData.externalLinks.isNotEmpty()) _externalLinks.value = comicData.externalLinks
+            if (item.id > 0L) {
+                val latest = repository.getMediaById(item.id).firstOrNull() ?: item
+                val excluded = latest.excludedArtSet()
+                val bannerDisabled = latest.artworkRole == "DISABLE_BANNER" || latest.customBannerPath == "NONE"
+                val allowedComicCover = comicData.coverUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                val allowedComicBanner = comicData.bannerUrl?.takeUnless { isArtSourceExcluded(it, excluded) }
+                val nextBanner = if (!bannerDisabled && latest.customBannerPath.isNullOrBlank() && latest.bannerUrl.isNullOrBlank()) {
+                    allowedComicBanner
+                } else {
+                    latest.bannerUrl
+                }
+                val nextCover = latest.coverUrl.takeIf { it.isNotBlank() } ?: allowedComicCover.orEmpty()
+                val updated = latest.copy(
+                    comicVineId = latest.comicVineId ?: comicData.resolvedComicVineId,
+                    metronId = latest.metronId ?: comicData.resolvedMetronId,
+                    openLibraryId = latest.openLibraryId?.takeIf { it.isNotBlank() } ?: comicData.resolvedOpenLibraryId,
+                    comicPublisher = latest.comicPublisher?.takeIf { it.isNotBlank() } ?: comicData.publisher,
+                    studioOrNetwork = latest.studioOrNetwork?.takeIf { it.isNotBlank() } ?: comicData.publisher,
+                    synopsis = latest.synopsis?.takeIf { it.isNotBlank() && it.length >= (comicData.synopsis?.length ?: 0) }
+                        ?: comicData.synopsis
+                        ?: latest.synopsis,
+                    coverUrl = nextCover,
+                    bannerUrl = nextBanner,
+                    releaseYear = latest.releaseYear?.takeIf { it.isNotBlank() } ?: comicData.releaseYear,
+                    totalProgress = latest.totalProgress ?: comicData.totalIssues?.toDouble(),
+                    communityScore = comicData.communityScore ?: latest.communityScore
+                )
+                if (isStillCurrentItem() && updated != latest) {
+                    repository.updateMedia(updated)
+                }
+                if (isStillCurrentItem()) {
+                    autoSeedComicIssuesIfEmpty(
+                        mediaId = latest.id,
+                        seedIssues = comicData.seedIssues
+                    )
+                }
+            } else if (isStillCurrentItem()) {
+                val currentPreview = _previewItem.value
+                if (currentPreview != null) {
+                    val updatedPreview = currentPreview.copy(
+                        comicVineId = currentPreview.comicVineId ?: comicData.resolvedComicVineId,
+                        metronId = currentPreview.metronId ?: comicData.resolvedMetronId,
+                        openLibraryId = currentPreview.openLibraryId ?: comicData.resolvedOpenLibraryId,
+                        comicPublisher = currentPreview.comicPublisher ?: comicData.publisher,
+                        studioOrNetwork = currentPreview.studioOrNetwork ?: comicData.publisher,
+                        synopsis = currentPreview.synopsis?.takeIf { it.isNotBlank() } ?: comicData.synopsis,
+                        coverUrl = currentPreview.coverUrl.takeIf { it.isNotBlank() } ?: comicData.coverUrl.orEmpty(),
+                        bannerUrl = currentPreview.bannerUrl?.takeIf { it.isNotBlank() } ?: comicData.bannerUrl,
+                        releaseYear = currentPreview.releaseYear ?: comicData.releaseYear,
+                        totalProgress = currentPreview.totalProgress ?: comicData.totalIssues?.toDouble(),
+                        communityScore = comicData.communityScore ?: currentPreview.communityScore
+                    )
+                    _previewItem.value = updatedPreview
+                    _previewStack.update { stack ->
+                        if (stack.isNotEmpty()) stack.dropLast(1) + updatedPreview else listOf(updatedPreview)
+                    }
+                }
+            }
+            markTransitionAuxReady(auxGen)
+            persistAuxCache()
+            return
+    }
+
+    private suspend fun loadFanficAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+            val meta = decodeFanficMeta(item.fanficMetaJson)
+            var linkId = 1L
+            val links = buildList {
+                item.fanficSourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                    val site = FanficSite.fromCode(item.fanficSourceSite)
+                    add(ExternalLinkItem(id = linkId++, url = url, site = site.displayName, type = "FANFICTION"))
+                }
+                meta.mirrorSources.forEach { m ->
+                    if (!m.url.equals(item.fanficSourceUrl, ignoreCase = true)) {
+                        add(ExternalLinkItem(id = linkId++, url = m.url, site = FanficSite.fromCode(m.site).displayName, type = "FANFICTION"))
+                    }
+                }
+            }
+            if (links.isNotEmpty()) {
+                _externalLinks.value = links
+            }
+
+            val existingChaps = if (item.id > 0L) {
+                repository.getFanficChaptersOnce(item.id)
+            } else {
+                _fanficAuxState.value.previewChapters
+            }
+            if (existingChaps.isEmpty() && !item.fanficSourceUrl.isNullOrBlank()) {
+                val tm = trackerTokenManager ?: com.omnitrack.app.OmniTrackApplication.instance.trackerTokenManager
+                when (val fetched = FanficSiteEngine.fetchFromUrl(item.fanficSourceUrl) { tm.getFanficCookie(it) }) {
+                    is FanficFetchResult.Success -> {
+                        if (isStillCurrentItem()) {
+                            val parsed = fetched.work
+                            if (item.id > 0L) {
+                                val latest = repository.getMediaByIdOnce(item.id) ?: item
+                                val updated = parsed.toMediaItemEntity(status = latest.status, existing = latest)
+                                repository.updateMedia(updated)
+                                val mapped = parsed.toChapterEntities(item.id)
+                                if (mapped.isNotEmpty()) {
+                                    repository.upsertFanficChaptersPreservingReadState(item.id, mapped)
+                                }
+                            } else {
+                                val updatedPreview = parsed.toMediaItemEntity(status = item.status, existing = item)
+                                _previewItem.value = updatedPreview
+                                _fanficAuxState.update { it.copy(previewChapters = parsed.toChapterEntities(0L)) }
+                            }
+                        }
+                    }
+                    is FanficFetchResult.RequiresWebView -> {
+                        // Keep UI responsive; user can tap Check or source row to verify in WebView
+                    }
+                    is FanficFetchResult.Error -> Unit
+                }
+            }
+            markTransitionAuxReady(auxGen)
+            markTransitionSeriesReady(auxGen)
+            persistAuxCache()
+            return
+    }
+
+    private suspend fun loadTmdbAux(
+        item: MediaItemEntity,
+        tmdbKey: String,
+        recs: MutableList<RecommendationItem>,
+        revs: MutableList<CommunityReview>,
+        castMembers: MutableList<CastMember>,
+        trailerList: MutableList<MediaTrailer>,
+        compList: MutableList<NetworkProductionCompany>,
+        initialCollName: String?,
+        initialCollParts: List<RecommendationItem>,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ): Pair<String?, List<RecommendationItem>> {
+        var fetchedCollName = initialCollName
+        var fetchedCollParts = initialCollParts
+            val type = if (item.mediaType == com.omnitrack.app.data.model.MediaType.MOVIE) "movie" else "tv"
+            val client = NetworkClient.sharedClient
+
+            // Consolidated 1-Shot TMDb append_to_response (~100ms total for ALL details)
+            try {
+                val oneShotUrl = "https://api.themoviedb.org/3/$type/${item.tmdbId}?api_key=$tmdbKey&append_to_response=credits,videos,recommendations"
+                val oneShotReq = Request.Builder().url(oneShotUrl).get().build()
+                client.newCall(oneShotReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (body != null) {
+                            if (!isStillCurrentItem()) return@use
+                            val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+
+                            // 1. Parse Credits (Cast)
+                            val castArray = root["credits"]?.jsonObject?.get("cast")?.jsonArray
+                            if (castArray != null) {
+                                val newCast = mutableListOf<CastMember>()
+                                for (elem in castArray.take(15)) {
+                                    val obj = elem.jsonObject
+                                    val name = obj["name"]?.jsonPrimitive?.content ?: continue
+                                    val character = obj["character"]?.jsonPrimitive?.content
+                                    val profilePath = obj["profile_path"]?.jsonPrimitive?.content
+                                    val personId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                                    newCast.add(
+                                        CastMember(
+                                            name = name,
+                                            character = character,
+                                            avatarUrl = profilePath?.let { "https://image.tmdb.org/t/p/w185$it" },
+                                            tmdbPersonId = personId
+                                        )
+                                    )
+                                }
+                                if (newCast.isNotEmpty() && isStillCurrentItem()) {
+                                    castMembers.clear()
+                                    castMembers.addAll(newCast)
+                                    _cast.value = castMembers
+                                }
+                            }
+
+                            // 2. Parse Videos (Trailers & Teasers)
+                            val videoResults = root["videos"]?.jsonObject?.get("results")?.jsonArray
+                            if (videoResults != null) {
+                                val newTrailers = mutableListOf<MediaTrailer>()
+                                for (elem in videoResults) {
+                                    val obj = elem.jsonObject
+                                    val site = obj["site"]?.jsonPrimitive?.content ?: ""
+                                    val key = obj["key"]?.jsonPrimitive?.content ?: continue
+                                    val title = obj["name"]?.jsonPrimitive?.content ?: "Official Trailer"
+                                    val typeStr = obj["type"]?.jsonPrimitive?.content ?: "Trailer"
+                                    if (site.equals("YouTube", ignoreCase = true)) {
+                                        newTrailers.add(MediaTrailer(title = title, youtubeKey = key, type = typeStr))
                                     }
-                                } else {
-                                    val updatedPreview = parsed.toMediaItemEntity(status = item.status, existing = item)
-                                    _previewItem.value = updatedPreview
-                                    _fanficAuxState.update { it.copy(previewChapters = parsed.toChapterEntities(0L)) }
+                                }
+                                if (newTrailers.isNotEmpty() && isStillCurrentItem()) {
+                                    trailerList.clear()
+                                    trailerList.addAll(newTrailers)
+                                    _trailers.value = trailerList
+                                }
+                            }
+
+                            // 3. Parse Recommendations
+                            val recResults = root["recommendations"]?.jsonObject?.get("results")?.jsonArray
+                            if (recResults != null) {
+                                val newRecs = mutableListOf<RecommendationItem>()
+                                for (elem in recResults.take(10)) {
+                                    val obj = elem.jsonObject
+                                    val title = obj["title"]?.jsonPrimitive?.content ?: obj["name"]?.jsonPrimitive?.content ?: continue
+                                    val poster = obj["poster_path"]?.jsonPrimitive?.content ?: continue
+                                    val rating = obj["vote_average"]?.jsonPrimitive?.content?.toFloatOrNull()
+                                    val year = (obj["release_date"]?.jsonPrimitive?.content ?: obj["first_air_date"]?.jsonPrimitive?.content)?.take(4)
+                                    val backdrop = obj["backdrop_path"]?.jsonPrimitive?.content
+                                    val synopsis = obj["overview"]?.jsonPrimitive?.content
+                                    val recId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
+
+                                    newRecs.add(
+                                        RecommendationItem(
+                                            title = title,
+                                            coverUrl = "https://image.tmdb.org/t/p/w500$poster",
+                                            releaseYear = year,
+                                            rating = rating,
+                                            mediaType = item.mediaType,
+                                            synopsis = synopsis,
+                                            tmdbId = recId,
+                                            bannerUrl = backdrop?.let { "https://image.tmdb.org/t/p/original$it" }
+                                        )
+                                    )
+                                }
+                                if (newRecs.isNotEmpty() && isStillCurrentItem()) {
+                                    recs.clear()
+                                    recs.addAll(newRecs)
+                                    _recommendations.value = recs
+                                }
+                            }
+
+                            // 4. Parse Networks & Production Companies
+                            val netList = mutableListOf<NetworkProductionCompany>()
+                            val netArray = root["networks"]?.jsonArray
+                            netArray?.forEach { nElem ->
+                                val nObj = nElem.jsonObject
+                                val nId = nObj["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                                val nName = nObj["name"]?.jsonPrimitive?.content ?: return@forEach
+                                val nLogo = nObj["logo_path"]?.jsonPrimitive?.content?.let { "https://image.tmdb.org/t/p/w300$it" }
+                                netList.add(NetworkProductionCompany(id = nId, name = nName, logoUrl = nLogo, kind = "network"))
+                            }
+                            val prodList = mutableListOf<NetworkProductionCompany>()
+                            val prodArray = root["production_companies"]?.jsonArray
+                            prodArray?.forEach { pElem ->
+                                val pObj = pElem.jsonObject
+                                val pId = pObj["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                                val pName = pObj["name"]?.jsonPrimitive?.content ?: return@forEach
+                                val pLogo = pObj["logo_path"]?.jsonPrimitive?.content?.let { "https://image.tmdb.org/t/p/w300$it" }
+                                prodList.add(NetworkProductionCompany(id = pId, name = pName, logoUrl = pLogo, kind = "company"))
+                            }
+                            compList.clear()
+                            if (netList.isNotEmpty()) {
+                                compList.addAll(netList)
+                            } else {
+                                val logosOnly = prodList.filter { !it.logoUrl.isNullOrBlank() }
+                                compList.addAll(if (logosOnly.isNotEmpty()) logosOnly else prodList)
+                            }
+                            if (compList.isNotEmpty() && isStillCurrentItem()) {
+                                _companies.value = compList
+                            }
+
+                            // 5. Movie Franchise Collection (belongs_to_collection)
+                            if (type == "movie") {
+                                val collObj = root["belongs_to_collection"]?.let {
+                                    if (it is kotlinx.serialization.json.JsonObject) it else null
+                                }
+                                val collId = collObj?.get("id")?.jsonPrimitive?.content?.toLongOrNull()
+                                if (collId != null) {
+                                    launch(Dispatchers.IO) {
+                                        val collData = enrichmentRepository.fetchTmdbCollection(collId, tmdbKey)
+                                        if (collData != null && isStillCurrentItem()) {
+                                            _collectionName.value = collData.name
+                                            _collectionItems.value = collData.parts
+                                            persistAuxCache()
+                                        }
+                                    }
+                                }
+                            }
+
+                            val tmdbOverview = root["overview"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { !it.equals("null", ignoreCase = true) }
+                            if (!tmdbOverview.isNullOrBlank() && item.id <= 0 && isStillCurrentItem() && _previewItem.value != null) {
+                                val cur = _previewItem.value!!
+                                if (cur.synopsis.isNullOrBlank()) {
+                                    val updated = cur.copy(synopsis = tmdbOverview)
+                                    _previewItem.value = updated
+                                    _previewStack.update { stack ->
+                                        if (stack.isNotEmpty()) stack.dropLast(1) + updated else listOf(updated)
+                                    }
+                                }
+                            }
+
+                            persistAuxCache()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+
+            // Parallel Background Fetch: Trakt Community Reviews (does NOT block cast or recommendations!)
+            launch(Dispatchers.IO) {
+                try {
+                    val searchType = if (type == "movie") "movie" else "show"
+                    val commentsEndpointType = if (type == "movie") "movies" else "shows"
+                    val traktApiKey = com.omnitrack.app.data.sync.TrackerAccountVerifier.TRAKT_CLIENT_ID
+                    var targetId: String? = null
+
+                    if (item.tmdbId != null) {
+                        val traktSearchUrl = "https://api.trakt.tv/search/tmdb/${item.tmdbId}?type=$searchType"
+                        val traktSearchReq = Request.Builder()
+                            .url(traktSearchUrl)
+                            .header("Content-Type", "application/json")
+                            .header("trakt-api-version", "2")
+                            .header("trakt-api-key", traktApiKey)
+                            .header("User-Agent", "OmniTrack/1.0.0 (Android)")
+                            .get()
+                            .build()
+
+                        client.newCall(traktSearchReq).execute().use { searchResp ->
+                            if (searchResp.isSuccessful) {
+                                val searchBody = searchResp.body?.string().orEmpty()
+                                val searchJson = Json { ignoreUnknownKeys = true }.parseToJsonElement(searchBody).jsonArray
+                                val firstItem = searchJson.firstOrNull()?.jsonObject
+                                val mediaObj = firstItem?.get(if (type == "movie") "movie" else "show")?.jsonObject
+                                val ids = mediaObj?.get("ids")?.jsonObject
+                                targetId = ids?.get("slug")?.jsonPrimitive?.content
+                                    ?: ids?.get("trakt")?.jsonPrimitive?.content
+                                    ?: ids?.get("imdb")?.jsonPrimitive?.content
+                            }
+                        }
+                    }
+
+                    if (targetId == null && item.title.isNotBlank()) {
+                        val titleQueryUrl = "https://api.trakt.tv/search/$searchType?query=" + java.net.URLEncoder.encode(item.title, "UTF-8")
+                        val titleSearchReq = Request.Builder()
+                            .url(titleQueryUrl)
+                            .header("Content-Type", "application/json")
+                            .header("trakt-api-version", "2")
+                            .header("trakt-api-key", traktApiKey)
+                            .header("User-Agent", "OmniTrack/1.0.0 (Android)")
+                            .get()
+                            .build()
+
+                        client.newCall(titleSearchReq).execute().use { titleResp ->
+                            if (titleResp.isSuccessful) {
+                                val titleBody = titleResp.body?.string().orEmpty()
+                                val titleJson = Json { ignoreUnknownKeys = true }.parseToJsonElement(titleBody).jsonArray
+                                val firstItem = titleJson.firstOrNull()?.jsonObject
+                                val mediaObj = firstItem?.get(if (type == "movie") "movie" else "show")?.jsonObject
+                                val ids = mediaObj?.get("ids")?.jsonObject
+                                targetId = ids?.get("slug")?.jsonPrimitive?.content
+                                    ?: ids?.get("trakt")?.jsonPrimitive?.content
+                                    ?: ids?.get("imdb")?.jsonPrimitive?.content
+                            }
+                        }
+                    }
+
+                    if (targetId != null) {
+                        val commentsUrl = "https://api.trakt.tv/$commentsEndpointType/$targetId/comments/likes?page=1&limit=100"
+                        val commentsReq = Request.Builder()
+                            .url(commentsUrl)
+                            .header("Content-Type", "application/json")
+                            .header("trakt-api-version", "2")
+                            .header("trakt-api-key", traktApiKey)
+                            .header("User-Agent", "OmniTrack/1.0.0 (Android)")
+                            .get()
+                            .build()
+
+                        client.newCall(commentsReq).execute().use { commentsResp ->
+                            if (commentsResp.isSuccessful) {
+                                val commentsBody = commentsResp.body?.string().orEmpty()
+                                val commentsArray = Json { ignoreUnknownKeys = true }.parseToJsonElement(commentsBody).jsonArray
+                                val traktRevs = mutableListOf<CommunityReview>()
+                                for (elem in commentsArray) {
+                                    val commentObj = elem.jsonObject
+                                    val commentText = commentObj["comment"]?.jsonPrimitive?.content ?: continue
+                                    val userObj = commentObj["user"]?.jsonObject
+                                    val authorName = userObj?.get("name")?.jsonPrimitive?.content
+                                        ?: userObj?.get("username")?.jsonPrimitive?.content
+                                        ?: "Trakt Member"
+                                    val userRating = commentObj["user_rating"]?.jsonPrimitive?.content?.toFloatOrNull()
+                                    val likes = commentObj["likes"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                                    val spoiler = commentObj["spoiler"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                                    val reviewFlag = commentObj["review"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                                        ?: (commentText.length > 200)
+                                    val date = commentObj["created_at"]?.jsonPrimitive?.content?.take(10)
+
+                                    val sanitized = sanitizeCommunityComment(commentText)
+                                    if (sanitized.isNotBlank()) {
+                                        traktRevs.add(
+                                            CommunityReview(
+                                                author = authorName,
+                                                username = userObj?.get("username")?.jsonPrimitive?.content,
+                                                source = "Trakt",
+                                                rating = userRating,
+                                                comment = sanitized,
+                                                date = date,
+                                                hasSpoiler = spoiler || commentText.contains("[spoiler]", ignoreCase = true),
+                                                isReview = reviewFlag,
+                                                likes = likes
+                                            )
+                                        )
+                                    }
+                                }
+                                if (traktRevs.isNotEmpty() && isStillCurrentItem()) {
+                                    revs.clear()
+                                    revs.addAll(traktRevs)
+                                    _reviews.value = revs
+                                    persistAuxCache()
                                 }
                             }
                         }
-                        is FanficFetchResult.RequiresWebView -> {
-                            // Keep UI responsive; user can tap Check or source row to verify in WebView
-                        }
-                        is FanficFetchResult.Error -> Unit
                     }
-                }
-                markTransitionAuxReady(auxGen)
-                markTransitionSeriesReady(auxGen)
-                persistAuxCache()
-                return@launch
-            }
 
-            if (item.tmdbId != null) {
-                val type = if (item.mediaType == com.omnitrack.app.data.model.MediaType.MOVIE) "movie" else "tv"
-                val client = NetworkClient.sharedClient
-
-                // Consolidated 1-Shot TMDb append_to_response (~100ms total for ALL details)
-                try {
-                    val oneShotUrl = "https://api.themoviedb.org/3/$type/${item.tmdbId}?api_key=$tmdbKey&append_to_response=credits,videos,recommendations"
-                    val oneShotReq = Request.Builder().url(oneShotUrl).get().build()
-                    client.newCall(oneShotReq).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string()
-                            if (body != null) {
-                                if (!isStillCurrentItem()) return@use
-                                val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
-
-                                // 1. Parse Credits (Cast)
-                                val castArray = root["credits"]?.jsonObject?.get("cast")?.jsonArray
-                                if (castArray != null) {
-                                    val newCast = mutableListOf<CastMember>()
-                                    for (elem in castArray.take(15)) {
-                                        val obj = elem.jsonObject
-                                        val name = obj["name"]?.jsonPrimitive?.content ?: continue
-                                        val character = obj["character"]?.jsonPrimitive?.content
-                                        val profilePath = obj["profile_path"]?.jsonPrimitive?.content
-                                        val personId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
-                                        newCast.add(
-                                            CastMember(
-                                                name = name,
-                                                character = character,
-                                                avatarUrl = profilePath?.let { "https://image.tmdb.org/t/p/w185$it" },
-                                                tmdbPersonId = personId
+                    // Fallback to TMDb Community Reviews if Trakt is empty
+                    if (revs.isEmpty() && isStillCurrentItem()) {
+                        val tmdbRevUrl = "https://api.themoviedb.org/3/$type/${item.tmdbId}/reviews?api_key=$tmdbKey"
+                        val req = Request.Builder().url(tmdbRevUrl).get().build()
+                        client.newCall(req).execute().use { response ->
+                            if (response.isSuccessful) {
+                                val body = response.body?.string()
+                                if (body != null) {
+                                    val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+                                    val results = root["results"]?.jsonArray
+                                    if (results != null) {
+                                        val tmdbRevs = mutableListOf<CommunityReview>()
+                                        for (elem in results.take(15)) {
+                                            val obj = elem.jsonObject
+                                            val author = obj["author"]?.jsonPrimitive?.content ?: "Community Member"
+                                            val content = obj["content"]?.jsonPrimitive?.content ?: continue
+                                            val rating = obj["author_details"]?.jsonObject?.get("rating")?.jsonPrimitive?.content?.toFloatOrNull()
+                                            val hasSpoiler = content.contains("[spoiler]", ignoreCase = true) || content.contains("spoiler alert", ignoreCase = true)
+                                            tmdbRevs.add(
+                                                CommunityReview(
+                                                    author = author,
+                                                    username = obj["author_details"]?.jsonObject?.get("username")?.jsonPrimitive?.content,
+                                                    source = "TMDb Community",
+                                                    rating = rating,
+                                                    comment = sanitizeCommunityComment(content),
+                                                    hasSpoiler = hasSpoiler,
+                                                    isReview = content.length > 150
+                                                )
                                             )
-                                        )
-                                    }
-                                    if (newCast.isNotEmpty() && isStillCurrentItem()) {
-                                        castMembers.clear()
-                                        castMembers.addAll(newCast)
-                                        _cast.value = castMembers
-                                    }
-                                }
-
-                                // 2. Parse Videos (Trailers & Teasers)
-                                val videoResults = root["videos"]?.jsonObject?.get("results")?.jsonArray
-                                if (videoResults != null) {
-                                    val newTrailers = mutableListOf<MediaTrailer>()
-                                    for (elem in videoResults) {
-                                        val obj = elem.jsonObject
-                                        val site = obj["site"]?.jsonPrimitive?.content ?: ""
-                                        val key = obj["key"]?.jsonPrimitive?.content ?: continue
-                                        val title = obj["name"]?.jsonPrimitive?.content ?: "Official Trailer"
-                                        val typeStr = obj["type"]?.jsonPrimitive?.content ?: "Trailer"
-                                        if (site.equals("YouTube", ignoreCase = true)) {
-                                            newTrailers.add(MediaTrailer(title = title, youtubeKey = key, type = typeStr))
                                         }
-                                    }
-                                    if (newTrailers.isNotEmpty() && isStillCurrentItem()) {
-                                        trailerList.clear()
-                                        trailerList.addAll(newTrailers)
-                                        _trailers.value = trailerList
-                                    }
-                                }
-
-                                // 3. Parse Recommendations
-                                val recResults = root["recommendations"]?.jsonObject?.get("results")?.jsonArray
-                                if (recResults != null) {
-                                    val newRecs = mutableListOf<RecommendationItem>()
-                                    for (elem in recResults.take(10)) {
-                                        val obj = elem.jsonObject
-                                        val title = obj["title"]?.jsonPrimitive?.content ?: obj["name"]?.jsonPrimitive?.content ?: continue
-                                        val poster = obj["poster_path"]?.jsonPrimitive?.content ?: continue
-                                        val rating = obj["vote_average"]?.jsonPrimitive?.content?.toFloatOrNull()
-                                        val year = (obj["release_date"]?.jsonPrimitive?.content ?: obj["first_air_date"]?.jsonPrimitive?.content)?.take(4)
-                                        val backdrop = obj["backdrop_path"]?.jsonPrimitive?.content
-                                        val synopsis = obj["overview"]?.jsonPrimitive?.content
-                                        val recId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
-
-                                        newRecs.add(
-                                            RecommendationItem(
-                                                title = title,
-                                                coverUrl = "https://image.tmdb.org/t/p/w500$poster",
-                                                releaseYear = year,
-                                                rating = rating,
-                                                mediaType = item.mediaType,
-                                                synopsis = synopsis,
-                                                tmdbId = recId,
-                                                bannerUrl = backdrop?.let { "https://image.tmdb.org/t/p/original$it" }
-                                            )
-                                        )
-                                    }
-                                    if (newRecs.isNotEmpty() && isStillCurrentItem()) {
-                                        recs.clear()
-                                        recs.addAll(newRecs)
-                                        _recommendations.value = recs
-                                    }
-                                }
-
-                                // 4. Parse Networks & Production Companies
-                                val netList = mutableListOf<NetworkProductionCompany>()
-                                val netArray = root["networks"]?.jsonArray
-                                netArray?.forEach { nElem ->
-                                    val nObj = nElem.jsonObject
-                                    val nId = nObj["id"]?.jsonPrimitive?.content?.toLongOrNull()
-                                    val nName = nObj["name"]?.jsonPrimitive?.content ?: return@forEach
-                                    val nLogo = nObj["logo_path"]?.jsonPrimitive?.content?.let { "https://image.tmdb.org/t/p/w300$it" }
-                                    netList.add(NetworkProductionCompany(id = nId, name = nName, logoUrl = nLogo, kind = "network"))
-                                }
-                                val prodList = mutableListOf<NetworkProductionCompany>()
-                                val prodArray = root["production_companies"]?.jsonArray
-                                prodArray?.forEach { pElem ->
-                                    val pObj = pElem.jsonObject
-                                    val pId = pObj["id"]?.jsonPrimitive?.content?.toLongOrNull()
-                                    val pName = pObj["name"]?.jsonPrimitive?.content ?: return@forEach
-                                    val pLogo = pObj["logo_path"]?.jsonPrimitive?.content?.let { "https://image.tmdb.org/t/p/w300$it" }
-                                    prodList.add(NetworkProductionCompany(id = pId, name = pName, logoUrl = pLogo, kind = "company"))
-                                }
-                                compList.clear()
-                                if (netList.isNotEmpty()) {
-                                    compList.addAll(netList)
-                                } else {
-                                    val logosOnly = prodList.filter { !it.logoUrl.isNullOrBlank() }
-                                    compList.addAll(if (logosOnly.isNotEmpty()) logosOnly else prodList)
-                                }
-                                if (compList.isNotEmpty() && isStillCurrentItem()) {
-                                    _companies.value = compList
-                                }
-
-                                // 5. Movie Franchise Collection (belongs_to_collection)
-                                if (type == "movie") {
-                                    val collObj = root["belongs_to_collection"]?.let {
-                                        if (it is kotlinx.serialization.json.JsonObject) it else null
-                                    }
-                                    val collId = collObj?.get("id")?.jsonPrimitive?.content?.toLongOrNull()
-                                    if (collId != null) {
-                                        launch(Dispatchers.IO) {
-                                            val collData = enrichmentRepository.fetchTmdbCollection(collId, tmdbKey)
-                                            if (collData != null && isStillCurrentItem()) {
-                                                _collectionName.value = collData.name
-                                                _collectionItems.value = collData.parts
-                                                persistAuxCache()
-                                            }
+                                        if (tmdbRevs.isNotEmpty() && isStillCurrentItem()) {
+                                            revs.clear()
+                                            revs.addAll(tmdbRevs)
+                                            _reviews.value = revs
+                                            persistAuxCache()
                                         }
                                     }
                                 }
-
-                                val tmdbOverview = root["overview"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { !it.equals("null", ignoreCase = true) }
-                                if (!tmdbOverview.isNullOrBlank() && item.id <= 0 && isStillCurrentItem() && _previewItem.value != null) {
-                                    val cur = _previewItem.value!!
-                                    if (cur.synopsis.isNullOrBlank()) {
-                                        val updated = cur.copy(synopsis = tmdbOverview)
-                                        _previewItem.value = updated
-                                        _previewStack.update { stack ->
-                                            if (stack.isNotEmpty()) stack.dropLast(1) + updated else listOf(updated)
-                                        }
-                                    }
-                                }
-
-                                persistAuxCache()
                             }
                         }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                 }
-
-                // Parallel Background Fetch: Trakt Community Reviews (does NOT block cast or recommendations!)
-                launch(Dispatchers.IO) {
-                    try {
-                        val searchType = if (type == "movie") "movie" else "show"
-                        val commentsEndpointType = if (type == "movie") "movies" else "shows"
-                        val traktApiKey = com.omnitrack.app.data.sync.TrackerAccountVerifier.TRAKT_CLIENT_ID
-                        var targetId: String? = null
-
-                        if (item.tmdbId != null) {
-                            val traktSearchUrl = "https://api.trakt.tv/search/tmdb/${item.tmdbId}?type=$searchType"
-                            val traktSearchReq = Request.Builder()
-                                .url(traktSearchUrl)
-                                .header("Content-Type", "application/json")
-                                .header("trakt-api-version", "2")
-                                .header("trakt-api-key", traktApiKey)
-                                .header("User-Agent", "OmniTrack/1.0.0 (Android)")
-                                .get()
-                                .build()
-
-                            client.newCall(traktSearchReq).execute().use { searchResp ->
-                                if (searchResp.isSuccessful) {
-                                    val searchBody = searchResp.body?.string().orEmpty()
-                                    val searchJson = Json { ignoreUnknownKeys = true }.parseToJsonElement(searchBody).jsonArray
-                                    val firstItem = searchJson.firstOrNull()?.jsonObject
-                                    val mediaObj = firstItem?.get(if (type == "movie") "movie" else "show")?.jsonObject
-                                    val ids = mediaObj?.get("ids")?.jsonObject
-                                    targetId = ids?.get("slug")?.jsonPrimitive?.content
-                                        ?: ids?.get("trakt")?.jsonPrimitive?.content
-                                        ?: ids?.get("imdb")?.jsonPrimitive?.content
-                                }
-                            }
-                        }
-
-                        if (targetId == null && item.title.isNotBlank()) {
-                            val titleQueryUrl = "https://api.trakt.tv/search/$searchType?query=" + java.net.URLEncoder.encode(item.title, "UTF-8")
-                            val titleSearchReq = Request.Builder()
-                                .url(titleQueryUrl)
-                                .header("Content-Type", "application/json")
-                                .header("trakt-api-version", "2")
-                                .header("trakt-api-key", traktApiKey)
-                                .header("User-Agent", "OmniTrack/1.0.0 (Android)")
-                                .get()
-                                .build()
-
-                            client.newCall(titleSearchReq).execute().use { titleResp ->
-                                if (titleResp.isSuccessful) {
-                                    val titleBody = titleResp.body?.string().orEmpty()
-                                    val titleJson = Json { ignoreUnknownKeys = true }.parseToJsonElement(titleBody).jsonArray
-                                    val firstItem = titleJson.firstOrNull()?.jsonObject
-                                    val mediaObj = firstItem?.get(if (type == "movie") "movie" else "show")?.jsonObject
-                                    val ids = mediaObj?.get("ids")?.jsonObject
-                                    targetId = ids?.get("slug")?.jsonPrimitive?.content
-                                        ?: ids?.get("trakt")?.jsonPrimitive?.content
-                                        ?: ids?.get("imdb")?.jsonPrimitive?.content
-                                }
-                            }
-                        }
-
-                        if (targetId != null) {
-                            val commentsUrl = "https://api.trakt.tv/$commentsEndpointType/$targetId/comments/likes?page=1&limit=100"
-                            val commentsReq = Request.Builder()
-                                .url(commentsUrl)
-                                .header("Content-Type", "application/json")
-                                .header("trakt-api-version", "2")
-                                .header("trakt-api-key", traktApiKey)
-                                .header("User-Agent", "OmniTrack/1.0.0 (Android)")
-                                .get()
-                                .build()
-
-                            client.newCall(commentsReq).execute().use { commentsResp ->
-                                if (commentsResp.isSuccessful) {
-                                    val commentsBody = commentsResp.body?.string().orEmpty()
-                                    val commentsArray = Json { ignoreUnknownKeys = true }.parseToJsonElement(commentsBody).jsonArray
-                                    val traktRevs = mutableListOf<CommunityReview>()
-                                    for (elem in commentsArray) {
-                                        val commentObj = elem.jsonObject
-                                        val commentText = commentObj["comment"]?.jsonPrimitive?.content ?: continue
-                                        val userObj = commentObj["user"]?.jsonObject
-                                        val authorName = userObj?.get("name")?.jsonPrimitive?.content
-                                            ?: userObj?.get("username")?.jsonPrimitive?.content
-                                            ?: "Trakt Member"
-                                        val userRating = commentObj["user_rating"]?.jsonPrimitive?.content?.toFloatOrNull()
-                                        val likes = commentObj["likes"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-                                        val spoiler = commentObj["spoiler"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
-                                        val reviewFlag = commentObj["review"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
-                                            ?: (commentText.length > 200)
-                                        val date = commentObj["created_at"]?.jsonPrimitive?.content?.take(10)
-
-                                        val sanitized = sanitizeCommunityComment(commentText)
-                                        if (sanitized.isNotBlank()) {
-                                            traktRevs.add(
-                                                CommunityReview(
-                                                    author = authorName,
-                                                    username = userObj?.get("username")?.jsonPrimitive?.content,
-                                                    source = "Trakt",
-                                                    rating = userRating,
-                                                    comment = sanitized,
-                                                    date = date,
-                                                    hasSpoiler = spoiler || commentText.contains("[spoiler]", ignoreCase = true),
-                                                    isReview = reviewFlag,
-                                                    likes = likes
-                                                )
-                                            )
-                                        }
-                                    }
-                                    if (traktRevs.isNotEmpty() && isStillCurrentItem()) {
-                                        revs.clear()
-                                        revs.addAll(traktRevs)
-                                        _reviews.value = revs
-                                        persistAuxCache()
-                                    }
-                                }
-                            }
-                        }
-
-                        // Fallback to TMDb Community Reviews if Trakt is empty
-                        if (revs.isEmpty() && isStillCurrentItem()) {
-                            val tmdbRevUrl = "https://api.themoviedb.org/3/$type/${item.tmdbId}/reviews?api_key=$tmdbKey"
-                            val req = Request.Builder().url(tmdbRevUrl).get().build()
-                            client.newCall(req).execute().use { response ->
-                                if (response.isSuccessful) {
-                                    val body = response.body?.string()
-                                    if (body != null) {
-                                        val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
-                                        val results = root["results"]?.jsonArray
-                                        if (results != null) {
-                                            val tmdbRevs = mutableListOf<CommunityReview>()
-                                            for (elem in results.take(15)) {
-                                                val obj = elem.jsonObject
-                                                val author = obj["author"]?.jsonPrimitive?.content ?: "Community Member"
-                                                val content = obj["content"]?.jsonPrimitive?.content ?: continue
-                                                val rating = obj["author_details"]?.jsonObject?.get("rating")?.jsonPrimitive?.content?.toFloatOrNull()
-                                                val hasSpoiler = content.contains("[spoiler]", ignoreCase = true) || content.contains("spoiler alert", ignoreCase = true)
-                                                tmdbRevs.add(
-                                                    CommunityReview(
-                                                        author = author,
-                                                        username = obj["author_details"]?.jsonObject?.get("username")?.jsonPrimitive?.content,
-                                                        source = "TMDb Community",
-                                                        rating = rating,
-                                                        comment = sanitizeCommunityComment(content),
-                                                        hasSpoiler = hasSpoiler,
-                                                        isReview = content.length > 150
-                                                    )
-                                                )
-                                            }
-                                            if (tmdbRevs.isNotEmpty() && isStillCurrentItem()) {
-                                                revs.clear()
-                                                revs.addAll(tmdbRevs)
-                                                _reviews.value = revs
-                                                persistAuxCache()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                    }
-                }
             }
+        return fetchedCollName to fetchedCollParts
+    }
 
-            // Anime, Manga & Novel Enrichment: Characters, Staff/Mangaka/Authors, Franchise Relations, Studios/Publishers
-            var resolvedAniListId = item.anilistId
-            if (item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.anilistId != null) {
-                try {
-                    val animeDetails = enrichmentRepository.fetchAnimeDetails(
-                        anilistId = item.anilistId,
-                        malId = item.malId,
-                        title = item.title,
-                        existingSeasonsCount = _realSeasons.value.size.coerceAtLeast(1),
-                        mediaType = item.mediaType
-                    )
-                    if (animeDetails != null && isStillCurrentItem()) {
-                        val hasBoundAniList = (item.anilistId != null && item.anilistId > 0L) || (item.malId != null && item.malId > 0L)
-                        val isUnboundWebNovel = item.mediaType == MediaType.NOVEL && !hasBoundAniList &&
-                            (item.platform.equals("WEB_NOVEL", ignoreCase = true) || !item.fanficSourceUrl.isNullOrBlank())
-                        if (!isUnboundWebNovel) {
-                            if (!animeDetails.englishTitle.isNullOrBlank()) _englishTitle.value = animeDetails.englishTitle
-                            if (!animeDetails.romajiTitle.isNullOrBlank()) _romajiTitle.value = animeDetails.romajiTitle
+    private suspend fun loadAniListAndRemainingAux(
+        item: MediaItemEntity,
+        auxGen: Long,
+        tmdbKey: String,
+        recs: MutableList<RecommendationItem>,
+        revs: MutableList<CommunityReview>,
+        castMembers: MutableList<CastMember>,
+        trailerList: MutableList<MediaTrailer>,
+        compList: MutableList<NetworkProductionCompany>,
+        fetchedCollName: String?,
+        fetchedCollParts: List<RecommendationItem>,
+        isStillCurrentItem: () -> Boolean,
+        persistAuxCache: () -> Unit
+    ) {
+        // Anime, Manga & Novel Enrichment: Characters, Staff/Mangaka/Authors, Franchise Relations, Studios/Publishers
+        var resolvedAniListId = item.anilistId
+        if (item.mediaType == MediaType.ANIME || item.mediaType == MediaType.MANGA || item.mediaType == MediaType.NOVEL || item.anilistId != null) {
+            try {
+                val animeDetails = enrichmentRepository.fetchAnimeDetails(
+                    anilistId = item.anilistId,
+                    malId = item.malId,
+                    title = item.title,
+                    existingSeasonsCount = _realSeasons.value.size.coerceAtLeast(1),
+                    mediaType = item.mediaType
+                )
+                if (animeDetails != null && isStillCurrentItem()) {
+                    val hasBoundAniList = (item.anilistId != null && item.anilistId > 0L) || (item.malId != null && item.malId > 0L)
+                    val isUnboundWebNovel = item.mediaType == MediaType.NOVEL && !hasBoundAniList &&
+                        (item.platform.equals("WEB_NOVEL", ignoreCase = true) || !item.fanficSourceUrl.isNullOrBlank())
+                    if (!isUnboundWebNovel) {
+                        if (!animeDetails.englishTitle.isNullOrBlank()) _englishTitle.value = animeDetails.englishTitle
+                        if (!animeDetails.romajiTitle.isNullOrBlank()) _romajiTitle.value = animeDetails.romajiTitle
+                    }
+                    if (animeDetails.characters.isNotEmpty()) _animeCharacters.value = animeDetails.characters
+                    if (animeDetails.staff.isNotEmpty()) _animeStaff.value = animeDetails.staff
+                    if (animeDetails.relations.isNotEmpty()) _animeRelations.value = animeDetails.relations
+                    if (animeDetails.seasonAniListIds.isNotEmpty()) {
+                        _seasonAniListIds.update { it + animeDetails.seasonAniListIds }
+                    }
+                    if (animeDetails.seasonMalIds.isNotEmpty()) {
+                        _seasonMalIds.update { it + animeDetails.seasonMalIds }
+                    }
+                    _animeAiring.value = animeDetails.nextAiring
+                    _synonyms.value = animeDetails.synonyms
+                    if (animeDetails.tags.isNotEmpty()) _tags.value = animeDetails.tags
+                    _popularity.value = animeDetails.popularity
+                    _favourites.value = animeDetails.favourites
+                    _durationMinutes.value = animeDetails.durationMinutes
+                    if (!animeDetails.format.isNullOrBlank()) {
+                        _format.value = animeDetails.format
+                        if (animeDetails.format.equals("MOVIE", ignoreCase = true) && isStillCurrentItem()) {
+                            seriesFetchJob?.cancel()
+                            _realSeasons.value = emptyList()
+                            _realEpisodes.value = emptyList()
+                            _episodesBySeason.value = emptyMap()
+                            markTransitionSeriesReady(activeTransitionGen)
                         }
-                        if (animeDetails.characters.isNotEmpty()) _animeCharacters.value = animeDetails.characters
-                        if (animeDetails.staff.isNotEmpty()) _animeStaff.value = animeDetails.staff
-                        if (animeDetails.relations.isNotEmpty()) _animeRelations.value = animeDetails.relations
-                        if (animeDetails.seasonAniListIds.isNotEmpty()) {
-                            _seasonAniListIds.update { it + animeDetails.seasonAniListIds }
-                        }
-                        if (animeDetails.seasonMalIds.isNotEmpty()) {
-                            _seasonMalIds.update { it + animeDetails.seasonMalIds }
-                        }
-                        _animeAiring.value = animeDetails.nextAiring
-                        _synonyms.value = animeDetails.synonyms
-                        if (animeDetails.tags.isNotEmpty()) _tags.value = animeDetails.tags
-                        _popularity.value = animeDetails.popularity
-                        _favourites.value = animeDetails.favourites
-                        _durationMinutes.value = animeDetails.durationMinutes
-                        if (!animeDetails.format.isNullOrBlank()) {
-                            _format.value = animeDetails.format
-                            if (animeDetails.format.equals("MOVIE", ignoreCase = true) && isStillCurrentItem()) {
-                                seriesFetchJob?.cancel()
-                                _realSeasons.value = emptyList()
-                                _realEpisodes.value = emptyList()
-                                _episodesBySeason.value = emptyMap()
-                                markTransitionSeriesReady(activeTransitionGen)
-                            }
-                        }
-                        if (!animeDetails.season.isNullOrBlank()) _season.value = animeDetails.season
-                        if (animeDetails.seasonYear != null) _seasonYear.value = animeDetails.seasonYear
-                        if (!animeDetails.source.isNullOrBlank()) _source.value = animeDetails.source
-                        if (!animeDetails.countryOfOrigin.isNullOrBlank()) _countryOfOrigin.value = animeDetails.countryOfOrigin
-                        if (!animeDetails.startDate.isNullOrBlank()) _startDate.value = animeDetails.startDate
-                        if (!animeDetails.endDate.isNullOrBlank()) _endDate.value = animeDetails.endDate
-                        if (animeDetails.externalLinks.isNotEmpty()) _externalLinks.value = animeDetails.externalLinks
-                        if (animeDetails.averageScore != null) {
-                            _novelDetailMeta.update { it.copy(anilistScore = animeDetails.averageScore) }
-                            persistHeroMultiRatings(item, CachedMultiRatings(anilistScore = animeDetails.averageScore))
-                        }
+                    }
+                    if (!animeDetails.season.isNullOrBlank()) _season.value = animeDetails.season
+                    if (animeDetails.seasonYear != null) _seasonYear.value = animeDetails.seasonYear
+                    if (!animeDetails.source.isNullOrBlank()) _source.value = animeDetails.source
+                    if (!animeDetails.countryOfOrigin.isNullOrBlank()) _countryOfOrigin.value = animeDetails.countryOfOrigin
+                    if (!animeDetails.startDate.isNullOrBlank()) _startDate.value = animeDetails.startDate
+                    if (!animeDetails.endDate.isNullOrBlank()) _endDate.value = animeDetails.endDate
+                    if (animeDetails.externalLinks.isNotEmpty()) _externalLinks.value = animeDetails.externalLinks
+                    if (animeDetails.averageScore != null) {
+                        _novelDetailMeta.update { it.copy(anilistScore = animeDetails.averageScore) }
+                        persistHeroMultiRatings(item, CachedMultiRatings(anilistScore = animeDetails.averageScore))
+                    }
 
-                        if (animeDetails.animationStudios.isNotEmpty()) {
-                            val studioEntries = animeDetails.animationStudios.map { studioName ->
-                                val matchedProd = compList.firstOrNull { it.name.equals(studioName, ignoreCase = true) }
-                                NetworkProductionCompany(
-                                    id = matchedProd?.id,
-                                    name = studioName,
-                                    logoUrl = matchedProd?.logoUrl,
-                                    kind = "anime_studio"
-                                )
-                            }
-                            val remaining = compList.filter { c ->
-                                studioEntries.none { s -> s.name.equals(c.name, ignoreCase = true) }
-                            }
-                            compList.clear()
-                            compList.addAll(studioEntries)
-                            compList.addAll(remaining)
-                            _companies.value = compList.distinctBy { it.name.lowercase().trim() }
+                    if (animeDetails.animationStudios.isNotEmpty()) {
+                        val studioEntries = animeDetails.animationStudios.map { studioName ->
+                            val matchedProd = compList.firstOrNull { it.name.equals(studioName, ignoreCase = true) }
+                            NetworkProductionCompany(
+                                id = matchedProd?.id,
+                                name = studioName,
+                                logoUrl = matchedProd?.logoUrl,
+                                kind = "anime_studio"
+                            )
                         }
+                        val remaining = compList.filter { c ->
+                            studioEntries.none { s -> s.name.equals(c.name, ignoreCase = true) }
+                        }
+                        compList.clear()
+                        compList.addAll(studioEntries)
+                        compList.addAll(remaining)
+                        _companies.value = compList.distinctBy { it.name.lowercase().trim() }
+                    }
 
-                        if (animeDetails.anilistId != null && item.mediaType == MediaType.ANIME) {
-                            resolvedAniListId = animeDetails.anilistId
-                            if (_heroClearLogoUrl.value.isNullOrBlank()) {
-                                launch(Dispatchers.IO) {
-                                    val logo = enrichmentRepository.fetchAniZipClearlogo(animeDetails.anilistId, tmdbKey)
-                                    if (!logo.isNullOrBlank() && isStillCurrentItem()) {
-                                        _heroClearLogoUrl.value = logo
-                                        persistAuxCache()
-                                    }
+                    if (animeDetails.anilistId != null && item.mediaType == MediaType.ANIME) {
+                        resolvedAniListId = animeDetails.anilistId
+                        if (_heroClearLogoUrl.value.isNullOrBlank()) {
+                            launch(Dispatchers.IO) {
+                                val logo = enrichmentRepository.fetchAniZipClearlogo(animeDetails.anilistId, tmdbKey)
+                                if (!logo.isNullOrBlank() && isStillCurrentItem()) {
+                                    _heroClearLogoUrl.value = logo
+                                    persistAuxCache()
                                 }
                             }
                         }
+                    }
 
-                        val rootMalId = animeDetails.malId ?: item.malId ?: animeDetails.seasonMalIds[1]
-                        val targetMalId = animeDetails.seasonMalIds[_selectedSeasonNumber.value] ?: rootMalId
-                        if (rootMalId != null && rootMalId > 0) {
-                            loadFillersForMalId(rootMalId, item.title)
+                    val rootMalId = animeDetails.malId ?: item.malId ?: animeDetails.seasonMalIds[1]
+                    val targetMalId = animeDetails.seasonMalIds[_selectedSeasonNumber.value] ?: rootMalId
+                    if (rootMalId != null && rootMalId > 0) {
+                        loadFillersForMalId(rootMalId, item.title)
+                    }
+                    if (targetMalId != null && targetMalId > 0 && targetMalId != rootMalId) {
+                        loadFillersForMalId(targetMalId, item.title)
+                    }
+                    val alTotalProg = if (item.mediaType == MediaType.NOVEL) {
+                        animeDetails.totalVolumes?.toDouble() ?: animeDetails.totalChapters?.toDouble()
+                    } else {
+                        animeDetails.totalEpisodes?.toDouble() ?: animeDetails.totalChapters?.toDouble()
+                    }
+                    if (item.id <= 0 && _previewItem.value != null && isStillCurrentItem()) {
+                        val currentTop = _previewItem.value!!
+                        val currentSyn = currentTop.synopsis?.trim()
+                        val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
+                            currentSyn.endsWith("(") ||
+                            currentSyn.endsWith("[") ||
+                            (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
+                        val enriched = if (isUnboundWebNovel) currentTop else currentTop.copy(
+                            anilistId = animeDetails.anilistId ?: currentTop.anilistId,
+                            malId = animeDetails.malId ?: currentTop.malId,
+                            originCountry = animeDetails.countryOfOrigin ?: currentTop.originCountry,
+                            synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentTop.synopsis,
+                            bannerUrl = animeDetails.bannerUrl ?: currentTop.bannerUrl,
+                            coverUrl = if (currentTop.coverUrl.isBlank()) animeDetails.coverUrl ?: currentTop.coverUrl else currentTop.coverUrl,
+                            communityScore = animeDetails.averageScore ?: currentTop.communityScore,
+                            totalProgress = if (currentTop.totalProgress == null || currentTop.totalProgress == 0.0) {
+                                alTotalProg ?: currentTop.totalProgress
+                            } else currentTop.totalProgress
+                        )
+                        _previewItem.value = enriched
+                        _previewStack.update { stack ->
+                            if (stack.isNotEmpty()) stack.dropLast(1) + enriched else listOf(enriched)
                         }
-                        if (targetMalId != null && targetMalId > 0 && targetMalId != rootMalId) {
-                            loadFillersForMalId(targetMalId, item.title)
+                        if (enriched.mediaType == MediaType.MANGA && (item.anilistId == null || _realSeasons.value.isEmpty())) {
+                            launchMangaSeriesFetch(enriched)
                         }
-                        val alTotalProg = if (item.mediaType == MediaType.NOVEL) {
-                            animeDetails.totalVolumes?.toDouble() ?: animeDetails.totalChapters?.toDouble()
-                        } else {
-                            animeDetails.totalEpisodes?.toDouble() ?: animeDetails.totalChapters?.toDouble()
-                        }
-                        if (item.id <= 0 && _previewItem.value != null && isStillCurrentItem()) {
-                            val currentTop = _previewItem.value!!
-                            val currentSyn = currentTop.synopsis?.trim()
-                            val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
-                                currentSyn.endsWith("(") ||
-                                currentSyn.endsWith("[") ||
-                                (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
-                            val enriched = if (isUnboundWebNovel) currentTop else currentTop.copy(
-                                anilistId = animeDetails.anilistId ?: currentTop.anilistId,
-                                malId = animeDetails.malId ?: currentTop.malId,
-                                originCountry = animeDetails.countryOfOrigin ?: currentTop.originCountry,
-                                synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentTop.synopsis,
-                                bannerUrl = animeDetails.bannerUrl ?: currentTop.bannerUrl,
-                                coverUrl = if (currentTop.coverUrl.isBlank()) animeDetails.coverUrl ?: currentTop.coverUrl else currentTop.coverUrl,
-                                communityScore = animeDetails.averageScore ?: currentTop.communityScore,
-                                totalProgress = if (currentTop.totalProgress == null || currentTop.totalProgress == 0.0) {
-                                    alTotalProg ?: currentTop.totalProgress
-                                } else currentTop.totalProgress
-                            )
-                            _previewItem.value = enriched
-                            _previewStack.update { stack ->
-                                if (stack.isNotEmpty()) stack.dropLast(1) + enriched else listOf(enriched)
-                            }
-                            if (enriched.mediaType == MediaType.MANGA && (item.anilistId == null || _realSeasons.value.isEmpty())) {
-                                launchMangaSeriesFetch(enriched)
-                            }
-                        } else if (item.id > 0 && !isUnboundWebNovel) {
-                            launch(Dispatchers.IO) {
-                                val currentItem = repository.getMediaById(item.id).firstOrNull()
-                                if (currentItem != null) {
-                                    val currentSyn = currentItem.synopsis?.trim()
-                                    val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
-                                        currentSyn.endsWith("(") ||
-                                        currentSyn.endsWith("[") ||
-                                        (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
-                                    val freshAlCover = animeDetails.coverUrl?.takeIf { it.isNotBlank() }
-                                    val isLocalEntry = !currentItem.localEpubUri.isNullOrBlank() ||
-                                        !currentItem.localEpubFolderId.isNullOrBlank() ||
-                                        currentItem.platform.equals("Local EPUB", ignoreCase = true)
-                                    val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
-                                        ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
-                                    val shouldRefreshCover = freshAlCover != null && (
-                                        (currentItem.coverUrl.isBlank() && (!isLocalEntry || allowLocalOnlineArt)) ||
-                                            (currentItem.coverUrl.contains("anilist.co", ignoreCase = true) &&
-                                                currentItem.coverUrl != freshAlCover &&
-                                                (currentItem.customCoverPath.isNullOrBlank() ||
-                                                    currentItem.customCoverPath == currentItem.coverUrl ||
-                                                    currentItem.customCoverPath.contains("anilist.co", ignoreCase = true)))
-                                        )
-                                    val nextCustomCover = if (shouldRefreshCover &&
-                                        !currentItem.customCoverPath.isNullOrBlank() &&
-                                        (currentItem.customCoverPath == currentItem.coverUrl ||
-                                            currentItem.customCoverPath.contains("anilist.co", ignoreCase = true))
-                                    ) freshAlCover else currentItem.customCoverPath
-                                    val updated = currentItem.copy(
-                                        anilistId = currentItem.anilistId ?: animeDetails.anilistId,
-                                        malId = currentItem.malId ?: animeDetails.malId,
-                                        originCountry = currentItem.originCountry ?: animeDetails.countryOfOrigin,
-                                        coverUrl = if (shouldRefreshCover) freshAlCover!! else currentItem.coverUrl,
-                                        customCoverPath = nextCustomCover,
-                                        totalProgress = if (currentItem.totalProgress == null || currentItem.totalProgress == 0.0) {
-                                            alTotalProg ?: currentItem.totalProgress
-                                        } else currentItem.totalProgress,
-                                        synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentItem.synopsis
+                    } else if (item.id > 0 && !isUnboundWebNovel) {
+                        launch(Dispatchers.IO) {
+                            val currentItem = repository.getMediaById(item.id).firstOrNull()
+                            if (currentItem != null) {
+                                val currentSyn = currentItem.synopsis?.trim()
+                                val needsSynopsisRepair = currentSyn.isNullOrBlank() ||
+                                    currentSyn.endsWith("(") ||
+                                    currentSyn.endsWith("[") ||
+                                    (hasBoundAniList && animeDetails.synopsis != null && animeDetails.synopsis.length > currentSyn.length)
+                                val freshAlCover = animeDetails.coverUrl?.takeIf { it.isNotBlank() }
+                                val isLocalEntry = !currentItem.localEpubUri.isNullOrBlank() ||
+                                    !currentItem.localEpubFolderId.isNullOrBlank() ||
+                                    currentItem.platform.equals("Local EPUB", ignoreCase = true)
+                                val allowLocalOnlineArt = preferenceManager?.localBooksSettings?.firstOrNull()?.useArtworkPriorityForLocalBooks
+                                    ?: PreferenceManager.cachedLocalBooksSettings.useArtworkPriorityForLocalBooks
+                                val shouldRefreshCover = freshAlCover != null && (
+                                    (currentItem.coverUrl.isBlank() && (!isLocalEntry || allowLocalOnlineArt)) ||
+                                        (currentItem.coverUrl.contains("anilist.co", ignoreCase = true) &&
+                                            currentItem.coverUrl != freshAlCover &&
+                                            (currentItem.customCoverPath.isNullOrBlank() ||
+                                                currentItem.customCoverPath == currentItem.coverUrl ||
+                                                currentItem.customCoverPath.contains("anilist.co", ignoreCase = true)))
                                     )
-                                    if (updated != currentItem) {
-                                        repository.updateMedia(updated)
-                                    }
-                                    if (isStillCurrentItem() && updated.mediaType == MediaType.MANGA && (currentItem.anilistId == null || _realSeasons.value.isEmpty())) {
-                                        launchMangaSeriesFetch(updated)
+                                val nextCustomCover = if (shouldRefreshCover &&
+                                    !currentItem.customCoverPath.isNullOrBlank() &&
+                                    (currentItem.customCoverPath == currentItem.coverUrl ||
+                                        currentItem.customCoverPath.contains("anilist.co", ignoreCase = true))
+                                ) freshAlCover else currentItem.customCoverPath
+                                val updated = currentItem.copy(
+                                    anilistId = currentItem.anilistId ?: animeDetails.anilistId,
+                                    malId = currentItem.malId ?: animeDetails.malId,
+                                    originCountry = currentItem.originCountry ?: animeDetails.countryOfOrigin,
+                                    coverUrl = if (shouldRefreshCover) freshAlCover!! else currentItem.coverUrl,
+                                    customCoverPath = nextCustomCover,
+                                    totalProgress = if (currentItem.totalProgress == null || currentItem.totalProgress == 0.0) {
+                                        alTotalProg ?: currentItem.totalProgress
+                                    } else currentItem.totalProgress,
+                                    synopsis = if (needsSynopsisRepair && !animeDetails.synopsis.isNullOrBlank()) animeDetails.synopsis else currentItem.synopsis
+                                )
+                                if (updated != currentItem) {
+                                    repository.updateMedia(updated)
+                                }
+                                if (isStillCurrentItem() && updated.mediaType == MediaType.MANGA && (currentItem.anilistId == null || _realSeasons.value.isEmpty())) {
+                                    launchMangaSeriesFetch(updated)
+                                }
+                            }
+                        }
+                    }
+                    persistAuxCache()
+                }
+
+                // Web Novel Adaptation Bridge: When CN/KR/EN Web Novels lack a direct AniList NOVEL entry or banner/characters,
+                // harvest 16:9 hero banner, character portraits, original author, and Donghua/Manhwa adaptation relations!
+                if (isStillCurrentItem() && item.mediaType == MediaType.NOVEL &&
+                    (animeDetails == null || animeDetails.bannerUrl.isNullOrBlank() || animeDetails.characters.isEmpty())
+                ) {
+                    val bridge = enrichmentRepository.fetchAniListAdaptationBridge(item.title, item.nativeTitle)
+                    if (bridge != null && isStillCurrentItem()) {
+                        if (_animeCharacters.value.isEmpty() && bridge.characters.isNotEmpty()) {
+                            _animeCharacters.value = bridge.characters
+                        }
+                        if (_animeStaff.value.isEmpty() && bridge.staff.isNotEmpty()) {
+                            _animeStaff.value = bridge.staff
+                        }
+                        if (bridge.relations.isNotEmpty()) {
+                            _animeRelations.update { existing -> (existing + bridge.relations).distinctBy { it.id } }
+                        }
+                        if (_tags.value.isEmpty() && bridge.tags.isNotEmpty()) {
+                            _tags.value = bridge.tags
+                        }
+                        if (!bridge.bannerUrl.isNullOrBlank()) {
+                            if (item.id <= 0 && _previewItem.value != null && _previewItem.value?.bannerUrl.isNullOrBlank()) {
+                                val updatedPrev = _previewItem.value!!.copy(bannerUrl = bridge.bannerUrl)
+                                _previewItem.value = updatedPrev
+                                _previewStack.update { s -> if (s.isNotEmpty()) s.dropLast(1) + updatedPrev else listOf(updatedPrev) }
+                            } else if (item.id > 0) {
+                                launch(Dispatchers.IO) {
+                                    val latest = repository.getMediaById(item.id).firstOrNull()
+                                    if (latest != null && latest.bannerUrl.isNullOrBlank() &&
+                                        latest.artworkRole != "DISABLE_BANNER" &&
+                                        latest.customBannerPath.isNullOrBlank() &&
+                                        !isArtSourceExcluded(bridge.bannerUrl, latest.excludedArtSet(), "KITSU")
+                                    ) {
+                                        repository.updateMedia(latest.copy(bannerUrl = bridge.bannerUrl))
                                     }
                                 }
                             }
                         }
                         persistAuxCache()
                     }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+        }
 
-                    // Web Novel Adaptation Bridge: When CN/KR/EN Web Novels lack a direct AniList NOVEL entry or banner/characters,
-                    // harvest 16:9 hero banner, character portraits, original author, and Donghua/Manhwa adaptation relations!
-                    if (isStillCurrentItem() && item.mediaType == MediaType.NOVEL &&
-                        (animeDetails == null || animeDetails.bannerUrl.isNullOrBlank() || animeDetails.characters.isEmpty())
-                    ) {
-                        val bridge = enrichmentRepository.fetchAniListAdaptationBridge(item.title, item.nativeTitle)
-                        if (bridge != null && isStillCurrentItem()) {
-                            if (_animeCharacters.value.isEmpty() && bridge.characters.isNotEmpty()) {
-                                _animeCharacters.value = bridge.characters
+        // Keyless AniList / Jikan Recommendations, Cast & Reviews for Anime / Manga
+        if (resolvedAniListId != null || item.malId != null) {
+            if (resolvedAniListId != null) {
+                try {
+                    val query = """
+                        query (${'$'}id: Int) {
+                            Media(id: ${'$'}id) {
+                                recommendations(perPage: 10, sort: RATING_DESC) {
+                                    nodes {
+                                        mediaRecommendation {
+                                            id
+                                            idMal
+                                            title {
+                                                userPreferred
+                                            }
+                                            coverImage {
+                                                extraLarge
+                                                large
+                                            }
+                                            bannerImage
+                                            description
+                                            averageScore
+                                            startDate {
+                                                year
+                                            }
+                                        }
+                                    }
+                                }
+                                characters(sort: ROLE, perPage: 12) {
+                                    edges {
+                                        role
+                                        node {
+                                            name { userPreferred }
+                                            image { medium }
+                                        }
+                                    }
+                                }
+                                reviews(perPage: 6, sort: RATING_DESC) {
+                                    nodes {
+                                        user {
+                                            name
+                                        }
+                                        summary
+                                        body
+                                        score
+                                    }
+                                }
+                                trailer {
+                                    id
+                                    site
+                                }
                             }
-                            if (_animeStaff.value.isEmpty() && bridge.staff.isNotEmpty()) {
-                                _animeStaff.value = bridge.staff
-                            }
-                            if (bridge.relations.isNotEmpty()) {
-                                _animeRelations.update { existing -> (existing + bridge.relations).distinctBy { it.id } }
-                            }
-                            if (_tags.value.isEmpty() && bridge.tags.isNotEmpty()) {
-                                _tags.value = bridge.tags
-                            }
-                            if (!bridge.bannerUrl.isNullOrBlank()) {
-                                if (item.id <= 0 && _previewItem.value != null && _previewItem.value?.bannerUrl.isNullOrBlank()) {
-                                    val updatedPrev = _previewItem.value!!.copy(bannerUrl = bridge.bannerUrl)
-                                    _previewItem.value = updatedPrev
-                                    _previewStack.update { s -> if (s.isNotEmpty()) s.dropLast(1) + updatedPrev else listOf(updatedPrev) }
-                                } else if (item.id > 0) {
-                                    launch(Dispatchers.IO) {
-                                        val latest = repository.getMediaById(item.id).firstOrNull()
-                                        if (latest != null && latest.bannerUrl.isNullOrBlank() &&
-                                            latest.artworkRole != "DISABLE_BANNER" &&
-                                            latest.customBannerPath.isNullOrBlank() &&
-                                            !isArtSourceExcluded(bridge.bannerUrl, latest.excludedArtSet(), "KITSU")
-                                        ) {
-                                            repository.updateMedia(latest.copy(bannerUrl = bridge.bannerUrl))
+                        }
+                    """.trimIndent()
+
+                    val escapedQuery = query.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+                    val bodyJson = """{"query":"$escapedQuery","variables":{"id":$resolvedAniListId}}"""
+
+                    val req = Request.Builder()
+                        .url("https://graphql.anilist.co")
+                        .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                        .build()
+
+                    val client = NetworkClient.sharedClient
+                    client.newCall(req).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val body = response.body?.string()
+                            if (body != null) {
+                                val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+                                val mediaObj = root["data"]?.jsonObject?.get("Media")?.jsonObject
+
+                                // AniList Characters (Cast)
+                                val charEdges = mediaObj?.get("characters")?.jsonObject?.get("edges")?.jsonArray
+                                if (charEdges != null && castMembers.isEmpty()) {
+                                    for (elem in charEdges) {
+                                        val edgeObj = elem.jsonObject
+                                        val node = edgeObj["node"]?.jsonObject
+                                        val charName = node?.get("name")?.jsonObject?.get("userPreferred")?.jsonPrimitive?.content ?: continue
+                                        val charImg = node["image"]?.jsonObject?.get("medium")?.jsonPrimitive?.content
+                                        val role = edgeObj["role"]?.jsonPrimitive?.content
+                                        castMembers.add(
+                                            CastMember(
+                                                name = charName,
+                                                character = role,
+                                                avatarUrl = charImg
+                                            )
+                                        )
+                                    }
+                                }
+
+                                // AniList Recs
+                                val recNodes = mediaObj?.get("recommendations")?.jsonObject?.get("nodes")?.jsonArray
+                                if (recNodes != null) {
+                                    for (elem in recNodes) {
+                                        val recMedia = elem.jsonObject["mediaRecommendation"]?.jsonObject ?: continue
+                                        val title = recMedia["title"]?.jsonObject?.get("userPreferred")?.jsonPrimitive?.content ?: continue
+                                        val cover = recMedia["coverImage"]?.jsonObject?.get("extraLarge")?.jsonPrimitive?.content
+                                            ?: recMedia["coverImage"]?.jsonObject?.get("large")?.jsonPrimitive?.content ?: continue
+                                        val banner = recMedia["bannerImage"]?.jsonPrimitive?.content
+                                        val synopsis = recMedia["description"]?.jsonPrimitive?.content?.replace(Regex("<[^>]*>"), "")
+                                        val rating = recMedia["averageScore"]?.jsonPrimitive?.content?.toFloatOrNull()?.div(10f)
+                                        val year = recMedia["startDate"]?.jsonObject?.get("year")?.jsonPrimitive?.content
+                                        val alId = recMedia["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                                        val mId = recMedia["idMal"]?.jsonPrimitive?.content?.toLongOrNull()
+
+                                        recs.add(
+                                            RecommendationItem(
+                                                title = title,
+                                                coverUrl = cover,
+                                                bannerUrl = banner,
+                                                releaseYear = year,
+                                                rating = rating,
+                                                mediaType = item.mediaType,
+                                                synopsis = synopsis,
+                                                anilistId = alId,
+                                                malId = mId
+                                            )
+                                        )
+                                    }
+                                }
+
+                                // AniList Trailer
+                                val trailerObj = mediaObj?.get("trailer")?.jsonObject
+                                val tId = trailerObj?.get("id")?.jsonPrimitive?.content
+                                val tSite = trailerObj?.get("site")?.jsonPrimitive?.content
+                                if (tSite.equals("youtube", ignoreCase = true) && !tId.isNullOrBlank()) {
+                                    trailerList.add(MediaTrailer(title = "Official Anime Trailer", youtubeKey = tId, type = "Trailers"))
+                                }
+
+                                // AniList Reviews
+                                val reviewNodes = mediaObj?.get("reviews")?.jsonObject?.get("nodes")?.jsonArray
+                                if (reviewNodes != null) {
+                                    for (elem in reviewNodes) {
+                                        val revObj = elem.jsonObject
+                                        val author = revObj["user"]?.jsonObject?.get("name")?.jsonPrimitive?.content ?: "AniList User"
+                                        val summary = revObj["summary"]?.jsonPrimitive?.content ?: ""
+                                        val reviewBody = revObj["body"]?.jsonPrimitive?.content ?: ""
+                                        val score = revObj["score"]?.jsonPrimitive?.content?.toFloatOrNull()?.div(10f)
+                                        val text = if (summary.isNotBlank()) "$summary\n\n$reviewBody" else reviewBody
+                                        if (text.isNotBlank()) {
+                                            revs.add(
+                                                CommunityReview(
+                                                    author = author,
+                                                    username = author,
+                                                    source = "AniList",
+                                                    rating = score,
+                                                    comment = sanitizeCommunityComment(text),
+                                                    isReview = true
+                                                )
+                                            )
                                         }
                                     }
                                 }
                             }
-                            persistAuxCache()
                         }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                 }
             }
+        }
 
-            // Keyless AniList / Jikan Recommendations, Cast & Reviews for Anime / Manga
-            if (resolvedAniListId != null || item.malId != null) {
-                if (resolvedAniListId != null) {
-                    try {
-                        val query = """
-                            query (${'$'}id: Int) {
-                                Media(id: ${'$'}id) {
-                                    recommendations(perPage: 10, sort: RATING_DESC) {
-                                        nodes {
-                                            mediaRecommendation {
-                                                id
-                                                idMal
-                                                title {
-                                                    userPreferred
-                                                }
-                                                coverImage {
-                                                    extraLarge
-                                                    large
-                                                }
-                                                bannerImage
-                                                description
-                                                averageScore
-                                                startDate {
-                                                    year
-                                                }
-                                            }
-                                        }
-                                    }
-                                    characters(sort: ROLE, perPage: 12) {
-                                        edges {
-                                            role
-                                            node {
-                                                name { userPreferred }
-                                                image { medium }
-                                            }
-                                        }
-                                    }
-                                    reviews(perPage: 6, sort: RATING_DESC) {
-                                        nodes {
-                                            user {
-                                                name
-                                            }
-                                            summary
-                                            body
-                                            score
-                                        }
-                                    }
-                                    trailer {
-                                        id
-                                        site
-                                    }
-                                }
-                            }
-                        """.trimIndent()
+        if (!isStillCurrentItem()) return
 
-                        val escapedQuery = query.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-                        val bodyJson = """{"query":"$escapedQuery","variables":{"id":$resolvedAniListId}}"""
+        _recommendations.value = recs.distinctBy { it.title }
+        _reviews.value = revs.distinctBy { it.author + it.source }
+        _cast.value = castMembers.distinctBy { it.name }
+        _trailers.value = trailerList.distinctBy { it.youtubeKey }
+        if (compList.isNotEmpty()) {
+            _companies.value = compList.distinctBy { it.name }
+        }
+        _collectionName.value = fetchedCollName
+        _collectionItems.value = fetchedCollParts
+        markTransitionAuxReady(auxGen)
 
-                        val req = Request.Builder()
-                            .url("https://graphql.anilist.co")
-                            .post(bodyJson.toRequestBody("application/json".toMediaType()))
-                            .build()
-
-                        val client = NetworkClient.sharedClient
-                        client.newCall(req).execute().use { response ->
-                            if (response.isSuccessful) {
-                                val body = response.body?.string()
-                                if (body != null) {
-                                    val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
-                                    val mediaObj = root["data"]?.jsonObject?.get("Media")?.jsonObject
-
-                                    // AniList Characters (Cast)
-                                    val charEdges = mediaObj?.get("characters")?.jsonObject?.get("edges")?.jsonArray
-                                    if (charEdges != null && castMembers.isEmpty()) {
-                                        for (elem in charEdges) {
-                                            val edgeObj = elem.jsonObject
-                                            val node = edgeObj["node"]?.jsonObject
-                                            val charName = node?.get("name")?.jsonObject?.get("userPreferred")?.jsonPrimitive?.content ?: continue
-                                            val charImg = node["image"]?.jsonObject?.get("medium")?.jsonPrimitive?.content
-                                            val role = edgeObj["role"]?.jsonPrimitive?.content
-                                            castMembers.add(
-                                                CastMember(
-                                                    name = charName,
-                                                    character = role,
-                                                    avatarUrl = charImg
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    // AniList Recs
-                                    val recNodes = mediaObj?.get("recommendations")?.jsonObject?.get("nodes")?.jsonArray
-                                    if (recNodes != null) {
-                                        for (elem in recNodes) {
-                                            val recMedia = elem.jsonObject["mediaRecommendation"]?.jsonObject ?: continue
-                                            val title = recMedia["title"]?.jsonObject?.get("userPreferred")?.jsonPrimitive?.content ?: continue
-                                            val cover = recMedia["coverImage"]?.jsonObject?.get("extraLarge")?.jsonPrimitive?.content
-                                                ?: recMedia["coverImage"]?.jsonObject?.get("large")?.jsonPrimitive?.content ?: continue
-                                            val banner = recMedia["bannerImage"]?.jsonPrimitive?.content
-                                            val synopsis = recMedia["description"]?.jsonPrimitive?.content?.replace(Regex("<[^>]*>"), "")
-                                            val rating = recMedia["averageScore"]?.jsonPrimitive?.content?.toFloatOrNull()?.div(10f)
-                                            val year = recMedia["startDate"]?.jsonObject?.get("year")?.jsonPrimitive?.content
-                                            val alId = recMedia["id"]?.jsonPrimitive?.content?.toLongOrNull()
-                                            val mId = recMedia["idMal"]?.jsonPrimitive?.content?.toLongOrNull()
-
-                                            recs.add(
-                                                RecommendationItem(
-                                                    title = title,
-                                                    coverUrl = cover,
-                                                    bannerUrl = banner,
-                                                    releaseYear = year,
-                                                    rating = rating,
-                                                    mediaType = item.mediaType,
-                                                    synopsis = synopsis,
-                                                    anilistId = alId,
-                                                    malId = mId
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    // AniList Trailer
-                                    val trailerObj = mediaObj?.get("trailer")?.jsonObject
-                                    val tId = trailerObj?.get("id")?.jsonPrimitive?.content
-                                    val tSite = trailerObj?.get("site")?.jsonPrimitive?.content
-                                    if (tSite.equals("youtube", ignoreCase = true) && !tId.isNullOrBlank()) {
-                                        trailerList.add(MediaTrailer(title = "Official Anime Trailer", youtubeKey = tId, type = "Trailers"))
-                                    }
-
-                                    // AniList Reviews
-                                    val reviewNodes = mediaObj?.get("reviews")?.jsonObject?.get("nodes")?.jsonArray
-                                    if (reviewNodes != null) {
-                                        for (elem in reviewNodes) {
-                                            val revObj = elem.jsonObject
-                                            val author = revObj["user"]?.jsonObject?.get("name")?.jsonPrimitive?.content ?: "AniList User"
-                                            val summary = revObj["summary"]?.jsonPrimitive?.content ?: ""
-                                            val reviewBody = revObj["body"]?.jsonPrimitive?.content ?: ""
-                                            val score = revObj["score"]?.jsonPrimitive?.content?.toFloatOrNull()?.div(10f)
-                                            val text = if (summary.isNotBlank()) "$summary\n\n$reviewBody" else reviewBody
-                                            if (text.isNotBlank()) {
-                                                revs.add(
-                                                    CommunityReview(
-                                                        author = author,
-                                                        username = author,
-                                                        source = "AniList",
-                                                        rating = score,
-                                                        comment = sanitizeCommunityComment(text),
-                                                        isReview = true
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                    }
-                }
-            }
-
-            if (!isStillCurrentItem()) return@launch
-
-            _recommendations.value = recs.distinctBy { it.title }
-            _reviews.value = revs.distinctBy { it.author + it.source }
-            _cast.value = castMembers.distinctBy { it.name }
-            _trailers.value = trailerList.distinctBy { it.youtubeKey }
-            if (compList.isNotEmpty()) {
-                _companies.value = compList.distinctBy { it.name }
-            }
-            _collectionName.value = fetchedCollName
-            _collectionItems.value = fetchedCollParts
-            markTransitionAuxReady(auxGen)
-
-            if (resolvedAniListId != null) {
-                val currentSeason = _selectedSeasonNumber.value
-                if (currentSeason > 1) {
-                    reloadCommentsForSeason(currentSeason)
-                } else {
-                    if (_activeDiscussionAniListId.value != resolvedAniListId ||
-                        (_discussionComments.value.isEmpty() && !_isCommentsLoading.value)
-                    ) {
-                        loadDiscussionComments(resolvedAniListId)
-                    }
-                }
+        if (resolvedAniListId != null) {
+            val currentSeason = _selectedSeasonNumber.value
+            if (currentSeason > 1) {
+                reloadCommentsForSeason(currentSeason)
             } else {
-                if (_activeDiscussionAniListId.value == null) {
-                    _discussionComments.value = emptyList()
+                if (_activeDiscussionAniListId.value != resolvedAniListId ||
+                    (_discussionComments.value.isEmpty() && !_isCommentsLoading.value)
+                ) {
+                    loadDiscussionComments(resolvedAniListId)
                 }
             }
-
-            persistAuxCache()
-            } finally {
-                markTransitionAuxReady(auxGen)
+        } else {
+            if (_activeDiscussionAniListId.value == null) {
+                _discussionComments.value = emptyList()
             }
         }
+
+        persistAuxCache()
     }
 
-    private fun launchMangaSeriesFetch(item: MediaItemEntity) {
+    private fun populateLocalCustomSeries(item: MediaItemEntity) {
+        seriesFetchJob?.cancel()
+        val total = maxOf(item.totalProgress?.toInt() ?: 0, item.currentProgress.toInt()).coerceIn(0, 5000)
+        val isLightNovel = item.mediaType == MediaType.NOVEL &&
+            item.platform?.trim()?.let { p ->
+                p.equals("LIGHT_NOVEL", ignoreCase = true) || p.equals("Light Novel", ignoreCase = true)
+            } == true
+        if (item.mediaType == MediaType.NOVEL) {
+            _novelDetailMeta.value = NovelDetailMeta(resolvedMode = isLightNovel)
+        }
+        if (total <= 0) {
+            _isMangaSeasonGrouped.value = false
+            _realSeasons.value = emptyList()
+            _episodesBySeason.value = emptyMap()
+            _realEpisodes.value = emptyList()
+            return
+        }
+        val unitLabel = if (isLightNovel) "Volume" else "Chapter"
+        val seasonName = if (isLightNovel) "Volumes" else "Chapters"
+        val cover = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
+        val season = com.omnitrack.app.data.model.MediaSeason(
+            seasonNumber = 1,
+            name = seasonName,
+            episodeCount = total,
+            posterUrl = cover
+        )
+        val eps = (1..total).map { num ->
+            com.omnitrack.app.data.model.MediaEpisode(
+                id = num.toLong(),
+                episodeNumber = num,
+                seasonNumber = 1,
+                title = "$unitLabel $num",
+                overview = null,
+                stillUrl = null,
+                airDate = null,
+                runtimeMinutes = null
+            )
+        }
+        _isMangaSeasonGrouped.value = false
+        _realSeasons.value = listOf(season)
+        _episodesBySeason.value = mapOf(1 to eps)
+        _selectedSeasonNumber.value = 1
+        _realEpisodes.value = eps
+    }
+
+    private fun launchMangaSeriesFetch(item: MediaItemEntity, allowCustomOnline: Boolean = false) {
         val seriesGen = activeTransitionGen
+        if (item.isCustomEntry && !allowCustomOnline) {
+            populateLocalCustomSeries(item)
+            markTransitionSeriesReady(seriesGen)
+            return
+        }
         seriesFetchJob?.cancel()
         val cachedBridgeTotal = com.omnitrack.app.data.chimanew.ChimanewBridgeManager.peekCachedTotalChapters(item)
         val instantTotal = maxOf(
@@ -4310,8 +4463,13 @@ class DetailViewModel(
         }
     }
 
-    private fun launchNovelSeriesFetch(item: MediaItemEntity) {
+    private fun launchNovelSeriesFetch(item: MediaItemEntity, allowCustomOnline: Boolean = false) {
         val seriesGen = activeTransitionGen
+        if (item.isCustomEntry && !allowCustomOnline) {
+            populateLocalCustomSeries(item)
+            markTransitionSeriesReady(seriesGen)
+            return
+        }
         seriesFetchJob?.cancel()
         seriesFetchJob = viewModelScope.launch(Dispatchers.IO) {
             fun isStillCurrentItem(): Boolean {
@@ -6479,7 +6637,6 @@ class DetailViewModel(
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
                 repository.updateMedia(
                     latest.copy(
-                        coverUrl = newCoverUrl,
                         customCoverPath = newCoverUrl,
                         artworkRole = nextRole
                     )
@@ -6487,7 +6644,6 @@ class DetailViewModel(
             }
             updatePreviewEntity {
                 it.copy(
-                    coverUrl = newCoverUrl,
                     customCoverPath = newCoverUrl,
                     artworkRole = nextRole
                 )
@@ -6510,7 +6666,6 @@ class DetailViewModel(
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
                 repository.updateMedia(
                     latest.copy(
-                        bannerUrl = newBannerUrl,
                         customBannerPath = newBannerUrl,
                         artworkRole = nextRole
                     )
@@ -6518,7 +6673,6 @@ class DetailViewModel(
             }
             updatePreviewEntity {
                 it.copy(
-                    bannerUrl = newBannerUrl,
                     customBannerPath = newBannerUrl,
                     artworkRole = nextRole
                 )
@@ -6585,9 +6739,9 @@ class DetailViewModel(
             }
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(latest.copy(bannerUrl = null, customBannerPath = null, artworkRole = nextRole))
+                repository.updateMedia(latest.copy(customBannerPath = null, artworkRole = nextRole))
             }
-            updatePreviewEntity { it.copy(bannerUrl = null, customBannerPath = null, artworkRole = nextRole) }
+            updatePreviewEntity { it.copy(customBannerPath = null, artworkRole = nextRole) }
         }
     }
 
@@ -6922,10 +7076,18 @@ class DetailViewModel(
                     enrichmentRepository.clearNovelSeriesCacheFor(withTs)
                     activeSeriesFetchKey = null
                     loadedAuxKeys.removeAll { it.startsWith("${withTs.id}_") }
-                    when (withTs.mediaType) {
-                        MediaType.NOVEL -> launchNovelSeriesFetch(withTs)
-                        MediaType.MANGA -> launchMangaSeriesFetch(withTs)
-                        else -> Unit
+                    if (withTs.isCustomEntry) {
+                        if (withTs.mediaType == MediaType.NOVEL || withTs.mediaType == MediaType.MANGA) {
+                            withContext(Dispatchers.Main) {
+                                populateLocalCustomSeries(withTs)
+                            }
+                        }
+                    } else {
+                        when (withTs.mediaType) {
+                            MediaType.NOVEL -> launchNovelSeriesFetch(withTs)
+                            MediaType.MANGA -> launchMangaSeriesFetch(withTs)
+                            else -> Unit
+                        }
                     }
                 }
             }
@@ -6998,8 +7160,10 @@ class DetailViewModel(
                     ?: return@launch
                 val live = repository.getMediaByIdOnce(current.id) ?: current
 
-                // 1. Chimanew Live Bridge (force fresh query)
-                if (live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) {
+                // 1. Chimanew Live Bridge (force fresh query; skip unlinked custom entries)
+                if ((live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) &&
+                    (!live.isCustomEntry || live.chimanewMangaId != null)
+                ) {
                     val chimanewChanged = runCatching {
                         com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
                             context = context,
@@ -7110,8 +7274,10 @@ class DetailViewModel(
                 ?: return@launch
             val live = repository.getMediaByIdOnce(current.id) ?: current
 
-            // 1. Chimanew Live Bridge check for Manga & Novels
-            if (live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) {
+            // 1. Chimanew Live Bridge check for Manga & Novels (skip unlinked custom entries)
+            if ((live.mediaType == MediaType.MANGA || live.mediaType == MediaType.NOVEL) &&
+                (!live.isCustomEntry || live.chimanewMangaId != null)
+            ) {
                 val chimanewChanged = runCatching {
                     com.omnitrack.app.data.chimanew.ChimanewBridgeManager.syncSingleItemFromInstalledChimanew(
                         context = context,
@@ -8099,6 +8265,12 @@ class DetailViewModel(
     }
 
     fun loadWatchProvidersAndAwards(item: MediaItemEntity, regionPref: String) {
+        if (item.isCustomEntry) {
+            _watchProviders.value = null
+            _awards.value = emptyList()
+            _isLoadingWatchProviders.value = false
+            return
+        }
         val isWatchEligible = item.mediaType == MediaType.MOVIE ||
             item.mediaType == MediaType.SHOW ||
             item.mediaType == MediaType.ANIME

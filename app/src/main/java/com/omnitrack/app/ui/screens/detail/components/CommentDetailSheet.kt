@@ -1,6 +1,8 @@
 package com.omnitrack.app.ui.screens.detail.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -106,6 +108,14 @@ fun CommentDetailSheet(
             )
         }
     ) {
+        val swipeScope = androidx.compose.runtime.rememberCoroutineScope()
+        val swipeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val swipeThresholdPx = remember(swipeDensity) { with(swipeDensity) { 52.dp.toPx() } }
+        val swipeMaxVisualPx = remember(swipeDensity) { with(swipeDensity) { 56.dp.toPx() } }
+        val swipeFlickPx = remember(swipeDensity) { with(swipeDensity) { 500.dp.toPx() } }
+        val swipeVisualOffsetX = remember { androidx.compose.animation.core.Animatable(0f) }
+        val latestReviewsSize by androidx.compose.runtime.rememberUpdatedState(reviews.size)
+        val latestCurrentIndex by androidx.compose.runtime.rememberUpdatedState(currentIndex)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -118,25 +128,65 @@ fun CommentDetailSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp)
                 .navigationBarsPadding()
-                .pointerInput(reviews.size, currentIndex) {
-                    var totalDragX = 0f
+                .graphicsLayer { translationX = swipeVisualOffsetX.value }
+                .pointerInput(Unit) {
+                    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    var rawDragX = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { totalDragX = 0f },
+                        onDragStart = {
+                            tracker.resetTracking()
+                            rawDragX = 0f
+                        },
                         onDragEnd = {
-                            if (totalDragX < -45f && currentIndex < reviews.size - 1) {
+                            val vx = tracker.calculateVelocity().x
+                            val idx = latestCurrentIndex
+                            val count = latestReviewsSize
+                            if ((rawDragX < -swipeThresholdPx || (rawDragX < -16f && vx < -swipeFlickPx)) && idx < count - 1) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isSwipingForward = true
-                                currentIndex++
-                            } else if (totalDragX > 45f && currentIndex > 0) {
+                                currentIndex = idx + 1
+                            } else if ((rawDragX > swipeThresholdPx || (rawDragX > 16f && vx > swipeFlickPx)) && idx > 0) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isSwipingForward = false
-                                currentIndex--
+                                currentIndex = idx - 1
                             }
-                            totalDragX = 0f
+                            swipeScope.launch {
+                                swipeVisualOffsetX.animateTo(
+                                    0f,
+                                    androidx.compose.animation.core.tween(
+                                        200,
+                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                    )
+                                )
+                            }
+                            rawDragX = 0f
+                        },
+                        onDragCancel = {
+                            swipeScope.launch {
+                                swipeVisualOffsetX.animateTo(
+                                    0f,
+                                    androidx.compose.animation.core.tween(
+                                        200,
+                                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                    )
+                                )
+                            }
+                            rawDragX = 0f
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            totalDragX += dragAmount
+                            rawDragX += dragAmount
+                            tracker.addPosition(change.uptimeMillis, androidx.compose.ui.geometry.Offset(rawDragX, 0f))
+                            val canGoNext = latestCurrentIndex < latestReviewsSize - 1
+                            val canGoPrev = latestCurrentIndex > 0
+                            val damped = when {
+                                rawDragX < 0f && !canGoNext -> rawDragX * 0.18f
+                                rawDragX > 0f && !canGoPrev -> rawDragX * 0.18f
+                                else -> rawDragX * 0.42f
+                            }.coerceIn(-swipeMaxVisualPx, swipeMaxVisualPx)
+                            swipeScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                swipeVisualOffsetX.snapTo(damped)
+                            }
                         }
                     )
                 },
