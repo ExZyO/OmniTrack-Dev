@@ -2024,13 +2024,38 @@ private fun LazyListScope.detailTopHeaderItem(
             }
 
             val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
+            val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
+                initial = PreferenceManager.cachedReaderThemeSettings
+            )
             val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes) {
                 val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
                 ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols)
             }
-            val launchAction = remember(item.id, item.mediaType, item.localEpubUri, showExternalLaunchButton, bestLocalEpub) {
-                if (!showExternalLaunchButton) null
-                else {
+            val primaryLocalEpubUri = remember(bestLocalEpub, item.localEpubUri) {
+                bestLocalEpub?.uri ?: item.localEpubUri?.takeIf { it.isNotBlank() }
+            }
+            val isBuiltInEpubLaunch = primaryLocalEpubUri != null && readerThemeSettings.useBuiltInReaderByDefault
+            val launchAction = remember(
+                item.id,
+                item.mediaType,
+                primaryLocalEpubUri,
+                showExternalLaunchButton,
+                bestLocalEpub,
+                isBuiltInEpubLaunch,
+                localEpubFiles.size
+            ) {
+                if (isBuiltInEpubLaunch) {
+                    val volLabel = if (localEpubFiles.size > 1) {
+                        bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
+                            ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
+                    } else null
+                    ExternalAppLauncher.LaunchAction(
+                        kind = ExternalAppLauncher.LaunchKind.EPUB_CHOOSER,
+                        label = if (volLabel != null) "Read $volLabel" else "Read"
+                    )
+                } else if (!showExternalLaunchButton) {
+                    null
+                } else {
                     val base = ExternalAppLauncher.primaryLaunchAction(context, item)
                     if (base != null &&
                         (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
@@ -2061,6 +2086,10 @@ private fun LazyListScope.detailTopHeaderItem(
                             .background(Color.White.copy(alpha = 0.08f))
                             .combinedClickable(
                                 onClick = {
+                                    if (isBuiltInEpubLaunch && primaryLocalEpubUri != null) {
+                                        onOpenBuiltInReader(primaryLocalEpubUri, item.id)
+                                        return@combinedClickable
+                                    }
                                     if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
                                         coroutineScope.launch {
                                             if (item.chimanewMangaId == null) {
@@ -2088,19 +2117,14 @@ private fun LazyListScope.detailTopHeaderItem(
                                     }
                                     val ok = if ((launchAction.kind == ExternalAppLauncher.LaunchKind.MOON_READER ||
                                             launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                                        bestLocalEpub != null
+                                        primaryLocalEpubUri != null
                                     ) {
-                                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
-                                            onOpenBuiltInReader(bestLocalEpub.uri, item.id)
-                                            true
-                                        } else {
-                                            ExternalAppLauncher.launchEpubUri(
-                                                context = context,
-                                                uriString = bestLocalEpub.uri,
-                                                preferMoonReader = localBooksSettings.preferMoonReader,
-                                                mediaId = item.id
-                                            )
-                                        }
+                                        ExternalAppLauncher.launchEpubUri(
+                                            context = context,
+                                            uriString = primaryLocalEpubUri,
+                                            preferMoonReader = localBooksSettings.preferMoonReader,
+                                            mediaId = item.id
+                                        )
                                     } else {
                                         ExternalAppLauncher.launch(context, item, launchAction.kind)
                                     }
@@ -2109,7 +2133,17 @@ private fun LazyListScope.detailTopHeaderItem(
                                     }
                                 },
                                 onLongClick = {
-                                    if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
+                                    if (isBuiltInEpubLaunch && primaryLocalEpubUri != null) {
+                                        val ok = ExternalAppLauncher.launchEpubUri(
+                                            context = context,
+                                            uriString = primaryLocalEpubUri,
+                                            preferMoonReader = localBooksSettings.preferMoonReader,
+                                            mediaId = item.id
+                                        )
+                                        if (!ok) {
+                                            Toast.makeText(context, "Could not open external reader", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else if (launchAction.kind == ExternalAppLauncher.LaunchKind.CHIMANEW) {
                                         val copies = com.omnitrack.app.data.chimanew.ChimanewBridgeManager
                                             .getDuplicateCopiesForMedia(context, item.id)
                                         if (copies.isNotEmpty()) {
@@ -2174,7 +2208,7 @@ private fun LazyListScope.detailTopHeaderItem(
                     showOnlineLinkButton = item.mediaType != MediaType.FANFICTION,
                     watchedVolumes = watchedVolSet,
                     onOpenEpub = { epub ->
-                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                        if (readerThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
                             val ok = ExternalAppLauncher.launchEpubUri(
@@ -2513,7 +2547,7 @@ private fun LazyListScope.detailTrackingSectionItem(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                        if (readerThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
                             ExternalAppLauncher.launchEpubUri(
@@ -4574,7 +4608,7 @@ private fun DetailNavSheetOverlay(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                        if (readerThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
                             ExternalAppLauncher.launchEpubUri(

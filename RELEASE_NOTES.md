@@ -4,6 +4,7 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Built-in "Read" Button by Default:** When the built-in reader is enabled by default, Details pages for local books now show a clean **Read** (or **Read Vol. X**) button instead of *"Read in Moon+ Reader"*, even if external app buttons are turned off. Tap to open in OmniTrack's built-in reader, or press and hold to open in an external reader.
 - **Instant Local Book Import & Zero UI Freezes:** Fixed the multi-second screen freeze and slow importing inside the **Add Local Books** folder browser:
   - Importing selected ebooks now finishes almost instantly instead of copying and parsing every chapter of every book upfront—covers load smoothly in the background right afterward, and exact word counts populate automatically when you open a book.
   - Stopped the old background folder auto-scanner from firing behind the scenes when you return from picking a folder in **Add Local Books**, eliminating memory spikes and unwanted auto-imports.
