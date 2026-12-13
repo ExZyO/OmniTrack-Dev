@@ -65,81 +65,79 @@ fun Modifier.powerampPullDownToBack(
     val latestIsAtTop by rememberUpdatedState(isAtTop)
     val latestOnBack by rememberUpdatedState(onBack)
     val density = LocalDensity.current
-    val dismissThresholdPx = remember(density, dismissThresholdDp) { with(density) { dismissThresholdDp.toPx() } }
+    val dismissRawPx = remember(density, dismissThresholdDp) { with(density) { (dismissThresholdDp * 1.45f).toPx() } }
     val deadZonePx = remember(density) { with(density) { 8.dp.toPx() } }
     val flickVelocityPx = remember(density) { with(density) { 500.dp.toPx() } }
     val scope = rememberCoroutineScope()
 
     val offsetY = remember { Animatable(0f) }
-    var isPullDownArmed by remember { mutableStateOf(false) }
-    var scrollConsumedInGesture by remember { mutableFloatStateOf(0f) }
-
-    val nestedScrollConnection = remember(dismissThresholdPx, deadZonePx, flickVelocityPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (offsetY.value > 0f && available.y < 0f) {
-                    val nextY = (offsetY.value + available.y * 0.65f).coerceAtLeast(0f)
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
-                    if (nextY == 0f) isPullDownArmed = false
-                    return Offset(0f, available.y)
-                }
-                if (!latestIsAtTop() && offsetY.value == 0f) {
-                    isPullDownArmed = false
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (consumed.y != 0f && offsetY.value == 0f) {
-                    scrollConsumedInGesture += kotlin.math.abs(consumed.y)
-                }
-                if (source == NestedScrollSource.UserInput &&
-                    scrollConsumedInGesture < 24f &&
-                    latestIsAtTop() &&
-                    available.y > 0f
-                ) {
-                    isPullDownArmed = true
-                }
-                if (isPullDownArmed && available.y > 0f && latestIsAtTop()) {
-                    val nextY = offsetY.value + available.y * 0.62f
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val curY = offsetY.value
-                val armed = isPullDownArmed
-                isPullDownArmed = false
-                scrollConsumedInGesture = 0f
-                if (curY <= 0f) return Velocity.Zero
-
-                val shouldDismiss = armed && (
-                    curY >= dismissThresholdPx ||
-                        (curY >= deadZonePx && available.y >= flickVelocityPx)
-                    )
-                if (shouldDismiss) {
-                    scope.launch { offsetY.snapTo(0f) }
-                    latestOnBack()
-                } else {
-                    scope.launch {
-                        offsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
-                        )
-                    }
-                }
-                return Velocity(0f, available.y)
-            }
-        }
-    }
 
     this
+        .pointerInput(dismissRawPx, deadZonePx, flickVelocityPx) {
+            val touchSlop = viewConfiguration.touchSlop
+            val velocityTracker = VelocityTracker()
+            androidx.compose.foundation.gestures.awaitEachGesture {
+                val down = androidx.compose.foundation.gestures.awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                )
+                val startPos = down.position
+                val startedAtTop = latestIsAtTop()
+                var lockMode = 0
+                var lastRawPull = 0f
+                velocityTracker.resetTracking()
+                velocityTracker.addPosition(down.uptimeMillis, startPos)
+
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                    if (androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed(change)) {
+                        if (lockMode == 1) {
+                            change.consume()
+                            val vy = velocityTracker.calculateVelocity().y
+                            val shouldDismiss = lastRawPull >= dismissRawPx ||
+                                (lastRawPull >= deadZonePx && vy >= flickVelocityPx)
+                            if (shouldDismiss) {
+                                scope.launch { offsetY.snapTo(0f) }
+                                latestOnBack()
+                            } else {
+                                scope.launch {
+                                    offsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            }
+                        }
+                        break
+                    }
+                    if (event.changes.count { it.pressed } > 1) {
+                        if (lockMode == 1) {
+                            scope.launch { offsetY.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+                        }
+                        break
+                    }
+
+                    val dx = change.position.x - startPos.x
+                    val dy = change.position.y - startPos.y
+                    if (lockMode == 0) {
+                        if (startedAtTop && latestIsAtTop() && dy > touchSlop && dy > kotlin.math.abs(dx) * 1.25f) {
+                            lockMode = 1
+                        } else if (kotlin.math.abs(dx) > touchSlop || dy < -touchSlop || !startedAtTop) {
+                            lockMode = 2
+                        }
+                    }
+                    if (lockMode == 1) {
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val rawPull = (dy - touchSlop).coerceAtLeast(0f)
+                        lastRawPull = rawPull
+                        val visualY = rawPull * 0.62f
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(visualY) }
+                    }
+                }
+            }
+        }
         .graphicsLayer {
             val safeY = offsetY.value.coerceAtLeast(0f)
             translationY = safeY
@@ -148,7 +146,6 @@ fun Modifier.powerampPullDownToBack(
             scaleY = scale
             alpha = (1f - (safeY / 900f * 0.30f)).coerceIn(0.70f, 1f)
         }
-        .nestedScroll(nestedScrollConnection)
 }
 
 /**

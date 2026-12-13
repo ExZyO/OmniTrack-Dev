@@ -521,356 +521,41 @@ fun DetailFanficTrackingSection(
                 onRemoveMirror = onRemoveMirror
             )
         } else {
-            // CHAPTERS / THREADMARKS TAB (Frameless Hairline List + QoL Toolbar)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Chapter Toolbar: All / Unread / ★ Bookmarked | ⇅ Oldest/Newest | Jump to Ch. | Mark All / Reset | + Add
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(
-                        "ALL" to "All (${categoryChapters.size})",
-                        "UNREAD" to "Unread (${categoryChapters.count { !it.isRead }})",
-                        "BOOKMARKED" to "\u2605 Saved (${categoryChapters.count { it.isBookmarked || !it.userNote.isNullOrBlank() }})"
-                    ).forEach { (mode, label) ->
-                        val active = chapterFilterMode == mode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                                .clickable { chapterFilterMode = mode }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) AccentGold else TextSecondary
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .clickable { sortNewestFirst = !sortNewestFirst }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (sortNewestFirst) "\u21C5 Newest" else "\u21C5 Oldest",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TextSecondary
-                        )
-                    }
-
-                    if (categoryChapters.size > 5) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .clickable { showJumpChapterDialog = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "Jump to Ch.",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-
-                    if (selectedCategory == FanficThreadmarkCategory.MAIN && categoryChapters.isNotEmpty()) {
-                        val allRead = categoryChapters.all { it.isRead }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.White.copy(alpha = 0.04f))
-                                .clickable { onMarkAllChaptersRead(!allRead) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (allRead) "Reset All" else "Mark All Read",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (allRead) TextSecondary else AccentJade
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (isChapterMultiSelect) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f))
-                            .clickable {
-                                isChapterMultiSelect = !isChapterMultiSelect
-                                if (!isChapterMultiSelect) selectedChapterIds = emptySet()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (isChapterMultiSelect) "Done (${selectedChapterIds.size})" else "Select",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isChapterMultiSelect) AccentGold else TextSecondary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(AccentGold.copy(alpha = 0.14f))
-                            .clickable {
-                                manualChapCategory = selectedCategory
-                                showAddChapterDialog = true
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "+ Add",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentGold
-                        )
-                    }
-                }
-
-                if (isChapterMultiSelect) {
-                    MultiSelectTopBar(
-                        selectedCount = selectedChapterIds.size,
-                        totalCount = filteredChapters.size,
-                        onSelectAll = { selectedChapterIds = filteredChapters.map { it.id }.toSet() },
-                        onInvertSelection = {
-                            val allIds = filteredChapters.map { it.id }.toSet()
-                            selectedChapterIds = allIds - selectedChapterIds
-                        },
-                        onClearSelection = { selectedChapterIds = emptySet() },
-                        onExitMultiSelect = {
-                            isChapterMultiSelect = false
-                            selectedChapterIds = emptySet()
-                        }
-                    )
-                    MultiSelectBottomActionDock(
-                        selectedCount = selectedChapterIds.size,
-                        onMarkCompleted = {
-                            val targets = filteredChapters.filter { it.id in selectedChapterIds && !it.isRead }
-                            val maxTarget = targets.maxByOrNull { it.chapterNumber }
-                            if (maxTarget != null) {
-                                onToggleChapterRead(maxTarget)
-                            }
-                            isChapterMultiSelect = false
-                            selectedChapterIds = emptySet()
-                        },
-                        onMarkUnread = {
-                            val targets = filteredChapters.filter { it.id in selectedChapterIds && it.isRead }
-                            targets.forEach { ch -> onToggleChapterRead(ch) }
-                            isChapterMultiSelect = false
-                            selectedChapterIds = emptySet()
-                        },
-                        isInline = true
-                    )
-                }
-
-                if (filteredChapters.isEmpty()) {
-                    Text(
-                        text = when (chapterFilterMode) {
-                            "UNREAD" -> "All chapters in this tab are marked read."
-                            "BOOKMARKED" -> "No bookmarked or annotated chapters yet — tap \u2606 on any chapter to save it."
-                            else -> "No chapters synced yet. Pull down to refresh or tap '+ Add' to add chapters manually."
-                        },
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 14.dp)
-                    )
-                } else {
-                    filteredChapters.forEach { ch ->
-                        val chUrl = ch.chapterUrl?.takeIf { it.isNotBlank() } ?: item.fanficSourceUrl
-                        val isPaidChapter = ch.title.contains("[Paid]", ignoreCase = true)
-                        val displayChapterTitle = ch.title.replace(Regex("""\s*\[Paid\]""", RegexOption.IGNORE_CASE), "").trim()
-                        val chSite = FanficSite.fromCode(ch.sourceSite).let { if (it == FanficSite.OTHER) primarySite else it }
-                        val isHighlighted = highlightedChapterNumber == ch.chapterNumber
-                        val isChapSelected = ch.id in selectedChapterIds
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    when {
-                                        isChapSelected -> AccentGold.copy(alpha = 0.12f)
-                                        isHighlighted -> AccentGold.copy(alpha = 0.08f)
-                                        else -> Color.Transparent
-                                    }
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isChapterMultiSelect) {
-                                            selectedChapterIds = if (isChapSelected) selectedChapterIds - ch.id else selectedChapterIds + ch.id
-                                        } else if (!chUrl.isNullOrBlank()) {
-                                            if (chSite == FanficSite.WATTPAD || chSite == FanficSite.ASIANFANFICS) {
-                                                onOpenChapterInWebView(chUrl, chSite, ch)
-                                            } else {
-                                                onOpenExternalUrl(chUrl)
-                                            }
-                                        } else {
-                                            onToggleChapterRead(ch)
-                                        }
-                                    }
-                                    .padding(vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (isChapterMultiSelect) {
-                                    MultiSelectCheckBadge(selected = isChapSelected)
-                                }
-                                // Cumulative read checkmark (tapping unread Ch. 7 marks Ch. 1..7 read!)
-                                Box(
-                                    modifier = Modifier
-                                        .size(21.dp)
-                                        .clip(CircleShape)
-                                        .background(if (ch.isRead) AccentJade else Color.Transparent)
-                                        .border(
-                                            1.3.dp,
-                                            if (ch.isRead) AccentJade else Color.White.copy(alpha = 0.25f),
-                                            CircleShape
-                                        )
-                                        .clickable { onToggleChapterRead(ch) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (ch.isRead) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Read",
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${ch.chapterNumber}. $displayChapterTitle",
-                                            color = if (ch.isRead) TextSecondary.copy(alpha = 0.72f) else TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (ch.isRead) FontWeight.Medium else FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (isPaidChapter) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(AccentGold.copy(alpha = 0.18f))
-                                                    .border(0.6.dp, AccentGold.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                                            ) {
-                                                Text(
-                                                    text = "PAID",
-                                                    color = AccentGold,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        }
-                                    }
-                                    val subParts = listOfNotNull(
-                                        formatWordCount(ch.wordCount).takeIf { it.isNotBlank() },
-                                        ch.publishedDate?.takeIf { it.isNotBlank() },
-                                        ch.userRating?.takeIf { it > 0f }?.let { "\u2605 ${String.format("%.1f", it)}" }
-                                    )
-                                    if (subParts.isNotEmpty()) {
-                                        Text(
-                                            text = subParts.joinToString(" \u00B7 "),
-                                            color = TextMuted,
-                                            fontSize = 10.5.sp
-                                        )
-                                    }
-                                    if (!ch.userNote.isNullOrBlank()) {
-                                        Text(
-                                            text = "\u201C${ch.userNote}\u201D",
-                                            color = AccentGold.copy(alpha = 0.9f),
-                                            fontSize = 11.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                // Bookmark star ★
-                                IconButton(
-                                    onClick = { onToggleChapterBookmark(ch) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (ch.isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
-                                        contentDescription = "Bookmark Chapter",
-                                        tint = if (ch.isBookmarked) AccentGold else TextMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-
-                                // Chapter note / rating editor
-                                IconButton(
-                                    onClick = { editingNoteChapter = ch },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Chapter Note",
-                                        tint = if (!ch.userNote.isNullOrBlank()) AccentGold else TextMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-
-                                // External browser indicator
-                                if (!chUrl.isNullOrBlank()) {
-                                    IconButton(
-                                        onClick = { onOpenExternalUrl(chUrl) },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                            contentDescription = "Open in External Browser",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = { onDeleteChapter(ch.id) },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete Chapter",
-                                        tint = TextMuted.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f), thickness = 0.5.dp)
-                        }
-                    }
-                }
-            }
+            FanficChaptersTabContent(
+                item = item,
+                primarySite = primarySite,
+                selectedCategory = selectedCategory,
+                categoryChapters = categoryChapters,
+                filteredChapters = filteredChapters,
+                chapterFilterMode = chapterFilterMode,
+                onChapterFilterModeChange = { chapterFilterMode = it },
+                sortNewestFirst = sortNewestFirst,
+                onToggleSortNewestFirst = { sortNewestFirst = !sortNewestFirst },
+                onShowJumpChapter = { showJumpChapterDialog = true },
+                onMarkAllChaptersRead = onMarkAllChaptersRead,
+                isChapterMultiSelect = isChapterMultiSelect,
+                selectedChapterIds = selectedChapterIds,
+                onToggleMultiSelect = {
+                    isChapterMultiSelect = !isChapterMultiSelect
+                    if (!isChapterMultiSelect) selectedChapterIds = emptySet()
+                },
+                onUpdateSelectedChapterIds = { selectedChapterIds = it },
+                onExitMultiSelect = {
+                    isChapterMultiSelect = false
+                    selectedChapterIds = emptySet()
+                },
+                onShowAddChapter = {
+                    manualChapCategory = selectedCategory
+                    showAddChapterDialog = true
+                },
+                highlightedChapterNumber = highlightedChapterNumber,
+                onToggleChapterRead = onToggleChapterRead,
+                onToggleChapterBookmark = onToggleChapterBookmark,
+                onEditChapterNote = { editingNoteChapter = it },
+                onOpenChapterInWebView = onOpenChapterInWebView,
+                onOpenExternalUrl = onOpenExternalUrl,
+                onDeleteChapter = onDeleteChapter
+            )
         }
     }
 
@@ -910,6 +595,368 @@ fun DetailFanficTrackingSection(
         onDismissAddChapter = { showAddChapterDialog = false },
         onAddManualChapter = onAddManualChapter
     )
+}
+
+@Composable
+private fun FanficChaptersTabContent(
+    item: MediaItemEntity,
+    primarySite: FanficSite,
+    selectedCategory: String,
+    categoryChapters: List<FanficChapterEntity>,
+    filteredChapters: List<FanficChapterEntity>,
+    chapterFilterMode: String,
+    onChapterFilterModeChange: (String) -> Unit,
+    sortNewestFirst: Boolean,
+    onToggleSortNewestFirst: () -> Unit,
+    onShowJumpChapter: () -> Unit,
+    onMarkAllChaptersRead: (Boolean) -> Unit,
+    isChapterMultiSelect: Boolean,
+    selectedChapterIds: Set<Long>,
+    onToggleMultiSelect: () -> Unit,
+    onUpdateSelectedChapterIds: (Set<Long>) -> Unit,
+    onExitMultiSelect: () -> Unit,
+    onShowAddChapter: () -> Unit,
+    highlightedChapterNumber: Int?,
+    onToggleChapterRead: (FanficChapterEntity) -> Unit,
+    onToggleChapterBookmark: (FanficChapterEntity) -> Unit,
+    onEditChapterNote: (FanficChapterEntity) -> Unit,
+    onOpenChapterInWebView: (String, FanficSite, FanficChapterEntity?) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onDeleteChapter: (Long) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(
+                "ALL" to "All (${categoryChapters.size})",
+                "UNREAD" to "Unread (${categoryChapters.count { !it.isRead }})",
+                "BOOKMARKED" to "\u2605 Saved (${categoryChapters.count { it.isBookmarked || !it.userNote.isNullOrBlank() }})"
+            ).forEach { (mode, label) ->
+                val active = chapterFilterMode == mode
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (active) AccentGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+                        .clickable { onChapterFilterModeChange(mode) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) AccentGold else TextSecondary
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .clickable(onClick = onToggleSortNewestFirst)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (sortNewestFirst) "\u21C5 Newest" else "\u21C5 Oldest",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary
+                )
+            }
+
+            if (categoryChapters.size > 5) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .clickable(onClick = onShowJumpChapter)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Jump to Ch.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            if (selectedCategory == FanficThreadmarkCategory.MAIN && categoryChapters.isNotEmpty()) {
+                val allRead = categoryChapters.all { it.isRead }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .clickable { onMarkAllChaptersRead(!allRead) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (allRead) "Reset All" else "Mark All Read",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (allRead) TextSecondary else AccentJade
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (isChapterMultiSelect) AccentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f))
+                    .clickable(onClick = onToggleMultiSelect)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isChapterMultiSelect) "Done (${selectedChapterIds.size})" else "Select",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isChapterMultiSelect) AccentGold else TextSecondary
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(AccentGold.copy(alpha = 0.14f))
+                    .clickable(onClick = onShowAddChapter)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "+ Add",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold
+                )
+            }
+        }
+
+        if (isChapterMultiSelect) {
+            MultiSelectTopBar(
+                selectedCount = selectedChapterIds.size,
+                totalCount = filteredChapters.size,
+                onSelectAll = { onUpdateSelectedChapterIds(filteredChapters.map { it.id }.toSet()) },
+                onInvertSelection = {
+                    val allIds = filteredChapters.map { it.id }.toSet()
+                    onUpdateSelectedChapterIds(allIds - selectedChapterIds)
+                },
+                onClearSelection = { onUpdateSelectedChapterIds(emptySet()) },
+                onExitMultiSelect = onExitMultiSelect
+            )
+            MultiSelectBottomActionDock(
+                selectedCount = selectedChapterIds.size,
+                onMarkCompleted = {
+                    val targets = filteredChapters.filter { it.id in selectedChapterIds && !it.isRead }
+                    val maxTarget = targets.maxByOrNull { it.chapterNumber }
+                    if (maxTarget != null) {
+                        onToggleChapterRead(maxTarget)
+                    }
+                    onExitMultiSelect()
+                },
+                onMarkUnread = {
+                    val targets = filteredChapters.filter { it.id in selectedChapterIds && it.isRead }
+                    targets.forEach { ch -> onToggleChapterRead(ch) }
+                    onExitMultiSelect()
+                },
+                isInline = true
+            )
+        }
+
+        if (filteredChapters.isEmpty()) {
+            Text(
+                text = when (chapterFilterMode) {
+                    "UNREAD" -> "All chapters in this tab are marked read."
+                    "BOOKMARKED" -> "No bookmarked or annotated chapters yet — tap \u2606 on any chapter to save it."
+                    else -> "No chapters synced yet. Pull down to refresh or tap '+ Add' to add chapters manually."
+                },
+                color = TextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(vertical = 14.dp)
+            )
+        } else {
+            filteredChapters.forEach { ch ->
+                val chUrl = ch.chapterUrl?.takeIf { it.isNotBlank() } ?: item.fanficSourceUrl
+                val isPaidChapter = ch.title.contains("[Paid]", ignoreCase = true)
+                val displayChapterTitle = ch.title.replace(Regex("""\s*\[Paid\]""", RegexOption.IGNORE_CASE), "").trim()
+                val chSite = FanficSite.fromCode(ch.sourceSite).let { if (it == FanficSite.OTHER) primarySite else it }
+                val isHighlighted = highlightedChapterNumber == ch.chapterNumber
+                val isChapSelected = ch.id in selectedChapterIds
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            when {
+                                isChapSelected -> AccentGold.copy(alpha = 0.12f)
+                                isHighlighted -> AccentGold.copy(alpha = 0.08f)
+                                else -> Color.Transparent
+                            }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (isChapterMultiSelect) {
+                                    onUpdateSelectedChapterIds(if (isChapSelected) selectedChapterIds - ch.id else selectedChapterIds + ch.id)
+                                } else if (!chUrl.isNullOrBlank()) {
+                                    if (chSite == FanficSite.WATTPAD || chSite == FanficSite.ASIANFANFICS) {
+                                        onOpenChapterInWebView(chUrl, chSite, ch)
+                                    } else {
+                                        onOpenExternalUrl(chUrl)
+                                    }
+                                } else {
+                                    onToggleChapterRead(ch)
+                                }
+                            }
+                            .padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isChapterMultiSelect) {
+                            MultiSelectCheckBadge(selected = isChapSelected)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(21.dp)
+                                .clip(CircleShape)
+                                .background(if (ch.isRead) AccentJade else Color.Transparent)
+                                .border(
+                                    1.3.dp,
+                                    if (ch.isRead) AccentJade else Color.White.copy(alpha = 0.25f),
+                                    CircleShape
+                                )
+                                .clickable { onToggleChapterRead(ch) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (ch.isRead) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Read",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${ch.chapterNumber}. $displayChapterTitle",
+                                    color = if (ch.isRead) TextSecondary.copy(alpha = 0.72f) else TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (ch.isRead) FontWeight.Medium else FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (isPaidChapter) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(AccentGold.copy(alpha = 0.18f))
+                                            .border(0.6.dp, AccentGold.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "PAID",
+                                            color = AccentGold,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            val subParts = listOfNotNull(
+                                formatWordCount(ch.wordCount).takeIf { it.isNotBlank() },
+                                ch.publishedDate?.takeIf { it.isNotBlank() },
+                                ch.userRating?.takeIf { it > 0f }?.let { "\u2605 ${String.format("%.1f", it)}" }
+                            )
+                            if (subParts.isNotEmpty()) {
+                                Text(
+                                    text = subParts.joinToString(" \u00B7 "),
+                                    color = TextMuted,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            if (!ch.userNote.isNullOrBlank()) {
+                                Text(
+                                    text = "\u201C${ch.userNote}\u201D",
+                                    color = AccentGold.copy(alpha = 0.9f),
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { onToggleChapterBookmark(ch) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (ch.isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Bookmark Chapter",
+                                tint = if (ch.isBookmarked) AccentGold else TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onEditChapterNote(ch) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Chapter Note",
+                                tint = if (!ch.userNote.isNullOrBlank()) AccentGold else TextMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+
+                        if (!chUrl.isNullOrBlank()) {
+                            IconButton(
+                                onClick = { onOpenExternalUrl(chUrl) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Open in External Browser",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { onDeleteChapter(ch.id) },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Chapter",
+                                tint = TextMuted.copy(alpha = 0.6f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f), thickness = 0.5.dp)
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

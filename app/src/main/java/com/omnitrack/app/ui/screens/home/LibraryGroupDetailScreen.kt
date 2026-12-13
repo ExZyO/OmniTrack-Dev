@@ -401,197 +401,58 @@ fun LibraryGroupDetailScreen(
                 }
             )
         } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        if (isReorderMode) isReorderMode = false else onBack()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(enabled = group != null && !isReorderMode) {
-                        showRenameDialog = true
+            LibraryGroupTopBar(
+                groupName = group?.name,
+                hasGroup = group != null,
+                isReorderMode = isReorderMode,
+                displayedCount = displayedMembers.size,
+                totalCount = memberItems.size,
+                isSearchVisible = isSearchVisible,
+                hasActiveFilters = hasActiveFilters,
+                effectiveDisplayMode = effectiveDisplayMode,
+                showOverflowMenu = showOverflowMenu,
+                onBackOrExitReorder = { if (isReorderMode) isReorderMode = false else onBack() },
+                onExitReorder = { isReorderMode = false },
+                onTitleRenameClick = { showRenameDialog = true },
+                onToggleSearch = {
+                    val next = !isSearchVisible
+                    if (!next) {
+                        focusManager.clearFocus(force = true)
+                        searchQuery = ""
+                    } else {
+                        searchFocusTrigger++
                     }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = group?.name ?: "Group",
-                    color = TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 21.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        isReorderMode -> "Drag handle or tap menu to reorder"
-                        displayedMembers.size != memberItems.size -> "${displayedMembers.size} of ${memberItems.size} entries"
-                        memberItems.size == 1 -> "1 entry"
-                        else -> "${memberItems.size} entries"
-                    },
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (isReorderMode) {
-                TextButton(onClick = { isReorderMode = false }) {
-                    Text(
-                        text = "Done",
-                        color = AccentGold,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+                    isSearchVisible = next
+                },
+                onOpenGroupOptions = { showGroupOptionsSheet = true },
+                onToggleDisplayMode = {
+                    val nextMode = if (effectiveDisplayMode == LibraryDisplayMode.LIST) {
+                        LibraryDisplayMode.COMFORTABLE_GRID.name
+                    } else {
+                        LibraryDisplayMode.LIST.name
+                    }
+                    coroutineScope.launch {
+                        prefManager.updatePerGroupSettings(groupId) { it.copy(displayMode = nextMode) }
+                    }
+                },
+                onShowOverflowMenuChange = { showOverflowMenu = it },
+                onAddEntries = {
+                    showOverflowMenu = false
+                    showAddEntriesSheet = true
+                },
+                onStartReorder = {
+                    showOverflowMenu = false
+                    isReorderMode = true
+                },
+                onRenameGroup = {
+                    showOverflowMenu = false
+                    showRenameDialog = true
+                },
+                onDeleteGroup = {
+                    showOverflowMenu = false
+                    showDeleteConfirm = true
                 }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val next = !isSearchVisible
-                                if (!next) {
-                                    focusManager.clearFocus(force = true)
-                                    searchQuery = ""
-                                } else {
-                                    searchFocusTrigger++
-                                }
-                                isSearchVisible = next
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = if (isSearchVisible) "Close Search" else "Search Group",
-                            tint = if (isSearchVisible) AccentGold else TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable { showGroupOptionsSheet = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Group Filter, Sort & Display",
-                            tint = if (hasActiveFilters) AccentGold else TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val nextMode = if (effectiveDisplayMode == LibraryDisplayMode.LIST) {
-                                    LibraryDisplayMode.COMFORTABLE_GRID.name
-                                } else {
-                                    LibraryDisplayMode.LIST.name
-                                }
-                                coroutineScope.launch {
-                                    prefManager.updatePerGroupSettings(groupId) { it.copy(displayMode = nextMode) }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (effectiveDisplayMode != LibraryDisplayMode.LIST) Icons.Default.ViewAgenda else Icons.Default.GridView,
-                            contentDescription = if (effectiveDisplayMode != LibraryDisplayMode.LIST) "Switch to Vertical View" else "Switch to Grid View",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .clickable { showOverflowMenu = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Group Actions",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            containerColor = DarkSurfaceElevated
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Add Entries", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showAddEntriesSheet = true
-                                }
-                            )
-                            if (memberItems.size > 1) {
-                                DropdownMenuItem(
-                                    text = { Text("Reorder Entries", color = TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.SwapVert, null, tint = AccentGold) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        isReorderMode = true
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Rename Group", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Edit, null, tint = AccentGold) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showRenameDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete Group", color = Color(0xFFFCA5A5)) },
-                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color(0xFFFCA5A5)) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showDeleteConfirm = true
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
+            )
         }
 
         AnimatedVisibility(visible = isSearchVisible && !isMultiSelect && !isReorderMode) {
@@ -1096,6 +957,188 @@ fun LibraryGroupDetailScreen(
             showAddEntriesSheet = false
         }
     )
+}
+
+@Composable
+private fun LibraryGroupTopBar(
+    groupName: String?,
+    hasGroup: Boolean,
+    isReorderMode: Boolean,
+    displayedCount: Int,
+    totalCount: Int,
+    isSearchVisible: Boolean,
+    hasActiveFilters: Boolean,
+    effectiveDisplayMode: LibraryDisplayMode,
+    showOverflowMenu: Boolean,
+    onBackOrExitReorder: () -> Unit,
+    onExitReorder: () -> Unit,
+    onTitleRenameClick: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onOpenGroupOptions: () -> Unit,
+    onToggleDisplayMode: () -> Unit,
+    onShowOverflowMenuChange: (Boolean) -> Unit,
+    onAddEntries: () -> Unit,
+    onStartReorder: () -> Unit,
+    onRenameGroup: () -> Unit,
+    onDeleteGroup: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBackOrExitReorder),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = TextPrimary,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = hasGroup && !isReorderMode, onClick = onTitleRenameClick)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = groupName ?: "Group",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 21.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = when {
+                    isReorderMode -> "Drag handle or tap menu to reorder"
+                    displayedCount != totalCount -> "$displayedCount of $totalCount entries"
+                    totalCount == 1 -> "1 entry"
+                    else -> "$totalCount entries"
+                },
+                color = TextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isReorderMode) {
+            TextButton(onClick = onExitReorder) {
+                Text(
+                    text = "Done",
+                    color = AccentGold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleSearch),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = if (isSearchVisible) "Close Search" else "Search Group",
+                        tint = if (isSearchVisible) AccentGold else TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenGroupOptions),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Group Filter, Sort & Display",
+                        tint = if (hasActiveFilters) AccentGold else TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleDisplayMode),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (effectiveDisplayMode != LibraryDisplayMode.LIST) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                        contentDescription = if (effectiveDisplayMode != LibraryDisplayMode.LIST) "Switch to Vertical View" else "Switch to Grid View",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable { onShowOverflowMenuChange(true) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Group Actions",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { onShowOverflowMenuChange(false) },
+                        containerColor = DarkSurfaceElevated
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Add Entries", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
+                            onClick = onAddEntries
+                        )
+                        if (totalCount > 1) {
+                            DropdownMenuItem(
+                                text = { Text("Reorder Entries", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Default.SwapVert, null, tint = AccentGold) },
+                                onClick = onStartReorder
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Rename Group", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Edit, null, tint = AccentGold) },
+                            onClick = onRenameGroup
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete Group", color = Color(0xFFFCA5A5)) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color(0xFFFCA5A5)) },
+                            onClick = onDeleteGroup
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

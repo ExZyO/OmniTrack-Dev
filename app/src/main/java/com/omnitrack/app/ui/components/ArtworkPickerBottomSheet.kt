@@ -695,7 +695,8 @@ fun ArtworkPickerBottomSheet(
                                         .navigationBarsPadding()
                                 ) {
                                     gridItemsIndexed(displayedCovers, key = { idx, item -> "${idx}_${item.url}" }) { _, candidate ->
-                                        val isCurrent = candidate.url == currentCoverUrl
+                                        val isCurrent = candidate.url == currentCoverUrl ||
+                                            com.omnitrack.app.data.artwork.LosslessCoverMapper.toLosslessUrl(candidate.url) == currentCoverUrl
                                         val isFailed = failedCandidateUrls[candidate.url] == true
 
                                         Box(
@@ -1369,7 +1370,8 @@ fun ArtworkPickerBottomSheet(
                                 }
                             } else {
                                 itemsIndexed(visibleBanners, key = { idx, item -> "${idx}_${item.url}" }) { _, candidate ->
-                                    val isCurrent = candidate.url == currentBannerUrl
+                                    val activeBannerUrl = currentCustomBannerPath?.takeIf { it != "NONE" && it.isNotBlank() } ?: currentBannerUrl
+                                    val isCurrent = !activeBannerUrl.isNullOrBlank() && candidate.url == activeBannerUrl
                                     val isFailed = failedCandidateUrls[candidate.url] == true
 
                                     Box(
