@@ -3599,6 +3599,10 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    suspend fun setReaderThemeSettings(next: ReaderThemeSettings) {
+        updateReaderThemeSettings { next }
+    }
+
     val combineBooksAndNovels: Flow<Boolean> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs -> prefs[PreferencesKeys.COMBINE_BOOKS_AND_NOVELS] ?: false }

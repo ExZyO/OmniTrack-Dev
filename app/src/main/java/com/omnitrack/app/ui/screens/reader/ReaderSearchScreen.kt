@@ -94,7 +94,7 @@ fun ReaderSearchScreen(
                 chapters = idx.searchChapters,
                 query = q,
                 currentChapterIndex = currentChapterIndex,
-                currentCharOffset = 0,
+                currentBlockIndex = 0,
                 direction = direction,
                 caseSensitive = caseSensitive,
                 wholeWord = wholeWord,
@@ -366,7 +366,7 @@ fun ReaderSearchScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${(match.percentInBook * 100f).toInt()}%",
+                                    text = "${match.progressPercent.toInt()}%",
                                     color = Color.White.copy(alpha = 0.8f),
                                     fontSize = 12.sp
                                 )

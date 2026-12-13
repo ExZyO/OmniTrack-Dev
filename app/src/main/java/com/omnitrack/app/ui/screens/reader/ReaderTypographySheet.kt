@@ -220,11 +220,16 @@ fun ReaderTypographySheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val activeFontKey = settings.overrideFontName ?: "EPUB_DEFAULT"
                         baseFonts.forEach { (key, label) ->
                             TypographyOptionChip(
                                 label = label,
-                                selected = settings.fontChoice == key,
-                                onClick = { onUpdateSettings(settings.copy(fontChoice = key)) },
+                                selected = activeFontKey == key,
+                                onClick = {
+                                    onUpdateSettings(
+                                        settings.copy(overrideFontName = key.takeUnless { it == "EPUB_DEFAULT" })
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -283,11 +288,11 @@ fun ReaderTypographySheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Side Margins", color = Color.White, fontSize = 14.sp)
-                        Text("${settings.horizontalMarginDp} dp", color = Color.White, fontSize = 13.sp)
+                        Text("${settings.horizontalMarginDp.roundToInt()} dp", color = Color.White, fontSize = 13.sp)
                     }
                     Slider(
-                        value = settings.horizontalMarginDp.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(8, 48))) },
+                        value = settings.horizontalMarginDp,
+                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(8, 48).toFloat())) },
                         valueRange = 8f..48f,
                         colors = readerSliderColors()
                     )

@@ -154,7 +154,7 @@ class EpubBookSession internal constructor(
             val total = chapters.size
             val wordCounts = IntArray(total)
             val charCounts = IntArray(total)
-            val searchList = ArrayList<SearchableChapterText>(total)
+            val searchList = ArrayList<SearchableChapter>(total)
             val allIllustrations = ArrayList<EpubIllustration>()
             val seenIllusPaths = HashSet<String>()
 
@@ -192,10 +192,10 @@ class EpubBookSession internal constructor(
                 totalChars += cCount
 
                 searchList.add(
-                    SearchableChapterText(
+                    SearchableChapter(
                         chapterIndex = idx,
                         chapterTitle = meta.title,
-                        text = plainText
+                        blocks = listOf(SearchableChapterBlock(0, plainText))
                     )
                 )
 

@@ -236,14 +236,14 @@ fun OmniReaderScreen(
             localEpubEntity = saved
             val opened = EpubSessionOpener.openSession(context, epubUri)
             session = opened
-            val savedChapter = (saved?.lastChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
+            val savedChapter = (saved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
             currentChapterIndex = savedChapter
             val loadedChapter = opened.loadChapter(savedChapter)
             currentChapter = loadedChapter
             sessionWordsVisited += loadedChapter.wordCount
-            val savedBlock = (saved?.lastBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
+            val savedBlock = (saved?.readerBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
             pendingBlockScrollIndex = savedBlock
-            pendingBlockScrollOffset = saved?.lastScrollOffsetPx ?: 0
+            pendingBlockScrollOffset = saved?.readerScrollOffsetPx ?: 0
             isLoading = false
 
             // Prefetch adjacent chapters & build search/stats/illustration index in background
@@ -439,8 +439,8 @@ fun OmniReaderScreen(
     }
 
     // Resolve body FontFamily (honoring embedded fonts when EPUB_DEFAULT)
-    val bodyFontFamily = remember(session?.embeddedFonts, readerSettings.fontChoice) {
-        when (readerSettings.fontChoice) {
+    val bodyFontFamily = remember(session?.embeddedFonts, readerSettings.overrideFontName) {
+        when (readerSettings.overrideFontName ?: "EPUB_DEFAULT") {
             "SERIF" -> FontFamily.Serif
             "SANS" -> FontFamily.SansSerif
             "MONOSPACE" -> FontFamily.Monospace
@@ -457,8 +457,8 @@ fun OmniReaderScreen(
         }
     }
 
-    val canvasBgColor = remember(readerSettings.backgroundColorHex) {
-        runCatching { Color(android.graphics.Color.parseColor(readerSettings.backgroundColorHex)) }
+    val canvasBgColor = remember(readerSettings.bgColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(readerSettings.bgColorHex)) }
             .getOrDefault(Color.Black)
     }
     val canvasTextColor = remember(readerSettings.textColorHex) {
@@ -1358,13 +1358,13 @@ fun OmniReaderScreen(
                                 label = "Theme",
                                 onClick = {
                                     // Quick OLED / Sepia / Dark toggle
-                                    val nextBg = when (readerSettings.backgroundColorHex.uppercase()) {
+                                    val nextBg = when (readerSettings.bgColorHex.uppercase()) {
                                         "#000000" -> "#121212"
                                         "#121212" -> "#1A1612"
                                         else -> "#000000"
                                     }
                                     scope.launch {
-                                        prefManager.setReaderThemeSettings(readerSettings.copy(backgroundColorHex = nextBg))
+                                        prefManager.setReaderThemeSettings(readerSettings.copy(bgColorHex = nextBg))
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
@@ -1461,8 +1461,8 @@ fun OmniReaderScreen(
                         indexProgress = indexProgress,
                         currentChapterIndex = currentChapterIndex,
                         searchHistory = searchHistory,
-                        onAddSearchHistory = { q -> scope.launch { prefManager.addReaderSearchHistory(q) } },
-                        onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchHistoryItem(q) } },
+                        onAddSearchHistory = { q -> scope.launch { prefManager.addReaderSearchQuery(q) } },
+                        onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchQuery(q) } },
                         onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
                         onJumpToMatch = { match -> navigateToChapter(match.chapterIndex, 0) },
                         onDismiss = { showSearch = false }

@@ -47,16 +47,16 @@ class ReaderEngineRulesTest {
     @Test
     fun searchEngine_supportsAheadBackwardsCaseSensitiveAndWholeWord() {
         val chapters = listOf(
-            SearchableChapterText(0, "Ch 1", "The star stream began in carriage 3807."),
-            SearchableChapterText(1, "Ch 2", "Star Stream scenarios started here. Starlight shone."),
-            SearchableChapterText(2, "Ch 3", "Later the STAR STREAM watched closely.")
+            SearchableChapter(0, "Ch 1", listOf(SearchableChapterBlock(0, "The star stream began in carriage 3807."))),
+            SearchableChapter(1, "Ch 2", listOf(SearchableChapterBlock(0, "Star Stream scenarios started here. Starlight shone."))),
+            SearchableChapter(2, "Ch 3", listOf(SearchableChapterBlock(0, "Later the STAR STREAM watched closely.")))
         )
 
         val ahead = ReaderSearchEngine.search(
             chapters = chapters,
             query = "star",
             currentChapterIndex = 1,
-            currentCharOffset = 0,
+            currentBlockIndex = 0,
             direction = ReaderSearchDirection.AHEAD,
             caseSensitive = false,
             wholeWord = true
@@ -68,19 +68,19 @@ class ReaderEngineRulesTest {
             chapters = chapters,
             query = "star",
             currentChapterIndex = 1,
-            currentCharOffset = 0,
+            currentBlockIndex = 0,
             direction = ReaderSearchDirection.BACKWARDS,
             caseSensitive = false,
             wholeWord = true
         )
-        assertEquals(1, backwards.size)
-        assertEquals(0, backwards.first().chapterIndex)
+        assertEquals(2, backwards.size)
+        assertTrue(backwards.all { it.chapterIndex <= 1 })
 
         val caseSensitive = ReaderSearchEngine.search(
             chapters = chapters,
             query = "Star Stream",
             currentChapterIndex = 0,
-            currentCharOffset = 0,
+            currentBlockIndex = 0,
             direction = ReaderSearchDirection.ALL,
             caseSensitive = true,
             wholeWord = false

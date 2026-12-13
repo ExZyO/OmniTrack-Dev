@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.reader
 
 enum class ReaderSearchDirection {
+    ALL,
     AHEAD,
     BACKWARDS
 }
@@ -76,26 +77,38 @@ object ReaderSearchEngine {
             }
         }
 
-        if (direction == ReaderSearchDirection.AHEAD) {
-            for (ch in chapters) {
-                if (matches.size >= maxResults) break
-                if (ch.chapterIndex < currentChapterIndex) continue
-                for (blk in ch.blocks) {
+        when (direction) {
+            ReaderSearchDirection.ALL -> {
+                for (ch in chapters) {
                     if (matches.size >= maxResults) break
-                    if (ch.chapterIndex == currentChapterIndex && blk.blockIndex < currentBlockIndex) continue
-                    scanBlock(ch, blk, isAhead = true)
+                    for (blk in ch.blocks) {
+                        if (matches.size >= maxResults) break
+                        scanBlock(ch, blk, isAhead = ch.chapterIndex >= currentChapterIndex)
+                    }
                 }
             }
-        } else {
-            for (i in chapters.indices.reversed()) {
-                if (matches.size >= maxResults) break
-                val ch = chapters[i]
-                if (ch.chapterIndex > currentChapterIndex) continue
-                for (j in ch.blocks.indices.reversed()) {
+            ReaderSearchDirection.AHEAD -> {
+                for (ch in chapters) {
                     if (matches.size >= maxResults) break
-                    val blk = ch.blocks[j]
-                    if (ch.chapterIndex == currentChapterIndex && blk.blockIndex > currentBlockIndex) continue
-                    scanBlock(ch, blk, isAhead = false)
+                    if (ch.chapterIndex < currentChapterIndex) continue
+                    for (blk in ch.blocks) {
+                        if (matches.size >= maxResults) break
+                        if (ch.chapterIndex == currentChapterIndex && blk.blockIndex < currentBlockIndex) continue
+                        scanBlock(ch, blk, isAhead = true)
+                    }
+                }
+            }
+            ReaderSearchDirection.BACKWARDS -> {
+                for (i in chapters.indices.reversed()) {
+                    if (matches.size >= maxResults) break
+                    val ch = chapters[i]
+                    if (ch.chapterIndex > currentChapterIndex) continue
+                    for (j in ch.blocks.indices.reversed()) {
+                        if (matches.size >= maxResults) break
+                        val blk = ch.blocks[j]
+                        if (ch.chapterIndex == currentChapterIndex && blk.blockIndex > currentBlockIndex) continue
+                        scanBlock(ch, blk, isAhead = false)
+                    }
                 }
             }
         }

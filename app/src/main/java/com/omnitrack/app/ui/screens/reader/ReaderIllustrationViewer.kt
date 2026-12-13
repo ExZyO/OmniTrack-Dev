@@ -263,11 +263,11 @@ fun ReaderIllustrationViewer(
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 scope.launch {
-                                    val saved = ReaderImageExporter.saveSingleIllustrationToGallery(
+                                    val saved = ReaderImageExporter.saveSingleIllustration(
                                         context = context,
                                         bookTitle = bookTitle,
                                         illustration = currentIllus
-                                    )
+                                    ).isSuccess
                                     showSaveSheet = false
                                     Toast.makeText(
                                         context,
@@ -294,11 +294,11 @@ fun ReaderIllustrationViewer(
                                 isSavingAll = true
                                 saveProgressText = "Saving ${illustrations.size} illustrations…"
                                 scope.launch {
-                                    val count = ReaderImageExporter.saveAllIllustrationsToGallery(
+                                    val count = ReaderImageExporter.saveAllIllustrations(
                                         context = context,
                                         bookTitle = bookTitle,
                                         illustrations = illustrations
-                                    )
+                                    ).getOrDefault(0)
                                     isSavingAll = false
                                     showSaveSheet = false
                                     Toast.makeText(

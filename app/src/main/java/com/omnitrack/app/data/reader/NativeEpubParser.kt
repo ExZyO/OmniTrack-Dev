@@ -133,7 +133,7 @@ data class EpubBookIndex(
     val totalChars: Int,
     val chapterWordCounts: IntArray,
     val chapterCharCounts: IntArray,
-    val searchChapters: List<SearchableChapterText>,
+    val searchChapters: List<SearchableChapter>,
     val illustrations: List<EpubIllustration>
 )
 

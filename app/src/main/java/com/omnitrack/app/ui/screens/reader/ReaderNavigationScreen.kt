@@ -183,11 +183,11 @@ fun ReaderNavigationScreen(
                                         isSavingArt = true
                                         val toSave = selectedArtIndices.sorted().mapNotNull { illustrations.getOrNull(it) }
                                         scope.launch {
-                                            val saved = ReaderImageExporter.saveAllIllustrationsToGallery(
+                                            val saved = ReaderImageExporter.saveAllIllustrations(
                                                 context = context,
                                                 bookTitle = bookTitle,
                                                 illustrations = toSave
-                                            )
+                                            ).getOrDefault(0)
                                             isSavingArt = false
                                             isArtSelectionMode = false
                                             selectedArtIndices = emptySet()

@@ -273,7 +273,7 @@ fun OmniTrackNavigation(
                     navigateDebounced(Routes.detail(mediaId))
                 },
                 onGroupClick = { childGroupId ->
-                    navigateDebounced(Routes.libraryGroupDetail(childGroupId))
+                    navigateDebounced(Routes.groupDetail(childGroupId))
                 },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)

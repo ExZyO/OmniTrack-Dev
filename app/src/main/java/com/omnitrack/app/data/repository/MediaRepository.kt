@@ -115,9 +115,6 @@ class MediaRepository(
     fun observeChildGroups(parentId: Long): Flow<List<LibraryGroupEntity>> =
         (libraryGroupDao?.observeChildGroups(parentId) ?: emptyFlow()).distinctUntilChanged()
 
-    suspend fun getAllLibraryGroupsOnce(): List<LibraryGroupEntity> =
-        libraryGroupDao?.getAllGroupsOnce().orEmpty()
-
     suspend fun createOrGetLibraryGroup(name: String, parentGroupId: Long? = null): Long {
         val dao = libraryGroupDao ?: return 0L
         val trimmed = name.trim()

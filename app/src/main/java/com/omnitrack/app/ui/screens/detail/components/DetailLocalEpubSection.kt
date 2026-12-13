@@ -292,8 +292,12 @@ fun DetailLocalEpubSection(
             val label = epub.volumeLabel?.takeIf { it.isNotBlank() }
                 ?: epub.volumeNumber?.let { "Vol. $it" }
                 ?: epub.displayTitle
-            val wordsPart = epub.wordCount?.takeIf { it > 0 }?.let {
-                com.omnitrack.app.ui.screens.reader.formatCompactWords(it)
+            val wordsPart = epub.wordCount?.takeIf { it > 0 }?.let { words ->
+                when {
+                    words >= 1_000_000 -> String.format(java.util.Locale.US, "%.2fM words", words / 1_000_000.0)
+                    words >= 1_000 -> String.format(java.util.Locale.US, "%.1fk words", words / 1_000.0)
+                    else -> "$words words"
+                }
             }
             val progressPart = when {
                 isCompleted && pct != null && pct >= 95f -> "100% read"
