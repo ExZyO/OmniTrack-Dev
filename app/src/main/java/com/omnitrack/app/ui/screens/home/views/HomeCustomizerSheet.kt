@@ -302,9 +302,10 @@ fun HomeCustomizerSheet(
 
                 IconButton(
                     onClick = {
-                        currentRows.clear()
-                        currentRows.addAll(HomeLayoutDefaults.defaultRows)
+                        currentUnifiedRows.clear()
+                        rowsInitialized = false
                         coroutineScope.launch {
+                            preferenceManager.setHomeUnifiedShelfOrder(emptyList())
                             preferenceManager.resetHomeAndHeroDefaults()
                         }
                     },

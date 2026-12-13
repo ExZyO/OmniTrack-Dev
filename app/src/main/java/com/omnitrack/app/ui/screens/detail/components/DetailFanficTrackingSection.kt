@@ -80,6 +80,7 @@ import com.omnitrack.app.ui.components.MultiSelectTopBar
 import com.omnitrack.app.ui.components.shouldBlurFanficTags
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AccentJade
+import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceCard
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.TextMuted

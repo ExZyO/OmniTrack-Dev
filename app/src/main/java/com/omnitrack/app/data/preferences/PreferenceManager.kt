@@ -3311,6 +3311,8 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    private val prefJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
     suspend fun removeHeroClearLogoKeys(keys: Collection<String>) {
         if (keys.isEmpty()) return
         val keySet = keys.toSet()
@@ -3328,14 +3330,12 @@ class PreferenceManager(private val context: Context) {
     suspend fun removeHeroMultiRatingKeys(keys: Collection<String>) {
         if (keys.isEmpty()) return
         val keySet = keys.toSet()
-        cachedHeroMultiRatings = cachedHeroMultiRatings - keySet
         context.dataStore.edit { prefs ->
             val raw = prefs[PreferencesKeys.HERO_MULTI_RATINGS_CACHE] ?: return@edit
-            val decoded = runCatching { prefJson.decodeFromString<Map<String, HeroMultiRatings>>(raw) }.getOrNull() ?: return@edit
+            val decoded = runCatching { heroRatingsJson.decodeFromString<Map<String, CachedMultiRatings>>(raw) }.getOrNull() ?: return@edit
             val updated = decoded - keySet
-            cachedHeroMultiRatings = updated
             if (updated.isEmpty()) prefs.remove(PreferencesKeys.HERO_MULTI_RATINGS_CACHE)
-            else prefs[PreferencesKeys.HERO_MULTI_RATINGS_CACHE] = prefJson.encodeToString(updated)
+            else prefs[PreferencesKeys.HERO_MULTI_RATINGS_CACHE] = heroRatingsJson.encodeToString(updated)
         }
     }
 

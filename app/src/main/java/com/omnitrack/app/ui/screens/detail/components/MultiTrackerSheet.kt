@@ -118,6 +118,7 @@ import com.omnitrack.app.data.sync.TrackerSyncEngine
 import com.omnitrack.app.data.sync.TrackerSyncOutcome
 import com.omnitrack.app.data.sync.TrackerTokens
 import com.omnitrack.app.ui.components.repeatingClickable
+import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurface
