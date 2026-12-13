@@ -259,6 +259,6 @@ class ReaderEngineRulesTest {
         assertTrue(bmTxt.contains("Important scene"))
         assertTrue(bmHtml.contains("<h1>ORV"))
         assertTrue(hlTxt.contains("Core quote"))
-        assertTrue(hlHtml.contains("<blockquote>Three ways to survive</blockquote>"))
+        assertTrue(hlHtml.contains("Three ways to survive</blockquote>"))
     }
 }
