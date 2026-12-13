@@ -10,6 +10,7 @@ import com.omnitrack.app.data.db.dao.GameEntryDao
 import com.omnitrack.app.data.db.dao.LibraryGroupDao
 import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
+import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
 import com.omnitrack.app.data.db.dao.VnRouteDao
@@ -25,6 +26,7 @@ import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.SeasonMetaEntity
 import com.omnitrack.app.data.db.entity.SyncQueueEntity
 import com.omnitrack.app.data.db.entity.VnRouteEntity
@@ -47,7 +49,8 @@ class MediaRepository(
     private val fanficChapterDao: FanficChapterDao? = null,
     private val seasonMetaDao: SeasonMetaDao? = null,
     private val libraryGroupDao: LibraryGroupDao? = null,
-    private val localEpubDao: LocalEpubDao? = null
+    private val localEpubDao: LocalEpubDao? = null,
+    private val readerBookmarkDao: ReaderBookmarkDao? = null
 ) {
     fun observeLocalEpubsForMedia(mediaId: Long): Flow<List<LocalEpubFileEntity>> =
         (localEpubDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
@@ -97,6 +100,57 @@ class MediaRepository(
 
     suspend fun deleteLocalEpubByUri(uri: String) {
         localEpubDao?.deleteByUri(uri)
+    }
+
+    suspend fun getLocalEpubByUri(uri: String): LocalEpubFileEntity? =
+        localEpubDao?.getByUri(uri)
+
+    suspend fun updateLocalEpubPinState(uri: String, isPinned: Boolean) {
+        localEpubDao?.updatePinState(uri, isPinned)
+    }
+
+    suspend fun updateLocalEpubReaderPosition(
+        uri: String,
+        chapterIndex: Int,
+        blockIndex: Int,
+        scrollOffsetPx: Int,
+        progressPercent: Float,
+        lastOpenedMs: Long = System.currentTimeMillis()
+    ) {
+        localEpubDao?.updateReaderPosition(
+            uri = uri,
+            chapterIndex = chapterIndex,
+            blockIndex = blockIndex,
+            scrollOffsetPx = scrollOffsetPx,
+            progressPercent = progressPercent,
+            lastOpenedMs = lastOpenedMs
+        )
+    }
+
+    suspend fun updateLocalEpubWordCountAndPath(uri: String, wordCount: Int?, readablePath: String?) {
+        localEpubDao?.updateWordCountAndPath(uri, wordCount, readablePath)
+    }
+
+    suspend fun updateLocalEpubProgressSettings(
+        uri: String,
+        progressMode: String,
+        chapterOffset: Int,
+        manualProgressLocked: Boolean
+    ) {
+        localEpubDao?.updateProgressSettings(uri, progressMode, chapterOffset, manualProgressLocked)
+    }
+
+    fun observeReaderBookmarks(epubUri: String): Flow<List<ReaderBookmarkEntity>> =
+        (readerBookmarkDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getReaderBookmarksOnce(epubUri: String): List<ReaderBookmarkEntity> =
+        readerBookmarkDao?.getForEpubOnce(epubUri).orEmpty()
+
+    suspend fun insertReaderBookmark(bookmark: ReaderBookmarkEntity): Long =
+        readerBookmarkDao?.insert(bookmark) ?: -1L
+
+    suspend fun deleteReaderBookmarkById(id: Long) {
+        readerBookmarkDao?.deleteById(id)
     }
     fun getFanficChapters(mediaId: Long): Flow<List<FanficChapterEntity>> =
         (fanficChapterDao?.getChaptersForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()

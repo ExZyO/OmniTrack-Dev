@@ -43,7 +43,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
     }
 
     val database by lazy { OmniTrackDatabase.getDatabase(this) }
-    val repository by lazy { MediaRepository(database.mediaDao(), database.categoryDao(), database.syncQueueDao(), database.episodeProgressDao(), database.vnRouteDao(), database.gameEntryDao(), database.bookEntryDao(), database.bookQuoteDao(), database.comicIssueDao(), database.fanficChapterDao(), database.seasonMetaDao(), database.libraryGroupDao(), database.localEpubDao()) }
+    val repository by lazy { MediaRepository(database.mediaDao(), database.categoryDao(), database.syncQueueDao(), database.episodeProgressDao(), database.vnRouteDao(), database.gameEntryDao(), database.bookEntryDao(), database.bookQuoteDao(), database.comicIssueDao(), database.fanficChapterDao(), database.seasonMetaDao(), database.libraryGroupDao(), database.localEpubDao(), database.readerBookmarkDao()) }
     val coverCache by lazy { CoverCache(this) }
     val preferenceManager by lazy { PreferenceManager(this) }
     val omniSearchRepository by lazy { OmniSearchRepository() }
@@ -121,6 +121,8 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.hideUnratedPosterRatings.collect { } }
             launch { preferenceManager.hideUserPosterRatings.collect { } }
             launch { preferenceManager.unboundTrackerKeys.collect { } }
+            launch { preferenceManager.readerThemeSettings.collect { } }
+            launch { preferenceManager.pinnedSubfolderGroups.collect { } }
             launch { preferenceManager.trackerAutoBindEnabled.collect { } }
             launch { preferenceManager.trackerAutoPullEnabled.collect { } }
             launch { preferenceManager.trackerAutoPushEnabled.collect { } }

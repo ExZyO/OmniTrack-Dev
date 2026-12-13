@@ -324,6 +324,7 @@ fun HomeScreen(
     onNavigateToManageCategories: () -> Unit = {},
     onNavigateToExternalApps: () -> Unit = {},
     onNavigateToLocalBooks: () -> Unit = {},
+    onOpenLocalBookPicker: () -> Unit = {},
     onNavigateToChimanewBridge: () -> Unit = {},
     onNavigateToCatalogAddons: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {},
@@ -788,6 +789,7 @@ fun HomeScreen(
                         tabGridStates = tabGridStates,
                         tabListStates = tabListStates,
                         searchFocusRequester = searchFocusRequester,
+                        onOpenLocalBookPicker = onOpenLocalBookPicker,
                         onItemClick = onItemClick,
                         onOpenGroupDetail = onOpenGroupDetail
                     )
@@ -1183,6 +1185,7 @@ private fun LibraryTabScaffoldContent(
     tabGridStates: MutableMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>,
     tabListStates: MutableMap<String, LazyListState>,
     searchFocusRequester: FocusRequester,
+    onOpenLocalBookPicker: () -> Unit = {},
     onItemClick: (Long) -> Unit,
     onOpenGroupDetail: (Long) -> Unit
 ) {
@@ -1555,6 +1558,22 @@ private fun LibraryTabScaffoldContent(
                                 )
                             }
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurfaceElevated)
+                            .clickable(onClick = onOpenLocalBookPicker),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Outlined.FolderOpen,
+                            contentDescription = "Add Local Books",
+                            tint = AccentGold,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
                     Box(

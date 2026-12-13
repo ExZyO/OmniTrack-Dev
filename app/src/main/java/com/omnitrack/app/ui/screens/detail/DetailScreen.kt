@@ -365,6 +365,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onSearchInDiscover: (String) -> Unit = {},
     onSearchInLibrary: (String) -> Unit = {},
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1290,6 +1291,7 @@ fun DetailScreen(
                     onSearchInDiscover = onSearchInDiscover,
                     onOpenAuthorOnTap = openAuthorOnTap,
                     onLaunchManualEpubPicker = { manualEpubPickerLauncher.launch(arrayOf("application/epub+zip", "*/*")) },
+                    onOpenBuiltInReader = onOpenBuiltInReader,
                     onPushSheet = pushSheet,
                     onPushPreview = pushPreview,
                     onPushRelationPreview = pushRelationPreview,
@@ -1400,6 +1402,7 @@ fun DetailScreen(
                 localEpubFiles = localEpubFiles,
                 localEpubByVolumeNumber = localEpubByVolumeNumber,
                 localBooksSettings = localBooksSettings,
+            onOpenBuiltInReader = onOpenBuiltInReader,
                 mergedEpisodeMeta = mergedEpisodeMeta,
                 seasonMetaMap = seasonMetaMap,
                 siblingSeasonEntities = siblingSeasonEntities,
@@ -1433,6 +1436,7 @@ fun DetailScreen(
             ranobeBookDetails = ranobeBookDetails,
             localEpubByVolumeNumber = localEpubByVolumeNumber,
             localBooksSettings = localBooksSettings,
+            onOpenBuiltInReader = onOpenBuiltInReader,
             viewModel = viewModel,
             modalState = modalState,
             onStepBack = stepBackOneLevel,
@@ -1599,6 +1603,7 @@ private fun DetailScrollBody(
     onSearchInDiscover: (String) -> Unit,
     onOpenAuthorOnTap: (String, String?) -> Unit,
     onLaunchManualEpubPicker: () -> Unit,
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     onPushSheet: (DetailSheetTarget) -> Unit,
     onPushPreview: (RecommendationItem) -> Unit,
     onPushRelationPreview: (AnimeRelationItem) -> Unit,
@@ -1652,6 +1657,7 @@ private fun DetailScrollBody(
             onSearchInDiscover = onSearchInDiscover,
             onOpenAuthorOnTap = onOpenAuthorOnTap,
             onLaunchManualEpubPicker = onLaunchManualEpubPicker,
+            onOpenBuiltInReader = onOpenBuiltInReader,
             onPushSheet = onPushSheet,
             onResetNavHistory = onResetNavHistory
         )
@@ -1665,6 +1671,7 @@ private fun DetailScrollBody(
                     detailTrackingSectionItem(
                         sectionKey = sectionItem.key,
                         item = item,
+                        onOpenBuiltInReader = onOpenBuiltInReader,
                         uiState = uiState,
                         fanficAuxState = fanficAuxState,
                         vnSpoilerLevel = vnSpoilerLevel,
@@ -1785,6 +1792,7 @@ private fun LazyListScope.detailTopHeaderItem(
     onSearchInDiscover: (String) -> Unit,
     onOpenAuthorOnTap: (String, String?) -> Unit,
     onLaunchManualEpubPicker: () -> Unit,
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     onPushSheet: (DetailSheetTarget) -> Unit,
     onResetNavHistory: () -> Unit
 ) {
@@ -2082,12 +2090,17 @@ private fun LazyListScope.detailTopHeaderItem(
                                             launchAction.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
                                         bestLocalEpub != null
                                     ) {
-                                        ExternalAppLauncher.launchEpubUri(
-                                            context = context,
-                                            uriString = bestLocalEpub.uri,
-                                            preferMoonReader = localBooksSettings.preferMoonReader,
-                                            mediaId = item.id
-                                        )
+                                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                                            onOpenBuiltInReader(bestLocalEpub.uri, item.id)
+                                            true
+                                        } else {
+                                            ExternalAppLauncher.launchEpubUri(
+                                                context = context,
+                                                uriString = bestLocalEpub.uri,
+                                                preferMoonReader = localBooksSettings.preferMoonReader,
+                                                mediaId = item.id
+                                            )
+                                        }
                                     } else {
                                         ExternalAppLauncher.launch(context, item, launchAction.kind)
                                     }
@@ -2152,20 +2165,38 @@ private fun LazyListScope.detailTopHeaderItem(
                 val watchedVolSet = remember(uiState.watchedEpisodes) {
                     uiState.watchedEpisodes.map { it.second }.toSet()
                 }
+                val pinnedSubfolderGroupsMap by prefManager.pinnedSubfolderGroups.collectAsState(
+                    initial = PreferenceManager.cachedPinnedSubfolderGroups
+                )
                 com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection(
                     epubs = localEpubFiles,
                     hasOnlineMetadata = hasOnlineMeta,
                     showOnlineLinkButton = item.mediaType != MediaType.FANFICTION,
                     watchedVolumes = watchedVolSet,
                     onOpenEpub = { epub ->
-                        val ok = ExternalAppLauncher.launchEpubUri(
-                            context = context,
-                            uriString = epub.uri,
-                            preferMoonReader = localBooksSettings.preferMoonReader,
-                            mediaId = item.id
-                        )
-                        if (!ok) {
-                            Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
+                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                            onOpenBuiltInReader(epub.uri, item.id)
+                        } else {
+                            val ok = ExternalAppLauncher.launchEpubUri(
+                                context = context,
+                                uriString = epub.uri,
+                                preferMoonReader = localBooksSettings.preferMoonReader,
+                                mediaId = item.id
+                            )
+                            if (!ok) {
+                                Toast.makeText(context, "Could not open EPUB file", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    pinnedGroups = pinnedSubfolderGroupsMap[item.id].orEmpty(),
+                    onTogglePinEpub = { epub ->
+                        coroutineScope.launch {
+                            app.repository.updateLocalEpubPinState(epub.uri, !epub.isPinned)
+                        }
+                    },
+                    onTogglePinGroup = { groupName ->
+                        coroutineScope.launch {
+                            prefManager.togglePinnedSubfolderGroup(item.id, groupName)
                         }
                     },
                     onAddManualEpubs = onLaunchManualEpubPicker,
@@ -2225,6 +2256,7 @@ private fun LazyListScope.detailTopHeaderItem(
 private fun LazyListScope.detailTrackingSectionItem(
     sectionKey: DetailSectionKey,
     item: MediaItemEntity,
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     uiState: DetailUiState,
     fanficAuxState: FanficDetailAuxState,
     vnSpoilerLevel: VnSpoilerLevel,
@@ -2481,12 +2513,16 @@ private fun LazyListScope.detailTrackingSectionItem(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        ExternalAppLauncher.launchEpubUri(
-                            context = context,
-                            uriString = epub.uri,
-                            preferMoonReader = localBooksSettings.preferMoonReader,
-                            mediaId = item.id
-                        )
+                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                            onOpenBuiltInReader(epub.uri, item.id)
+                        } else {
+                            ExternalAppLauncher.launchEpubUri(
+                                context = context,
+                                uriString = epub.uri,
+                                preferMoonReader = localBooksSettings.preferMoonReader,
+                                mediaId = item.id
+                            )
+                        }
                     },
                     onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
                         { volNum -> modalState.linkEpubTargetVolume = volNum }
@@ -3339,6 +3375,7 @@ private fun DetailItemModalsHost(
     localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
     localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
     localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
     seasonMetaMap: Map<Int, com.omnitrack.app.data.db.entity.SeasonMetaEntity>,
     siblingSeasonEntities: Map<Int, MediaItemEntity>,
@@ -4368,6 +4405,7 @@ private fun DetailNavSheetOverlay(
     ranobeBookDetails: Map<Long, com.omnitrack.app.data.enrichment.EnrichmentRepository.RanobeDbBookDetail>,
     localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
     localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
+    onOpenBuiltInReader: (String, Long) -> Unit = { _, _ -> },
     viewModel: DetailViewModel,
     modalState: DetailModalState,
     onStepBack: () -> Unit,
@@ -4536,12 +4574,16 @@ private fun DetailNavSheetOverlay(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
-                        ExternalAppLauncher.launchEpubUri(
-                            context = context,
-                            uriString = epub.uri,
-                            preferMoonReader = localBooksSettings.preferMoonReader,
-                            mediaId = item.id
-                        )
+                        if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
+                            onOpenBuiltInReader(epub.uri, item.id)
+                        } else {
+                            ExternalAppLauncher.launchEpubUri(
+                                context = context,
+                                uriString = epub.uri,
+                                preferMoonReader = localBooksSettings.preferMoonReader,
+                                mediaId = item.id
+                            )
+                        }
                     },
                     onLinkLocalEpubToVolume = if (isLightNovelVolumeMode && (item.mediaType == MediaType.NOVEL || item.mediaType == MediaType.BOOK)) {
                         { volNum -> modalState.linkEpubTargetVolume = volNum }

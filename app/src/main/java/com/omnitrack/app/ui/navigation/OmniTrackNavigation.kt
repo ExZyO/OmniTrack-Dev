@@ -42,6 +42,8 @@ import com.omnitrack.app.ui.screens.settings.CatalogAddonsScreen
 import com.omnitrack.app.ui.screens.settings.ExternalAppsSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ChimanewBridgeSettingsScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
+import com.omnitrack.app.ui.screens.reader.LocalBookPickerScreen
+import com.omnitrack.app.ui.screens.reader.OmniReaderScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ManageCategoriesScreen
 import com.omnitrack.app.ui.screens.settings.VisualPresentationScreen
@@ -61,6 +63,8 @@ object Routes {
     const val MANAGE_CATEGORIES = "settings/manage_categories"
     const val EXTERNAL_APPS_SETTINGS = "settings/external_apps"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
+    const val LOCAL_BOOK_PICKER = "local_book_picker"
+    const val READER = "reader?uri={uri}&mediaId={mediaId}"
     const val CHIMANEW_BRIDGE = "settings/chimanew_bridge"
     const val CATALOG_ADDONS = "settings/catalog_addons"
     const val ONBOARDING = "onboarding"
@@ -69,6 +73,7 @@ object Routes {
     fun detail(mediaId: Long) = "detail/$mediaId"
     fun groupDetail(groupId: Long) = "group_detail/$groupId"
     fun discoverSearch(query: String) = "discover_search?query=${Uri.encode(query)}"
+    fun reader(uri: String, mediaId: Long = -1L) = "reader?uri=${Uri.encode(uri)}&mediaId=$mediaId"
 }
 
 @Composable
@@ -145,6 +150,9 @@ fun OmniTrackNavigation(
                 onNavigateToExternalApps = {
                     navigateDebounced(Routes.EXTERNAL_APPS_SETTINGS)
                 },
+                onOpenLocalBookPicker = {
+                    navigateDebounced(Routes.LOCAL_BOOK_PICKER)
+                },
                 onNavigateToLocalBooks = {
                     navigateDebounced(Routes.LOCAL_BOOKS_SETTINGS)
                 },
@@ -213,6 +221,9 @@ fun OmniTrackNavigation(
                         com.omnitrack.app.data.model.LibrarySearchBus.requestSearch(titleQuery)
                         navController.popBackStack(Routes.HOME, inclusive = false)
                     }
+                },
+                onOpenBuiltInReader = { epubUri, targetMediaId ->
+                    navigateDebounced(Routes.reader(epubUri, targetMediaId))
                 }
             )
         }
@@ -458,6 +469,50 @@ fun OmniTrackNavigation(
             }
         ) {
             LocalBooksSettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenLocalBookPicker = { navigateDebounced(Routes.LOCAL_BOOK_PICKER) }
+            )
+        }
+
+        composable(
+            route = Routes.LOCAL_BOOK_PICKER,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            LocalBookPickerScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Routes.READER,
+            arguments = listOf(
+                navArgument("uri") { type = NavType.StringType; defaultValue = "" },
+                navArgument("mediaId") { type = NavType.LongType; defaultValue = -1L }
+            ),
+            enterTransition = { fadeIn(tween(220, easing = FastOutSlowInEasing)) },
+            popExitTransition = { fadeOut(tween(180, easing = FastOutSlowInEasing)) }
+        ) { backStackEntry ->
+            val rawUri = backStackEntry.arguments?.getString("uri").orEmpty()
+            val decodedUri = runCatching { Uri.decode(rawUri) }.getOrDefault(rawUri)
+            val mId = backStackEntry.arguments?.getLong("mediaId") ?: -1L
+            OmniReaderScreen(
+                epubUri = decodedUri,
+                mediaId = mId,
                 onBack = { navController.popBackStack() }
             )
         }

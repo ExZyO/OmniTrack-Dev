@@ -162,6 +162,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.gif)
+    implementation(libs.telephoto.zoomable.coil3)
     implementation(libs.okhttp)
 
     // Haze for Liquid Glass Backdrop Blur

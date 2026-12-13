@@ -827,6 +827,24 @@ data class MediaCategoryPrefs(
     fun isTabHidden(tab: MediaTabKey): Boolean = tab in hiddenTabs
 }
 
+@Serializable
+data class ReaderThemeSettings(
+    val useEmbeddedFonts: Boolean = true,
+    val customFontFolderUri: String? = null,
+    val overrideFontName: String? = null,
+    val bgColorHex: String = "#000000",
+    val textColorHex: String = "#E2E4E8",
+    val footerColorHex: String = "#767B86",
+    val highlightColorHex: String = "#F5C65C",
+    val fontSizeSp: Float = 17f,
+    val lineHeightMultiplier: Float = 1.56f,
+    val paragraphSpacingDp: Float = 14f,
+    val horizontalMarginDp: Float = 20f,
+    val italicBody: Boolean = false,
+    val fontWeight: Int = 400,
+    val useBuiltInReaderByDefault: Boolean = true
+)
+
 class PreferenceManager(private val context: Context) {
 
     private object PreferencesKeys {
@@ -943,6 +961,8 @@ class PreferenceManager(private val context: Context) {
         val HIDE_UNRATED_POSTER_RATINGS = booleanPreferencesKey("hide_unrated_poster_ratings")
         val HIDE_USER_POSTER_RATINGS = booleanPreferencesKey("hide_user_poster_ratings")
         val UNBOUND_TRACKER_KEYS_JSON = stringPreferencesKey("unbound_tracker_keys_json")
+        val READER_THEME_SETTINGS_JSON = stringPreferencesKey("reader_theme_settings_json")
+        val PINNED_SUBFOLDER_GROUPS_JSON = stringPreferencesKey("pinned_subfolder_groups_json")
         val TRACKER_AUTO_BIND_ENABLED = booleanPreferencesKey("tracker_auto_bind_enabled")
         val TRACKER_AUTO_PULL_ENABLED = booleanPreferencesKey("tracker_auto_pull_enabled")
         val TRACKER_AUTO_PUSH_ENABLED = booleanPreferencesKey("tracker_auto_push_enabled")
@@ -3538,6 +3558,79 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    val readerThemeSettings: Flow<ReaderThemeSettings> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON]
+            val parsed = if (raw.isNullOrBlank()) {
+                ReaderThemeSettings()
+            } else {
+                runCatching { prefJson.decodeFromString<ReaderThemeSettings>(raw) }
+                    .getOrDefault(ReaderThemeSettings())
+            }
+            cachedReaderThemeSettings = parsed
+            parsed
+        }
+
+    suspend fun updateReaderThemeSettings(transform: (ReaderThemeSettings) -> ReaderThemeSettings) {
+        val nextMem = transform(cachedReaderThemeSettings)
+        cachedReaderThemeSettings = nextMem
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<ReaderThemeSettings>(raw) }.getOrNull()
+            } ?: ReaderThemeSettings()
+            val updated = transform(current)
+            cachedReaderThemeSettings = updated
+            prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    val pinnedSubfolderGroups: Flow<Map<Long, Set<String>>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.PINNED_SUBFOLDER_GROUPS_JSON]
+            val parsed: Map<Long, Set<String>> = if (raw.isNullOrBlank()) {
+                emptyMap()
+            } else {
+                runCatching {
+                    prefJson.decodeFromString<Map<String, List<String>>>(raw)
+                        .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to v.toSet() } }
+                        .toMap()
+                }.getOrDefault(emptyMap())
+            }
+            cachedPinnedSubfolderGroups = parsed
+            parsed
+        }
+
+    suspend fun togglePinnedSubfolderGroup(mediaId: Long, groupName: String) {
+        if (mediaId <= 0L || groupName.isBlank()) return
+        val key = groupName.trim()
+        val mem = cachedPinnedSubfolderGroups.toMutableMap()
+        val curMem = mem[mediaId].orEmpty()
+        val nextMem = if (key in curMem) curMem - key else curMem + key
+        if (nextMem.isEmpty()) mem.remove(mediaId) else mem[mediaId] = nextMem
+        cachedPinnedSubfolderGroups = mem.toMap()
+        context.dataStore.edit { prefs ->
+            val existing = prefs[PreferencesKeys.PINNED_SUBFOLDER_GROUPS_JSON]?.let { raw ->
+                runCatching {
+                    prefJson.decodeFromString<Map<String, List<String>>>(raw)
+                        .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to v.toSet() } }
+                        .toMap()
+                }.getOrNull()
+            }.orEmpty().toMutableMap()
+            val cur = existing[mediaId].orEmpty()
+            val next = if (key in cur) cur - key else cur + key
+            if (next.isEmpty()) existing.remove(mediaId) else existing[mediaId] = next
+            cachedPinnedSubfolderGroups = existing.toMap()
+            if (existing.isEmpty()) {
+                prefs.remove(PreferencesKeys.PINNED_SUBFOLDER_GROUPS_JSON)
+            } else {
+                val encoded = existing.mapKeys { it.key.toString() }.mapValues { it.value.toList() }
+                prefs[PreferencesKeys.PINNED_SUBFOLDER_GROUPS_JSON] = prefJson.encodeToString(encoded)
+            }
+        }
+    }
+
     val trackerAutoBindEnabled: Flow<Boolean> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
@@ -3657,6 +3750,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedUnboundTrackerKeys: Map<Long, Set<String>> = emptyMap()
+
+        @Volatile
+        var cachedReaderThemeSettings: ReaderThemeSettings = ReaderThemeSettings()
+
+        @Volatile
+        var cachedPinnedSubfolderGroups: Map<Long, Set<String>> = emptyMap()
 
         val ALL_TRACKER_SYNC_KEYS: Set<String> = setOf(
             "ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT",

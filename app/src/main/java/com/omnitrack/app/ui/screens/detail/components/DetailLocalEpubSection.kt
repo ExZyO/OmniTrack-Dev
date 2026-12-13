@@ -99,6 +99,9 @@ fun DetailLocalEpubSection(
     onReorderEpubs: (List<String>) -> Unit = {},
     onLoadMoveTargets: suspend () -> List<Pair<Long, String>> = { emptyList() },
     onMoveEpubToEntry: (LocalEpubFileEntity, Long) -> Unit = { _, _ -> },
+    pinnedGroups: Set<String> = emptySet(),
+    onTogglePinEpub: (LocalEpubFileEntity) -> Unit = {},
+    onTogglePinGroup: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var editingEpub by remember { mutableStateOf<LocalEpubFileEntity?>(null) }
@@ -238,20 +241,69 @@ fun DetailLocalEpubSection(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                epubs.forEachIndexed { idx, epub ->
-            val pct = epub.moonProgressPercent
+                val groupedBySubfolder = remember(epubs, pinnedGroups) {
+                    val map = epubs.groupBy { it.subfolderGroup?.takeIf { g -> g.isNotBlank() } }
+                    val sortedKeys = map.keys.sortedWith(
+                        compareBy<String?> { it != null }
+                            .thenByDescending { it != null && it in pinnedGroups }
+                            .thenBy { it?.lowercase().orEmpty() }
+                    )
+                    sortedKeys.map { k -> k to (map[k].orEmpty()) }
+                }
+                var globalIdx = 0
+                groupedBySubfolder.forEach { (subGroup, groupEpubs) ->
+                    if (!subGroup.isNullOrBlank()) {
+                        val isGroupPinned = subGroup in pinnedGroups
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "GROUP · ${subGroup.uppercase()}",
+                                color = AccentGold.copy(alpha = 0.85f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp
+                            )
+                            IconButton(
+                                onClick = { onTogglePinGroup(subGroup) },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isGroupPinned) androidx.compose.material.icons.Icons.Filled.PushPin else androidx.compose.material.icons.Icons.Outlined.PushPin,
+                                    contentDescription = if (isGroupPinned) "Unpin group" else "Pin group",
+                                    tint = if (isGroupPinned) AccentGold else TextMuted.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    groupEpubs.forEach { epub ->
+                        val idx = globalIdx++
+            val pct = epub.readerProgressPercent.takeIf { it > 0f } ?: epub.moonProgressPercent
             val volNum = epub.volumeNumber?.takeIf { it > 0 && it < 1000 } ?: (idx + 1)
             val isCompleted = (pct != null && pct >= 95f) || volNum in watchedVolumes
             val label = epub.volumeLabel?.takeIf { it.isNotBlank() }
                 ?: epub.volumeNumber?.let { "Vol. $it" }
                 ?: epub.displayTitle
-            val subtitle = when {
-                isCompleted && pct != null && pct >= 95f -> "100% read \u00B7 Moon+ Reader Pro"
-                isCompleted -> "Read \u00B7 ${epub.fileName.substringBeforeLast('.')}"
-                pct != null && pct >= 1f -> "${pct.roundToInt()}% read \u00B7 Moon+ Reader Pro"
-                epub.chapterCount != null && epub.chapterCount >= 15 -> "${epub.chapterCount} chapters \u00B7 ${epub.fileName.substringBeforeLast('.')}"
-                else -> epub.fileName.substringBeforeLast('.')
+            val wordsPart = epub.wordCount?.takeIf { it > 0 }?.let {
+                com.omnitrack.app.ui.screens.reader.formatCompactWords(it)
             }
+            val progressPart = when {
+                isCompleted && pct != null && pct >= 95f -> "100% read"
+                isCompleted -> "Read"
+                pct != null && pct >= 1f -> "${pct.roundToInt()}% read"
+                epub.chapterCount != null && epub.chapterCount >= 15 -> "${epub.chapterCount} chapters"
+                else -> null
+            }
+            val subtitle = listOfNotNull(
+                progressPart,
+                wordsPart,
+                epub.readablePath?.let { "/$it" } ?: epub.fileName.substringBeforeLast('.')
+            ).joinToString(" · ")
 
             Column(
                 modifier = Modifier
@@ -300,6 +352,18 @@ fun DetailLocalEpubSection(
                     }
 
                     IconButton(
+                        onClick = { onTogglePinEpub(epub) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (epub.isPinned) androidx.compose.material.icons.Icons.Filled.PushPin else androidx.compose.material.icons.Icons.Outlined.PushPin,
+                            contentDescription = if (epub.isPinned) "Unpin book" else "Pin book",
+                            tint = if (epub.isPinned) AccentGold else TextMuted.copy(alpha = 0.55f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+
+                    IconButton(
                         onClick = { editingEpub = epub },
                         modifier = Modifier.size(30.dp)
                     ) {
@@ -342,7 +406,8 @@ fun DetailLocalEpubSection(
             if (idx < epubs.lastIndex) {
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
-        }
+                    }
+                }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
         }

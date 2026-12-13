@@ -1,0 +1,32 @@
+package com.omnitrack.app.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReaderBookmarkDao {
+    @Query("SELECT * FROM reader_bookmarks WHERE epubUri = :epubUri ORDER BY chapterIndex ASC, blockIndex ASC, scrollOffsetPx ASC")
+    fun observeForEpub(epubUri: String): Flow<List<ReaderBookmarkEntity>>
+
+    @Query("SELECT * FROM reader_bookmarks WHERE epubUri = :epubUri ORDER BY chapterIndex ASC, blockIndex ASC, scrollOffsetPx ASC")
+    suspend fun getForEpubOnce(epubUri: String): List<ReaderBookmarkEntity>
+
+    @Query("SELECT * FROM reader_bookmarks")
+    suspend fun getAllOnce(): List<ReaderBookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bookmark: ReaderBookmarkEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ReaderBookmarkEntity>)
+
+    @Query("DELETE FROM reader_bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM reader_bookmarks WHERE epubUri = :epubUri")
+    suspend fun deleteForEpub(epubUri: String)
+}

@@ -9,11 +9,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LocalEpubDao {
-    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
+    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY isPinned DESC, COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
     fun observeForMedia(mediaId: Long): Flow<List<LocalEpubFileEntity>>
 
-    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
+    @Query("SELECT * FROM local_epub_files WHERE mediaId = :mediaId ORDER BY isPinned DESC, COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC, displayTitle ASC")
     suspend fun getForMediaOnce(mediaId: Long): List<LocalEpubFileEntity>
+
+    @Query("SELECT * FROM local_epub_files WHERE uri = :uri LIMIT 1")
+    suspend fun getByUri(uri: String): LocalEpubFileEntity?
 
     @Query("SELECT * FROM local_epub_files WHERE folderId = :folderId ORDER BY seriesTitle ASC, COALESCE(manualSortOrder, 999999) ASC, COALESCE(volumeSortKey, 999999.0) ASC, COALESCE(volumeNumber, 99999) ASC")
     suspend fun getForFolderOnce(folderId: String): List<LocalEpubFileEntity>
@@ -35,6 +38,30 @@ interface LocalEpubDao {
 
     @Query("UPDATE local_epub_files SET moonProgressPercent = :percent WHERE uri = :uri")
     suspend fun updateMoonProgressPercent(uri: String, percent: Float?)
+
+    @Query("UPDATE local_epub_files SET isPinned = :isPinned WHERE uri = :uri")
+    suspend fun updatePinState(uri: String, isPinned: Boolean)
+
+    @Query("UPDATE local_epub_files SET readerChapterIndex = :chapterIndex, readerBlockIndex = :blockIndex, readerScrollOffsetPx = :scrollOffsetPx, readerProgressPercent = :progressPercent, readerLastOpenedMs = :lastOpenedMs WHERE uri = :uri")
+    suspend fun updateReaderPosition(
+        uri: String,
+        chapterIndex: Int,
+        blockIndex: Int,
+        scrollOffsetPx: Int,
+        progressPercent: Float,
+        lastOpenedMs: Long
+    )
+
+    @Query("UPDATE local_epub_files SET wordCount = :wordCount, readablePath = COALESCE(:readablePath, readablePath) WHERE uri = :uri")
+    suspend fun updateWordCountAndPath(uri: String, wordCount: Int?, readablePath: String?)
+
+    @Query("UPDATE local_epub_files SET progressMode = :progressMode, chapterOffset = :chapterOffset, manualProgressLocked = :manualProgressLocked WHERE uri = :uri")
+    suspend fun updateProgressSettings(
+        uri: String,
+        progressMode: String,
+        chapterOffset: Int,
+        manualProgressLocked: Boolean
+    )
 
     @Query("UPDATE local_epub_files SET mediaId = :newMediaId, manualSortOrder = NULL WHERE uri = :uri")
     suspend fun reassignSingleUriMediaId(uri: String, newMediaId: Long)

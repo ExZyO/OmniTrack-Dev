@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LocalBooksSettingsScreen(
     onBack: () -> Unit,
+    onOpenLocalBookPicker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -271,6 +272,66 @@ fun LocalBooksSettingsScreen(
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
+
+            // Section 0: OmniTrack Built-in Reader & Storage Folder Tree
+            val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
+                initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedReaderThemeSettings
+            )
+            Text(
+                text = "OMNITRACK BUILT-IN READER",
+                color = TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenLocalBookPicker)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Add Local Books (Folder Browser)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Browse A-Z storage tree, multi-select ebooks, and auto-group subfolders",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Use Built-in OLED Reader by Default", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Open linked EPUBs directly inside OmniTrack's native reader",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = readerThemeSettings.useBuiltInReaderByDefault,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            prefManager.updateReaderThemeSettings { it.copy(useBuiltInReaderByDefault = enabled) }
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
             // Section 1: EPUB Library Folders
             Text(

@@ -31,5 +31,17 @@ data class LocalEpubFileEntity(
     val moonChapterIndex: Int? = null,
     val moonLastReadMs: Long? = null,
     val manualSortOrder: Int? = null,
-    val chapterCount: Int? = null
+    val chapterCount: Int? = null,
+    val subfolderGroup: String? = null,
+    val isPinned: Boolean = false,
+    val wordCount: Int? = null,
+    val readablePath: String? = null,
+    val readerChapterIndex: Int = 0,
+    val readerBlockIndex: Int = 0,
+    val readerScrollOffsetPx: Int = 0,
+    val readerProgressPercent: Float = 0f,
+    val readerLastOpenedMs: Long = 0L,
+    val progressMode: String = "AUTO",
+    val chapterOffset: Int = 0,
+    val manualProgressLocked: Boolean = false
 )
