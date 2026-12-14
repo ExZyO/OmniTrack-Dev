@@ -421,8 +421,13 @@ class EpubBookSession internal constructor(
 
         if (fragment != null) {
             val footnoteText = targetChapter.footnotesById[fragment]
-            if (!footnoteText.isNullOrBlank() && (fragLooksLikeFootnote || fileLooksLikeFootnote || (targetChapterIdx != fromChapterIndex && footnoteText.length <= 1800))) {
-                return EpubLinkTarget.Footnote(fragment, footnoteText)
+            if (!footnoteText.isNullOrBlank() && (fragLooksLikeFootnote || fileLooksLikeFootnote || (targetChapterIdx != fromChapterIndex && footnoteText.length <= 6000))) {
+                return EpubLinkTarget.Footnote(
+                    id = fragment,
+                    text = footnoteText,
+                    targetChapterIndex = targetChapterIdx,
+                    targetAnchorId = fragment
+                )
             }
         }
         if (fileLooksLikeFootnote && targetChapterIdx != fromChapterIndex) {
@@ -433,8 +438,13 @@ class EpubBookSession internal constructor(
                     else -> null
                 }
             }.joinToString("\n\n").trim()
-            if (combined.isNotBlank() && combined.length <= 1800) {
-                return EpubLinkTarget.Footnote(fragment ?: "NOTE", combined)
+            if (combined.isNotBlank() && combined.length <= 6000) {
+                return EpubLinkTarget.Footnote(
+                    id = fragment ?: "NOTE",
+                    text = combined,
+                    targetChapterIndex = targetChapterIdx,
+                    targetAnchorId = fragment
+                )
             }
         }
         return EpubLinkTarget.InternalChapter(targetChapterIdx, fragment)

@@ -99,6 +99,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
+private data class FootnotePopupState(
+    val label: String,
+    val bodyText: String,
+    val anchorOffset: Offset?,
+    val targetChapterIndex: Int?,
+    val targetAnchorId: String?
+)
+
 @Composable
 fun OmniReaderScreen(
     epubUri: String,
@@ -154,11 +162,13 @@ fun OmniReaderScreen(
     var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
     var pinchHudFontSize by remember { mutableStateOf<Int?>(null) }
 
-    // Highlight, note, and footnote popups (with exact screen anchors)
+    // Highlight, note, footnote, and back-jump history popups
     var activeSelection by remember { mutableStateOf<ActiveInPlaceSelection?>(null) }
     var activeNotePopup by remember { mutableStateOf<Pair<ReaderHighlightEntity, Offset?>?>(null) }
     var editingNoteHighlight by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
-    var activeFootnotePopup by remember { mutableStateOf<Triple<String, String, Offset?>?>(null) }
+    var activeFootnotePopup by remember { mutableStateOf<FootnotePopupState?>(null) }
+    var positionHistory by remember { mutableStateOf<List<ReaderPositionJumpPoint>>(emptyList()) }
+    var showPositionHistoryPopup by remember { mutableStateOf(false) }
 
     // Auto-scroll state
     var isAutoScrolling by remember { mutableStateOf(false) }
@@ -170,7 +180,7 @@ fun OmniReaderScreen(
     var lastChapterSwitchMs by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
-    // Step-by-step Back navigation
+    // Step-by-step Back navigation (+ Reading Position Jump History popup when jump points exist)
     val hasAnyOverlayOpen = viewerIllustrationPath != null ||
         showRsvpOverlay ||
         editingNoteHighlight != null ||
@@ -186,7 +196,7 @@ fun OmniReaderScreen(
         showBookInfo ||
         showOverlay
 
-    BackHandler(enabled = hasAnyOverlayOpen) {
+    BackHandler(enabled = hasAnyOverlayOpen || showPositionHistoryPopup || positionHistory.isNotEmpty()) {
         when {
             viewerIllustrationPath != null -> viewerIllustrationPath = null
             showRsvpOverlay -> showRsvpOverlay = false
@@ -202,6 +212,8 @@ fun OmniReaderScreen(
             navOverlayInitialTab != null -> navOverlayInitialTab = null
             showBookInfo -> showBookInfo = false
             showOverlay -> showOverlay = false
+            showPositionHistoryPopup -> showPositionHistoryPopup = false
+            positionHistory.isNotEmpty() -> showPositionHistoryPopup = true
         }
     }
 
@@ -353,7 +365,44 @@ fun OmniReaderScreen(
         }
     }
 
-    fun navigateToChapter(targetIdx: Int, blockIdx: Int = 0) {
+    fun recordCurrentPositionInHistory() {
+        val s = session ?: return
+        val ch = currentChapter ?: return
+        val curBlk = listState.firstVisibleItemIndex.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
+        val curOff = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+        val top = positionHistory.firstOrNull()
+        if (top != null && top.chapterIndex == currentChapterIndex && top.blockIndex == curBlk) return
+
+        val totalCh = s.chapters.size.coerceAtLeast(1)
+        val chFrac = if (ch.blocks.isNotEmpty()) curBlk.toFloat() / ch.blocks.size.toFloat() else 0f
+        val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+        val totalWords = bookIndex?.totalWords ?: max(1, ch.wordCount * totalCh)
+        val totalPages = max(1, (totalWords / 250.0).roundToInt())
+        val currentPage = (totalPages * overallPct).roundToInt().coerceIn(1, totalPages)
+
+        val rawSnippet = ch.blocks.drop(curBlk).firstNotNullOfOrNull { b ->
+            when (b) {
+                is EpubBlock.Paragraph -> b.text.takeIf { it.isNotBlank() }
+                is EpubBlock.Heading -> b.text.takeIf { it.isNotBlank() }
+                is EpubBlock.StyledBox -> b.lines.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                else -> null
+            }
+        }?.replace(Regex("\\s+"), " ")?.trim()?.take(90) ?: ch.title
+
+        val entry = ReaderPositionJumpPoint(
+            timestampMs = System.currentTimeMillis(),
+            chapterIndex = currentChapterIndex,
+            blockIndex = curBlk,
+            scrollOffsetPx = curOff,
+            pageRatioLabel = "$currentPage/$totalPages",
+            snippet = rawSnippet
+        )
+        positionHistory = (listOf(entry) + positionHistory.filterNot {
+            it.chapterIndex == entry.chapterIndex && it.blockIndex == entry.blockIndex
+        }).take(10)
+    }
+
+    fun navigateToChapter(targetIdx: Int, blockIdx: Int = 0, scrollOffsetPx: Int = 0) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
@@ -363,7 +412,7 @@ fun OmniReaderScreen(
             currentChapter = loaded
             sessionWordsVisited += loaded.wordCount
             pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-            pendingBlockScrollOffset = 0
+            pendingBlockScrollOffset = scrollOffsetPx.coerceAtLeast(0)
             scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
@@ -629,8 +678,15 @@ fun OmniReaderScreen(
         val s = session ?: return
         scope.launch {
             when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
-                is EpubLinkTarget.Footnote -> activeFootnotePopup = Triple(label.ifBlank { target.id }, target.text, anchorOffset)
+                is EpubLinkTarget.Footnote -> activeFootnotePopup = FootnotePopupState(
+                    label = label.ifBlank { target.id },
+                    bodyText = target.text,
+                    anchorOffset = anchorOffset,
+                    targetChapterIndex = target.targetChapterIndex,
+                    targetAnchorId = target.targetAnchorId
+                )
                 is EpubLinkTarget.InternalChapter -> {
+                    recordCurrentPositionInHistory()
                     val destCh = s.loadChapter(target.chapterIndex)
                     val destBlock = target.anchorId?.let { destCh.anchorToBlockIndex[it] } ?: 0
                     navigateToChapter(target.chapterIndex, destBlock)
@@ -1069,14 +1125,43 @@ fun OmniReaderScreen(
                     )
                 }
 
-                // Inline Speech-Bubble Footnote Popover (#F3E68F pastel yellow with caret pointing at link)
+                // Adaptive Footnote / Endnote Pop-up Card (#F3E68F pastel yellow with OPEN action)
                 val footnote = activeFootnotePopup
                 if (footnote != null) {
+                    val destChIdx = footnote.targetChapterIndex
                     ReaderFootnotePopover(
-                        label = footnote.first,
-                        bodyText = footnote.second,
-                        anchorOffset = footnote.third,
+                        label = footnote.label,
+                        bodyText = footnote.bodyText,
+                        anchorOffset = footnote.anchorOffset,
+                        onOpenFullNote = if (destChIdx != null) {
+                            {
+                                activeFootnotePopup = null
+                                recordCurrentPositionInHistory()
+                                scope.launch {
+                                    val destCh = activeSession.loadChapter(destChIdx)
+                                    val destBlock = footnote.targetAnchorId?.let { destCh.anchorToBlockIndex[it] } ?: 0
+                                    navigateToChapter(destChIdx, destBlock)
+                                }
+                            }
+                        } else null,
                         onDismiss = { activeFootnotePopup = null }
+                    )
+                }
+
+                // Reading Position Jump History Modal on Android Back gesture
+                if (showPositionHistoryPopup && positionHistory.isNotEmpty()) {
+                    ReaderPositionHistoryPopup(
+                        history = positionHistory,
+                        onSelectPosition = { entry ->
+                            showPositionHistoryPopup = false
+                            recordCurrentPositionInHistory()
+                            navigateToChapter(entry.chapterIndex, entry.blockIndex, entry.scrollOffsetPx)
+                        },
+                        onExitReader = {
+                            showPositionHistoryPopup = false
+                            onBack()
+                        },
+                        onDismiss = { showPositionHistoryPopup = false }
                     )
                 }
 
@@ -1111,6 +1196,7 @@ fun OmniReaderScreen(
                     onPrevChapter = { if (currentChapterIndex > 0) navigateToChapter(currentChapterIndex - 1, 0) },
                     onNextChapter = { if (currentChapterIndex < activeSession.chapters.lastIndex) navigateToChapter(currentChapterIndex + 1, 0) },
                     onCommitScrubFraction = { frac ->
+                        recordCurrentPositionInHistory()
                         val totalCh = activeSession.chapters.size.coerceAtLeast(1)
                         val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
                         val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
@@ -1192,14 +1278,19 @@ fun OmniReaderScreen(
                         bookmarks = bookmarks,
                         highlights = highlights,
                         illustrations = illustrations.ifEmpty { activeSession.getCurrentIllustrationsSnapshot() },
-                        onSelectChapter = { chIdx -> navigateToChapter(chIdx, 0) },
+                        onSelectChapter = { chIdx ->
+                            recordCurrentPositionInHistory()
+                            navigateToChapter(chIdx, 0)
+                        },
                         onJumpToBookmark = { bm ->
+                            recordCurrentPositionInHistory()
                             jumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet) { chIdx, blkIdx, _, _, title ->
                                 repository.insertReaderBookmark(bm.copy(chapterIndex = chIdx, blockIndex = blkIdx, chapterTitle = title))
                             }
                         },
                         onDeleteBookmark = { bm -> scope.launch { repository.deleteReaderBookmarkById(bm.id) } },
                         onJumpToHighlight = { hl ->
+                            recordCurrentPositionInHistory()
                             jumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText) { chIdx, blkIdx, sOff, eOff, title ->
                                 repository.upsertReaderHighlight(
                                     hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
@@ -1213,6 +1304,7 @@ fun OmniReaderScreen(
                         },
                         onJumpToIllustrationChapter = { chIdx ->
                             navOverlayInitialTab = null
+                            recordCurrentPositionInHistory()
                             navigateToChapter(chIdx, 0)
                         },
                         onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
@@ -1231,6 +1323,7 @@ fun OmniReaderScreen(
                         onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchQuery(q) } },
                         onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
                         onJumpToMatch = { match ->
+                            recordCurrentPositionInHistory()
                             scope.launch {
                                 val loaded = activeSession.loadChapter(match.chapterIndex)
                                 val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, match.snippet)

@@ -327,4 +327,23 @@ class ReaderEngineRulesTest {
             EpubHtmlBlockParser.extractFootnoteFromHtml(fnHtml, "footnote-122225-1")
         )
     }
+
+    @Test
+    fun htmlBlockParser_resolvesEmptyAnchorEndnoteFromEnclosingParagraph() {
+        val endnotesHtml = """
+            <html><body>
+            <p class="x13-BM-End-Notes"><span class="Old-style-figures"> <a id="EndnoteNumber0"/></span><a href="ch12.xhtml#SuperscriptNumber0"><span>1</span></a><span>. </span><em>S—y Lane</em>: Concealed place names in St Petersburg.</p>
+            </body></html>
+        """.trimIndent()
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = endnotesHtml,
+            chapterIndex = 58,
+            fallbackTitle = "Notes",
+            tocTitle = null,
+            cssStyles = emptyMap()
+        )
+        val note = parsed.footnotesById["EndnoteNumber0"]
+        assertNotNull(note)
+        assertTrue(note!!.contains("Concealed place names in St Petersburg."))
+    }
 }

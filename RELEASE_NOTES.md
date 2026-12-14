@@ -12,7 +12,9 @@
 - **In-Page Text Selection, Anchored Note/Footnote Bubbles & Instant Custom Highlight Colors:**
   - Long-pressing any word selects it directly on the reading page with draggable blue start/end handles and a compact 3-tier toolbar right above or below the text.
   - Picking a custom highlight color and tapping **Apply** now saves and applies immediately.
-  - Note and footnote speech bubbles now anchor directly above or below the exact tapped word or symbol with the pointer aligned right to it, and small footnote markers like `*` now resolve properly and have a much larger, easier-to-tap area.
+  - Note and footnote speech bubbles now anchor directly above or below the exact tapped word or symbol with the pointer aligned right to it, and small footnote markers like `*`, `1`, or `2` now resolve properly with a much larger, easier-to-tap area.
+  - Long book footnotes open in a scrollable light-yellow overlay card with a bold title and blue **OPEN** button (tapping either the note number or **OPEN** jumps directly to where the note lives in the book), while keeping book footnotes completely separate from your personal Notes tab.
+  - Pressing Back after jumping via a footnote, Table of Contents, search, bookmark, highlight, or progress bar now shows a dark modal list of your recent reading positions (timestamp, page ratio, and text preview) so you can return in one tap or tap **Exit** to close the book.
   - Tapping a sentence with a highlight now only opens the highlight menu when you actually tap the highlighted letters themselves (not non-highlighted words or blank space).
   - Notes now highlight only the exact selected letters, support **attaching pictures**, and include a **"Highlight this word everywhere in this book"** toggle so the note appears on every occurrence across the entire book.
 - **Dedicated Notes Tab, Full Highlights, Fast Draggable Scrollbar & Hold-to-Export Copy:**

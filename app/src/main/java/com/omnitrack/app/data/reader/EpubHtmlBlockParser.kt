@@ -100,7 +100,7 @@ object EpubHtmlBlockParser {
             if (pTag == "body" || pTag == "html") break
             if (pTag in BLOCK_FOOTNOTE_CONTAINERS) {
                 val blockText = parent.text().trim()
-                if (blockText.length > ownText.length && blockText.length <= 2000) {
+                if (blockText.length > ownText.length && blockText.length <= 6000) {
                     val stripped = if (ownText.isNotEmpty() && ownText.length <= 10 && blockText.startsWith(ownText)) {
                         blockText.removePrefix(ownText).trimStart(' ', '\u00A0', '\t', ':', '.', '-', '–', '—')
                     } else {
@@ -126,11 +126,11 @@ object EpubHtmlBlockParser {
             val byId = body.getElementById(fragmentId)
             if (byId != null) {
                 val txt = extractFootnoteTextForElement(byId)
-                if (txt.isNotBlank() && txt.length <= 2000) return txt
+                if (txt.isNotBlank() && txt.length <= 6000) return txt
             }
         }
         val fullBody = body.text().trim()
-        return fullBody.takeIf { it.isNotBlank() && it.length <= 2000 }
+        return fullBody.takeIf { it.isNotBlank() && it.length <= 6000 }
     }
 
     private fun isInvisibleTrimChar(c: Char): Boolean {
@@ -329,7 +329,7 @@ object EpubHtmlBlockParser {
             val id = el.id().trim()
             if (id.isNotBlank()) {
                 val txt = extractFootnoteTextForElement(el)
-                if (txt.isNotBlank() && txt.length <= 2000) {
+                if (txt.isNotBlank() && txt.length <= 6000) {
                     footnotesById[id] = txt
                 }
             }

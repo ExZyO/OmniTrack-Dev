@@ -66,13 +66,13 @@ object ReaderAnnotationLocator {
         if (afterChapterHeader.isNotBlank() && afterChapterHeader != cleaned) {
             addSegments(afterChapterHeader)
         }
-        // Also check double-space separation after a heading before collapsing whitespace
+        addSegments(cleaned)
+        // Fallback: check double-space separation after a heading before collapsing whitespace
         val doubleSpaceIdx = cleaned.indexOf("  ")
         if (doubleSpaceIdx in 4..100) {
             val afterGap = cleaned.substring(doubleSpaceIdx).trim()
             if (afterGap.length >= 8) addSegments(afterGap)
         }
-        addSegments(cleaned)
 
         return candidates.filter { it.length >= 3 }
     }

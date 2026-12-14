@@ -136,7 +136,12 @@ data class ParsedEpubBook(
 )
 
 sealed interface EpubLinkTarget {
-    data class Footnote(val id: String, val text: String) : EpubLinkTarget
+    data class Footnote(
+        val id: String,
+        val text: String,
+        val targetChapterIndex: Int? = null,
+        val targetAnchorId: String? = null
+    ) : EpubLinkTarget
     data class InternalChapter(val chapterIndex: Int, val anchorId: String?) : EpubLinkTarget
     data class ExternalUrl(val url: String) : EpubLinkTarget
 }
