@@ -314,7 +314,9 @@ class ReaderEngineRulesTest {
         val parsed = EpubHtmlBlockParser.parseChapterHtml(
             html = fnHtml,
             chapterIndex = 0,
-            fallbackTitle = "Footnote"
+            fallbackTitle = "Footnote",
+            tocTitle = null,
+            cssStyles = emptyMap()
         )
         assertEquals(
             "Dates are Old Style, following the Julian calendar.",
