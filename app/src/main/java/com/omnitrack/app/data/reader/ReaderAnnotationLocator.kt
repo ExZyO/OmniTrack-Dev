@@ -16,7 +16,7 @@ object ReaderAnnotationLocator {
     private val PAGE_PREFIX_REGEX = Regex("""^\s*\(\s*\d+\s*/\s*\d+\s*\)\s*""")
     private val TRAILING_ELLIPSIS_REGEX = Regex("""(?:\.\.\.|…)+$""")
     private val CHAPTER_HEADER_PREFIX_REGEX = Regex(
-        """^(?:chapter|ch\.?|prologue|epilogue|part|volume|vol\.?)\s*[^.?!\n]{0,80}(?:\s{2,}|\t|\n)""",
+        """^(?:chapter|ch\.?|prologue|epilogue|part|volume|vol\.?)\s*[^\n]{0,100}?(?:\s{2,}|\t|\n)""",
         RegexOption.IGNORE_CASE
     )
 
