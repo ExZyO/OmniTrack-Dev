@@ -110,11 +110,21 @@ fun ReaderIllustrationViewer(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val illus = illustrations[page]
-            val resolvedFilePath by produceState<String?>(initialValue = illus.filePath.takeIf { File(it).exists() }, illus.filePath, illus.resolvedZipHref) {
-                if (value == null && onEnsureIllustrationFile != null) {
-                    value = onEnsureIllustrationFile(illus)
+            val loadState by produceState<Pair<Boolean, String?>>(
+                initialValue = File(illus.filePath).let { f ->
+                    if (f.exists() && f.length() >= 256L) (false to f.absolutePath) else (true to null)
+                },
+                illus.filePath,
+                illus.resolvedZipHref
+            ) {
+                if (value.first && onEnsureIllustrationFile != null) {
+                    value = false to onEnsureIllustrationFile(illus)
+                } else if (value.first) {
+                    value = false to null
                 }
             }
+            val isLoadingFile = loadState.first
+            val resolvedFilePath = loadState.second
             var scale by remember(page) { mutableFloatStateOf(1f) }
             var offset by remember(page) { mutableStateOf(Offset.Zero) }
             var containerSize by remember(page) { mutableStateOf(IntSize.Zero) }
@@ -192,7 +202,7 @@ fun ReaderIllustrationViewer(
             ) {
                 if (resolvedFilePath != null) {
                     AsyncImage(
-                        model = File(resolvedFilePath!!),
+                        model = File(resolvedFilePath),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -204,11 +214,17 @@ fun ReaderIllustrationViewer(
                                 translationY = offset.y
                             }
                     )
-                } else {
+                } else if (isLoadingFile) {
                     CircularProgressIndicator(
                         color = Color.White,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(28.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Unable to load illustration",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 13.sp
                     )
                 }
             }

@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,9 +41,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -170,14 +170,23 @@ fun ReaderBottomControlsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xF5121212))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
                 .navigationBarsPadding()
                 .padding(top = 6.dp, bottom = 8.dp)
         ) {
-            // Live scrub preview banner (chapter title only — percentage is already next to the slider)
+            // Fixed-height chapter title / live scrub preview row (zero vertical layout jump!)
             val preview = dragPreviewFraction
-            if (preview != null && chapters.isNotEmpty()) {
-                val targetChIdx = (preview.coerceIn(0f, 0.9999f) * chapters.size).toInt().coerceIn(0, chapters.lastIndex)
-                val targetTitle = chapters[targetChIdx].title
+            if (chapters.isNotEmpty()) {
+                val activeChIdx = if (preview != null) {
+                    (preview.coerceIn(0f, 0.9999f) * chapters.size).toInt().coerceIn(0, chapters.lastIndex)
+                } else {
+                    currentChapterIndex.coerceIn(0, chapters.lastIndex)
+                }
+                val targetTitle = chapters[activeChIdx].title
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,9 +195,9 @@ fun ReaderBottomControlsOverlay(
                 ) {
                     Text(
                         text = targetTitle,
-                        color = Color.White,
+                        color = if (preview != null) Color.White else Color.White.copy(alpha = 0.70f),
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (preview != null) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -214,21 +223,16 @@ fun ReaderBottomControlsOverlay(
                     )
                 }
 
-                Slider(
+                TappableSlider(
                     value = displayFraction.coerceIn(0f, 1f),
                     onValueChange = { frac -> dragPreviewFraction = frac },
-                    onValueChangeFinished = {
-                        val finalFrac = dragPreviewFraction
+                    onValueChangeFinished = { finalFrac ->
                         dragPreviewFraction = null
-                        if (finalFrac != null) {
-                            onCommitScrubFraction(finalFrac)
-                        }
+                        onCommitScrubFraction(finalFrac)
                     },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-                    ),
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.28f),
                     modifier = Modifier.weight(1f)
                 )
 

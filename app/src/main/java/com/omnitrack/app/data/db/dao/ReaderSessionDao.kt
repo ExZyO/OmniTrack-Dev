@@ -36,4 +36,7 @@ interface ReaderSessionDao {
 
     @Query("UPDATE reader_sessions SET epubUri = :targetUri WHERE epubUri = :pendingUri")
     suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int
+
+    @Query("SELECT DISTINCT epubUri FROM reader_sessions WHERE epubUri LIKE 'pending://%'")
+    suspend fun getDistinctPendingUris(): List<String>
 }

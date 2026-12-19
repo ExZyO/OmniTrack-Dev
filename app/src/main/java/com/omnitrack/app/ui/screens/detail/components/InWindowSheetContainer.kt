@@ -69,9 +69,9 @@ fun Modifier.powerampPullDownToBack(
     val latestIsAtTop by rememberUpdatedState(isAtTop)
     val latestOnBack by rememberUpdatedState(onBack)
     val density = LocalDensity.current
-    val dismissRawPx = remember(density, dismissThresholdDp) { with(density) { (dismissThresholdDp * 1.45f).toPx() } }
+    val dismissRawPx = remember(density, dismissThresholdDp) { with(density) { (dismissThresholdDp * 1.10f).toPx() } }
     val deadZonePx = remember(density) { with(density) { 8.dp.toPx() } }
-    val flickVelocityPx = remember(density) { with(density) { 500.dp.toPx() } }
+    val flickVelocityPx = remember(density) { with(density) { 340.dp.toPx() } }
     val scope = rememberCoroutineScope()
 
     val offsetY = remember { Animatable(0f) }
@@ -125,9 +125,9 @@ fun Modifier.powerampPullDownToBack(
                     val dx = change.position.x - startPos.x
                     val dy = change.position.y - startPos.y
                     if (lockMode == 0) {
-                        if (startedAtTop && latestIsAtTop() && dy > touchSlop && dy > kotlin.math.abs(dx) * 1.25f) {
+                        if (startedAtTop && latestIsAtTop() && dy > touchSlop && dy > kotlin.math.abs(dx) * 0.90f) {
                             lockMode = 1
-                        } else if (kotlin.math.abs(dx) > touchSlop || dy < -touchSlop || !startedAtTop) {
+                        } else if ((kotlin.math.abs(dx) > touchSlop * 1.35f && kotlin.math.abs(dx) > dy) || dy < -touchSlop || !startedAtTop) {
                             lockMode = 2
                         }
                     }
@@ -173,8 +173,8 @@ fun InWindowBottomSheet(
 
     val handleScope = rememberCoroutineScope()
     val handleDensity = LocalDensity.current
-    val handleDismissPx = remember(handleDensity) { with(handleDensity) { 76.dp.toPx() } }
-    val handleFlickPx = remember(handleDensity) { with(handleDensity) { 500.dp.toPx() } }
+    val handleDismissPx = remember(handleDensity) { with(handleDensity) { 68.dp.toPx() } }
+    val handleFlickPx = remember(handleDensity) { with(handleDensity) { 340.dp.toPx() } }
     val handleDragAnim = remember { Animatable(0f) }
 
     Box(modifier = modifier.fillMaxSize()) {

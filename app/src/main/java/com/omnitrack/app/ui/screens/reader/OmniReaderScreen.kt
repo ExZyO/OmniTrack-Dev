@@ -148,6 +148,7 @@ fun OmniReaderScreen(
     var currentChapterIndex by remember { mutableIntStateOf(0) }
     var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
     var pendingBlockScrollOffset by remember { mutableIntStateOf(0) }
+    var pendingScrollToBottom by remember { mutableStateOf(false) }
     var scrollTriggerNonce by remember { mutableIntStateOf(0) }
 
     // Overlay / submenu visibility
@@ -319,19 +320,25 @@ fun OmniReaderScreen(
         if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
             val target = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
             listState.scrollToItem(target, pendingBlockScrollOffset.coerceAtLeast(0))
+            if (pendingScrollToBottom) {
+                pendingScrollToBottom = false
+                androidx.compose.runtime.withFrameNanos {}
+                listState.scrollToItem(ch.blocks.lastIndex, 100_000)
+            }
             pendingBlockScrollIndex = -1
             pendingBlockScrollOffset = 0
         }
     }
 
-    // Auto-reconcile imported highlights whose blockIndex was 0 (or offset by ±3 chapters) so they highlight visibly
+    // Auto-reconcile ONLY unpositioned imported highlights (blockIndex=0, startOffset=0) so valid highlights are never hijacked
     LaunchedEffect(currentChapter, highlights.size) {
         val ch = currentChapter ?: return@LaunchedEffect
         if (ch.blocks.isEmpty() || highlights.isEmpty()) return@LaunchedEffect
         val candidates = highlights.filter { hl ->
-            abs(hl.chapterIndex - ch.chapterIndex) <= 3 &&
-                hl.selectedText.length >= 3 &&
-                (hl.blockIndex == 0 || hl.chapterIndex != ch.chapterIndex)
+            hl.blockIndex == 0 &&
+                hl.startOffset == 0 &&
+                abs(hl.chapterIndex - ch.chapterIndex) <= 3 &&
+                hl.selectedText.length >= 3
         }
         if (candidates.isEmpty()) return@LaunchedEffect
         launch(Dispatchers.IO) {
@@ -356,12 +363,11 @@ fun OmniReaderScreen(
         }
     }
 
-    // Auto-dismiss popups on scroll
+    // Auto-dismiss transient popups on scroll (keep active text selection alive during micro-scrolls!)
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             if (activeNotePopup != null) activeNotePopup = null
             if (activeFootnotePopup != null) activeFootnotePopup = null
-            if (activeSelection != null) activeSelection = null
         }
     }
 
@@ -402,17 +408,30 @@ fun OmniReaderScreen(
         }).take(10)
     }
 
-    fun navigateToChapter(targetIdx: Int, blockIdx: Int = 0, scrollOffsetPx: Int = 0) {
+    fun navigateToChapter(
+        targetIdx: Int,
+        blockIdx: Int = 0,
+        scrollOffsetPx: Int = 0,
+        scrollToBottom: Boolean = false
+    ) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
+        activeSelection = null
         scope.launch {
-            val loaded = s.loadChapter(safeIdx)
+            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
             currentChapterIndex = safeIdx
             currentChapter = loaded
             sessionWordsVisited += loaded.wordCount
-            pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-            pendingBlockScrollOffset = scrollOffsetPx.coerceAtLeast(0)
+            if (scrollToBottom) {
+                pendingBlockScrollIndex = (loaded.blocks.size - 1).coerceAtLeast(0)
+                pendingBlockScrollOffset = 100_000
+                pendingScrollToBottom = true
+            } else {
+                pendingScrollToBottom = false
+                pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                pendingBlockScrollOffset = scrollOffsetPx.coerceAtLeast(0)
+            }
             scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
@@ -426,46 +445,86 @@ fun OmniReaderScreen(
     ) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
-        scope.launch {
-            val probe = matchText.trim()
-            if (probe.length >= 3) {
-                val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
-                val candidateChapters = buildList {
-                    val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
-                    add(base)
-                    for (delta in 1..6) {
-                        if (base - delta >= 0) add(base - delta)
-                        if (base + delta <= s.chapters.lastIndex) add(base + delta)
-                    }
-                    // Fallback: search full text index using cleaned probes if chapter offset shifted further
-                    val idx = bookIndex
-                    if (idx != null && cleanedProbes.isNotEmpty()) {
-                        val fastProbe = cleanedProbes.first().take(36)
-                        if (fastProbe.length >= 4) {
-                            idx.searchChapters.firstOrNull { ch ->
-                                ch.blocks.any { it.text.contains(fastProbe, ignoreCase = true) }
-                            }?.let { if (it.chapterIndex !in this) add(it.chapterIndex) }
-                        }
+        activeSelection = null
+        val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
+        val probe = matchText.trim()
+        // 0ms fast-path when jumping inside the currently loaded chapter!
+        val activeCh = currentChapter
+        if (base == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
+            val safeHint = blockIdx.coerceIn(0, activeCh.blocks.lastIndex)
+            val hintText = when (val b = activeCh.blocks[safeHint]) {
+                is EpubBlock.Paragraph -> b.text
+                is EpubBlock.Heading -> b.text
+                is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
+                else -> ""
+            }
+            if (probe.length < 3 || hintText.contains(probe.take(16), ignoreCase = true)) {
+                scope.launch { listState.scrollToItem(safeHint, 0) }
+                return
+            }
+            val directLoc = ReaderAnnotationLocator.locateInBlocks(activeCh.blocks, probe)
+            if (directLoc != null) {
+                scope.launch {
+                    listState.scrollToItem(directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex), 0)
+                    launch(Dispatchers.IO) {
+                        runCatching { onRepair(base, directLoc.blockIndex, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
                     }
                 }
-                for (candCh in candidateChapters) {
-                    val loaded = s.loadChapter(candCh)
-                    val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
-                    if (loc != null) {
-                        currentChapterIndex = candCh
-                        currentChapter = loaded
-                        pendingBlockScrollIndex = loc.blockIndex
-                        pendingBlockScrollOffset = 0
-                        scrollTriggerNonce++
-                        launch(Dispatchers.IO) {
-                            runCatching { onRepair(candCh, loc.blockIndex, loc.startOffset, loc.endOffset, loaded.title) }
-                            s.prefetchAdjacent(candCh)
-                        }
-                        return@launch
+                return
+            }
+        }
+        scope.launch {
+            if (probe.length >= 3) {
+                val resolved = withContext(Dispatchers.Default) {
+                    // Check the expected chapter FIRST for instant jumps!
+                    val baseLoaded = s.loadChapter(base)
+                    val baseLoc = ReaderAnnotationLocator.locateInBlocks(baseLoaded.blocks, probe)
+                    if (baseLoc != null) {
+                        return@withContext Triple(base, baseLoaded, baseLoc)
                     }
+                    // <2ms in-memory bookIndex-first lookup BEFORE touching neighbor chapters on disk!
+                    val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                    val candidateChapters = buildList {
+                        val idx = bookIndex
+                        if (idx != null && cleanedProbes.isNotEmpty()) {
+                            val fastProbe = cleanedProbes.first().take(36)
+                            if (fastProbe.length >= 4) {
+                                idx.searchChapters.forEach { ch ->
+                                    if (ch.chapterIndex != base && ch.blocks.any { it.text.contains(fastProbe, ignoreCase = true) }) {
+                                        if (ch.chapterIndex !in this) add(ch.chapterIndex)
+                                    }
+                                }
+                            }
+                        }
+                        for (delta in 1..4) {
+                            val prev = base - delta
+                            val next = base + delta
+                            if (prev >= 0 && prev !in this) add(prev)
+                            if (next <= s.chapters.lastIndex && next !in this) add(next)
+                        }
+                    }
+                    for (candCh in candidateChapters) {
+                        val loaded = s.loadChapter(candCh)
+                        val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
+                        if (loc != null) return@withContext Triple(candCh, loaded, loc)
+                    }
+                    null
+                }
+                if (resolved != null) {
+                    val (candCh, loaded, loc) = resolved
+                    currentChapterIndex = candCh
+                    currentChapter = loaded
+                    pendingBlockScrollIndex = loc.blockIndex
+                    pendingBlockScrollOffset = 0
+                    scrollTriggerNonce++
+                    launch(Dispatchers.IO) {
+                        runCatching { onRepair(candCh, loc.blockIndex, loc.startOffset, loc.endOffset, loaded.title) }
+                        s.prefetchAdjacent(candCh)
+                    }
+                    return@launch
                 }
             }
-            navigateToChapter(chapterIdx, blockIdx)
+            navigateToChapter(base, blockIdx)
         }
     }
 
@@ -598,12 +657,20 @@ fun OmniReaderScreen(
     val latestSettings by rememberUpdatedState(liveReaderSettings)
     val latestSession by rememberUpdatedState(session)
     val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
+    val latestSelection by rememberUpdatedState(activeSelection)
 
     var overscrollAccum by remember { mutableFloatStateOf(0f) }
+    var gestureStartedAtBottom by remember { mutableStateOf(false) }
+    var gestureStartedAtTop by remember { mutableStateOf(false) }
+    val densityLocal = androidx.compose.ui.platform.LocalDensity.current
     fun trySwitchChapterFromPull(deltaY: Float) {
-        val threshold = if (latestSettings.chapterPullToSwitch) 96f else 34f
+        if (latestSelection != null) {
+            overscrollAccum = 0f
+            return
+        }
+        val threshold = with(densityLocal) { (if (latestSettings.chapterPullToSwitch) 136.dp else 108.dp).toPx() }
         val now = System.currentTimeMillis()
-        if (now - lastChapterSwitchMs <= 550L) return
+        if (now - lastChapterSwitchMs <= 650L) return
         val s = latestSession ?: return
         overscrollAccum += deltaY
         if (overscrollAccum < -threshold && latestChapterIndex < s.chapters.lastIndex) {
@@ -615,24 +682,26 @@ fun OmniReaderScreen(
             lastChapterSwitchMs = now
             overscrollAccum = 0f
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            navigateToChapter(latestChapterIndex - 1, 0)
+            navigateToChapter(latestChapterIndex - 1, 0, scrollToBottom = true)
         }
     }
 
     val chapterSwitchNestedScroll = remember {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && latestSelection == null && abs(consumed.y) < 0.5f && abs(available.y) > 0.5f) {
                     val pullingPastBottom = !listState.canScrollForward && available.y < 0f
                     val pullingPastTop = !listState.canScrollBackward && available.y > 0f
-                    if (pullingPastBottom || pullingPastTop) trySwitchChapterFromPull(available.y)
+                    val allowSwitch = if (latestSettings.chapterPullToSwitch) {
+                        (pullingPastBottom && gestureStartedAtBottom) || (pullingPastTop && gestureStartedAtTop)
+                    } else {
+                        pullingPastBottom || pullingPastTop
+                    }
+                    if (allowSwitch) trySwitchChapterFromPull(available.y)
                     else if (overscrollAccum != 0f) overscrollAccum = 0f
+                } else if (abs(consumed.y) > 1f) {
+                    overscrollAccum = 0f
                 }
-                return Offset.Zero
-            }
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) trySwitchChapterFromPull(available.y)
-                else if (abs(consumed.y) > 2f) overscrollAccum = 0f
                 return Offset.Zero
             }
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
@@ -687,8 +756,10 @@ fun OmniReaderScreen(
                 )
                 is EpubLinkTarget.InternalChapter -> {
                     recordCurrentPositionInHistory()
-                    val destCh = s.loadChapter(target.chapterIndex)
-                    val destBlock = target.anchorId?.let { destCh.anchorToBlockIndex[it] } ?: 0
+                    val destCh = withContext(Dispatchers.IO) { s.loadChapter(target.chapterIndex) }
+                    val destBlock = target.anchorId?.let {
+                        destCh.anchorToBlockIndex[it] ?: destCh.anchorToBlockIndex[Uri.decode(it)]
+                    } ?: 0
                     navigateToChapter(target.chapterIndex, destBlock)
                 }
                 is EpubLinkTarget.ExternalUrl -> runCatching {
@@ -748,25 +819,34 @@ fun OmniReaderScreen(
                 val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
                 val indentPrefix = if (liveReaderSettings.paragraphIndent) "\u2003\u2003" else ""
 
-                // Main Reading Canvas: continuous pinch-to-zoom + reliable vertical boundary pull + horizontal swipe
+                // Main Reading Canvas: single-owner vertical pull (via nestedScroll) + pinch-to-zoom + horizontal swipe
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                gestureStartedAtBottom = !listState.canScrollForward
+                                gestureStartedAtTop = !listState.canScrollBackward
+                                overscrollAccum = 0f
+                            }
+                        }
                         .nestedScroll(chapterSwitchNestedScroll)
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                val gestureBlockedBySelection = latestSelection != null
+                                var anyConsumed = false
                                 var zoomAccum = 1f
                                 var didPinch = false
                                 var totalDx = 0f
                                 var totalDy = 0f
-                                var boundaryPullBottom = 0f
-                                var boundaryPullTop = 0f
                                 var lastPos = firstDown.position
                                 var maxPointers = 1
 
                                 do {
                                     val event = awaitPointerEvent(PointerEventPass.Final)
+                                    if (event.changes.any { it.isConsumed }) anyConsumed = true
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.size > maxPointers) maxPointers = pressed.size
 
@@ -793,25 +873,11 @@ fun OmniReaderScreen(
                                             }
                                             event.changes.forEach { it.consume() }
                                         }
-                                    } else if (pressed.size == 1 && maxPointers == 1) {
+                                    } else if (pressed.size == 1 && maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null) {
                                         val cur = pressed.first().position
-                                        val stepDx = cur.x - lastPos.x
-                                        val stepDy = cur.y - lastPos.y
-                                        totalDx += stepDx
-                                        totalDy += stepDy
+                                        totalDx += cur.x - lastPos.x
+                                        totalDy += cur.y - lastPos.y
                                         lastPos = cur
-
-                                        // Direct boundary pull tracking (bypasses Android 12+ StretchOverscrollEffect swallowing deltas)
-                                        if (!listState.canScrollForward && stepDy < 0f) {
-                                            boundaryPullBottom += -stepDy
-                                        } else if (stepDy > 2f) {
-                                            boundaryPullBottom = 0f
-                                        }
-                                        if (!listState.canScrollBackward && stepDy > 0f) {
-                                            boundaryPullTop += stepDy
-                                        } else if (stepDy < -2f) {
-                                            boundaryPullTop = 0f
-                                        }
                                     }
                                 } while (event.changes.any { it.pressed })
 
@@ -822,29 +888,19 @@ fun OmniReaderScreen(
                                         delay(650L)
                                         pinchHudFontSize = null
                                     }
-                                } else if (maxPointers == 1) {
+                                } else if (maxPointers == 1 && !gestureBlockedBySelection && !anyConsumed && latestSelection == null) {
                                     val now = System.currentTimeMillis()
                                     val s = latestSession
-                                    val verticalPullThreshold = if (latestSettings.chapterPullToSwitch) 105f else 52f
-                                    if (s != null && now - lastChapterSwitchMs > 450L) {
-                                        if (boundaryPullBottom >= verticalPullThreshold && abs(totalDy) > abs(totalDx) && latestChapterIndex < s.chapters.lastIndex) {
+                                    val horizontalSwipeThreshold = with(densityLocal) { 88.dp.toPx() }
+                                    if (s != null && now - lastChapterSwitchMs > 600L && latestSettings.chapterSwipeToSwitch && abs(totalDx) > horizontalSwipeThreshold && abs(totalDx) > abs(totalDy) * 1.8f) {
+                                        if (totalDx < 0f && latestChapterIndex < s.chapters.lastIndex) {
                                             lastChapterSwitchMs = now
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             navigateToChapter(latestChapterIndex + 1, 0)
-                                        } else if (boundaryPullTop >= verticalPullThreshold && abs(totalDy) > abs(totalDx) && latestChapterIndex > 0) {
+                                        } else if (totalDx > 0f && latestChapterIndex > 0) {
                                             lastChapterSwitchMs = now
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            navigateToChapter(latestChapterIndex - 1, 0)
-                                        } else if (latestSettings.chapterSwipeToSwitch && abs(totalDx) > 105f && abs(totalDx) > abs(totalDy) * 1.65f) {
-                                            if (totalDx < 0f && latestChapterIndex < s.chapters.lastIndex) {
-                                                lastChapterSwitchMs = now
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                navigateToChapter(latestChapterIndex + 1, 0)
-                                            } else if (totalDx > 0f && latestChapterIndex > 0) {
-                                                lastChapterSwitchMs = now
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                navigateToChapter(latestChapterIndex - 1, 0)
-                                            }
+                                            navigateToChapter(latestChapterIndex - 1, 0, scrollToBottom = true)
                                         }
                                     }
                                 }
@@ -863,53 +919,61 @@ fun OmniReaderScreen(
                             top = 18.dp,
                             bottom = 36.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(liveReaderSettings.paragraphSpacingDp.dp)
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
-                            ReaderChapterBlockItem(
-                                block = block,
-                                blockIndex = idx,
-                                settings = liveReaderSettings,
-                                canvasTextColor = canvasTextColor,
-                                bodyFontFamily = bodyFontFamily,
-                                baseFontStyle = baseFontStyle,
-                                textAlign = textAlign,
-                                indentPrefix = indentPrefix,
-                                compiledReplaceRules = compiledReplaceRules,
-                                blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx },
-                                bookWideHighlights = bookWideHighlights,
-                                activeSelection = activeSelection,
-                                onToggleOverlayOrStopScroll = {
-                                    if (isAutoScrolling) isAutoScrolling = false else showOverlay = !showOverlay
-                                },
-                                onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
-                                onTapHighlight = { hl, paraText, anchor ->
-                                    if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
-                                        activeNotePopup = hl to anchor
-                                    } else {
-                                        activeSelection = ActiveInPlaceSelection(
-                                            blockIndex = idx,
-                                            paragraphText = paraText,
-                                            startOffset = hl.startOffset.coerceIn(0, paraText.length),
-                                            endOffset = hl.endOffset.coerceIn(0, paraText.length),
-                                            style = hl.style,
-                                            colorArgb = hl.colorArgb,
-                                            existingHighlight = hl,
-                                            anchorOffset = anchor
+                            val isImg = block is EpubBlock.Illustration
+                            val prevIsImg = idx > 0 && blocks[idx - 1] is EpubBlock.Illustration
+                            val nextIsImg = idx < blocks.lastIndex && blocks[idx + 1] is EpubBlock.Illustration
+                            val gapAfter = if (isImg && nextIsImg) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
+                            Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfter)) {
+                                ReaderChapterBlockItem(
+                                    block = block,
+                                    blockIndex = idx,
+                                    settings = liveReaderSettings,
+                                    canvasTextColor = canvasTextColor,
+                                    bodyFontFamily = bodyFontFamily,
+                                    baseFontStyle = baseFontStyle,
+                                    textAlign = textAlign,
+                                    indentPrefix = indentPrefix,
+                                    compiledReplaceRules = compiledReplaceRules,
+                                    blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx },
+                                    bookWideHighlights = bookWideHighlights,
+                                    activeSelection = activeSelection,
+                                    compactPrevImage = isImg && prevIsImg,
+                                    compactNextImage = isImg && nextIsImg,
+                                    onToggleOverlayOrStopScroll = {
+                                        if (isAutoScrolling) isAutoScrolling = false else showOverlay = !showOverlay
+                                    },
+                                    onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
+                                    onTapHighlight = { hl, paraText, anchor ->
+                                        if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                                            activeNotePopup = hl to anchor
+                                        } else {
+                                            activeSelection = ActiveInPlaceSelection(
+                                                blockIndex = idx,
+                                                paragraphText = paraText,
+                                                startOffset = hl.startOffset.coerceIn(0, paraText.length),
+                                                endOffset = hl.endOffset.coerceIn(0, paraText.length),
+                                                style = hl.style,
+                                                colorArgb = hl.colorArgb,
+                                                existingHighlight = hl,
+                                                anchorOffset = anchor
+                                            )
+                                        }
+                                    },
+                                    onStartSelection = { sel ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showOverlay = false
+                                        activeSelection = sel.copy(
+                                            colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
                                         )
-                                    }
-                                },
-                                onStartSelection = { sel ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    showOverlay = false
-                                    activeSelection = sel.copy(
-                                        colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
-                                    )
-                                },
-                                onUpdateSelection = { sel -> activeSelection = sel },
-                                onClearSelection = { activeSelection = null },
-                                onOpenIllustration = { path -> viewerIllustrationPath = path }
-                            )
+                                    },
+                                    onUpdateSelection = { sel -> activeSelection = sel },
+                                    onClearSelection = { activeSelection = null },
+                                    onOpenIllustration = { path -> viewerIllustrationPath = path }
+                                )
+                            }
                         }
                     }
 
@@ -1203,14 +1267,16 @@ fun OmniReaderScreen(
                         val innerFrac = exactPos - targetCh
                         if (targetCh != currentChapterIndex) {
                             scope.launch {
-                                val loaded = activeSession.loadChapter(targetCh)
+                                val loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(targetCh) }
                                 val targetBlk = if (loaded.blocks.isNotEmpty()) {
                                     (innerFrac * loaded.blocks.size).toInt().coerceIn(0, loaded.blocks.lastIndex)
                                 } else 0
                                 currentChapterIndex = targetCh
                                 currentChapter = loaded
+                                pendingScrollToBottom = false
                                 pendingBlockScrollIndex = targetBlk
                                 pendingBlockScrollOffset = 0
+                                scrollTriggerNonce++
                                 launch(Dispatchers.IO) { activeSession.prefetchAdjacent(targetCh) }
                             }
                         } else if (blocks.isNotEmpty()) {
@@ -1325,8 +1391,10 @@ fun OmniReaderScreen(
                         onJumpToMatch = { match ->
                             recordCurrentPositionInHistory()
                             scope.launch {
-                                val loaded = activeSession.loadChapter(match.chapterIndex)
-                                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, match.snippet)
+                                val (loaded, loc) = withContext(Dispatchers.Default) {
+                                    val ch = activeSession.loadChapter(match.chapterIndex)
+                                    ch to ReaderAnnotationLocator.locateInBlocks(ch.blocks, match.snippet)
+                                }
                                 currentChapterIndex = match.chapterIndex
                                 currentChapter = loaded
                                 pendingBlockScrollIndex = loc?.blockIndex ?: 0

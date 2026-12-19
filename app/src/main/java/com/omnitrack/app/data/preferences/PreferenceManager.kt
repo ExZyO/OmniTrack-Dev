@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
@@ -840,7 +841,7 @@ data class ReaderThemeSettings(
     val highlightColorHex: String = "#A65C9C",
     val fontSizeSp: Float = 21f,
     val lineHeightMultiplier: Float = 1.56f,
-    val paragraphSpacingDp: Float = 14f,
+    val paragraphSpacingDp: Float = 18f,
     val horizontalMarginDp: Float = 22f,
     val italicBody: Boolean = false,
     val fontWeight: Int = 400,
@@ -1591,6 +1592,7 @@ class PreferenceManager(private val context: Context) {
                 PosterCardStyle()
             }
         }
+        .onEach { cachedPosterCardStyle = it }
         .distinctUntilChanged()
 
     suspend fun updatePosterShowQuickProgress(enabled: Boolean) {
@@ -3609,8 +3611,10 @@ class PreferenceManager(private val context: Context) {
     val combineBooksAndNovels: Flow<Boolean> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs -> prefs[PreferencesKeys.COMBINE_BOOKS_AND_NOVELS] ?: false }
+        .onEach { cachedCombineBooksAndNovels = it }
 
     suspend fun setCombineBooksAndNovels(enabled: Boolean) {
+        cachedCombineBooksAndNovels = enabled
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.COMBINE_BOOKS_AND_NOVELS] = enabled
         }
@@ -3802,7 +3806,14 @@ class PreferenceManager(private val context: Context) {
         var cachedPresentationSettings: PresentationSettings = PresentationSettings()
 
         @Volatile
+        @Volatile
         var cachedHomeHeroSettings: HomeHeroSettings = HomeHeroSettings()
+
+        @Volatile
+        var cachedPosterCardStyle: PosterCardStyle = PosterCardStyle()
+
+        @Volatile
+        var cachedCombineBooksAndNovels: Boolean = false
 
         @Volatile
         var cachedLastHeroBannerUrl: String = ""

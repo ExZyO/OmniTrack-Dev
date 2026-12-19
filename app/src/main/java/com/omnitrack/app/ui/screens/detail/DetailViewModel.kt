@@ -7038,8 +7038,8 @@ class DetailViewModel(
             val cur = uiState.value.item ?: _previewItem.value ?: return@launch
             val live = if (cur.id > 0L) (repository.getMediaByIdOnce(cur.id) ?: cur) else cur
             val updated = live.copy(
-                coverUrl = url,
-                customCoverPath = null,
+                coverUrl = live.coverUrl.ifBlank { url },
+                customCoverPath = if (live.coverUrl.isNotBlank()) url else null,
                 lastUpdated = System.currentTimeMillis()
             )
             if (updated.id > 0L) {
@@ -7913,6 +7913,16 @@ class DetailViewModel(
             if (linked.isNotEmpty()) {
                 repository.upsertLocalEpubs(linked)
                 val live = repository.getMediaByIdOnce(mediaId)
+                linked.forEach { epub ->
+                    runCatching {
+                        repository.claimPendingReaderDataForBook(
+                            epubUri = epub.uri,
+                            fileName = epub.fileName,
+                            displayTitle = epub.displayTitle,
+                            mediaTitle = live?.title
+                        )
+                    }
+                }
                 if (live != null) {
                     val firstCover = linked.firstNotNullOfOrNull { it.coverPath }
                     val updated = live.copy(

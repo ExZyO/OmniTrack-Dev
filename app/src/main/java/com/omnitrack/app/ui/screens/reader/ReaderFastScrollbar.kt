@@ -70,8 +70,12 @@ fun ReaderListFastScrollbar(
         fun scrollToFraction(frac: Float) {
             val clamped = frac.coerceIn(0f, 1f)
             dragFraction = clamped
-            val targetIdx = (clamped * (totalItems - 1)).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
-            scope.launch { listState.scrollToItem(targetIdx) }
+            if (clamped >= 0.99f) {
+                scope.launch { listState.scrollToItem((totalItems - 1).coerceAtLeast(0), 10_000) }
+            } else {
+                val targetIdx = (clamped * (totalItems - 1)).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+                scope.launch { listState.scrollToItem(targetIdx, 0) }
+            }
         }
 
         Box(
@@ -150,8 +154,12 @@ fun ReaderGridFastScrollbar(
         fun scrollToFraction(frac: Float) {
             val clamped = frac.coerceIn(0f, 1f)
             dragFraction = clamped
-            val targetIdx = (clamped * (totalItems - 1)).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
-            scope.launch { gridState.scrollToItem(targetIdx) }
+            if (clamped >= 0.99f) {
+                scope.launch { gridState.scrollToItem((totalItems - 1).coerceAtLeast(0), 10_000) }
+            } else {
+                val targetIdx = (clamped * (totalItems - 1)).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+                scope.launch { gridState.scrollToItem(targetIdx, 0) }
+            }
         }
 
         Box(

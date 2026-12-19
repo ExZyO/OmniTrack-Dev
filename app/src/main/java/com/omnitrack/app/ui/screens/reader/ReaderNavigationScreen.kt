@@ -718,15 +718,21 @@ fun ReaderNavigationScreen(
                                     val isSelected = origIdx in selectedArtIndices
                                     var showTileMenu by remember { mutableStateOf(false) }
 
-                                    val resolvedPath by produceState<String?>(
-                                        initialValue = illus.filePath.takeIf { File(it).exists() },
+                                    val loadState by produceState<Pair<Boolean, String?>>(
+                                        initialValue = File(illus.filePath).let { f ->
+                                            if (f.exists() && f.length() >= 256L) (false to f.absolutePath) else (true to null)
+                                        },
                                         illus.filePath,
                                         illus.resolvedZipHref
                                     ) {
-                                        if (value == null && onEnsureIllustrationFile != null) {
-                                            value = onEnsureIllustrationFile(illus)
+                                        if (value.first && onEnsureIllustrationFile != null) {
+                                            value = false to onEnsureIllustrationFile(illus)
+                                        } else if (value.first) {
+                                            value = false to null
                                         }
                                     }
+                                    val isLoadingTile = loadState.first
+                                    val resolvedPath = loadState.second
 
                                     Box(
                                         modifier = Modifier
@@ -758,10 +764,18 @@ fun ReaderNavigationScreen(
                                     ) {
                                         if (resolvedPath != null) {
                                             AsyncImage(
-                                                model = File(resolvedPath!!),
+                                                model = File(resolvedPath),
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else if (isLoadingTile) {
+                                            CircularProgressIndicator(
+                                                color = Color.White.copy(alpha = 0.45f),
+                                                strokeWidth = 1.8.dp,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .align(Alignment.Center)
                                             )
                                         }
                                         if (isArtSelectionMode) {

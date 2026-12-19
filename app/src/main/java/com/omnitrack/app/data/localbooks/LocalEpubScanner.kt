@@ -478,9 +478,10 @@ object LocalEpubScanner {
                 matchedItem = novelBookByNormKey[normalizedGroupKey]
             }
 
-            val bestOpenFile = groupFiles.firstOrNull { (it.moonProgressPercent ?: 0f) in 1f..94.9f }
-                ?: groupFiles.firstOrNull { (it.moonProgressPercent ?: 0f) < 95f }
-                ?: primaryFile
+            val bestOpenFile = com.omnitrack.app.data.launcher.ExternalAppLauncher.selectBestLocalEpub(
+                epubs = groupFiles,
+                preferredUri = matchedItem?.localEpubUri
+            ) ?: primaryFile
             val coverPath = groupFiles.firstNotNullOfOrNull { it.coverPath }
 
             val resolvedMediaId: Long = if (matchedItem != null) {
@@ -558,6 +559,16 @@ object LocalEpubScanner {
 
         onProgress("Finalizing ${finalEntities.size} EPUB links...")
         repository.upsertLocalEpubs(finalEntities)
+        finalEntities.forEach { entity ->
+            runCatching {
+                repository.claimPendingReaderDataForBook(
+                    epubUri = entity.uri,
+                    fileName = entity.fileName,
+                    displayTitle = entity.displayTitle,
+                    mediaTitle = entity.seriesTitle
+                )
+            }
+        }
         EpubScanResult(
             totalEpubs = finalEntities.size,
             newlyParsed = newlyParsed,
@@ -681,8 +692,11 @@ object LocalEpubScanner {
             var coverHref: String? = null
             if (!xml.isNullOrBlank()) {
                 opfTitle = extractXmlTag(xml, "dc:title")
+                    ?: extractXmlTag(xml, "title")
                 opfAuthor = extractXmlTag(xml, "dc:creator")
+                    ?: extractXmlTag(xml, "creator")
                 opfSynopsis = extractXmlTag(xml, "dc:description")
+                    ?: extractXmlTag(xml, "description")
                 opfSeries = Regex("""name\s*=\s*["']calibre:series["'][^>]*content\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                     .find(xml)?.groupValues?.getOrNull(1)
                     ?: Regex("""property\s*=\s*["']belongs-to-collection["'][^>]*>([^<]+)<""", RegexOption.IGNORE_CASE)

@@ -432,21 +432,28 @@ object ExternalAppLauncher {
 
     /**
      * Picks the smartest volume to open when the user taps the top Read button:
-     * 1) Currently in progress in Moon+ Reader (1%..94.9%), preferring most recently read
-     * 2) First unread volume (not >=95% and not marked read in OmniTrack)
-     * 3) First linked local EPUB
+     * 1) Explicitly pinned volume
+     * 2) Currently in progress in either built-in reader or Moon+ (0.5%..94.9%), preferring most recently read
+     * 3) Preferred URI (if provided and valid)
+     * 4) First unread volume (not >=95% and not marked read in OmniTrack)
+     * 5) First linked local EPUB
      */
     fun selectBestLocalEpub(
         epubs: List<LocalEpubFileEntity>,
-        watchedVolumeNumbers: Set<Int> = emptySet()
+        watchedVolumeNumbers: Set<Int> = emptySet(),
+        preferredUri: String? = null
     ): LocalEpubFileEntity? {
         if (epubs.isEmpty()) return null
+        epubs.firstOrNull { it.isPinned }?.let { return it }
         val inProgress = epubs
-            .filter { (it.moonProgressPercent ?: 0f) in 1f..94.9f }
-            .maxByOrNull { it.moonLastReadMs ?: 0L }
+            .filter { maxOf(it.readerProgressPercent, it.moonProgressPercent ?: 0f) in 0.5f..94.9f }
+            .maxByOrNull { maxOf(it.readerLastOpenedMs, it.moonLastReadMs ?: 0L) }
         if (inProgress != null) return inProgress
+        if (!preferredUri.isNullOrBlank()) {
+            epubs.firstOrNull { it.uri == preferredUri }?.let { return it }
+        }
         val nextUnread = epubs.firstOrNull { epub ->
-            val pct = epub.moonProgressPercent ?: 0f
+            val pct = maxOf(epub.readerProgressPercent, epub.moonProgressPercent ?: 0f)
             val volWatched = epub.volumeNumber != null && epub.volumeNumber in watchedVolumeNumbers
             pct < 95f && !volWatched
         }

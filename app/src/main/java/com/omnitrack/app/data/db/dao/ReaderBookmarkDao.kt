@@ -35,4 +35,7 @@ interface ReaderBookmarkDao {
 
     @Query("UPDATE reader_bookmarks SET epubUri = :targetUri WHERE epubUri = :pendingUri")
     suspend fun reassignEpubUri(pendingUri: String, targetUri: String): Int
+
+    @Query("SELECT DISTINCT epubUri FROM reader_bookmarks WHERE epubUri LIKE 'pending://%'")
+    suspend fun getDistinctPendingUris(): List<String>
 }

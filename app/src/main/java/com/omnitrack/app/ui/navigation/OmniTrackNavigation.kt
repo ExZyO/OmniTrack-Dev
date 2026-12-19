@@ -280,7 +280,11 @@ fun OmniTrackNavigation(
                     navigateDebounced(Routes.detail(mediaId))
                 },
                 onGroupClick = { childGroupId ->
-                    navigateDebounced(Routes.groupDetail(childGroupId))
+                    val now = SystemClock.elapsedRealtime()
+                    if (childGroupId != groupId && now - lastNavTimeMs >= 500L) {
+                        lastNavTimeMs = now
+                        navController.navigate(Routes.groupDetail(childGroupId))
+                    }
                 },
                 onNavigateToManageCategories = {
                     navigateDebounced(Routes.MANAGE_CATEGORIES)

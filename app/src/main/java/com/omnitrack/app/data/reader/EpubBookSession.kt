@@ -59,6 +59,8 @@ class EpubBookSession internal constructor(
     }
 
     private val imageCacheLock = Any()
+    private val imageExtractMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private val failedImagePaths = java.util.Collections.synchronizedSet(HashSet<String>())
     private val extractedImages = HashMap<String, String>()
     private val illustrationIndexByPath = LinkedHashMap<String, Int>()
     private val discoveredIllustrations = ArrayList<EpubIllustration>()
@@ -216,7 +218,7 @@ class EpubBookSession internal constructor(
             val seenRefKeys = HashSet<String>()
             val hrefChapterOccurrences = HashMap<String, Int>()
 
-            val imgTagRegex = Regex("""<(?:img|image)\b([^>]+)>""", RegexOption.IGNORE_CASE)
+            val imgTagRegex = Regex("""<(?:img|image|svg:image)\b([^>]+)>""", RegexOption.IGNORE_CASE)
             val srcAttrRegex = Regex("""(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             val altAttrRegex = Regex("""alt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
 
@@ -256,8 +258,13 @@ class EpubBookSession internal constructor(
                     if (alt in DECORATIVE_ALT_NAMES) return@forEach
                     val rawSrc = srcAttrRegex.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
                     if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return@forEach
-                    val cleanSrc = runCatching { Uri.decode(rawSrc.substringBefore('#').substringBefore('?')) }
-                        .getOrDefault(rawSrc.substringBefore('#').substringBefore('?'))
+                    val unescapedSrc = rawSrc
+                        .replace("&amp;", "&")
+                        .replace("&#39;", "'")
+                        .replace("&apos;", "'")
+                        .replace("&quot;", "\"")
+                    val cleanSrc = runCatching { Uri.decode(unescapedSrc.substringBefore('#').substringBefore('?')) }
+                        .getOrDefault(unescapedSrc.substringBefore('#').substringBefore('?'))
                     val resolved = NativeEpubParser.resolveZipPath(chapterDir, cleanSrc)
                     val normKey = resolved.lowercase()
                     if (isDuplicateOfCover(resolved)) return@forEach
@@ -342,10 +349,33 @@ class EpubBookSession internal constructor(
      * if background extraction hasn't reached it yet.
      */
     suspend fun ensureIllustrationFile(illus: EpubIllustration): String? = withContext(Dispatchers.IO) {
+        if (illus.filePath in failedImagePaths) return@withContext null
         val existing = File(illus.filePath)
-        if (existing.exists() && existing.length() >= 256L) return@withContext existing.absolutePath
-        if (illus.resolvedZipHref.isBlank()) return@withContext null
-        extractImageOnDemand(illus.resolvedZipHref)
+        if (existing.exists() && existing.length() >= 256L) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(existing.absolutePath, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                return@withContext existing.absolutePath
+            }
+            existing.delete()
+        }
+        if (illus.resolvedZipHref.isBlank()) {
+            pruneFailedIllustrationPath(illus.filePath)
+            return@withContext null
+        }
+        val result = extractImageOnDemand(illus.resolvedZipHref)
+        if (result == null) {
+            pruneFailedIllustrationPath(illus.filePath)
+        }
+        result
+    }
+
+    private fun pruneFailedIllustrationPath(filePath: String) {
+        failedImagePaths.add(filePath)
+        val cur = _illustrationsFlow.value
+        if (cur.any { it.filePath == filePath }) {
+            _illustrationsFlow.value = cur.filterNot { it.filePath == filePath }
+        }
     }
 
     /**
@@ -385,7 +415,7 @@ class EpubBookSession internal constructor(
         val currentMeta = chapters.getOrNull(fromChapterIndex) ?: return null
         val chapterDir = NativeEpubParser.parentDir(currentMeta.href)
 
-        val filePart = trimmed.substringBefore('#')
+        val filePart = trimmed.substringBefore('#').substringBefore('?')
         val fragment = trimmed.substringAfter('#', "").takeIf { it.isNotBlank() }
 
         val resolvedFile = if (filePart.isNotBlank()) {
@@ -395,7 +425,7 @@ class EpubBookSession internal constructor(
         val lookedUpChapterIdx: Int? = if (resolvedFile == null) {
             fromChapterIndex
         } else {
-            val lower = resolvedFile.lowercase()
+            val lower = resolvedFile.trimStart('/').lowercase()
             chapterIndexByHref[lower] ?: chapterIndexByHref[lower.substringAfterLast('/')]
         }
 
@@ -420,8 +450,17 @@ class EpubBookSession internal constructor(
         val targetChapter = loadChapter(targetChapterIdx)
 
         if (fragment != null) {
+            val fragLower = fragment.lowercase()
+            val fragLooksLikeTocOrChapter = fragLower.contains("toc") ||
+                fragLower.startsWith("ch") ||
+                fragLower.startsWith("sec") ||
+                fragLower.startsWith("part") ||
+                fragLower.startsWith("calibre") ||
+                fragLower.startsWith("heading") ||
+                fragLower.startsWith("h_") ||
+                fragLower.startsWith("sigil_toc")
             val footnoteText = targetChapter.footnotesById[fragment]
-            if (!footnoteText.isNullOrBlank() && (fragLooksLikeFootnote || fileLooksLikeFootnote || (targetChapterIdx != fromChapterIndex && footnoteText.length <= 6000))) {
+            if (!footnoteText.isNullOrBlank() && !fragLooksLikeTocOrChapter && (fragLooksLikeFootnote || fileLooksLikeFootnote)) {
                 return EpubLinkTarget.Footnote(
                     id = fragment,
                     text = footnoteText,
@@ -483,27 +522,82 @@ class EpubBookSession internal constructor(
 
     private suspend fun extractImageOnDemand(resolvedHref: String): String? {
         val key = resolvedHref.lowercase()
-        synchronized(imageCacheLock) {
-            extractedImages[key]?.let { existing ->
-                if (File(existing).exists()) return existing
-            }
-        }
         val outFile = targetImageFile(resolvedHref)
-        if (!outFile.exists() || outFile.length() < 256L) {
-            val bytes = readEntryBytes(resolvedHref) ?: return null
-            if (bytes.size < 256) return null
-            runCatching { FileOutputStream(outFile).use { it.write(bytes) } }.onFailure { return null }
+        if (outFile.absolutePath in failedImagePaths) return null
+
+        val mutex = imageExtractMutexes.getOrPut(key) { Mutex() }
+        return mutex.withLock {
+            synchronized(imageCacheLock) {
+                extractedImages[key]?.let { existing ->
+                    val f = File(existing)
+                    if (f.exists() && f.length() >= 256L) return@withLock existing
+                }
+            }
+            if (outFile.exists() && outFile.length() >= 256L) {
+                val existingBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(outFile.absolutePath, existingBounds)
+                if (existingBounds.outWidth > 0 && existingBounds.outHeight > 0) {
+                    if (existingBounds.outWidth in 1..47 && existingBounds.outHeight in 1..47) {
+                        outFile.delete()
+                        pruneFailedIllustrationPath(outFile.absolutePath)
+                        return@withLock null
+                    }
+                    synchronized(imageCacheLock) {
+                        extractedImages[key] = outFile.absolutePath
+                    }
+                    return@withLock outFile.absolutePath
+                } else {
+                    outFile.delete()
+                }
+            }
+
+            val bytes = readEntryBytes(resolvedHref) ?: run {
+                pruneFailedIllustrationPath(outFile.absolutePath)
+                return@withLock null
+            }
+            if (bytes.size < 256) {
+                pruneFailedIllustrationPath(outFile.absolutePath)
+                return@withLock null
+            }
+
+            val tmpFile = File(imagesDir, "${outFile.name}.tmp.${System.nanoTime()}")
+            val wroteOk = runCatching {
+                FileOutputStream(tmpFile).use { it.write(bytes) }
+                true
+            }.getOrDefault(false)
+            if (!wroteOk || !tmpFile.exists()) {
+                tmpFile.delete()
+                pruneFailedIllustrationPath(outFile.absolutePath)
+                return@withLock null
+            }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+                (bounds.outWidth < 48 && bounds.outHeight < 48)
+            ) {
+                tmpFile.delete()
+                pruneFailedIllustrationPath(outFile.absolutePath)
+                return@withLock null
+            }
+
+            if (outFile.exists()) outFile.delete()
+            val moved = tmpFile.renameTo(outFile) || runCatching {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+                true
+            }.getOrDefault(false)
+            if (!moved || !outFile.exists()) {
+                tmpFile.delete()
+                pruneFailedIllustrationPath(outFile.absolutePath)
+                return@withLock null
+            }
+
+            synchronized(imageCacheLock) {
+                extractedImages[key] = outFile.absolutePath
+            }
+            outFile.absolutePath
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(outFile.absolutePath, bounds)
-        if (bounds.outWidth in 1..47 && bounds.outHeight in 1..47) {
-            outFile.delete()
-            return null
-        }
-        synchronized(imageCacheLock) {
-            extractedImages[key] = outFile.absolutePath
-        }
-        return outFile.absolutePath
     }
 
     private fun registerDiscoveredIllustration(

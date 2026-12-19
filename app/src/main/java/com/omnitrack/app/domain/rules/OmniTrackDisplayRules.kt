@@ -95,7 +95,8 @@ object OmniTrackDisplayRules {
             platform = item.platform,
             originCountry = item.originCountry,
             fanficSourceSite = item.fanficSourceUrl,
-            categoryNames = item.categoryNames
+            categoryNames = item.categoryNames,
+            title = item.title
         )
     }
 
@@ -104,15 +105,22 @@ object OmniTrackDisplayRules {
         platform: String? = null,
         originCountry: String? = null,
         fanficSourceSite: String? = null,
-        categoryNames: String? = null
+        categoryNames: String? = null,
+        title: String? = null
     ): BookSubcategory {
         if (mediaType == MediaType.BOOK) return BookSubcategory.BOOK
         val hint = listOfNotNull(platform, categoryNames, originCountry)
             .joinToString(" ")
             .lowercase()
+        val titleLower = title.orEmpty().lowercase()
+        val wnPlatforms = listOf("royalroad", "royal road", "novelupdates", "novel updates", "syosetu", "kakuyomu", "scribblehub", "scribble hub", "webnovel", "wuxiaworld", "qidian")
         val isWebNovel = "web novel" in hint ||
             "webnovel" in hint ||
             "wn" in hint.split(' ', ',', '/', '|') ||
+            wnPlatforms.any { it in hint } ||
+            "(web novel)" in titleLower ||
+            "(wn)" in titleLower ||
+            "[wn]" in titleLower ||
             !fanficSourceSite.isNullOrBlank()
         if (mediaType == MediaType.NOVEL) {
             return if (isWebNovel) BookSubcategory.WEB_NOVEL else BookSubcategory.LIGHT_NOVEL

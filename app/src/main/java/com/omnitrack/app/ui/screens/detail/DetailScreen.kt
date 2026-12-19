@@ -714,11 +714,11 @@ fun DetailScreen(
     val pullDownY = remember { Animatable(0f) }
     val pullDensity = LocalDensity.current
     val pullDeadZonePx = remember(pullDensity) { with(pullDensity) { 8.dp.toPx() } }
-    val pullBackRawPx = remember(pullDensity) { with(pullDensity) { 110.dp.toPx() } }
-    val pullRefreshRawPx = remember(pullDensity) { with(pullDensity) { 225.dp.toPx() } }
+    val pullBackRawPx = remember(pullDensity) { with(pullDensity) { 84.dp.toPx() } }
+    val pullRefreshRawPx = remember(pullDensity) { with(pullDensity) { 215.dp.toPx() } }
     val visualBackThresholdPx = pullBackRawPx * 0.62f
     val visualRefreshThresholdPx = visualBackThresholdPx + (pullRefreshRawPx - pullBackRawPx) * 0.34f
-    val pullFlickVelocityPx = remember(pullDensity) { with(pullDensity) { 500.dp.toPx() } }
+    val pullFlickVelocityPx = remember(pullDensity) { with(pullDensity) { 340.dp.toPx() } }
 
     val isPullRefreshingDetails by viewModel.isPullRefreshingDetails.collectAsState()
     val currentSupportsFanficRefresh = item != null && (
@@ -880,7 +880,7 @@ fun DetailScreen(
         // 3. CURRENT ACTIVE ENTRY
         val latestHasPrev by rememberUpdatedState(uiState.hasPreviousEntry)
         val latestHasNext by rememberUpdatedState(uiState.hasNextEntry)
-        val horizontalFlickPx = remember(density) { with(density) { 500.dp.toPx() } }
+        val horizontalFlickPx = remember(density) { with(density) { 340.dp.toPx() } }
         val backSwipeThresholdPx = remember(density) { with(density) { 96.dp.toPx() } }
         Box(
             modifier = Modifier
@@ -952,9 +952,9 @@ fun DetailScreen(
                             val dx = change.position.x - startPos.x
                             val dy = change.position.y - startPos.y
                             if (lockMode == 0) {
-                                if (startedAtTop && latestIsAtTop() && dy > touchSlop && dy > kotlin.math.abs(dx) * 1.25f) {
+                                if (startedAtTop && latestIsAtTop() && dy > touchSlop && dy > kotlin.math.abs(dx) * 0.90f) {
                                     lockMode = 1
-                                } else if (kotlin.math.abs(dx) > touchSlop || dy < -touchSlop || !startedAtTop) {
+                                } else if ((kotlin.math.abs(dx) > touchSlop * 1.35f && kotlin.math.abs(dx) > dy) || dy < -touchSlop || !startedAtTop) {
                                     lockMode = 2
                                 }
                             }
@@ -1024,8 +1024,8 @@ fun DetailScreen(
                             val currentX = animatableOffsetX.value
                             val vx = velocityTracker.calculateVelocity().x
                             val projectedX = currentX + vx * 0.14f
-                            val distThreshold = screenWidthPx * 0.20f
-                            val projThreshold = screenWidthPx * 0.28f
+                            val distThreshold = screenWidthPx * 0.16f
+                            val projThreshold = screenWidthPx * 0.23f
                             when {
                                 // Swiping right: navigate to previous sibling entry
                                 latestHasPrev && (currentX > distThreshold || (currentX > 24f && vx > horizontalFlickPx) || projectedX > projThreshold) -> {
@@ -2027,9 +2027,9 @@ private fun LazyListScope.detailTopHeaderItem(
             val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
                 initial = PreferenceManager.cachedReaderThemeSettings
             )
-            val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes) {
+            val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes, item.localEpubUri) {
                 val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
-                ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols)
+                ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols, preferredUri = item.localEpubUri)
             }
             val primaryLocalEpubUri = remember(bestLocalEpub, item.localEpubUri) {
                 bestLocalEpub?.uri ?: item.localEpubUri?.takeIf { it.isNotBlank() }
@@ -3914,6 +3914,7 @@ private fun DetailPrimaryModalsHost(
             englishTitle = uiState.englishTitle,
             steamAppId = effectiveGameSteamAppId,
             openLibraryId = item.openLibraryId,
+            hardcoverId = item.hardcoverId,
             bookAuthor = item.bookAuthor ?: uiState.bookDetailMeta.authorName,
             initialCandidates = initialArtCandidates,
             initialExcludedSources = remember(item.excludedArtSources) {

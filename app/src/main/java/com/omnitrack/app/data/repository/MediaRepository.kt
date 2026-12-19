@@ -121,30 +121,96 @@ class MediaRepository(
         }
     }
 
-    suspend fun claimPendingReaderDataForBook(epubUri: String, fileName: String) {
-        val norm = fileName.substringAfterLast('/').trim().lowercase()
-        if (norm.isBlank()) return
-        val pendingUri = "pending://$norm"
-        readerBookmarkDao?.reassignEpubUri(pendingUri, epubUri)
-        readerHighlightDao?.reassignEpubUri(pendingUri, epubUri)
-        readerSessionDao?.reassignEpubUri(pendingUri, epubUri)
-        val pendingPos = readerPendingPositionDao?.getByFileName(norm)
-        if (pendingPos != null) {
+    suspend fun claimPendingReaderDataForBook(
+        epubUri: String,
+        fileName: String,
+        displayTitle: String? = null,
+        mediaTitle: String? = null
+    ) {
+        val candidateRawNames = listOfNotNull(fileName, displayTitle, mediaTitle)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (candidateRawNames.isEmpty()) return
+
+        val exactKeys = LinkedHashSet<String>()
+        val stemKeys = LinkedHashSet<String>()
+        val strippedStemKeys = LinkedHashSet<String>()
+        candidateRawNames.forEach { raw ->
+            val key = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(raw)
+            if (key.isNotBlank()) exactKeys.add(key)
+            val stem = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeAlphanumericStem(raw)
+            if (stem.length >= 2) stemKeys.add(stem)
+            val stripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeBracketStrippedStem(raw)
+            if (stripped.length >= 2) strippedStemKeys.add(stripped)
+        }
+        if (exactKeys.isEmpty() && stemKeys.isEmpty()) return
+
+        fun matchesPendingKey(rawPendingKey: String): Boolean {
+            val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(rawPendingKey)
+            if (normKey in exactKeys) return true
+            val stem = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeAlphanumericStem(rawPendingKey)
+            if (stem.length >= 2 && stem in stemKeys) return true
+            val stripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeBracketStrippedStem(rawPendingKey)
+            if (stripped.length >= 2 && stripped in strippedStemKeys) return true
+            return false
+        }
+
+        val matchingPendingUris = LinkedHashSet<String>()
+        exactKeys.forEach { matchingPendingUris.add("pending://$it") }
+        val allPendingUris = buildSet {
+            addAll(readerBookmarkDao?.getDistinctPendingUris().orEmpty())
+            addAll(readerHighlightDao?.getDistinctPendingUris().orEmpty())
+            addAll(readerSessionDao?.getDistinctPendingUris().orEmpty())
+        }
+        allPendingUris.forEach { pUri ->
+            val keyPart = pUri.removePrefix("pending://")
+            if (matchesPendingKey(keyPart)) matchingPendingUris.add(pUri)
+        }
+        matchingPendingUris.forEach { pUri ->
+            readerBookmarkDao?.reassignEpubUri(pUri, epubUri)
+            readerHighlightDao?.reassignEpubUri(pUri, epubUri)
+            readerSessionDao?.reassignEpubUri(pUri, epubUri)
+        }
+
+        val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()
+        val matchedPositions = allPendingPositions.filter { matchesPendingKey(it.normalizedFileName) }
+        val bestPos = matchedPositions.maxByOrNull { it.progressPercent }
+        if (bestPos != null) {
             val current = localEpubDao?.getByUri(epubUri)
+            val pct = bestPos.progressPercent.coerceIn(0f, 100f)
             val shouldApply = current == null ||
                 (current.readerProgressPercent <= 0.1f && current.readerChapterIndex == 0) ||
-                pendingPos.progressPercent > current.readerProgressPercent
+                pct > current.readerProgressPercent
             if (shouldApply) {
                 localEpubDao?.updateReaderPosition(
                     uri = epubUri,
-                    chapterIndex = pendingPos.chapterIndex,
+                    chapterIndex = bestPos.chapterIndex,
                     blockIndex = 0,
                     scrollOffsetPx = 0,
-                    progressPercent = pendingPos.progressPercent.coerceIn(0f, 100f),
-                    lastOpenedMs = pendingPos.updatedAtMs
+                    progressPercent = pct,
+                    lastOpenedMs = bestPos.updatedAtMs
                 )
             }
-            readerPendingPositionDao?.deleteByFileName(norm)
+            if (current != null && (current.moonProgressPercent == null || current.moonProgressPercent <= 0.1f) && pct > 0f) {
+                localEpubDao?.updateMoonProgressPercent(epubUri, pct)
+            }
+            val ownerMediaId = current?.mediaId
+            if (ownerMediaId != null && ownerMediaId > 0L) {
+                val media = mediaDao.getMediaByIdOnce(ownerMediaId)
+                if (media != null && media.status == TrackingStatus.PLAN_TO_TRACK) {
+                    val targetStatus = when {
+                        pct >= 95f -> TrackingStatus.COMPLETED
+                        pct >= 1f -> TrackingStatus.IN_PROGRESS
+                        else -> media.status
+                    }
+                    if (targetStatus != media.status) {
+                        mediaDao.updateMedia(media.copy(status = targetStatus, lastUpdated = System.currentTimeMillis()))
+                    }
+                }
+            }
+            matchedPositions.forEach { pos ->
+                readerPendingPositionDao?.deleteByFileName(pos.normalizedFileName)
+            }
         }
     }
     fun observeReaderHighlights(epubUri: String): Flow<List<ReaderHighlightEntity>> =
@@ -649,7 +715,10 @@ class MediaRepository(
 
     suspend fun getAllMediaOnce(): List<MediaItemEntity> = mediaDao.getAllMediaOnce()
 
-    suspend fun deleteMediaById(id: Long) = mediaDao.deleteMediaById(id)
+    suspend fun deleteMediaById(id: Long) {
+        localEpubDao?.deleteByMediaId(id)
+        mediaDao.deleteMediaById(id)
+    }
 
     suspend fun deletePendingSyncTasksFor(mediaId: Long, trackerType: String) {
         syncQueueDao?.deletePendingFor(mediaId, trackerType)
@@ -776,7 +845,10 @@ class MediaRepository(
     suspend fun updateEnrichment(id: Long, clearart: String?, score: Float?, imdb: Float?, rt: Int?, meta: Int?, trakt: Int? = null, audience: Int? = null) =
         mediaDao.updateEnrichment(id, clearart, score, imdb, rt, meta, trakt, audience)
 
-    suspend fun deleteMedia(item: MediaItemEntity) = mediaDao.deleteMedia(item)
+    suspend fun deleteMedia(item: MediaItemEntity) {
+        localEpubDao?.deleteByMediaId(item.id)
+        mediaDao.deleteMedia(item)
+    }
 
     suspend fun insertCategory(category: CategoryEntity): Long = categoryDao.insertCategory(category)
 
@@ -901,7 +973,22 @@ class MediaRepository(
     }
 
     suspend fun deleteLibraryGroup(groupId: Long) {
-        libraryGroupDao?.deleteGroupById(groupId)
+        val dao = libraryGroupDao ?: return
+        val visited = HashSet<Long>()
+        val queue = ArrayDeque<Long>()
+        queue.add(groupId)
+        val toDelete = ArrayList<Long>()
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (!visited.add(cur)) continue
+            toDelete.add(cur)
+            dao.getChildGroupIdsOnce(cur).forEach { childId ->
+                if (childId !in visited) queue.add(childId)
+            }
+        }
+        toDelete.asReversed().forEach { gid ->
+            dao.deleteGroupById(gid)
+        }
     }
 
     suspend fun assignMediaToLibraryGroup(mediaId: Long, groupId: Long?) {

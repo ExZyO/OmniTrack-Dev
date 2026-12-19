@@ -3,6 +3,7 @@ package com.omnitrack.app.ui.screens.reader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +23,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +60,9 @@ fun ReaderTypographySheet(
 ) {
     val wholeSp = floor(settings.fontSizeSp.toDouble()).toInt().coerceIn(12, 42)
     val fineTenth = (((settings.fontSizeSp - wholeSp) * 10f).roundToInt()).coerceIn(0, 9)
+    // Track latest settings synchronously so quick tap-to-seek on Slider tracks commits the NEW value, not stale params!
+    val latestDraft = remember { arrayOf(settings) }
+    latestDraft[0] = settings
 
     Box(
         modifier = Modifier
@@ -71,7 +75,11 @@ fun ReaderTypographySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-                .clickable(enabled = false) {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
         ) {
             ReaderCinematicBackdrop(
                 coverModel = coverModel,
@@ -138,16 +146,25 @@ fun ReaderTypographySheet(
                             onUpdateSettings(updated)
                             onCommitSettings(updated)
                         }
-                        Slider(
+                        TappableSlider(
                             value = wholeSp.toFloat(),
                             onValueChange = { newWhole ->
                                 val combined = newWhole.roundToInt().coerceIn(12, 42) + fineTenth / 10f
-                                onUpdateSettings(settings.copy(fontSizeSp = combined))
+                                val updated = latestDraft[0].copy(fontSizeSp = combined)
+                                latestDraft[0] = updated
+                                onUpdateSettings(updated)
                             },
-                            onValueChangeFinished = { onCommitSettings(settings) },
+                            onValueChangeFinished = { finalWhole ->
+                                val combined = finalWhole.roundToInt().coerceIn(12, 42) + fineTenth / 10f
+                                val updated = latestDraft[0].copy(fontSizeSp = combined)
+                                latestDraft[0] = updated
+                                onCommitSettings(updated)
+                            },
                             valueRange = 12f..42f,
                             steps = 29,
-                            colors = readerSliderColors(),
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                             modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                         )
                         StepButton("+1") {
@@ -181,16 +198,25 @@ fun ReaderTypographySheet(
                             onUpdateSettings(updated)
                             onCommitSettings(updated)
                         }
-                        Slider(
+                        TappableSlider(
                             value = fineTenth.toFloat(),
                             onValueChange = { newTenth ->
                                 val combined = wholeSp + newTenth.roundToInt().coerceIn(0, 9) / 10f
-                                onUpdateSettings(settings.copy(fontSizeSp = combined))
+                                val updated = latestDraft[0].copy(fontSizeSp = combined)
+                                latestDraft[0] = updated
+                                onUpdateSettings(updated)
                             },
-                            onValueChangeFinished = { onCommitSettings(settings) },
+                            onValueChangeFinished = { finalTenth ->
+                                val combined = wholeSp + finalTenth.roundToInt().coerceIn(0, 9) / 10f
+                                val updated = latestDraft[0].copy(fontSizeSp = combined)
+                                latestDraft[0] = updated
+                                onCommitSettings(updated)
+                            },
                             valueRange = 0f..9f,
                             steps = 8,
-                            colors = readerSliderColors(),
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                             modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                         )
                         StepButton("+0.1") {
@@ -301,12 +327,22 @@ fun ReaderTypographySheet(
                         Text("Line Spacing", color = Color.White, fontSize = 14.sp)
                         Text(String.format(Locale.US, "%.2fx", settings.lineHeightMultiplier), color = Color.White, fontSize = 13.sp)
                     }
-                    Slider(
+                    TappableSlider(
                         value = settings.lineHeightMultiplier,
-                        onValueChange = { onUpdateSettings(settings.copy(lineHeightMultiplier = it)) },
-                        onValueChangeFinished = { onCommitSettings(settings) },
+                        onValueChange = {
+                            val updated = latestDraft[0].copy(lineHeightMultiplier = it)
+                            latestDraft[0] = updated
+                            onUpdateSettings(updated)
+                        },
+                        onValueChangeFinished = { finalVal ->
+                            val updated = latestDraft[0].copy(lineHeightMultiplier = finalVal)
+                            latestDraft[0] = updated
+                            onCommitSettings(updated)
+                        },
                         valueRange = 1.1f..2.2f,
-                        colors = readerSliderColors()
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                     )
 
                     Row(
@@ -316,12 +352,22 @@ fun ReaderTypographySheet(
                         Text("Side Margins", color = Color.White, fontSize = 14.sp)
                         Text("${settings.horizontalMarginDp.roundToInt()} dp", color = Color.White, fontSize = 13.sp)
                     }
-                    Slider(
+                    TappableSlider(
                         value = settings.horizontalMarginDp.coerceIn(6f, 48f),
-                        onValueChange = { onUpdateSettings(settings.copy(horizontalMarginDp = it.roundToInt().coerceIn(6, 48).toFloat())) },
-                        onValueChangeFinished = { onCommitSettings(settings) },
+                        onValueChange = {
+                            val updated = latestDraft[0].copy(horizontalMarginDp = it.roundToInt().coerceIn(6, 48).toFloat())
+                            latestDraft[0] = updated
+                            onUpdateSettings(updated)
+                        },
+                        onValueChangeFinished = { finalVal ->
+                            val updated = latestDraft[0].copy(horizontalMarginDp = finalVal.roundToInt().coerceIn(6, 48).toFloat())
+                            latestDraft[0] = updated
+                            onCommitSettings(updated)
+                        },
                         valueRange = 6f..48f,
-                        colors = readerSliderColors()
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                     )
 
                     Spacer(Modifier.height(6.dp))
@@ -457,10 +503,3 @@ private fun TypographyToggleRow(
         )
     }
 }
-
-@Composable
-private fun readerSliderColors() = SliderDefaults.colors(
-    thumbColor = Color.White,
-    activeTrackColor = Color.White,
-    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-)

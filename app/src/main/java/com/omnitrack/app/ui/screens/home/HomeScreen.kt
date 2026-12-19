@@ -336,7 +336,7 @@ fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val prefManager = remember(context) { (context.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager }
-    val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
+    val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PreferenceManager.cachedPosterCardStyle)
     val catalogAddonsSettings by prefManager.catalogAddonsSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.CatalogAddonsSettings()
     )
@@ -378,13 +378,13 @@ fun HomeScreen(
     val perTabLibraryFilters by prefManager.perTabLibraryFilters.collectAsState(initial = PreferenceManager.cachedPerTabLibraryFilters)
     val hideUnratedPosterRatings by prefManager.hideUnratedPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUnratedPosterRatings)
     val hideUserPosterRatings by prefManager.hideUserPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUserPosterRatings)
-    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = false)
+    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = PreferenceManager.cachedCombineBooksAndNovels)
     val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
     val homeRows by prefManager.homeRowOrder.collectAsState(initial = PreferenceManager.cachedHomeRows)
     val heroSettings by prefManager.homeHeroSettings.collectAsState(initial = PreferenceManager.cachedHomeHeroSettings)
-    val continueTrackingStyle by prefManager.continueTrackingStyle.collectAsState(initial = ContinueTrackingStyle.CARD)
+    val continueTrackingStyle by prefManager.continueTrackingStyle.collectAsState(initial = PreferenceManager.cachedHomeHeroSettings.continueTrackingStyle)
     val tmdbKey by prefManager.tmdbApiKey.collectAsState(initial = "")
     val heroMultiRatingsCache by prefManager.heroMultiRatingsCache.collectAsState(initial = emptyMap())
     val calendarReleases by viewModel.calendarReleases.collectAsState()
@@ -477,7 +477,10 @@ fun HomeScreen(
         when (libSettings.groupMode) {
             LibraryGroupMode.BY_MEDIA_TYPE -> buildList {
                 add(LibraryGroupTab(key = "MT_ALL", label = "All", mediaTypeFilter = MediaType.ALL))
-                mediaCategoryPrefs.visibleTabKeys().forEach { tabKey ->
+                val visibleKeys = mediaCategoryPrefs.visibleTabKeys()
+                val hasVisibleNovel = visibleKeys.any { it.mediaType == MediaType.NOVEL }
+                val hasVisibleBook = visibleKeys.any { it == MediaTabKey.BOOK }
+                visibleKeys.forEach { tabKey ->
                     if (combineBooksAndNovels && tabKey.mediaType == MediaType.NOVEL) return@forEach
                     val key = when (tabKey) {
                         MediaTabKey.LIGHT_NOVEL -> "MT_NOVEL_LN"
@@ -490,6 +493,15 @@ fun HomeScreen(
                             label = tabKey.displayName,
                             mediaTypeFilter = tabKey.mediaType,
                             novelSubtypeFilter = tabKey.novelSubtypeFilter
+                        )
+                    )
+                }
+                if (combineBooksAndNovels && hasVisibleNovel && !hasVisibleBook) {
+                    add(
+                        LibraryGroupTab(
+                            key = "MT_BOOK",
+                            label = MediaTabKey.BOOK.displayName,
+                            mediaTypeFilter = MediaType.BOOK
                         )
                     )
                 }
@@ -559,6 +571,11 @@ fun HomeScreen(
         val targetKey = modalState.pendingLibraryTabKey
         if (targetKey != null) {
             var targetIdx = dynamicTabs.indexOfFirst { it.key == targetKey }
+            if (targetIdx < 0 && combineBooksAndNovels &&
+                (targetKey == "MT_NOVEL" || targetKey == "MT_NOVEL_LN" || targetKey == "MT_NOVEL_WN")
+            ) {
+                targetIdx = dynamicTabs.indexOfFirst { it.key == "MT_BOOK" }
+            }
             if (targetIdx < 0 && targetKey == "MT_NOVEL") {
                 targetIdx = dynamicTabs.indexOfFirst { it.key == "MT_NOVEL_LN" || it.key == "MT_NOVEL_WN" }
             }
@@ -566,8 +583,8 @@ fun HomeScreen(
                 runCatching { pagerState.scrollToPage(targetIdx) }
                 modalState.savedLibraryTabKey = dynamicTabs[targetIdx].key
                 viewModel.savedLibraryPageIndex = targetIdx
-                modalState.pendingLibraryTabKey = null
             }
+            modalState.pendingLibraryTabKey = null
         } else {
             val savedKey = modalState.savedLibraryTabKey
             if (savedKey != null) {
@@ -929,7 +946,11 @@ fun HomeScreen(
                     if (destination == NavDestination.LIBRARY) {
                         val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
                         val activeGridState = activeKey?.let { tabGridStates[it] }
-                        coroutineScope.launch { activeGridState?.animateScrollToItem(0) }
+                        val activeListState = activeKey?.let { tabListStates[it] }
+                        coroutineScope.launch {
+                            activeGridState?.animateScrollToItem(0)
+                            activeListState?.animateScrollToItem(0)
+                        }
                         val nextVisible = !modalState.isSearchVisible
                         if (!nextVisible) {
                             focusManager.clearFocus(force = true)
@@ -1196,7 +1217,7 @@ private fun LibraryTabScaffoldContent(
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
-    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = false)
+    val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = PreferenceManager.cachedCombineBooksAndNovels)
 
     val libraryBaseKey = remember(
         dynamicTabs,
@@ -1240,6 +1261,7 @@ private fun LibraryTabScaffoldContent(
             libFilters.selectedGameCompletion,
             libFilters.selectedBookFormat,
             libFilters.selectedBookCategory,
+            combineBooksAndNovels,
             libFilters.selectedComicPublisher,
             libFilters.selectedComicFormat,
             libFilters.selectedFanficSitesRaw,
@@ -1624,6 +1646,15 @@ private fun LibraryTabScaffoldContent(
                             .clip(CircleShape)
                             .background(if (modalState.isSearchVisible) AccentGold.copy(alpha = 0.2f) else DarkSurfaceElevated)
                             .clickable {
+                                val activeTabKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
+                                if (activeTabKey != null) {
+                                    tabGridStates[activeTabKey]?.let { gs ->
+                                        coroutineScope.launch { gs.animateScrollToItem(0) }
+                                    }
+                                    tabListStates[activeTabKey]?.let { ls ->
+                                        coroutineScope.launch { ls.animateScrollToItem(0) }
+                                    }
+                                }
                                 val nextVisible = !modalState.isSearchVisible
                                 if (!nextVisible) {
                                     focusManager.clearFocus(force = true)
@@ -1955,6 +1986,15 @@ private fun LibraryPagerPageContent(
     val pageListState = remember(pageTab.key) {
         tabListStates.getOrPut(pageTab.key) { LazyListState() }
     }
+    val prevSearchQueryHolder = remember(pageTab.key) { arrayOf(modalState.debouncedSearchQuery) }
+    LaunchedEffect(modalState.debouncedSearchQuery, pageTab.key) {
+        val currentQuery = modalState.debouncedSearchQuery
+        if (prevSearchQueryHolder[0] != currentQuery) {
+            prevSearchQueryHolder[0] = currentQuery
+            pageGridState.scrollToItem(0)
+            pageListState.scrollToItem(0)
+        }
+    }
     val displayedItems = if (modalState.debouncedSearchQuery.isBlank()) {
         unsearchedItemsByTabKey[pageTab.key]
             ?: viewModel.cachedLibraryUnsearchedItems[pageTab.key]
@@ -2027,10 +2067,30 @@ private fun LibraryPagerPageContent(
         summaryById,
         modalState.debouncedSearchQuery,
         libSettings.filterGroupsOnly,
+        libSettings.sortOption,
+        libSettings.sortAscending,
+        pageStatus,
+        libSettings.filterStarted,
+        libSettings.filterCompleted,
+        libSettings.filterUnread,
+        libSettings.filterRated,
+        libSettings.filterFavorite,
+        libSettings.filterLocalEpubsOnly,
+        libSettings.filterIncludeCategoryIds,
+        libSettings.filterExcludeCategoryIds,
         pageTab.key
     ) {
-        val isAllTab = pageTab.key == "ALL"
+        val isAllTab = pageTab.key == "ALL" || pageTab.key.endsWith("_ALL")
         val q = modalState.debouncedSearchQuery.trim().lowercase()
+        val hasActiveFilter = pageStatus != TrackingStatus.ALL ||
+            libSettings.filterStarted != TriStateFilter.OFF ||
+            libSettings.filterCompleted != TriStateFilter.OFF ||
+            libSettings.filterUnread != TriStateFilter.OFF ||
+            libSettings.filterRated != TriStateFilter.OFF ||
+            libSettings.filterFavorite != TriStateFilter.OFF ||
+            libSettings.filterLocalEpubsOnly ||
+            libSettings.filterIncludeCategoryIds.isNotEmpty() ||
+            libSettings.filterExcludeCategoryIds.isNotEmpty()
         val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
 
         val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
@@ -2039,19 +2099,22 @@ private fun LibraryPagerPageContent(
             orderedMembersByGroupId[gid].orEmpty().forEach { out.add(it) }
             childrenByParent[gid].orEmpty().forEach { child -> collectAllMembers(child.id, seen, out) }
         }
-        val models = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
+        val rawModels = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
             val members = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
             collectAllMembers(g.id, HashSet(), members)
             val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
+            val nameMatchesQuery = q.isNotEmpty() && g.name.lowercase().contains(q)
             val showInTab = if (q.isNotEmpty()) {
-                g.name.lowercase().contains(q) && (isAllTab || matchingMembersInTab.isNotEmpty())
+                nameMatchesQuery || matchingMembersInTab.isNotEmpty()
+            } else if (hasActiveFilter) {
+                matchingMembersInTab.isNotEmpty()
             } else {
                 matchingMembersInTab.isNotEmpty() || (isAllTab && members.isEmpty())
             }
             if (!showInTab) {
                 null
             } else {
-                val orderedCoverMembers = (if (matchingMembersInTab.isNotEmpty() && !isAllTab) matchingMembersInTab else members)
+                val orderedCoverMembers = if (matchingMembersInTab.isNotEmpty() && (!isAllTab || hasActiveFilter || q.isNotEmpty())) matchingMembersInTab else members
                 val previewSummaries = orderedCoverMembers.mapNotNull { m -> summaryById[m.mediaId] }.take(4)
                 val previewItems = previewSummaries.map { s ->
                     com.omnitrack.app.ui.components.LibraryGroupPreviewItem(
@@ -2070,7 +2133,7 @@ private fun LibraryPagerPageContent(
                     )
                 }
                 val previewCovers = previewItems.mapNotNull { it.coverUrl }
-                val countForTab = if (isAllTab) members.size else matchingMembersInTab.size
+                val countForTab = if (isAllTab && !hasActiveFilter && q.isEmpty()) members.size else matchingMembersInTab.size
                 LibraryGroupCardModel(
                     groupId = g.id,
                     name = g.name,
@@ -2080,6 +2143,11 @@ private fun LibraryPagerPageContent(
                     previewItems = previewItems
                 )
             }
+        }
+        val models = when (libSettings.sortOption) {
+            LibrarySortOption.ALPHA -> if (libSettings.sortAscending) rawModels.sortedBy { it.name.lowercase() } else rawModels.sortedByDescending { it.name.lowercase() }
+            LibrarySortOption.TOTAL -> if (libSettings.sortAscending) rawModels.sortedBy { it.itemCount } else rawModels.sortedByDescending { it.itemCount }
+            else -> if (libSettings.sortAscending) rawModels.sortedBy { it.updatedAtMs } else rawModels.sortedByDescending { it.updatedAtMs }
         }
 
         val loose = when {
@@ -2222,7 +2290,7 @@ private fun LibraryPagerPageContent(
                         )
                     }
                 }
-                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, listState = pageListState, columnsCount = 1)
+                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, listState = pageListState, columnsCount = 1, headerItemCount = pageGroupModels.size)
             }
         } else {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -2297,7 +2365,7 @@ private fun LibraryPagerPageContent(
                         )
                     }
                 }
-                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, gridState = pageGridState, columnsCount = resolvedCols)
+                LibraryFastScroller(items = pageLooseItems, sortMode = scrollerSortMode, gridState = pageGridState, columnsCount = resolvedCols, headerItemCount = pageGroupModels.size)
             }
         }
             }

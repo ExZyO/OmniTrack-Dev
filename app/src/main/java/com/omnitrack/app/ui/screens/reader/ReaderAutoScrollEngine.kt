@@ -29,9 +29,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -207,15 +206,13 @@ fun ReaderAutoScrollSheet(
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
-                            Slider(
+                            TappableSlider(
                                 value = settings.rsvpWpm.toFloat().coerceIn(READER_RSVP_WPM_MIN.toFloat(), READER_RSVP_WPM_MAX.toFloat()),
                                 onValueChange = { onUpdateSettings(settings.copy(rsvpWpm = it.toInt().coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX))) },
                                 valueRange = READER_RSVP_WPM_MIN.toFloat()..READER_RSVP_WPM_MAX.toFloat(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color.White,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                                ),
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
@@ -268,15 +265,13 @@ fun ReaderAutoScrollSheet(
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
-                            Slider(
+                            TappableSlider(
                                 value = settings.autoScrollSpeed.toFloat().coerceIn(READER_AUTO_SCROLL_SPEED_MIN.toFloat(), READER_AUTO_SCROLL_SPEED_MAX.toFloat()),
                                 onValueChange = { onUpdateSettings(settings.copy(autoScrollSpeed = it.toInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX))) },
                                 valueRange = READER_AUTO_SCROLL_SPEED_MIN.toFloat()..READER_AUTO_SCROLL_SPEED_MAX.toFloat(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color.White,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                                ),
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {

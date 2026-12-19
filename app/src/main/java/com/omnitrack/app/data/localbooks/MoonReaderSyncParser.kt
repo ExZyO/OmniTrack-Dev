@@ -881,13 +881,19 @@ object MoonReaderSyncParser {
                                 val gName = c.getString(groupNameIdx).orEmpty().trim()
                                 val gBooksRaw = c.getString(groupBooksIdx).orEmpty().trim()
                                 if (gName.length >= 2 && gName.lowercase() !in ignoredShelves && gBooksRaw.isNotBlank()) {
-                                    gBooksRaw.split('\n', '|', ';', ',').forEach { rawMember ->
+                                    // Moon+ T.stringList2Text joins groupBooks with '\n' only — splitting on commas breaks titles!
+                                    val memberTokens = if ('\n' in gBooksRaw) {
+                                        gBooksRaw.split('\n')
+                                    } else {
+                                        gBooksRaw.split('|', ';')
+                                    }
+                                    memberTokens.forEach { rawMember ->
                                         val cleanMember = rawMember.trim()
                                             .substringAfterLast('/')
                                             .substringAfterLast('\\')
                                             .trim()
                                         val memberKey = normalizeMoonBookKey(cleanMember)
-                                        if (memberKey.isNotBlank()) {
+                                        if (memberKey.isNotBlank() && !GENERIC_VOL_KEY_REGEX.matches(memberKey)) {
                                             bookGroupsByKey.getOrPut(memberKey) { LinkedHashSet() }.add(gName)
                                         }
                                     }
@@ -1095,35 +1101,42 @@ object MoonReaderSyncParser {
         }
     }
 
+    private val GENERIC_VOL_KEY_REGEX = Regex("""^(vol(ume)?|book|part|ch(apter)?|ep(isode)?)\s*\d+$|^\d+$""")
+
     private fun lookupMoonTags(
         candidateKeys: Collection<String>,
         map: Map<String, Set<String>>
     ): Set<String> {
         if (candidateKeys.isEmpty() || map.isEmpty()) return emptySet()
-        val found = LinkedHashSet<String>()
-        for (k in candidateKeys) {
-            map[k]?.let { found.addAll(it) }
+        // 1. Exact normalized match (skip overly generic volume-only keys like "volume 1")
+        val specificKeys = candidateKeys.filter { !GENERIC_VOL_KEY_REGEX.matches(it) }
+        for (k in specificKeys) {
+            val hit = map[k]
+            if (!hit.isNullOrEmpty()) return hit
         }
-        if (found.isNotEmpty()) return found
 
-        val spacedCandidates = candidateKeys.filter { it.length >= 10 && ' ' in it }
+        // 2. Single best prefix/substring match (never merge tags from multiple partial matches!)
+        val spacedCandidates = specificKeys.filter { it.length >= 10 && ' ' in it }
         if (spacedCandidates.isEmpty()) return emptySet()
+        var bestTags: Set<String>? = null
+        var bestRatio = 0f
         for (cand in spacedCandidates) {
             val candNum = TRAILING_NUM_REGEX.find(cand)?.groupValues?.getOrNull(1)
             for ((mk, tags) in map) {
-                if (mk.length < 10 || ' ' !in mk) continue
+                if (mk.length < 10 || ' ' !in mk || GENERIC_VOL_KEY_REGEX.matches(mk)) continue
                 val shorter = minOf(cand.length, mk.length)
                 val longer = maxOf(cand.length, mk.length)
-                if (shorter.toFloat() / longer.toFloat() < 0.78f) continue
+                val ratio = shorter.toFloat() / longer.toFloat()
+                if (ratio < 0.78f || ratio <= bestRatio) continue
                 val mkNum = TRAILING_NUM_REGEX.find(mk)?.groupValues?.getOrNull(1)
                 if (candNum != null && mkNum != null && candNum != mkNum) continue
                 if (cand.startsWith(mk) || mk.startsWith(cand) || cand.contains(mk) || mk.contains(cand)) {
-                    found.addAll(tags)
+                    bestRatio = ratio
+                    bestTags = tags
                 }
             }
-            if (found.isNotEmpty()) return found
         }
-        return emptySet()
+        return bestTags.orEmpty()
     }
 
     private suspend fun applyRecordsToLibrary(

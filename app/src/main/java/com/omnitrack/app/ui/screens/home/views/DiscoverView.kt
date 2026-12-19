@@ -1996,18 +1996,23 @@ private fun DiscoverTopShowcaseItem(
     preferredTitleLang: PreferredTitleLanguage,
     onItemClick: (Long) -> Unit
 ) {
+    var lastNonEmptyHeroPool by remember { mutableStateOf(displayHeroPool) }
+    if (displayHeroPool.isNotEmpty()) {
+        lastNonEmptyHeroPool = displayHeroPool
+    }
     val showcaseKey = Triple(displayHeroPool.isEmpty(), discoverSettings.layoutStyle, filterCacheKey)
     Crossfade(
         targetState = showcaseKey,
         animationSpec = tween(durationMillis = 300),
         label = "discoverShowcaseCrossfade"
     ) { (isEmptyPool, activeLayoutStyle, _) ->
-        if (isEmptyPool) {
+        val pool = if (displayHeroPool.isNotEmpty()) displayHeroPool else lastNonEmptyHeroPool
+        if (isEmptyPool || pool.isEmpty()) {
             DiscoverHeroSkeletonBanner()
         } else {
             when (activeLayoutStyle) {
                 DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT -> {
-                    val lead = displayHeroPool.first()
+                    val lead = pool.firstOrNull() ?: return@Crossfade
                     val match = findLibraryMatch(allMedia, lead)
                     val logoKey = "T_${lead.mediaType.name}_${lead.title.lowercase()}"
                     val leadLogoUrl = if (!showHeroTitleLogos) null else (
@@ -2046,7 +2051,7 @@ private fun DiscoverTopShowcaseItem(
                 }
                 DiscoverLayoutStyle.HERO_CAROUSEL -> {
                     DiscoverHeroCarousel(
-                        items = displayHeroPool,
+                        items = pool,
                         allMedia = allMedia,
                         heroClearLogos = heroClearLogos,
                         inFlightHeroLogoKeys = inFlightHeroLogoKeys,

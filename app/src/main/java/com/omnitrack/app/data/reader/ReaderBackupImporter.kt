@@ -73,7 +73,19 @@ object ReaderBackupLineParsers {
     private val DAILY_STAT_REGEX = Regex("""^\s*(\d+)\|(\d+)@(\d+)\s*#([\d.]+)%?\s*$""")
     private val FULL_POS_REGEX = Regex("""^\s*(\d+)@\d+#(\d+):([\d.]+)%?\s*$""")
     private val SIMPLE_POS_REGEX = Regex("""^\s*(\d+):([\d.]+)%?\s*$""")
-    private val NON_ALNUM_REGEX = Regex("""[^a-z0-9]+""")
+    private val NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
+    private val BRACKET_TAG_REGEX = Regex("""\s*[\[\(][^\]\)]*[\]\)]\s*""")
+
+    private fun safeUrlDecode(input: String): String {
+        var cur = input
+        repeat(2) {
+            if (!cur.contains('%')) return cur
+            val next = runCatching { android.net.Uri.decode(cur) }.getOrNull() ?: return cur
+            if (next == cur) return cur
+            cur = next
+        }
+        return cur
+    }
 
     fun parseDailyStatLine(line: String): ParsedDailyStatLine? {
         val m = DAILY_STAT_REGEX.matchEntire(line) ?: return null
@@ -113,12 +125,28 @@ object ReaderBackupLineParsers {
     }
 
     fun normalizeFileNameKey(rawPathOrName: String): String {
-        return rawPathOrName.replace('\\', '/').substringAfterLast('/').trim().lowercase()
+        val decoded = safeUrlDecode(rawPathOrName)
+        val leaf = decoded.replace('\\', '/').substringAfterLast('/').trim()
+        val nfc = java.text.Normalizer.normalize(leaf, java.text.Normalizer.Form.NFC)
+        return nfc
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace('\u201C', '"')
+            .replace('\u201D', '"')
+            .replace('\u2013', '-')
+            .replace('\u2014', '-')
+            .lowercase()
     }
 
     fun normalizeAlphanumericStem(rawPathOrName: String): String {
         val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
         return NON_ALNUM_REGEX.replace(base, "")
+    }
+
+    fun normalizeBracketStrippedStem(rawPathOrName: String): String {
+        val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
+        val stripped = BRACKET_TAG_REGEX.replace(base, " ")
+        return NON_ALNUM_REGEX.replace(stripped, "")
     }
 }
 
@@ -447,15 +475,56 @@ object ReaderBackupImporter {
                 }
             }
 
-            // Notes table (Bookmarks + Highlights + Notes)
+            // Build filename -> book title lookup from books table so renamed/abbreviated files still match
+            val bookTitleByKey = HashMap<String, String>()
             runCatching {
-                db.rawQuery(
-                    "SELECT filename, lastChapter, lastPosition, highlightLength, highlightColor, time, bookmark, note, original, underline, strikethrough FROM notes",
-                    null
-                ).use { c ->
+                db.rawQuery("SELECT filename, lowerFilename, book FROM books", null).use { c ->
                     while (c.moveToNext()) {
                         val fn = c.getString(0).orEmpty()
-                        val key = ReaderBackupLineParsers.normalizeFileNameKey(fn)
+                        val lfn = c.getString(1).orEmpty()
+                        val title = c.getString(2).orEmpty().trim()
+                        val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { lfn })
+                        if (key.isNotBlank() && title.isNotBlank()) {
+                            bookTitleByKey[key] = title
+                            bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(key)] = title
+                        }
+                    }
+                }
+            }
+
+            // Notes table (Bookmarks + Highlights + Notes)
+            runCatching {
+                val notesCols = HashSet<String>()
+                runCatching {
+                    db.rawQuery("PRAGMA table_info(notes)", null).use { ti ->
+                        val nameIdx = ti.getColumnIndex("name")
+                        while (ti.moveToNext()) {
+                            if (nameIdx >= 0) notesCols.add(ti.getString(nameIdx).orEmpty().lowercase())
+                        }
+                    }
+                }
+                val hasBookCol = "book" in notesCols
+                val hasLowerFnCol = "lowerfilename" in notesCols
+                val hasBakCol = "bak" in notesCols
+                val selectSql = buildString {
+                    append("SELECT filename, lastChapter, lastPosition, highlightLength, highlightColor, time, bookmark, note, original, underline, strikethrough")
+                    if (hasBookCol) append(", book")
+                    if (hasLowerFnCol) append(", lowerFilename")
+                    if (hasBakCol) append(", bak")
+                    append(" FROM notes")
+                }
+                db.rawQuery(selectSql, null).use { c ->
+                    while (c.moveToNext()) {
+                        var colIdx = 11
+                        val bookCol = if (hasBookCol) c.getString(colIdx++).orEmpty().trim() else ""
+                        val lowerFnCol = if (hasLowerFnCol) c.getString(colIdx++).orEmpty() else ""
+                        val bakCol = if (hasBakCol) c.getString(colIdx).orEmpty().trim() else ""
+                        val fn = c.getString(0).orEmpty().ifBlank { lowerFnCol }
+                        val resolvedBookTitle = bookCol.ifBlank {
+                            val k = ReaderBackupLineParsers.normalizeFileNameKey(fn)
+                            bookTitleByKey[k] ?: bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(k)].orEmpty()
+                        }
+                        val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { resolvedBookTitle })
                         if (key.isBlank()) continue
                         distinctBooks.add(key)
 
@@ -471,7 +540,7 @@ object ReaderBackupImporter {
                         val underline = c.getInt(9)
                         val strike = c.getInt(10)
 
-                        if (bmText.isNotEmpty() && origText.isEmpty()) {
+                        if (bmText.isNotEmpty()) {
                             bookmarks.add(
                                 key to ReaderBookmarkEntity(
                                     epubUri = "pending://$key",
@@ -483,10 +552,11 @@ object ReaderBackupImporter {
                                     createdAtMs = timeMs
                                 )
                             )
-                        } else if (origText.isNotEmpty() || noteText.isNotEmpty()) {
+                        }
+                        if (origText.isNotEmpty() || noteText.isNotEmpty()) {
                             val style = when {
                                 strike == 1 -> "STRIKE"
-                                underline == 2 -> "WAVY"
+                                bakCol == "1" || underline == 2 -> "WAVY"
                                 underline == 1 -> "UNDERLINE"
                                 else -> "HIGHLIGHT"
                             }

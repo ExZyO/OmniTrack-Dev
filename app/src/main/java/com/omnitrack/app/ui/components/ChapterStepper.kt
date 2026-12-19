@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -215,7 +213,7 @@ fun ChapterStepper(
             var dragFraction by remember { mutableFloatStateOf(0f) }
             val sliderValue = if (isDragging) dragFraction else progressFraction
 
-            Slider(
+            TappableSlider(
                 value = sliderValue,
                 onValueChange = { fraction ->
                     isDragging = true
@@ -228,17 +226,15 @@ fun ChapterStepper(
                     }
                     onProgressChanged(rounded)
                 },
-                onValueChangeFinished = {
+                onValueChangeFinished = { _ ->
                     isDragging = false
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = AccentArctic,
-                    activeTrackColor = AccentArctic,
-                    inactiveTrackColor = Color(0x22FFFFFF)
-                )
+                thumbColor = AccentArctic,
+                activeTrackColor = AccentArctic,
+                inactiveTrackColor = Color(0x22FFFFFF)
             )
         }
     }

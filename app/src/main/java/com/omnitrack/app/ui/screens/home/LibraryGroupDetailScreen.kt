@@ -123,6 +123,7 @@ import com.omnitrack.app.ui.components.MultiSelectBottomActionDock
 import com.omnitrack.app.ui.components.MultiSelectCategoriesSheet
 import com.omnitrack.app.ui.components.MultiSelectTopBar
 import com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder
+import com.omnitrack.app.ui.screens.detail.components.powerampPullDownToBack
 import com.omnitrack.app.ui.screens.home.views.GroupOptionsSheet
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -183,59 +184,12 @@ fun LibraryGroupDetailScreen(
     val childGroups = remember(allGroups, groupId) {
         allGroups.filter { it.parentGroupId == groupId }.sortedBy { it.name.lowercase() }
     }
-    val childGroupModels = remember(childGroups, allGroups, allMemberships, homeUiState.allMediaSummaries) {
-        if (childGroups.isEmpty()) emptyList()
-        else {
-            val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
-            val membersByGid = allMemberships.groupBy { it.groupId }
-            val childrenByParent = allGroups.groupBy { it.parentGroupId }
-            fun collectDescendantMediaIds(gid: Long, seen: MutableSet<Long>, out: MutableList<Long>) {
-                if (!seen.add(gid)) return
-                membersByGid[gid].orEmpty().sortedBy { it.sortOrder }.forEach { out.add(it.mediaId) }
-                childrenByParent[gid].orEmpty().forEach { child -> collectDescendantMediaIds(child.id, seen, out) }
-            }
-            childGroups.map { cg ->
-                val collectedIds = ArrayList<Long>()
-                collectDescendantMediaIds(cg.id, HashSet(), collectedIds)
-                val distinctIds = collectedIds.distinct()
-                val previewSummaries = distinctIds.mapNotNull { summaryById[it] }.take(4)
-                val previewItems = previewSummaries.map { s ->
-                    LibraryGroupPreviewItem(
-                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
-                        title = s.title,
-                        author = s.bookAuthor,
-                        mediaType = s.mediaType,
-                        isCustomEntry = s.isCustomEntry,
-                        localEpubUri = s.localEpubUri,
-                        platform = s.platform,
-                        fanficFandom = s.fanficPrimaryFandom,
-                        fanficSiteCode = s.fanficSourceSite,
-                        fanficRating = s.fanficRating,
-                        fanficWordCount = s.fanficWordCount,
-                        fanficIsCrossover = s.fanficIsCrossover
-                    )
-                }
-                LibraryGroupCardModel(
-                    groupId = cg.id,
-                    name = cg.name,
-                    itemCount = distinctIds.size,
-                    previewCoverUrls = previewItems.mapNotNull { it.coverUrl },
-                    updatedAtMs = cg.updatedAtMs,
-                    previewItems = previewItems
-                )
-            }
-        }
-    }
     val memberItems = remember(homeUiState.allMediaSummaries, allMemberships, groupId) {
         val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
         allMemberships
             .filter { it.groupId == groupId }
             .sortedWith(compareBy({ it.sortOrder }, { it.addedAtMs }))
             .mapNotNull { m -> summaryById[m.mediaId] }
-    }
-
-    val availableMediaTypes = remember(memberItems) {
-        memberItems.map { it.mediaType }.distinct()
     }
 
     var isSearchVisible by rememberSaveable(groupId) { mutableStateOf(false) }
@@ -259,7 +213,7 @@ fun LibraryGroupDetailScreen(
         }
     }
 
-    val displayedMembers = remember(memberItems, effectiveSettings, debouncedSearchQuery, randomShuffleNonce) {
+    val matchesGroupFilters: (MediaCardSummary, Boolean) -> Boolean = remember(effectiveSettings, debouncedSearchQuery) {
         val statusFilter = runCatching { TrackingStatus.valueOf(effectiveSettings.selectedStatus) }
             .getOrDefault(TrackingStatus.ALL)
         val fStarted = TriStateFilter.fromName(effectiveSettings.filterStarted)
@@ -268,48 +222,58 @@ fun LibraryGroupDetailScreen(
         val fRated = TriStateFilter.fromName(effectiveSettings.filterRated)
         val fFavorite = TriStateFilter.fromName(effectiveSettings.filterFavorite)
         val q = debouncedSearchQuery.trim()
-
-        val filtered = memberItems.filter { item ->
-            if (statusFilter != TrackingStatus.ALL && item.status != statusFilter) return@filter false
-            if (effectiveSettings.filterMediaTypes.isNotEmpty() && item.mediaType.name !in effectiveSettings.filterMediaTypes) {
-                return@filter false
+        { item: MediaCardSummary, includeSearch: Boolean ->
+            var ok = true
+            if (statusFilter != TrackingStatus.ALL && item.status != statusFilter) ok = false
+            if (ok && effectiveSettings.filterMediaTypes.isNotEmpty() && item.mediaType.name !in effectiveSettings.filterMediaTypes) {
+                ok = false
             }
-            if (effectiveSettings.filterTrackers.isNotEmpty() &&
+            if (ok && effectiveSettings.filterTrackers.isNotEmpty() &&
                 effectiveSettings.filterTrackers.none { itemMatchesTrackerKey(item, it) }
             ) {
-                return@filter false
+                ok = false
             }
-            val isStarted = item.currentProgress > 0.0 || item.playtimeHours > 0.0 || item.status == TrackingStatus.IN_PROGRESS
-            when (fStarted) {
-                TriStateFilter.INCLUDE -> if (!isStarted) return@filter false
-                TriStateFilter.EXCLUDE -> if (isStarted) return@filter false
-                TriStateFilter.OFF -> Unit
+            if (ok) {
+                val isStarted = item.currentProgress > 0.0 || item.playtimeHours > 0.0 || item.status == TrackingStatus.IN_PROGRESS
+                when (fStarted) {
+                    TriStateFilter.INCLUDE -> if (!isStarted) ok = false
+                    TriStateFilter.EXCLUDE -> if (isStarted) ok = false
+                    TriStateFilter.OFF -> Unit
+                }
             }
-            val isCompleted = item.status == TrackingStatus.COMPLETED
-            when (fCompleted) {
-                TriStateFilter.INCLUDE -> if (!isCompleted) return@filter false
-                TriStateFilter.EXCLUDE -> if (isCompleted) return@filter false
-                TriStateFilter.OFF -> Unit
+            if (ok) {
+                val isCompleted = item.status == TrackingStatus.COMPLETED
+                when (fCompleted) {
+                    TriStateFilter.INCLUDE -> if (!isCompleted) ok = false
+                    TriStateFilter.EXCLUDE -> if (isCompleted) ok = false
+                    TriStateFilter.OFF -> Unit
+                }
             }
-            val hasUnreadLeft = (item.totalProgress != null && item.totalProgress > item.currentProgress) ||
-                (item.status != TrackingStatus.COMPLETED && item.currentProgress == 0.0)
-            when (fUnread) {
-                TriStateFilter.INCLUDE -> if (!hasUnreadLeft) return@filter false
-                TriStateFilter.EXCLUDE -> if (hasUnreadLeft) return@filter false
-                TriStateFilter.OFF -> Unit
+            if (ok) {
+                val hasUnreadLeft = (item.totalProgress != null && item.totalProgress > item.currentProgress) ||
+                    (item.status != TrackingStatus.COMPLETED && item.currentProgress == 0.0)
+                when (fUnread) {
+                    TriStateFilter.INCLUDE -> if (!hasUnreadLeft) ok = false
+                    TriStateFilter.EXCLUDE -> if (hasUnreadLeft) ok = false
+                    TriStateFilter.OFF -> Unit
+                }
             }
-            val isRated = (item.userRating ?: 0f) > 0f
-            when (fRated) {
-                TriStateFilter.INCLUDE -> if (!isRated) return@filter false
-                TriStateFilter.EXCLUDE -> if (isRated) return@filter false
-                TriStateFilter.OFF -> Unit
+            if (ok) {
+                val isRated = (item.userRating ?: 0f) > 0f
+                when (fRated) {
+                    TriStateFilter.INCLUDE -> if (!isRated) ok = false
+                    TriStateFilter.EXCLUDE -> if (isRated) ok = false
+                    TriStateFilter.OFF -> Unit
+                }
             }
-            when (fFavorite) {
-                TriStateFilter.INCLUDE -> if (!item.isFavorite) return@filter false
-                TriStateFilter.EXCLUDE -> if (item.isFavorite) return@filter false
-                TriStateFilter.OFF -> Unit
+            if (ok) {
+                when (fFavorite) {
+                    TriStateFilter.INCLUDE -> if (!item.isFavorite) ok = false
+                    TriStateFilter.EXCLUDE -> if (item.isFavorite) ok = false
+                    TriStateFilter.OFF -> Unit
+                }
             }
-            if (q.isNotBlank()) {
+            if (ok && includeSearch && q.isNotBlank()) {
                 val matched = item.title.contains(q, ignoreCase = true) ||
                     item.nativeTitle?.contains(q, ignoreCase = true) == true ||
                     item.searchAliases?.contains(q, ignoreCase = true) == true ||
@@ -319,10 +283,114 @@ fun LibraryGroupDetailScreen(
                     item.fanficPrimaryFandom?.contains(q, ignoreCase = true) == true ||
                     item.fanficTagsSearch?.contains(q, ignoreCase = true) == true ||
                     item.fanficSourceSite?.contains(q, ignoreCase = true) == true
-                if (!matched) return@filter false
+                if (!matched) ok = false
             }
-            true
+            ok
         }
+    }
+
+    val hasAnyNonSearchFilter = remember(effectiveSettings) {
+        effectiveSettings.selectedStatus != TrackingStatus.ALL.name ||
+            effectiveSettings.filterMediaTypes.isNotEmpty() ||
+            effectiveSettings.filterTrackers.isNotEmpty() ||
+            effectiveSettings.filterStarted != TriStateFilter.OFF.name ||
+            effectiveSettings.filterCompleted != TriStateFilter.OFF.name ||
+            effectiveSettings.filterUnread != TriStateFilter.OFF.name ||
+            effectiveSettings.filterRated != TriStateFilter.OFF.name ||
+            effectiveSettings.filterFavorite != TriStateFilter.OFF.name
+    }
+
+    val childGroupModels = remember(
+        childGroups,
+        allGroups,
+        allMemberships,
+        homeUiState.allMediaSummaries,
+        matchesGroupFilters,
+        hasAnyNonSearchFilter,
+        debouncedSearchQuery,
+        effectiveSettings.sortOption,
+        effectiveSettings.sortAscending
+    ) {
+        if (childGroups.isEmpty()) emptyList()
+        else {
+            val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
+            val membersByGid = allMemberships.groupBy { it.groupId }
+            val childrenByParent = allGroups.groupBy { it.parentGroupId }
+            val q = debouncedSearchQuery.trim()
+            val filterActive = hasAnyNonSearchFilter || q.isNotBlank()
+            fun collectDescendantMediaIds(gid: Long, seen: MutableSet<Long>, out: MutableList<Long>) {
+                if (!seen.add(gid)) return
+                membersByGid[gid].orEmpty().sortedBy { it.sortOrder }.forEach { out.add(it.mediaId) }
+                childrenByParent[gid].orEmpty().forEach { child -> collectDescendantMediaIds(child.id, seen, out) }
+            }
+            val models = childGroups.mapNotNull { cg ->
+                val collectedIds = ArrayList<Long>()
+                collectDescendantMediaIds(cg.id, HashSet(), collectedIds)
+                val distinctIds = collectedIds.distinct()
+                val allSummaries = distinctIds.mapNotNull { summaryById[it] }
+                val matchingSummaries = if (filterActive) {
+                    allSummaries.filter { matchesGroupFilters(it, true) }
+                } else {
+                    allSummaries
+                }
+                val nameMatches = q.isNotBlank() && cg.name.contains(q, ignoreCase = true)
+                if (filterActive && matchingSummaries.isEmpty() && !nameMatches) {
+                    return@mapNotNull null
+                }
+                val displayedSummaries = if (filterActive && matchingSummaries.isNotEmpty()) matchingSummaries else allSummaries
+                val previewSummaries = displayedSummaries.take(4)
+                val previewItems = previewSummaries.map { s ->
+                    LibraryGroupPreviewItem(
+                        coverUrl = com.omnitrack.app.data.artwork.ArtworkModelResolver.preferredCover(s).takeIf { it.isNotBlank() },
+                        title = s.title,
+                        author = s.bookAuthor,
+                        mediaType = s.mediaType,
+                        isCustomEntry = s.isCustomEntry,
+                        localEpubUri = s.localEpubUri,
+                        platform = s.platform,
+                        fanficFandom = s.fanficPrimaryFandom,
+                        fanficSiteCode = s.fanficSourceSite,
+                        fanficRating = s.fanficRating,
+                        fanficWordCount = s.fanficWordCount,
+                        fanficIsCrossover = s.fanficIsCrossover
+                    )
+                }
+                LibraryGroupCardModel(
+                    groupId = cg.id,
+                    name = cg.name,
+                    itemCount = if (filterActive && matchingSummaries.isNotEmpty()) matchingSummaries.size else if (filterActive && nameMatches) allSummaries.size else distinctIds.size,
+                    previewCoverUrls = previewItems.mapNotNull { it.coverUrl },
+                    updatedAtMs = cg.updatedAtMs,
+                    previewItems = previewItems
+                )
+            }
+            val asc = effectiveSettings.sortAscending
+            when (effectiveSettings.sortOption) {
+                LibrarySortOption.RECENT.name -> if (asc) models.sortedBy { it.updatedAtMs } else models.sortedByDescending { it.updatedAtMs }
+                LibrarySortOption.ALPHA.name, "CUSTOM_ORDER" -> if (asc) models.sortedBy { it.name.lowercase() } else models.sortedByDescending { it.name.lowercase() }
+                else -> models
+            }
+        }
+    }
+
+    val availableMediaTypes = remember(memberItems, childGroups, allGroups, allMemberships, homeUiState.allMediaSummaries) {
+        val summaryById = homeUiState.allMediaSummaries.associateBy { it.id }
+        val membersByGid = allMemberships.groupBy { it.groupId }
+        val childrenByParent = allGroups.groupBy { it.parentGroupId }
+        val types = LinkedHashSet<MediaType>()
+        memberItems.forEach { types.add(it.mediaType) }
+        val seen = HashSet<Long>()
+        fun collectTypes(gid: Long) {
+            if (!seen.add(gid)) return
+            membersByGid[gid].orEmpty().forEach { m -> summaryById[m.mediaId]?.mediaType?.let { types.add(it) } }
+            childrenByParent[gid].orEmpty().forEach { collectTypes(it.id) }
+        }
+        childGroups.forEach { collectTypes(it.id) }
+        types.toList()
+    }
+
+    val displayedMembers = remember(memberItems, matchesGroupFilters, effectiveSettings, randomShuffleNonce) {
+        val filtered = memberItems.filter { item -> matchesGroupFilters(item, true) }
 
         val asc = effectiveSettings.sortAscending
         when (effectiveSettings.sortOption) {
@@ -424,9 +492,23 @@ fun LibraryGroupDetailScreen(
         }
     }
 
+    val mainGridState = rememberLazyGridState()
+    val mainListState = rememberLazyListState()
+    val isMainContentAtTop = {
+        if (effectiveDisplayMode != LibraryDisplayMode.LIST) {
+            !mainGridState.canScrollBackward
+        } else {
+            !mainListState.canScrollBackward
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .powerampPullDownToBack(
+                isAtTop = { !isMultiSelect && !isReorderMode && !isSearchVisible && isMainContentAtTop() },
+                onBack = onBack
+            )
             .background(AmoledBlack)
             .statusBarsPadding()
             .imePadding()
@@ -531,11 +613,19 @@ fun LibraryGroupDetailScreen(
                     items = memberItems,
                     onCommitOrder = { orderedIds ->
                         viewModel.reorderLibraryGroupMembers(groupId, orderedIds)
+                        if (effectiveSettings.sortOption != "CUSTOM_ORDER" || !effectiveSettings.sortAscending) {
+                            coroutineScope.launch {
+                                prefManager.setPerGroupViewSettings(
+                                    groupId,
+                                    effectiveSettings.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
+                                )
+                            }
+                        }
                     }
                 )
             }
 
-            displayedMembers.isEmpty() && childGroups.isEmpty() -> {
+            displayedMembers.isEmpty() && childGroupModels.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -603,9 +693,8 @@ fun LibraryGroupDetailScreen(
                     effectiveSettings.portraitColumns.coerceIn(2, 6)
                 }
                 val isDense = cols >= 5
-                val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
-                    state = gridState,
+                    state = mainGridState,
                     columns = GridCells.Fixed(cols),
                     contentPadding = PaddingValues(
                         start = if (isDense) 12.dp else 14.dp,
@@ -673,9 +762,8 @@ fun LibraryGroupDetailScreen(
             }
 
             else -> {
-                val listState = rememberLazyListState()
                 LazyColumn(
-                    state = listState,
+                    state = mainListState,
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,

@@ -199,6 +199,16 @@ object LocalBookTreeScanner {
         }
     }
 
+    private val NATURAL_NUM_REGEX = Regex("""(\d+|\D+)""")
+
+    private fun naturalSortKey(input: String): String {
+        val lower = input.lowercase()
+        return NATURAL_NUM_REGEX.findAll(lower).joinToString("") { m ->
+            val tok = m.value
+            if (tok.isNotEmpty() && tok[0].isDigit()) tok.padStart(10, '0') else tok
+        }
+    }
+
     suspend fun importSelectedBooks(
         context: Context,
         rootFolderId: String,
@@ -209,12 +219,28 @@ object LocalBookTreeScanner {
         if (selectedFiles.isEmpty()) return@withContext (0 to 0)
         isBusy = true
         try {
-            val existingByLowerTitle = HashMap<String, MediaItemEntity>().apply {
-                repository.getAllMediaOnce().forEach { item ->
+            val allExistingMedia = repository.getAllMediaOnce()
+            val existingById = allExistingMedia.associateBy { it.id }
+            val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
+            val existingBySingleTitle = HashMap<String, MediaItemEntity>().apply {
+                allExistingMedia.forEach { item ->
                     putIfAbsent(item.title.trim().lowercase(), item)
                 }
             }
-            val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
+            val existingByFolderAndTitle = HashMap<String, MediaItemEntity>().apply {
+                existingEpubsByUri.values.forEach { epub ->
+                    val media = existingById[epub.mediaId] ?: return@forEach
+                    val seriesKey = epub.seriesTitle?.trim()?.lowercase().orEmpty()
+                    val titleKey = epub.displayTitle.trim().lowercase()
+                    if (seriesKey.isNotBlank() && titleKey.isNotBlank()) {
+                        putIfAbsent("$seriesKey|$titleKey", media)
+                    }
+                    val mediaTitleKey = media.title.trim().lowercase()
+                    if (seriesKey.isNotBlank() && mediaTitleKey.isNotBlank()) {
+                        putIfAbsent("$seriesKey|$mediaTitleKey", media)
+                    }
+                }
+            }
 
             val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
             var createdEntries = 0
@@ -224,11 +250,19 @@ object LocalBookTreeScanner {
             val coversToExtract = ArrayList<Pair<Long, String>>()
             var lastProgressEmitMs = 0L
 
-            for ((folderTitle, files) in groupedByTitle) {
+            for ((folderTitle, rawFiles) in groupedByTitle) {
+                val files = rawFiles.sortedWith(
+                    compareBy<ScannedBookFile> { naturalSortKey(it.subfolderGroup.orEmpty()) }
+                        .thenBy { naturalSortKey(it.fileName) }
+                )
                 val isSingleDirectFile = files.size == 1 && files.first().subfolderGroup.isNullOrBlank()
                 if (isSingleDirectFile) {
                     val file = files.first()
-                    val existing = existingByLowerTitle[folderTitle.trim().lowercase()]
+                    val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
+                    val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(cleanDisplay)
+                    val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
+                        ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${cleanDisplay.lowercase()}"]
+                        ?: existingBySingleTitle[folderTitle.trim().lowercase()]
                     val mediaId: Long = if (existing != null) {
                         if (existing.localEpubUri.isNullOrBlank()) {
                             repository.updateMedia(
@@ -238,7 +272,7 @@ object LocalBookTreeScanner {
                                 )
                             )
                         }
-                        if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && file.extension == "epub") {
+                        if (file.extension == "epub") {
                             coversToExtract.add(existing.id to file.uri)
                         }
                         existing.id
@@ -256,7 +290,9 @@ object LocalBookTreeScanner {
                         )
                         createdEntries++
                         val insertedId = repository.insertMedia(newItem)
-                        existingByLowerTitle[folderTitle.trim().lowercase()] = newItem.copy(id = insertedId)
+                        val saved = newItem.copy(id = insertedId)
+                        existingBySingleTitle[folderTitle.trim().lowercase()] = saved
+                        existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${cleanDisplay.lowercase()}"] = saved
                         if (file.extension == "epub") {
                             coversToExtract.add(insertedId to file.uri)
                         }
@@ -272,7 +308,6 @@ object LocalBookTreeScanner {
                         }
                     }
                     val existingRow = existingEpubsByUri[file.uri]
-                    val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
                     allEntitiesToUpsert.add(
                         (existingRow ?: LocalEpubFileEntity(
                             uri = file.uri,
@@ -287,6 +322,9 @@ object LocalBookTreeScanner {
                             fileName = file.fileName,
                             displayTitle = existingRow?.displayTitle ?: cleanDisplay,
                             seriesTitle = folderTitle,
+                            volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
+                            volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
+                            volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
                             lastModifiedMs = file.lastModifiedMs,
                             fileSizeBytes = file.sizeBytes,
                             subfolderGroup = null,
@@ -295,7 +333,7 @@ object LocalBookTreeScanner {
                     )
                 } else {
                     // Smart Hybrid 1B: Folder with multiple ebooks or subfolders -> LibraryGroup + nested child groups,
-                    // with every individual ebook imported as its own MediaType.BOOK entry!
+                    // with every individual ebook imported as its own MediaType.BOOK entry scoped to its folder!
                     val parentGroupId = repository.createOrGetLibraryGroup(
                         name = folderTitle,
                         parentGroupId = null
@@ -305,7 +343,11 @@ object LocalBookTreeScanner {
 
                     for (file in files) {
                         val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                        val existing = existingByLowerTitle[cleanDisplay.trim().lowercase()]
+                        val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(cleanDisplay)
+                        val scopedKey = "${folderTitle.trim().lowercase()}|${cleanDisplay.trim().lowercase()}"
+                        // NEVER collide identically-named files (e.g. "Volume 01.epub") across different series folders!
+                        val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
+                            ?: existingByFolderAndTitle[scopedKey]
                         val mediaId: Long = if (existing != null) {
                             if (existing.localEpubUri.isNullOrBlank()) {
                                 repository.updateMedia(
@@ -315,7 +357,7 @@ object LocalBookTreeScanner {
                                     )
                                 )
                             }
-                            if (existing.coverUrl.isBlank() && existing.customCoverPath.isNullOrBlank() && file.extension == "epub") {
+                            if (file.extension == "epub") {
                                 coversToExtract.add(existing.id to file.uri)
                             }
                             existing.id
@@ -333,7 +375,7 @@ object LocalBookTreeScanner {
                             )
                             createdEntries++
                             val insertedId = repository.insertMedia(newItem)
-                            existingByLowerTitle[cleanDisplay.trim().lowercase()] = newItem.copy(id = insertedId)
+                            existingByFolderAndTitle[scopedKey] = newItem.copy(id = insertedId)
                             if (file.extension == "epub") {
                                 coversToExtract.add(insertedId to file.uri)
                             }
@@ -378,6 +420,9 @@ object LocalBookTreeScanner {
                                 fileName = file.fileName,
                                 displayTitle = existingRow?.displayTitle ?: cleanDisplay,
                                 seriesTitle = folderTitle,
+                                volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
+                                volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
+                                volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
                                 lastModifiedMs = file.lastModifiedMs,
                                 fileSizeBytes = file.sizeBytes,
                                 subfolderGroup = file.subfolderGroup,
@@ -400,10 +445,15 @@ object LocalBookTreeScanner {
                 allEntitiesToUpsert.chunked(250).forEach { chunk ->
                     repository.upsertLocalEpubs(chunk)
                 }
-                // Auto-attach any pending imported bookmarks, highlights, sessions, or positions by filename
+                // Auto-attach any pending imported bookmarks, highlights, sessions, or positions (exact + Unicode + bracket-stripped + title)
                 allEntitiesToUpsert.forEach { entity ->
                     runCatching {
-                        repository.claimPendingReaderDataForBook(entity.uri, entity.fileName)
+                        repository.claimPendingReaderDataForBook(
+                            epubUri = entity.uri,
+                            fileName = entity.fileName,
+                            displayTitle = entity.displayTitle,
+                            mediaTitle = entity.seriesTitle
+                        )
                     }
                 }
             }
@@ -451,29 +501,49 @@ object LocalBookTreeScanner {
                 async {
                     sem.withPermit {
                         runCatching {
-                            val coverPath = NativeEpubParser.extractCoverOnlyFast(appContext, epubUri)
+                            val meta = NativeEpubParser.extractOpfMetaAndCoverFast(appContext, epubUri)
+                            val coverPath = meta.coverPath
                             if (!coverPath.isNullOrBlank()) {
                                 com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(coverPath)
-                                val current = repository.getMediaByIdOnce(mediaId)
-                                val epubRow = repository.getLocalEpubByUri(epubUri)
-                                var shouldFlush = false
-                                synchronized(batchLock) {
-                                    if (current != null && current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank()) {
+                            }
+                            val current = repository.getMediaByIdOnce(mediaId)
+                            val epubRow = repository.getLocalEpubByUri(epubUri)
+                            var shouldFlush = false
+                            synchronized(batchLock) {
+                                if (current != null) {
+                                    val fileStem = epubRow?.fileName?.substringBeforeLast('.')?.trim().orEmpty()
+                                    val shouldUpdateTitle = !meta.title.isNullOrBlank() &&
+                                        current.isCustomEntry &&
+                                        current.title.isNotBlank() &&
+                                        (current.title.equals(fileStem, ignoreCase = true) ||
+                                            current.title.equals(epubRow?.displayTitle, ignoreCase = true))
+                                    val nextCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.coverUrl
+                                    val nextCustomCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.customCoverPath
+                                    val nextTitle = if (shouldUpdateTitle) meta.title!! else current.title
+                                    val nextAuthor = if (current.bookAuthor.isNullOrBlank() && !meta.author.isNullOrBlank()) meta.author else current.bookAuthor
+                                    if (nextCover != current.coverUrl || nextCustomCover != current.customCoverPath || nextTitle != current.title || nextAuthor != current.bookAuthor) {
                                         pendingMediaUpdates.add(
                                             current.copy(
-                                                coverUrl = coverPath,
-                                                customCoverPath = coverPath
+                                                title = nextTitle,
+                                                bookAuthor = nextAuthor,
+                                                coverUrl = nextCover,
+                                                customCoverPath = nextCustomCover
                                             )
                                         )
                                     }
-                                    if (epubRow != null && epubRow.coverPath.isNullOrBlank()) {
-                                        pendingEpubUpdates.add(epubRow.copy(coverPath = coverPath))
+                                }
+                                if (epubRow != null) {
+                                    val fileStem = epubRow.fileName.substringBeforeLast('.').trim()
+                                    val nextDisplay = if (!meta.title.isNullOrBlank() && epubRow.displayTitle.equals(fileStem, ignoreCase = true)) meta.title else epubRow.displayTitle
+                                    val nextCover = if (epubRow.coverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else epubRow.coverPath
+                                    if (nextDisplay != epubRow.displayTitle || nextCover != epubRow.coverPath) {
+                                        pendingEpubUpdates.add(epubRow.copy(displayTitle = nextDisplay, coverPath = nextCover))
                                     }
-                                    shouldFlush = pendingMediaUpdates.size >= 16 || pendingEpubUpdates.size >= 16
                                 }
-                                if (shouldFlush) {
-                                    flushBatches()
-                                }
+                                shouldFlush = pendingMediaUpdates.size >= 16 || pendingEpubUpdates.size >= 16
+                            }
+                            if (shouldFlush) {
+                                flushBatches()
                             }
                         }
                     }

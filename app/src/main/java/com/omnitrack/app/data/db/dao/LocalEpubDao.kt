@@ -72,6 +72,9 @@ interface LocalEpubDao {
     @Query("DELETE FROM local_epub_files WHERE folderId = :folderId")
     suspend fun deleteByFolder(folderId: String)
 
+    @Query("DELETE FROM local_epub_files WHERE mediaId = :mediaId")
+    suspend fun deleteByMediaId(mediaId: Long)
+
     @Query("DELETE FROM local_epub_files WHERE uri IN (:uris)")
     suspend fun deleteByUris(uris: List<String>)
 

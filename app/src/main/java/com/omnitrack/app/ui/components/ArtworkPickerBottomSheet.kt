@@ -183,6 +183,7 @@ fun ArtworkPickerBottomSheet(
     englishTitle: String? = null,
     steamAppId: Long? = null,
     openLibraryId: String? = null,
+    hardcoverId: String? = null,
     bookAuthor: String? = null,
     initialCandidates: List<ArtworkCandidate> = emptyList(),
     initialExcludedSources: Set<String> = emptySet(),
@@ -270,6 +271,7 @@ fun ArtworkPickerBottomSheet(
                     englishTitle = englishTitle,
                     steamAppId = steamAppId,
                     openLibraryId = openLibraryId,
+                    hardcoverId = hardcoverId,
                     bookAuthor = bookAuthor,
                     initialCandidates = initialCandidates,
                     onPartialResults = { partial ->

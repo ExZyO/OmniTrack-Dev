@@ -346,7 +346,37 @@ fun ReaderBackupImportScreen(
                             .height(44.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .clickable { onImportMatchingEpubs() },
+                            .clickable {
+                                val targetUri = selectedUri
+                                if (targetUri != null && importResult == null && !isImporting) {
+                                    // Vault bookmarks/highlights/positions/sessions first so newly scanned EPUBs attach them in one pass!
+                                    isImporting = true
+                                    scope.launch {
+                                        runCatching {
+                                            ReaderBackupImporter.executeImport(
+                                                context = context,
+                                                uri = targetUri,
+                                                options = options,
+                                                repository = repository,
+                                                onProgress = { msg, frac ->
+                                                    importStageText = msg
+                                                    importProgress = frac
+                                                }
+                                            )
+                                        }.onSuccess { res ->
+                                            importResult = res
+                                            isImporting = false
+                                            onImportMatchingEpubs()
+                                        }.onFailure { err ->
+                                            scanError = err.message ?: "Import failed"
+                                            isImporting = false
+                                            onImportMatchingEpubs()
+                                        }
+                                    }
+                                } else {
+                                    onImportMatchingEpubs()
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

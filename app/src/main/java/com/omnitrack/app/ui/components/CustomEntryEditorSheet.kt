@@ -237,17 +237,29 @@ fun CustomEntryEditorSheet(
     var synopsis by remember(existingItem?.id) {
         mutableStateOf(existingItem?.synopsis.orEmpty())
     }
+    val initialCoverUrl = remember(existingItem?.id) {
+        existingItem?.coverUrl.orEmpty().trim()
+    }
     var coverUrlInput by remember(existingItem?.id) {
         mutableStateOf(existingItem?.coverUrl.orEmpty())
     }
     var customCoverPath by remember(existingItem?.id) {
         mutableStateOf(existingItem?.customCoverPath)
     }
+    var pickedLocalCover by remember(existingItem?.id) {
+        mutableStateOf(false)
+    }
+    val initialBannerUrl = remember(existingItem?.id) {
+        existingItem?.bannerUrl.orEmpty().trim()
+    }
     var bannerUrlInput by remember(existingItem?.id) {
         mutableStateOf(existingItem?.bannerUrl.orEmpty())
     }
     var customBannerPath by remember(existingItem?.id) {
         mutableStateOf(existingItem?.customBannerPath?.takeIf { it != "NONE" })
+    }
+    var pickedLocalBanner by remember(existingItem?.id) {
+        mutableStateOf(false)
     }
     var manualProtected by remember(existingItem?.id) {
         mutableStateOf(existingItem?.isCustomEntry ?: true)
@@ -299,6 +311,7 @@ fun CustomEntryEditorSheet(
             scope.launch {
                 val saved = coverCache.saveCustomCoverUri(artSaveKey, uri)
                 customCoverPath = saved ?: uri.toString()
+                pickedLocalCover = true
             }
         }
     }
@@ -310,6 +323,7 @@ fun CustomEntryEditorSheet(
             scope.launch {
                 val saved = coverCache.saveCustomBannerUri(artSaveKey, uri)
                 customBannerPath = saved ?: uri.toString()
+                pickedLocalBanner = true
             }
         }
     }
@@ -532,7 +546,11 @@ fun CustomEntryEditorSheet(
 
                         OutlinedTextField(
                             value = coverUrlInput,
-                            onValueChange = { coverUrlInput = it },
+                            onValueChange = {
+                                coverUrlInput = it
+                                pickedLocalCover = false
+                                customCoverPath = null
+                            },
                             label = { Text("Cover URL (optional)") },
                             singleLine = true,
                             colors = fieldColors,
@@ -543,7 +561,11 @@ fun CustomEntryEditorSheet(
 
                 OutlinedTextField(
                     value = bannerUrlInput,
-                    onValueChange = { bannerUrlInput = it },
+                    onValueChange = {
+                        bannerUrlInput = it
+                        pickedLocalBanner = false
+                        customBannerPath = null
+                    },
                     label = { Text("Wide Banner URL (optional)") },
                     singleLine = true,
                     colors = fieldColors,
@@ -946,10 +968,24 @@ fun CustomEntryEditorSheet(
                         coverUrl = "",
                         mediaType = selectedType
                     )
-                    val resolvedCoverUrl = coverUrlInput.trim().ifBlank {
-                        customCoverPath ?: base.coverUrl
+                    val coverUrlTrim = coverUrlInput.trim()
+                    val coverUrlEdited = coverUrlTrim != initialCoverUrl && !pickedLocalCover
+                    val finalCustomCover = if (coverUrlEdited) {
+                        null
+                    } else {
+                        customCoverPath ?: if (coverUrlTrim.isBlank()) null else base.customCoverPath
                     }
-                    val resolvedBannerUrl = bannerUrlInput.trim().takeIf { it.isNotBlank() }
+                    val resolvedCoverUrl = coverUrlTrim.ifBlank {
+                        finalCustomCover ?: base.coverUrl
+                    }
+                    val bannerUrlTrim = bannerUrlInput.trim()
+                    val bannerUrlEdited = bannerUrlTrim != initialBannerUrl && !pickedLocalBanner
+                    val finalCustomBanner = if (bannerUrlEdited) {
+                        null
+                    } else {
+                        customBannerPath ?: if (bannerUrlTrim.isBlank()) null else base.customBannerPath
+                    }
+                    val resolvedBannerUrl = bannerUrlTrim.takeIf { it.isNotBlank() }
                     val updated = base.copy(
                         title = title.trim(),
                         nativeTitle = nativeTitle.trim().takeIf { it.isNotBlank() },
@@ -957,8 +993,8 @@ fun CustomEntryEditorSheet(
                         synopsis = synopsis.trim().takeIf { it.isNotBlank() },
                         coverUrl = resolvedCoverUrl,
                         bannerUrl = resolvedBannerUrl,
-                        customCoverPath = customCoverPath ?: base.customCoverPath,
-                        customBannerPath = customBannerPath ?: base.customBannerPath,
+                        customCoverPath = finalCustomCover,
+                        customBannerPath = finalCustomBanner,
                         mediaType = selectedType,
                         status = selectedStatus,
                         currentProgress = curProg,

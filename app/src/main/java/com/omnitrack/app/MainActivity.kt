@@ -172,6 +172,8 @@ class MainActivity : ComponentActivity() {
                 coroutineScope {
                     launch { runCatching { app.preferenceManager.themeSettings.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.homeHeroSettings.firstOrNull() } }
+                    launch { runCatching { app.preferenceManager.posterCardStyle.firstOrNull() } }
+                    launch { runCatching { app.preferenceManager.combineBooksAndNovels.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.presentationSettings.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.homeRowOrder.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.performanceSettings.firstOrNull() } }

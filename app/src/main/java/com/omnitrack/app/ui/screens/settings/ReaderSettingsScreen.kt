@@ -31,11 +31,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -182,21 +181,25 @@ fun ReaderSettingsScreen(
                 Text("Select", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
 
+            val wholeSp = live.fontSizeSp.toInt().coerceIn(12, 42)
+            val fineTenth = (((live.fontSizeSp - wholeSp) * 10f).roundToInt()).coerceIn(0, 9)
             ReaderSettingsSliderRow(
                 label = "Font Size (1.0 steps)",
-                valueText = "${live.fontSizeSp.roundToInt()} sp",
-                value = live.fontSizeSp.roundToInt().toFloat(),
+                valueText = "$wholeSp sp",
+                value = wholeSp.toFloat(),
                 range = 12f..42f,
-                onChange = { live = live.copy(fontSizeSp = it.roundToInt().toFloat()) },
-                onCommit = { commit(live) }
+                steps = 29,
+                onChange = { live = live.copy(fontSizeSp = it.roundToInt().coerceIn(12, 42) + fineTenth / 10f) },
+                onCommit = { finalVal -> commit(live.copy(fontSizeSp = finalVal.roundToInt().coerceIn(12, 42) + fineTenth / 10f)) }
             )
             ReaderSettingsSliderRow(
                 label = "Font Size Fine-Tune (0.1)",
-                valueText = String.format(Locale.US, "%.1f sp", live.fontSizeSp),
-                value = live.fontSizeSp,
-                range = 12f..42f,
-                onChange = { live = live.copy(fontSizeSp = (it * 10f).roundToInt() / 10f) },
-                onCommit = { commit(live) }
+                valueText = "+0.$fineTenth sp (${String.format(Locale.US, "%.1f", live.fontSizeSp)} sp)",
+                value = fineTenth.toFloat(),
+                range = 0f..9f,
+                steps = 8,
+                onChange = { live = live.copy(fontSizeSp = (wholeSp + it.roundToInt().coerceIn(0, 9) / 10f)) },
+                onCommit = { finalVal -> commit(live.copy(fontSizeSp = (wholeSp + finalVal.roundToInt().coerceIn(0, 9) / 10f))) }
             )
             ReaderSettingsSliderRow(
                 label = "Line Spacing",
@@ -204,7 +207,7 @@ fun ReaderSettingsScreen(
                 value = live.lineHeightMultiplier,
                 range = 1.10f..2.20f,
                 onChange = { live = live.copy(lineHeightMultiplier = (it * 20f).roundToInt() / 20f) },
-                onCommit = { commit(live) }
+                onCommit = { finalVal -> commit(live.copy(lineHeightMultiplier = (finalVal * 20f).roundToInt() / 20f)) }
             )
             ReaderSettingsSliderRow(
                 label = "Paragraph Spacing",
@@ -212,7 +215,7 @@ fun ReaderSettingsScreen(
                 value = live.paragraphSpacingDp,
                 range = 0f..32f,
                 onChange = { live = live.copy(paragraphSpacingDp = it.roundToInt().toFloat()) },
-                onCommit = { commit(live) }
+                onCommit = { finalVal -> commit(live.copy(paragraphSpacingDp = finalVal.roundToInt().toFloat())) }
             )
             ReaderSettingsSliderRow(
                 label = "Side Margins",
@@ -220,7 +223,7 @@ fun ReaderSettingsScreen(
                 value = live.horizontalMarginDp,
                 range = 6f..48f,
                 onChange = { live = live.copy(horizontalMarginDp = it.roundToInt().toFloat()) },
-                onCommit = { commit(live) }
+                onCommit = { finalVal -> commit(live.copy(horizontalMarginDp = finalVal.roundToInt().toFloat())) }
             )
 
             Spacer(Modifier.height(8.dp))
@@ -452,24 +455,24 @@ private fun ReaderSettingsSliderRow(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
     onChange: (Float) -> Unit,
-    onCommit: () -> Unit
+    onCommit: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             Text(valueText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(
+        TappableSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             onValueChangeFinished = onCommit,
             valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-            )
+            steps = steps,
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
         )
     }
 }

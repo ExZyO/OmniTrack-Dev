@@ -109,6 +109,7 @@ class ArtworkWaterfallRepository(
         englishTitle: String? = null,
         steamAppId: Long? = null,
         openLibraryId: String? = null,
+        hardcoverId: String? = null,
         bookAuthor: String? = null,
         comicVineId: Long? = null,
         initialCandidates: List<ArtworkCandidate> = emptyList(),
@@ -120,7 +121,7 @@ class ArtworkWaterfallRepository(
         val coverDisabled = preferenceManager?.getDisabledArtSources(mediaType)?.firstOrNull().orEmpty()
         val bannerPriority = preferenceManager?.getBannerArtSourcePriority(mediaType)?.firstOrNull().orEmpty()
         val bannerDisabled = preferenceManager?.getBannerDisabledArtSources(mediaType)?.firstOrNull().orEmpty()
-        val cacheKey = "${mediaType.name}:${clean.lowercase()}:${anilistId ?: 0}:${malId ?: 0}:${mangadexId.orEmpty()}:${vndbId.orEmpty()}:${englishTitle.orEmpty()}:${steamAppId ?: 0}:${openLibraryId.orEmpty()}:${bookAuthor.orEmpty()}:${coverPriority.joinToString(",").hashCode()}:${coverDisabled.sorted().joinToString(",").hashCode()}:${bannerPriority.joinToString(",").hashCode()}:${bannerDisabled.sorted().joinToString(",").hashCode()}"
+        val cacheKey = "${mediaType.name}:${clean.lowercase()}:${anilistId ?: 0}:${malId ?: 0}:${mangadexId.orEmpty()}:${vndbId.orEmpty()}:${englishTitle.orEmpty()}:${steamAppId ?: 0}:${openLibraryId.orEmpty()}:${hardcoverId.orEmpty()}:${bookAuthor.orEmpty()}:${coverPriority.joinToString(",").hashCode()}:${coverDisabled.sorted().joinToString(",").hashCode()}:${bannerPriority.joinToString(",").hashCode()}:${bannerDisabled.sorted().joinToString(",").hashCode()}"
 
         fun normalizeSource(name: String): String = name.trim().lowercase()
             .removeSuffix(" graphql")
@@ -400,14 +401,18 @@ class ArtworkWaterfallRepository(
                 }
 
                 MediaType.BOOK -> {
-                    launchProvider("AppleBooks") { fetchAppleBooksCovers(title, bookAuthor) }
-                    launchProvider("OpenLibrary") { fetchOpenLibraryEditionCovers(title, openLibraryId) }
-                    launchProvider("Wikimedia") { fetchWikimediaBookIllustrations(title, bookAuthor) }
+                    launchProvider("AppleBooks") { fetchAppleBooksCovers(clean, bookAuthor) }
+                    launchProvider("OpenLibrary") { fetchOpenLibraryEditionCovers(clean, openLibraryId) }
+                    launchProvider("Wikimedia") { fetchWikimediaBookIllustrations(clean, bookAuthor) }
                     val hcToken = com.omnitrack.app.data.sync.TrackerTokenManager.cachedHardcoverToken
                     if (hcToken.isNotBlank()) {
-                        launchProvider("Hardcover") { fetchHardcoverBookArt(title, bookAuthor, hcToken) }
+                        launchProvider("Hardcover") { fetchHardcoverBookArt(clean, bookAuthor, hcToken, hardcoverId) }
                     }
-                    launchProvider("GoogleBooks") { fetchGoogleBooksCovers(title) }
+                    launchProvider("GoogleBooks") { fetchGoogleBooksCovers(clean) }
+                    // Supplemental Light Novel / Web Novel providers so bound LNs imported as Books still find high-res art
+                    launchProvider("AniList") { fetchAniListCovers(clean, isAnime = false) }
+                    launchProvider("Bangumi") { fetchBangumiCovers(clean, type = 1) }
+                    launchProvider("MangaDex") { fetchMangaDexCovers(clean) }
                 }
 
                 MediaType.COMIC -> {
@@ -486,7 +491,7 @@ class ArtworkWaterfallRepository(
         }
 
         val normalized = synchronized(lock) { sortForType(accumulated.values.toList()) }
-        if (normalized.isNotEmpty()) {
+        if (normalized.any { !it.sourceName.equals("Default", ignoreCase = true) }) {
             candidateCache[cacheKey] = normalized
         }
         normalized
@@ -2126,20 +2131,24 @@ class ArtworkWaterfallRepository(
     private suspend fun fetchHardcoverBookArt(
         title: String,
         bookAuthor: String?,
-        token: String
+        token: String,
+        hardcoverId: String? = null
     ): List<ArtworkCandidate> {
         return try {
             val details = com.omnitrack.app.data.enrichment.HardcoverApiClient(client)
-                .fetchBookDetails(token, null, title, bookAuthor) ?: return emptyList()
-            val cov = details.coverUrl?.takeIf { it.isNotBlank() } ?: return emptyList()
-            listOf(
+                .fetchBookDetails(token, hardcoverId, title, bookAuthor) ?: return emptyList()
+            val urls = buildList {
+                details.editionCoverUrls.forEach { if (it.isNotBlank()) add(it) }
+                details.coverUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }.distinct()
+            urls.mapIndexed { idx, rawUrl ->
                 ArtworkCandidate(
-                    url = LosslessCoverMapper.toLosslessUrl(cov),
+                    url = LosslessCoverMapper.toLosslessUrl(rawUrl),
                     sourceName = "Hardcover",
-                    description = details.title,
+                    description = if (idx == 0) details.title else "${details.title} (Edition ${idx + 1})",
                     isBanner = false
                 )
-            )
+            }
         } catch (_: Exception) {
             emptyList()
         }

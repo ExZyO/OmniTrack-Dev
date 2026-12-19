@@ -72,6 +72,12 @@ interface LibraryGroupDao {
     @Query("DELETE FROM library_groups WHERE id = :groupId")
     suspend fun deleteGroupById(groupId: Long)
 
+    @Query("SELECT id FROM library_groups WHERE parentGroupId = :parentId")
+    suspend fun getChildGroupIdsOnce(parentId: Long): List<Long>
+
+    @Query("DELETE FROM library_groups WHERE parentGroupId = :parentId")
+    suspend fun deleteChildGroups(parentId: Long)
+
     @Query("DELETE FROM library_groups")
     suspend fun deleteAllGroups()
 
@@ -107,7 +113,6 @@ interface LibraryGroupDao {
         orderedMediaIds.forEachIndexed { idx, mediaId ->
             updateMemberSortOrder(groupId, mediaId, idx)
         }
-        touchGroup(groupId)
     }
 
     @Transaction

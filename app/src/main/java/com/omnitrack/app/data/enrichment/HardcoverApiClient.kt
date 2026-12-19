@@ -47,7 +47,8 @@ data class HardcoverBookDetails(
     val moods: List<String> = emptyList(),
     val genres: List<String> = emptyList(),
     val contentWarnings: List<String> = emptyList(),
-    val isbn13: String? = null
+    val isbn13: String? = null,
+    val editionCoverUrls: List<String> = emptyList()
 )
 
 data class HardcoverUserBookRecord(
@@ -314,6 +315,7 @@ class HardcoverApiClient(
                   books(where: {id: {_eq: ${'$'}id}}, limit: 1) {
                     id title slug pages audio_seconds release_year rating ratings_count description
                     image { url }
+                    editions(limit: 12) { image { url } }
                     contributions(limit: 3) { author { name } }
                     book_series(limit: 1) { position series { name books_count } }
                     cached_tags
@@ -344,6 +346,7 @@ class HardcoverApiClient(
                   books(where: {id: {_in: ${'$'}ids}}) {
                     id title slug pages audio_seconds release_year rating ratings_count description
                     image { url }
+                    editions(limit: 12) { image { url } }
                     contributions(limit: 3) { author { name } }
                     book_series(limit: 1) { position series { name books_count } }
                     cached_tags
@@ -397,6 +400,10 @@ class HardcoverApiClient(
             t.obj()?.get("tag").str()?.let { warnings.add(it) }
         }
 
+        val editionCovers = match["editions"].arr()?.mapNotNull { ed ->
+            ed.obj()?.get("image")?.obj()?.get("url").str()?.takeIf { it.isNotBlank() }
+        }?.distinct().orEmpty()
+
         HardcoverBookDetails(
             hardcoverId = resolvedId,
             title = resolvedTitle,
@@ -414,7 +421,8 @@ class HardcoverApiClient(
             seriesBooksCount = seriesObj?.get("books_count").intVal(),
             moods = moods.distinct().take(10),
             genres = genres.distinct().take(10),
-            contentWarnings = warnings.distinct().take(6)
+            contentWarnings = warnings.distinct().take(6),
+            editionCoverUrls = editionCovers
         )
     }
 
