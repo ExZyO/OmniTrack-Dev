@@ -66,16 +66,15 @@ jobs:
             -Pkotlin.compiler.execution.strategy=in-process \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+ExitOnOutOfMemoryError" &
           GPID=$!
-          for i in $(seq 1 36); do
+          for i in $(seq 1 24); do
             if ! kill -0 $GPID 2>/dev/null; then break; fi
             sleep 10
-            if [ "$i" -eq 36 ]; then
-              echo "=== WATCHDOG: 6m elapsed in testDebugUnitTest, dumping memory & threads ==="
-              free -m || true
-              jps -lv || true
+            if [ "$i" -eq 24 ]; then
+              echo "=== WATCHDOG: 4m elapsed in testDebugUnitTest, dumping hot Kotlin threads ==="
               for p in $(jps -q); do
-                echo "--- jstack $p ---"
-                jstack $p | head -n 160 || true
+                echo "--- PID $p ---"
+                ps -L -p $p -o tid,pcpu,comm --sort=-pcpu | head -n 8 || true
+                jstack $p | awk 'BEGIN{RS="\n\n"; ORS="\n\n"} /org\.jetbrains\.kotlin|androidx\.compose|Execution worker|KotlinCompile/ {print}' | head -n 260 || true
               done
               kill -9 $GPID 2>/dev/null || true
               exit 1
