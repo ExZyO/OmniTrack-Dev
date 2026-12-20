@@ -294,7 +294,10 @@ private fun resolveBlockHighlightsForText(
             }
         }
     }
-    return list
+    return list.sortedWith(
+        compareByDescending<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
+            .thenBy { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
+    )
 }
 
 private fun findExactHighlightAt(
@@ -440,7 +443,7 @@ fun ReaderChapterBlockItem(
                                 hasNote ->
                                     SpanStyle(background = hlColor.copy(alpha = 0.42f), textDecoration = TextDecoration.Underline)
                                 else ->
-                                    SpanStyle(background = hlColor.copy(alpha = 0.48f))
+                                    SpanStyle(background = hlColor.copy(alpha = 0.44f))
                             }
                             addStyle(spanStyle, s, e)
                         }
@@ -497,7 +500,7 @@ fun ReaderChapterBlockItem(
                                 "UNDERLINE" -> SpanStyle(textDecoration = TextDecoration.Underline, color = selColor, background = selColor.copy(alpha = 0.14f))
                                 "WAVY" -> SpanStyle(color = selColor, background = selColor.copy(alpha = 0.12f))
                                 "STRIKE" -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = selColor, background = selColor.copy(alpha = 0.14f))
-                                else -> SpanStyle(background = selColor.copy(alpha = 0.52f), color = Color.White)
+                                else -> SpanStyle(background = selColor.copy(alpha = 0.78f), color = Color.White)
                             }
                             addStyle(spanStyle, s, e)
                         }
@@ -630,17 +633,6 @@ fun ReaderChapterBlockItem(
                                 if (headingText.isBlank()) return@detectTapGestures
                                 val charIdx = resolveCharIndexFromTouch(l, pressPos, headingText.length)
                                     .coerceIn(0, (headingText.length - 1).coerceAtLeast(0))
-                                val existingHit = findExactHighlightAt(latestHeadingHighlights, charIdx)
-                                if (existingHit != null) {
-                                    val startBox = runCatching {
-                                        l.getBoundingBox(existingHit.startOffset.coerceIn(0, (headingText.length - 1).coerceAtLeast(0)))
-                                    }.getOrNull()
-                                    val anchor = if (startBox != null) {
-                                        headingRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                                    } else headingRootPos + pressPos
-                                    latestHeadingOnSelectHl(existingHit.entity, existingHit.startOffset, existingHit.endOffset, headingText, anchor)
-                                    return@detectTapGestures
-                                }
                                 val (selStart, selEnd) = findWordBoundsAt(headingText, charIdx)
                                 val startBox = runCatching { l.getBoundingBox(selStart.coerceIn(0, (headingText.length - 1).coerceAtLeast(0))) }.getOrNull()
                                 val anchor = if (startBox != null) {
@@ -927,68 +919,43 @@ fun ReaderChapterBlockItem(
                                 val annLen = latestAnnotated.length.coerceAtLeast(1)
                                 val startChar = resolveCharIndexFromTouch(layout, downPos, annLen)
                                 val rawIdx = (startChar - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
-                                val existingHit = findExactHighlightAt(latestResolvedHighlights, rawIdx)
-                                val dragAnchorStart: Int
-                                val dragAnchorEnd: Int
-                                var awaitingExpandAfterHighlight = false
-                                if (existingHit != null) {
-                                    val startBox = runCatching {
-                                        layout.getBoundingBox((existingHit.startOffset + offsetShift).coerceIn(0, annLen - 1))
-                                    }.getOrNull()
-                                    val anchor = if (startBox != null) {
-                                        textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                                    } else textRootPos + downPos
-                                    latestOnSelectExistingHighlight(
-                                        existingHit.entity,
-                                        existingHit.startOffset,
-                                        existingHit.endOffset,
-                                        effectiveBlock.text,
-                                        anchor
-                                    )
-                                    dragAnchorStart = existingHit.startOffset
-                                    dragAnchorEnd = existingHit.endOffset
-                                    awaitingExpandAfterHighlight = true
+                                // Long-press fired! Select word at finger (even inside an existing highlight for independent sub-selection & color layering!)
+                                val layout = textLayoutResult ?: return@awaitEachGesture
+                                if (effectiveBlock.text.isBlank()) return@awaitEachGesture
+                                val annLen = latestAnnotated.length.coerceAtLeast(1)
+                                val startChar = resolveCharIndexFromTouch(layout, downPos, annLen)
+                                val rawIdx = (startChar - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
+                                val (wordStart, wordEnd) = findWordBoundsAt(effectiveBlock.text, rawIdx)
+                                val startBox = runCatching {
+                                    layout.getBoundingBox((wordStart + offsetShift).coerceIn(0, annLen - 1))
+                                }.getOrNull()
+                                val anchor = if (startBox != null) {
+                                    textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
                                 } else {
-                                    val (wordStart, wordEnd) = findWordBoundsAt(effectiveBlock.text, rawIdx)
-                                    val startBox = runCatching {
-                                        layout.getBoundingBox((wordStart + offsetShift).coerceIn(0, annLen - 1))
-                                    }.getOrNull()
-                                    val anchor = if (startBox != null) {
-                                        textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top)
-                                    } else {
-                                        textRootPos + downPos
-                                    }
-                                    val initialSel = ActiveInPlaceSelection(
-                                        blockIndex = blockIndex,
-                                        paragraphText = effectiveBlock.text,
-                                        startOffset = wordStart,
-                                        endOffset = wordEnd,
-                                        style = "HIGHLIGHT",
-                                        colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
-                                        existingHighlight = null,
-                                        anchorOffset = anchor
-                                    )
-                                    latestOnStartSelection(initialSel)
-                                    dragAnchorStart = wordStart
-                                    dragAnchorEnd = wordEnd
+                                    textRootPos + downPos
                                 }
+                                val initialSel = ActiveInPlaceSelection(
+                                    blockIndex = blockIndex,
+                                    paragraphText = effectiveBlock.text,
+                                    startOffset = wordStart,
+                                    endOffset = wordEnd,
+                                    style = "HIGHLIGHT",
+                                    colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
+                                    existingHighlight = null,
+                                    anchorOffset = anchor
+                                )
+                                latestOnStartSelection(initialSel)
+                                val dragAnchorStart = wordStart
+                                val dragAnchorEnd = wordEnd
 
-                                // Track smooth multi-paragraph expansion while finger stays down (only after slop if starting on existing highlight)
-                                if (!awaitingExpandAfterHighlight) {
-                                    latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
-                                }
+                                // Track smooth multi-paragraph expansion while finger stays down
+                                latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
                                 try {
                                     while (true) {
                                         val ev = awaitPointerEvent()
                                         val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!change.pressed) break
                                         change.consume()
-                                        if (awaitingExpandAfterHighlight) {
-                                            if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) <= touchSlop) {
-                                                continue
-                                            }
-                                            awaitingExpandAfterHighlight = false
-                                        }
                                         val curSel = latestSelection ?: continue
                                         val rootTouch = textRootPos + change.position
                                         latestOnLongPressDragStateChange?.invoke(true, rootTouch)
@@ -1669,7 +1636,7 @@ private fun buildParagraphAnnotatedString(
                         end = e
                     )
                     else -> addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = 0.48f)),
+                        SpanStyle(background = hlColor.copy(alpha = 0.44f)),
                         start = s,
                         end = e
                     )
@@ -1744,7 +1711,7 @@ private fun buildParagraphAnnotatedString(
                         background = selColor.copy(alpha = 0.14f)
                     )
                     else -> SpanStyle(
-                        background = selColor.copy(alpha = 0.52f),
+                        background = selColor.copy(alpha = 0.78f),
                         color = Color.White
                     )
                 }
@@ -1943,7 +1910,7 @@ private fun ReaderStyledBoxBlock(
                         hasNote ->
                             addStyle(SpanStyle(background = hlColor.copy(alpha = 0.42f), textDecoration = TextDecoration.Underline), s, e)
                         else ->
-                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.48f)), s, e)
+                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.44f)), s, e)
                     }
                 }
             }
@@ -2000,7 +1967,7 @@ private fun ReaderStyledBoxBlock(
                         "UNDERLINE" -> SpanStyle(textDecoration = TextDecoration.Underline, color = selColor, background = selColor.copy(alpha = 0.14f))
                         "WAVY" -> SpanStyle(color = selColor, background = selColor.copy(alpha = 0.12f))
                         "STRIKE" -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = selColor, background = selColor.copy(alpha = 0.14f))
-                        else -> SpanStyle(background = selColor.copy(alpha = 0.52f), color = Color.White)
+                        else -> SpanStyle(background = selColor.copy(alpha = 0.78f), color = Color.White)
                     }
                     addStyle(selSpan, s, e)
                 }
@@ -2204,51 +2171,30 @@ private fun ReaderStyledBoxBlock(
                         val layout = textLayoutResult ?: return@awaitEachGesture
                         val annLen = latestAnnotated.length.coerceAtLeast(1)
                         val startChar = resolveCharIndexFromTouch(layout, downPos, annLen).coerceIn(0, (combinedText.length - 1).coerceAtLeast(0))
-                        val existingHit = findExactHighlightAt(latestResolvedHighlights, startChar)
-                        val dragAnchorStart: Int
-                        val dragAnchorEnd: Int
-                        var awaitingExpandAfterHighlight = false
-                        if (existingHit != null) {
-                            val startBox = runCatching { layout.getBoundingBox(existingHit.startOffset.coerceIn(0, annLen - 1)) }.getOrNull()
-                            val anchor = if (startBox != null) textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else textRootPos + downPos
-                            latestOnSelectExistingHighlight(existingHit.entity, existingHit.startOffset, existingHit.endOffset, combinedText, anchor)
-                            dragAnchorStart = existingHit.startOffset
-                            dragAnchorEnd = existingHit.endOffset
-                            awaitingExpandAfterHighlight = true
-                        } else {
-                            val (wordStart, wordEnd) = findWordBoundsAt(combinedText, startChar)
-                            val startBox = runCatching { layout.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
-                            val anchor = if (startBox != null) textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else textRootPos + downPos
-                            latestOnStartSelection(
-                                ActiveInPlaceSelection(
-                                    blockIndex = blockIndex,
-                                    paragraphText = combinedText,
-                                    startOffset = wordStart,
-                                    endOffset = wordEnd,
-                                    style = "HIGHLIGHT",
-                                    colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
-                                    existingHighlight = null,
-                                    anchorOffset = anchor
-                                )
+                        val (wordStart, wordEnd) = findWordBoundsAt(combinedText, startChar)
+                        val startBox = runCatching { layout.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                        val anchor = if (startBox != null) textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else textRootPos + downPos
+                        latestOnStartSelection(
+                            ActiveInPlaceSelection(
+                                blockIndex = blockIndex,
+                                paragraphText = combinedText,
+                                startOffset = wordStart,
+                                endOffset = wordEnd,
+                                style = "HIGHLIGHT",
+                                colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
+                                existingHighlight = null,
+                                anchorOffset = anchor
                             )
-                            dragAnchorStart = wordStart
-                            dragAnchorEnd = wordEnd
-                        }
-                        if (!awaitingExpandAfterHighlight) {
-                            latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
-                        }
+                        )
+                        val dragAnchorStart = wordStart
+                        val dragAnchorEnd = wordEnd
+                        latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
                         try {
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
                                 change.consume()
-                                if (awaitingExpandAfterHighlight) {
-                                    if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) <= touchSlop) {
-                                        continue
-                                    }
-                                    awaitingExpandAfterHighlight = false
-                                }
                                 val curSel = latestSelection ?: continue
                                 val rootTouch = textRootPos + change.position
                                 latestOnLongPressDragStateChange?.invoke(true, rootTouch)

@@ -239,6 +239,10 @@ fun ReaderJumpBarHost(
                         ftsHit ?: adj.chapterIndex
                     } else adj.chapterIndex
                     if (targetCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(targetCh) }
+                    if (adj.blockIndex == 0) {
+                        if (targetCh + 1 in activeSession.chapters.indices) runCatching { activeSession.loadChapter(targetCh + 1) }
+                        if (targetCh - 1 in activeSession.chapters.indices) runCatching { activeSession.loadChapter(targetCh - 1) }
+                    }
                 }
             }
         }
@@ -315,7 +319,16 @@ fun ReaderJumpBarHost(
                         activeMatchEnd = loc?.endOffset ?: -1
                     )
                 )
-                onActiveJumpJobChange(scope.launch { listState.scrollToItem(destBlk, 0) })
+                onActiveJumpJobChange(
+                    scope.launch {
+                        val dist = kotlin.math.abs(destBlk - listState.firstVisibleItemIndex)
+                        if (dist <= 24) {
+                            listState.animateScrollToItem(destBlk, 0)
+                        } else {
+                            listState.scrollToItem(destBlk, 0)
+                        }
+                    }
+                )
                 prefetchAroundJumpIndex(curSes, nextIdx)
                 return
             }
@@ -370,7 +383,12 @@ fun ReaderJumpBarHost(
                 onFlashJumpBlock(null)
                 onActiveJumpJobChange(
                     scope.launch {
-                        listState.scrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                        val dist = kotlin.math.abs(safeBlk - listState.firstVisibleItemIndex)
+                        if (dist <= 24) {
+                            listState.animateScrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                        } else {
+                            listState.scrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                        }
                         onFlashJumpBlock(target.chapterIndex to safeBlk)
                     }
                 )

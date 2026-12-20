@@ -37,7 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -152,6 +156,10 @@ fun ReaderCanvasHost(
     onTapHighlight: (highlight: ReaderHighlightEntity, hitBlockIdx: Int, hitStart: Int, hitEnd: Int, blockText: String, anchorOffset: Offset) -> Unit,
     onSelectExistingHighlight: (highlight: ReaderHighlightEntity, hitBlockIdx: Int, hitStart: Int, hitEnd: Int, blockText: String, anchorOffset: Offset) -> Unit,
     onStartSelection: (ActiveInPlaceSelection) -> Unit,
+    onBeginTtsFingerScrub: () -> Unit = {},
+    onMoveTtsFingerScrub: (blockIndex: Int, charOffset: Int) -> Boolean = { _, _ -> false },
+    onCommitTtsFingerScrub: () -> Unit = {},
+    onTtsScrubEdgePosChange: (Offset?) -> Unit = {},
     onToggleBookmark: () -> Unit,
     onOpenIllustration: (filePath: String) -> Unit,
     prefManager: PreferenceManager,
@@ -172,12 +180,24 @@ fun ReaderCanvasHost(
     val latestSelection by rememberUpdatedState(activeSelection)
     val latestTtsActive by rememberUpdatedState(ttsState.isActive)
     val latestTtsLocked by rememberUpdatedState(isTtsScreenLocked)
+    val latestBeginTtsScrub by rememberUpdatedState(onBeginTtsFingerScrub)
+    val latestMoveTtsScrub by rememberUpdatedState(onMoveTtsFingerScrub)
+    val latestCommitTtsScrub by rememberUpdatedState(onCommitTtsFingerScrub)
+    val latestTtsScrubEdgeChange by rememberUpdatedState(onTtsScrubEdgePosChange)
+    var canvasRootPos by remember { mutableStateOf(Offset.Zero) }
+    var localCanvasHeightPx by remember { mutableFloatStateOf(0f) }
+    val latestCanvasRootPos by rememberUpdatedState(canvasRootPos)
+    val latestLocalCanvasHeight by rememberUpdatedState(localCanvasHeightPx)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                onCanvasBoundsChanged(coords.positionInRoot().y, coords.size.height.toFloat())
+                val pos = coords.positionInRoot()
+                val h = coords.size.height.toFloat()
+                canvasRootPos = pos
+                localCanvasHeightPx = h
+                onCanvasBoundsChanged(pos.y, h)
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -203,126 +223,170 @@ fun ReaderCanvasHost(
                     var lockMode = 0 // 0=undecided, 1=horizontal_chapter, 2=vertical_passthrough
                     var dragX = 0f
                     var crossedSwipeThreshold = false
+                    var isFingerScrubbingTts = false
                     velocityTracker.resetTracking()
                     velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
 
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (latestTtsLocked) {
-                            if (event.changes.none { it.pressed }) break
-                            continue
-                        }
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.size > maxPointers) maxPointers = pressed.size
-
-                        if (pressed.size >= 2) {
-                            val z = event.calculateZoom()
-                            if (z != 1f && !z.isNaN()) {
-                                didPinch = true
-                                lockMode = 2
-                                zoomAccum *= z
-                                var curSize = latestSettings.fontSizeSp.roundToInt()
-                                var changed = false
-                                while (zoomAccum >= 1.06f) {
-                                    zoomAccum /= 1.06f
-                                    val next = (curSize + 1).coerceIn(12, 42)
-                                    if (next != curSize) { curSize = next; changed = true }
-                                }
-                                while (zoomAccum <= 0.94f) {
-                                    zoomAccum /= 0.94f
-                                    val next = (curSize - 1).coerceIn(12, 42)
-                                    if (next != curSize) { curSize = next; changed = true }
-                                }
-                                onPinchHudFontSizeChange(curSize)
-                                if (changed) {
-                                    onUpdateLiveSettings(latestSettings.copy(fontSizeSp = curSize.toFloat()))
-                                }
-                                event.changes.forEach { it.consume() }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (latestTtsLocked) {
+                                if (event.changes.none { it.pressed }) break
+                                continue
                             }
-                        } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && !latestTtsActive && latestSettings.chapterSwipeToSwitch) {
-                            val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
-                            if (change.changedToUpIgnoreConsumed()) {
-                                if (lockMode == 1) {
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size > maxPointers) maxPointers = pressed.size
+
+                            if (pressed.size >= 2) {
+                                if (isFingerScrubbingTts) {
+                                    isFingerScrubbingTts = false
+                                    latestTtsScrubEdgeChange(null)
+                                    latestCommitTtsScrub()
+                                }
+                                val z = event.calculateZoom()
+                                if (z != 1f && !z.isNaN()) {
+                                    didPinch = true
+                                    lockMode = 2
+                                    zoomAccum *= z
+                                    var curSize = latestSettings.fontSizeSp.roundToInt()
+                                    var changed = false
+                                    while (zoomAccum >= 1.06f) {
+                                        zoomAccum /= 1.06f
+                                        val next = (curSize + 1).coerceIn(12, 42)
+                                        if (next != curSize) { curSize = next; changed = true }
+                                    }
+                                    while (zoomAccum <= 0.94f) {
+                                        zoomAccum /= 0.94f
+                                        val next = (curSize - 1).coerceIn(12, 42)
+                                        if (next != curSize) { curSize = next; changed = true }
+                                    }
+                                    onPinchHudFontSizeChange(curSize)
+                                    if (changed) {
+                                        onUpdateLiveSettings(latestSettings.copy(fontSizeSp = curSize.toFloat()))
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } else if (latestTtsActive && maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null) {
+                                val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    if (isFingerScrubbingTts) {
+                                        change.consume()
+                                        isFingerScrubbingTts = false
+                                        latestTtsScrubEdgeChange(null)
+                                        latestCommitTtsScrub()
+                                    }
+                                    break
+                                }
+                                val dx = change.position.x - firstDown.position.x
+                                val dy = change.position.y - firstDown.position.y
+                                if (!isFingerScrubbingTts && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                                    isFingerScrubbingTts = true
+                                    latestBeginTtsScrub()
+                                }
+                                if (isFingerScrubbingTts) {
                                     change.consume()
-                                    val vx = velocityTracker.calculateVelocity().x
-                                    val s = latestSession
-                                    val now = System.currentTimeMillis()
-                                    val canGoNext = latestChapterIndex < s.chapters.lastIndex
-                                    val canGoPrev = latestChapterIndex > 0
-                                    val triggerNext = canGoNext && (dragX <= -distThresholdPx || (dragX <= -flickMinDistPx && vx <= -flickVelPx))
-                                    val triggerPrev = canGoPrev && (dragX >= distThresholdPx || (dragX >= flickMinDistPx && vx >= flickVelPx))
-                                    if (now - lastChapterSwitchMsProvider() > 400L && (triggerNext || triggerPrev)) {
-                                        onLastChapterSwitchMsChange(now)
-                                        if (!crossedSwipeThreshold) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        val targetIdx = if (triggerNext) latestChapterIndex + 1 else latestChapterIndex - 1
-                                        val outDir = if (triggerNext) -exitSlidePx else exitSlidePx
-                                        val inStart = if (triggerNext) enterSlidePx else -enterSlidePx
-                                        scope.launch {
-                                            launch {
-                                                swipeOffsetX.animateTo(
-                                                    outDir,
+                                    val rootPos = latestCanvasRootPos + change.position
+                                    latestTtsScrubEdgeChange(rootPos)
+                                    val hit = selectionRegistry.resolveCharAtRootPos(
+                                        rootPos = rootPos,
+                                        fallbackBlockIndex = listState.firstVisibleItemIndex,
+                                        viewportTop = latestCanvasRootPos.y,
+                                        viewportBottom = latestCanvasRootPos.y + latestLocalCanvasHeight
+                                    )
+                                    if (hit != null && latestMoveTtsScrub(hit.first, hit.second)) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && !latestTtsActive && latestSettings.chapterSwipeToSwitch) {
+                                val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    if (lockMode == 1) {
+                                        change.consume()
+                                        val vx = velocityTracker.calculateVelocity().x
+                                        val s = latestSession
+                                        val now = System.currentTimeMillis()
+                                        val canGoNext = latestChapterIndex < s.chapters.lastIndex
+                                        val canGoPrev = latestChapterIndex > 0
+                                        val triggerNext = canGoNext && (dragX <= -distThresholdPx || (dragX <= -flickMinDistPx && vx <= -flickVelPx))
+                                        val triggerPrev = canGoPrev && (dragX >= distThresholdPx || (dragX >= flickMinDistPx && vx >= flickVelPx))
+                                        if (now - lastChapterSwitchMsProvider() > 400L && (triggerNext || triggerPrev)) {
+                                            onLastChapterSwitchMsChange(now)
+                                            if (!crossedSwipeThreshold) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            val targetIdx = if (triggerNext) latestChapterIndex + 1 else latestChapterIndex - 1
+                                            val outDir = if (triggerNext) -exitSlidePx else exitSlidePx
+                                            val inStart = if (triggerNext) enterSlidePx else -enterSlidePx
+                                            scope.launch {
+                                                launch {
+                                                    swipeOffsetX.animateTo(
+                                                        outDir,
+                                                        tween(durationMillis = 110, easing = FastOutLinearInEasing)
+                                                    )
+                                                }
+                                                swipeAlpha.animateTo(
+                                                    0f,
                                                     tween(durationMillis = 110, easing = FastOutLinearInEasing)
                                                 )
-                                            }
-                                            swipeAlpha.animateTo(
-                                                0f,
-                                                tween(durationMillis = 110, easing = FastOutLinearInEasing)
-                                            )
-                                            onNavigateToChapter(targetIdx, 0, 0, false)
-                                            swipeOffsetX.snapTo(inStart)
-                                            launch {
-                                                swipeOffsetX.animateTo(
-                                                    0f,
+                                                onNavigateToChapter(targetIdx, 0, 0, false)
+                                                swipeOffsetX.snapTo(inStart)
+                                                launch {
+                                                    swipeOffsetX.animateTo(
+                                                        0f,
+                                                        tween(durationMillis = 165, easing = FastOutSlowInEasing)
+                                                    )
+                                                }
+                                                swipeAlpha.animateTo(
+                                                    1f,
                                                     tween(durationMillis = 165, easing = FastOutSlowInEasing)
                                                 )
                                             }
-                                            swipeAlpha.animateTo(
-                                                1f,
-                                                tween(durationMillis = 165, easing = FastOutSlowInEasing)
-                                            )
-                                        }
-                                    } else {
-                                        scope.launch {
-                                            swipeOffsetX.animateTo(
-                                                0f,
-                                                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-                                            )
+                                        } else {
+                                            scope.launch {
+                                                swipeOffsetX.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                                )
+                                            }
                                         }
                                     }
+                                    break
                                 }
-                                break
+                                val dx = change.position.x - firstDown.position.x
+                                val dy = change.position.y - firstDown.position.y
+                                if (lockMode == 0) {
+                                    if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f) {
+                                        lockMode = 1
+                                    } else if (abs(dy) > touchSlop * 1.2f) {
+                                        lockMode = 2
+                                    }
+                                }
+                                if (lockMode == 1) {
+                                    change.consume()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    val s = latestSession
+                                    val hasTarget = (dx < 0f && latestChapterIndex < s.chapters.lastIndex) ||
+                                        (dx > 0f && latestChapterIndex > 0)
+                                    dragX = if (hasTarget) dx * 0.48f else dx * 0.14f
+                                    val nowCrossed = hasTarget && abs(dragX) >= distThresholdPx
+                                    if (nowCrossed && !crossedSwipeThreshold) {
+                                        crossedSwipeThreshold = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (!nowCrossed && crossedSwipeThreshold) {
+                                        crossedSwipeThreshold = false
+                                    }
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        swipeOffsetX.snapTo(dragX)
+                                    }
+                                }
                             }
-                            val dx = change.position.x - firstDown.position.x
-                            val dy = change.position.y - firstDown.position.y
-                            if (lockMode == 0) {
-                                if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f) {
-                                    lockMode = 1
-                                } else if (abs(dy) > touchSlop * 1.2f) {
-                                    lockMode = 2
-                                }
-                            }
-                            if (lockMode == 1) {
-                                change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val s = latestSession
-                                val hasTarget = (dx < 0f && latestChapterIndex < s.chapters.lastIndex) ||
-                                    (dx > 0f && latestChapterIndex > 0)
-                                dragX = if (hasTarget) dx * 0.48f else dx * 0.14f
-                                val nowCrossed = hasTarget && abs(dragX) >= distThresholdPx
-                                if (nowCrossed && !crossedSwipeThreshold) {
-                                    crossedSwipeThreshold = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                } else if (!nowCrossed && crossedSwipeThreshold) {
-                                    crossedSwipeThreshold = false
-                                }
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    swipeOffsetX.snapTo(dragX)
-                                }
-                            }
+                            if (event.changes.none { it.pressed }) break
                         }
-                        if (event.changes.none { it.pressed }) break
+                    } finally {
+                        if (isFingerScrubbingTts) {
+                            latestTtsScrubEdgeChange(null)
+                            latestCommitTtsScrub()
+                        }
                     }
 
                     if (didPinch) {
@@ -350,7 +414,7 @@ fun ReaderCanvasHost(
         CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
             LazyColumn(
                 state = listState,
-                userScrollEnabled = !isTtsScreenLocked,
+                userScrollEnabled = !ttsState.isActive,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {

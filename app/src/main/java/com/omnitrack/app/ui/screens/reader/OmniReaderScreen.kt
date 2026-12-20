@@ -192,6 +192,8 @@ fun OmniReaderScreen(
     var showTtsConfirmDialog by remember { mutableStateOf(false) }
     var showTtsControls by remember { mutableStateOf(false) }
     var isTtsScreenLocked by remember { mutableStateOf(false) }
+    var isTtsFingerScrubbing by remember { mutableStateOf(false) }
+    var ttsScrubEdgeRootPos by remember { mutableStateOf<Offset?>(null) }
     var pendingTtsAutoContinue by remember { mutableStateOf(false) }
     var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
     var viewerNoteImagePath by remember { mutableStateOf<String?>(null) }
@@ -249,271 +251,6 @@ fun OmniReaderScreen(
         }
     }
 
-    DisposableEffect(liveReaderSettings.keepScreenAwake) {
-        val window = (context as? Activity)?.window
-        if (liveReaderSettings.keepScreenAwake) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
-
-    // Open session (< 150ms), log to History, build fast text index (~1s), then extract all illustrations in background
-    LaunchedEffect(epubUri) {
-        isLoading = true
-        loadError = null
-        bookIndex = null
-        indexProgress = 0 to 0
-        runCatching {
-            val opened = EpubSessionOpener.openSession(context, epubUri)
-            runCatching { repository.claimPendingReaderDataForBook(epubUri, opened.displayFileName) }
-            val saved = repository.getLocalEpubByUri(epubUri)
-            session = opened
-            val savedChapter = (saved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
-            currentChapterIndex = savedChapter
-            val loadedChapter = opened.loadChapter(savedChapter)
-            currentChapter = loadedChapter
-            sessionWordsVisited += loadedChapter.wordCount
-            pendingBlockScrollIndex = (saved?.readerBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
-            pendingBlockScrollOffset = saved?.readerScrollOffsetPx ?: 0
-            isLoading = false
-
-            // Log reading activity to History & promote Plan-to-Read to In-Progress
-            if (mediaId > 0L) {
-                launch(Dispatchers.IO) {
-                    runCatching {
-                        val existing = repository.getMediaByIdOnce(mediaId)
-                        if (existing != null) {
-                            val nextStatus = if (existing.status == TrackingStatus.PLAN_TO_TRACK) {
-                                TrackingStatus.IN_PROGRESS
-                            } else {
-                                existing.status
-                            }
-                            repository.updateMedia(
-                                existing.copy(
-                                    status = nextStatus,
-                                    lastUpdated = System.currentTimeMillis()
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Pass 1: Fast text search index in parallel with prefetch (never blocked behind adjacent image I/O)
-            launch(Dispatchers.IO) {
-                runCatching { opened.prefetchAdjacent(savedChapter) }
-            }
-            launch(Dispatchers.IO) {
-                runCatching {
-                    val idx = opened.buildSearchAndStatsIndex { done, total ->
-                        launch(Dispatchers.Main) { indexProgress = done to total }
-                    }
-                    withContext(Dispatchers.Main) { bookIndex = idx }
-                    opened.extractAllIllustrationsInBackground()
-                }.onFailure { err ->
-                    com.omnitrack.app.util.AppLogger.e("OmniReader", "buildSearchAndStatsIndex failed: ${err.message}", err)
-                }
-            }
-        }.onFailure { err ->
-            loadError = err.message ?: "Failed to open EPUB"
-            isLoading = false
-        }
-    }
-
-    LaunchedEffect(showSearch, session, bookIndex) {
-        if (showSearch && bookIndex == null) {
-            val s = session ?: return@LaunchedEffect
-            val idx = withContext(Dispatchers.IO) {
-                runCatching {
-                    s.buildSearchAndStatsIndex { done, total ->
-                        scope.launch(Dispatchers.Main) { indexProgress = done to total }
-                    }
-                }.getOrNull()
-            }
-            if (idx != null) {
-                bookIndex = idx
-            }
-        }
-    }
-
-    // Close session & log reading session on exit
-    DisposableEffect(epubUri) {
-        onDispose {
-            val activeSession = session
-            val elapsedSec = ((System.currentTimeMillis() - sessionStartedAtMs) / 1000L).coerceAtLeast(0L)
-            val totalChapters = activeSession?.chapters?.size?.coerceAtLeast(1) ?: 1
-            val endPct = ((currentChapterIndex + 0.5f) / totalChapters.toFloat()).coerceIn(0f, 1f)
-            if (elapsedSec >= 5L) {
-                scope.launch(Dispatchers.IO) {
-                    runCatching {
-                        repository.recordReaderSession(
-                            epubUri = epubUri,
-                            durationSecondsDelta = elapsedSec.toInt(),
-                            wordsReadDelta = sessionWordsVisited.coerceAtLeast(10),
-                            progressPercent = endPct * 100f
-                        )
-                    }
-                }
-            }
-            runCatching { activeSession?.close() }
-        }
-    }
-
-    // Apply pending block scroll when chapter or trigger nonce changes (supports same-chapter jumps!)
-    LaunchedEffect(currentChapter, pendingBlockScrollIndex, scrollTriggerNonce) {
-        val ch = currentChapter ?: return@LaunchedEffect
-        if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
-            val target = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
-            listState.scrollToItem(target, pendingBlockScrollOffset.coerceAtLeast(0))
-            if (pendingScrollToBottom) {
-                pendingScrollToBottom = false
-                androidx.compose.runtime.withFrameNanos {}
-                listState.scrollToItem(ch.blocks.lastIndex, 100_000)
-            }
-            pendingBlockScrollIndex = -1
-            pendingBlockScrollOffset = 0
-        }
-    }
-
-    // Auto-reconcile ONLY unpositioned imported highlights (blockIndex=0, startOffset=0) so valid highlights are never hijacked
-    LaunchedEffect(currentChapter, highlights.size) {
-        val ch = currentChapter ?: return@LaunchedEffect
-        if (ch.blocks.isEmpty() || highlights.isEmpty()) return@LaunchedEffect
-        val candidates = highlights.filter { hl ->
-            hl.blockIndex == 0 &&
-                hl.startOffset == 0 &&
-                abs(hl.chapterIndex - ch.chapterIndex) <= 3 &&
-                hl.selectedText.length >= 3
-        }
-        if (candidates.isEmpty()) return@LaunchedEffect
-        launch(Dispatchers.IO) {
-            for (hl in candidates) {
-                val alreadyMatches = hl.chapterIndex == ch.chapterIndex &&
-                    (ch.blocks.getOrNull(hl.blockIndex) as? EpubBlock.Paragraph)?.text
-                        ?.contains(hl.selectedText.take(24), ignoreCase = true) == true
-                if (alreadyMatches) continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(ch.blocks, hl.selectedText) ?: continue
-                runCatching {
-                    repository.upsertReaderHighlight(
-                        hl.copy(
-                            chapterIndex = ch.chapterIndex,
-                            blockIndex = loc.blockIndex,
-                            startOffset = loc.startOffset,
-                            endOffset = loc.endOffset,
-                            chapterTitle = ch.title
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    // Background batch-reconcile unpositioned imported bookmarks & highlights once bookIndex is ready
-    // so every Jump Bar tap in COTE / ORV already knows its exact chapter & block (0–10ms instant jumps!)
-    LaunchedEffect(bookIndex, session) {
-        val s = session ?: return@LaunchedEffect
-        val idx = bookIndex ?: return@LaunchedEffect
-        if (s.chapters.isEmpty()) return@LaunchedEffect
-        val unposBookmarks = bookmarks.filter {
-            it.chapterIndex == 0 && it.blockIndex == 0 && it.snippet.trim().length >= 6
-        }.take(200)
-        val unposHighlights = highlights.filter {
-            it.chapterIndex == 0 && it.blockIndex == 0 && it.startOffset == 0 && it.selectedText.trim().length >= 6
-        }.take(200)
-        if (unposBookmarks.isEmpty() && unposHighlights.isEmpty()) return@LaunchedEffect
-
-        launch(Dispatchers.Default) {
-            suspend fun findChapterFast(probe: String): Int? {
-                val cleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
-                    .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(java.util.Locale.ROOT).take(36) }
-                    .filter { it.length >= 4 }
-                    .distinct()
-                    .take(3)
-                if (cleaned.isEmpty()) return null
-                val ftsHits = s.queryFtsCandidateChapters(cleaned.first())
-                if (!ftsHits.isNullOrEmpty()) {
-                    for (candCh in ftsHits.sorted().take(8)) {
-                        val ch = idx.searchChapters.getOrNull(candCh) ?: continue
-                        if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
-                            return candCh
-                        }
-                    }
-                }
-                for (ch in idx.searchChapters) {
-                    if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
-                        return ch.chapterIndex
-                    }
-                }
-                return null
-            }
-
-            for (bm in unposBookmarks) {
-                val candCh = findChapterFast(bm.snippet) ?: continue
-                val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, bm.snippet) ?: continue
-                runCatching {
-                    repository.insertReaderBookmark(
-                        bm.copy(
-                            chapterIndex = candCh,
-                            blockIndex = loc.blockIndex,
-                            chapterTitle = loaded.title
-                        )
-                    )
-                }
-            }
-            for (hl in unposHighlights) {
-                val candCh = findChapterFast(hl.selectedText) ?: continue
-                val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
-                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, hl.selectedText) ?: continue
-                runCatching {
-                    repository.upsertReaderHighlight(
-                        hl.copy(
-                            chapterIndex = candCh,
-                            blockIndex = loc.blockIndex,
-                            startOffset = loc.startOffset,
-                            endOffset = loc.endOffset,
-                            chapterTitle = loaded.title
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    // Clear selection registry on chapter change so stale coordinates never linger
-    LaunchedEffect(currentChapter?.chapterIndex) {
-        selectionRegistry.clear()
-    }
-
-    // Heal any previously imported Moon+ notes that still hold raw <img src="..."> markup
-    LaunchedEffect(epubUri) {
-        runCatching {
-            com.omnitrack.app.data.reader.ReaderBackupImporter.healExistingInlineNoteImages(
-                context = context,
-                repository = repository,
-                epubUri = epubUri
-            )
-        }
-    }
-
-    // Clear jump flash indicator after 1.6s
-    LaunchedEffect(flashJumpBlock) {
-        if (flashJumpBlock != null) {
-            delay(1600L)
-            flashJumpBlock = null
-        }
-    }
-
-    // Auto-dismiss transient popups AND clear text selection on manual user scroll
-    // (keep selection alive while user is actively holding a blue handle or long-press dragging!)
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            if (activeNotePopup != null) activeNotePopup = null
-            if (activeFootnotePopup != null) activeFootnotePopup = null
-            if (activeSelection != null && !isDraggingSelectionHandle && !isLongPressDraggingSelection) {
-                activeSelection = null
-            }
-        }
-    }
-
     fun recordCurrentPositionInHistory() {
         val s = session ?: return
         val ch = currentChapter ?: return
@@ -563,19 +300,20 @@ fun OmniReaderScreen(
         activeSelection = null
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+            val destBlk = if (scrollToBottom) {
+                (loaded.blocks.size - 1).coerceAtLeast(0)
+            } else {
+                blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            }
+            val destOff = if (scrollToBottom) 100_000 else scrollOffsetPx.coerceAtLeast(0)
+            listState.requestScrollToItem(destBlk, destOff)
             currentChapterIndex = safeIdx
             currentChapter = loaded
             sessionWordsVisited += loaded.wordCount
-            if (scrollToBottom) {
-                pendingBlockScrollIndex = (loaded.blocks.size - 1).coerceAtLeast(0)
-                pendingBlockScrollOffset = 100_000
-                pendingScrollToBottom = true
-            } else {
-                pendingScrollToBottom = false
-                pendingBlockScrollIndex = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                pendingBlockScrollOffset = scrollOffsetPx.coerceAtLeast(0)
-            }
-            scrollTriggerNonce++
+            pendingScrollToBottom = scrollToBottom
+            pendingBlockScrollIndex = if (scrollToBottom) destBlk else -1
+            pendingBlockScrollOffset = if (scrollToBottom) destOff else 0
+            if (scrollToBottom) scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
     }
@@ -597,13 +335,14 @@ fun OmniReaderScreen(
                     ?: loaded.anchorToBlockIndex[rawAnchor.lowercase()]
             } ?: 0
             AppLogger.d("ReaderTOC", "TOC jump '${node.title}' href='${node.href}' anchor='${node.anchorId}' -> ch=$safeIdx blk=$destBlock")
+            val safeDest = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            listState.requestScrollToItem(safeDest, 0)
             currentChapterIndex = safeIdx
             currentChapter = loaded
             sessionWordsVisited += loaded.wordCount
             pendingScrollToBottom = false
-            pendingBlockScrollIndex = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            pendingBlockScrollIndex = -1
             pendingBlockScrollOffset = 0
-            scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
     }
@@ -714,14 +453,16 @@ fun OmniReaderScreen(
                 if (resolved != null) {
                     val (candCh, loaded, loc) = resolved
                     AppLogger.d("ReaderJump", "Jump ch=$chapterIdx blk=$blockIdx probe='${probe.take(28)}' -> resolvedCh=$candCh blk=${loc.blockIndex}")
+                    val safeDest = loc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                    listState.requestScrollToItem(safeDest, 0)
                     currentChapterIndex = candCh
                     currentChapter = loaded
-                    pendingBlockScrollIndex = loc.blockIndex
+                    pendingScrollToBottom = false
+                    pendingBlockScrollIndex = -1
                     pendingBlockScrollOffset = 0
-                    flashJumpBlock = candCh to loc.blockIndex
-                    scrollTriggerNonce++
+                    flashJumpBlock = candCh to safeDest
                     launch(Dispatchers.IO) {
-                        runCatching { onRepair(candCh, loc.blockIndex, loc.startOffset, loc.endOffset, loaded.title) }
+                        runCatching { onRepair(candCh, safeDest, loc.startOffset, loc.endOffset, loaded.title) }
                         s.prefetchAdjacent(candCh)
                     }
                     return@launch
@@ -730,72 +471,6 @@ fun OmniReaderScreen(
             AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
             flashJumpBlock = base to blockIdx
             navigateToChapter(base, blockIdx, scrollOffsetPx)
-        }
-    }
-
-    // Persist reading position & History timestamp whenever scroll settles
-    LaunchedEffect(currentChapterIndex, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-        val s = session ?: return@LaunchedEffect
-        val ch = currentChapter ?: return@LaunchedEffect
-        delay(650L)
-        val totalCh = s.chapters.size.coerceAtLeast(1)
-        val chFrac = if (ch.blocks.isNotEmpty()) listState.firstVisibleItemIndex.toFloat() / ch.blocks.size.toFloat() else 0f
-        val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
-        runCatching {
-            repository.updateLocalEpubReaderPosition(
-                uri = epubUri,
-                chapterIndex = currentChapterIndex,
-                blockIndex = listState.firstVisibleItemIndex,
-                scrollOffsetPx = listState.firstVisibleItemScrollOffset,
-                progressPercent = overallPct * 100f
-            )
-            if (mediaId > 0L) {
-                repository.getMediaByIdOnce(mediaId)?.let { m ->
-                    repository.updateMedia(m.copy(lastUpdated = System.currentTimeMillis()))
-                }
-            }
-        }
-    }
-
-    // Auto-scroll loop
-    LaunchedEffect(isAutoScrolling, liveReaderSettings.autoScrollMode, liveReaderSettings.autoScrollSpeed, currentChapter) {
-        if (!isAutoScrolling) {
-            rollingBlindFraction = 0f
-            return@LaunchedEffect
-        }
-        val mode = AutoScrollMode.fromKey(liveReaderSettings.autoScrollMode)
-        if (mode == AutoScrollMode.RSVP) {
-            showRsvpOverlay = true
-            isAutoScrolling = false
-            return@LaunchedEffect
-        }
-        val speed = liveReaderSettings.autoScrollSpeed.coerceIn(1, 100)
-        while (isAutoScrolling) {
-            val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(400)
-            val advance: suspend () -> Float = {
-                when (mode) {
-                    AutoScrollMode.SCROLL_PIXEL -> { delay(16L); listState.scrollBy(0.4f + (speed / 100f) * 5.2f) }
-                    AutoScrollMode.SCROLL_LINE -> { delay((1600L - speed * 14L).coerceIn(180L, 1600L)); listState.scrollBy(56f) }
-                    AutoScrollMode.SCROLL_PAGE -> { delay((12000L - speed * 100L).coerceIn(1800L, 12000L)); listState.scrollBy(viewport * 0.88f) }
-                    AutoScrollMode.ROLLING_BLIND_PIXEL -> {
-                        delay(16L)
-                        rollingBlindFraction += (0.0008f + (speed / 100f) * 0.005f)
-                        if (rollingBlindFraction >= 1f) { rollingBlindFraction = 0f; listState.scrollBy(viewport * 0.9f) } else 1f
-                    }
-                    AutoScrollMode.ROLLING_BLIND_LINE -> {
-                        delay((1200L - speed * 10L).coerceIn(160L, 1200L))
-                        rollingBlindFraction += 0.055f
-                        if (rollingBlindFraction >= 1f) { rollingBlindFraction = 0f; listState.scrollBy(viewport * 0.9f) } else 1f
-                    }
-                    AutoScrollMode.RSVP -> 0f
-                }
-            }
-            val consumed = advance()
-            if (abs(consumed) < 0.1f) {
-                val s = session
-                if (s != null && currentChapterIndex < s.chapters.lastIndex) navigateToChapter(currentChapterIndex + 1, 0)
-                else isAutoScrolling = false
-            }
         }
     }
 
@@ -972,52 +647,65 @@ fun OmniReaderScreen(
     var gestureStartedAtTop by remember { mutableStateOf(false) }
     val densityLocal = androidx.compose.ui.platform.LocalDensity.current
 
-    // 60fps edge auto-scroll during initial long-press drag selection (after densityLocal & compiledReplaceRules)
-    val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
-    LaunchedEffect(isLongPressDraggingSelection) {
-        if (!isLongPressDraggingSelection) return@LaunchedEffect
-        val edgeZonePx = with(densityLocal) { 110.dp.toPx() }
-        val minStepPx = with(densityLocal) { 2.5.dp.toPx() }
-        val maxStepPx = with(densityLocal) { 14.dp.toPx() }
-        while (isLongPressDraggingSelection) {
-            val finger = latestLongPressDragPos
-            val topY = canvasRootTopY
-            val botY = canvasRootTopY + canvasHeightPx
-            val ch = currentChapter
-            val curSel = activeSelection
-            if (finger != null && ch != null && curSel != null && canvasHeightPx > 200f) {
-                val distFromTop = finger.y - topY
-                val distFromBot = botY - finger.y
-                val delta = when {
-                    distFromBot < edgeZonePx && listState.canScrollForward -> {
-                        val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
-                        minStepPx + (maxStepPx - minStepPx) * frac
-                    }
-                    distFromTop < edgeZonePx && listState.canScrollBackward -> {
-                        val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
-                        -(minStepPx + (maxStepPx - minStepPx) * frac)
-                    }
-                    else -> 0f
-                }
-                if (delta != 0f) {
-                    listState.scrollBy(delta)
-                    val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
-                    if (hit != null) {
-                        activeSelection = selectionRegistry.buildSelectionBetween(
-                            anchorBlock = curSel.blockIndex,
-                            anchorOffset = curSel.startOffset,
-                            focusBlock = hit.first,
-                            focusOffset = hit.second,
-                            base = curSel,
-                            allBlocks = ch.blocks,
-                            compiledReplaceRules = compiledReplaceRules
-                        )
-                    }
-                }
-            }
-            delay(16L)
-        }
-    }
+    ReaderSideEffectsHost(
+        context = context,
+        scope = scope,
+        epubUri = epubUri,
+        mediaId = mediaId,
+        repository = repository,
+        listState = listState,
+        densityLocal = densityLocal,
+        session = session,
+        onSessionChange = { session = it },
+        currentChapter = currentChapter,
+        onCurrentChapterChange = { currentChapter = it },
+        currentChapterIndex = currentChapterIndex,
+        onCurrentChapterIndexChange = { currentChapterIndex = it },
+        bookIndex = bookIndex,
+        onBookIndexChange = { bookIndex = it },
+        onIndexProgressChange = { indexProgress = it },
+        onIsLoadingChange = { isLoading = it },
+        onLoadErrorChange = { loadError = it },
+        pendingBlockScrollIndex = pendingBlockScrollIndex,
+        pendingBlockScrollOffset = pendingBlockScrollOffset,
+        pendingScrollToBottom = pendingScrollToBottom,
+        scrollTriggerNonce = scrollTriggerNonce,
+        onClearPendingScroll = {
+            pendingScrollToBottom = false
+            pendingBlockScrollIndex = -1
+            pendingBlockScrollOffset = 0
+        },
+        onAddSessionWordsVisited = { sessionWordsVisited += it },
+        sessionStartedAtMs = sessionStartedAtMs,
+        sessionWordsVisitedProvider = { sessionWordsVisited },
+        showSearch = showSearch,
+        bookmarks = bookmarks,
+        highlights = highlights,
+        liveReaderSettings = liveReaderSettings,
+        compiledReplaceRules = compiledReplaceRules,
+        selectionRegistry = selectionRegistry,
+        flashJumpBlock = flashJumpBlock,
+        onClearFlashJumpBlock = { flashJumpBlock = null },
+        activeSelection = activeSelection,
+        onActiveSelectionChange = { activeSelection = it },
+        activeNotePopup = activeNotePopup,
+        onClearNotePopup = { activeNotePopup = null },
+        activeFootnotePopup = activeFootnotePopup,
+        onClearFootnotePopup = { activeFootnotePopup = null },
+        isDraggingSelectionHandle = isDraggingSelectionHandle,
+        isLongPressDraggingSelection = isLongPressDraggingSelection,
+        longPressDragRootPos = longPressDragRootPos,
+        ttsScrubEdgeRootPos = ttsScrubEdgeRootPos,
+        ttsController = ttsController,
+        canvasRootTopY = canvasRootTopY,
+        canvasHeightPx = canvasHeightPx,
+        isAutoScrolling = isAutoScrolling,
+        onIsAutoScrollingChange = { isAutoScrolling = it },
+        onShowRsvpOverlayChange = { showRsvpOverlay = it },
+        rollingBlindFractionProvider = { rollingBlindFraction },
+        onRollingBlindFractionChange = { rollingBlindFraction = it },
+        onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) }
+    )
 
     fun resolveBoundaryThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
         when {
@@ -1352,12 +1040,13 @@ fun OmniReaderScreen(
                     lastChapterSwitchMsProvider = { lastChapterSwitchMs },
                     onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
                     onLoadedChapter = { chIdx, loaded, destBlk ->
+                        val safeDest = destBlk.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                        listState.requestScrollToItem(safeDest, 0)
                         currentChapterIndex = chIdx
                         currentChapter = loaded
                         pendingScrollToBottom = false
-                        pendingBlockScrollIndex = destBlk
+                        pendingBlockScrollIndex = -1
                         pendingBlockScrollOffset = 0
-                        scrollTriggerNonce++
                     },
                     onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
                         navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
@@ -1413,6 +1102,19 @@ fun OmniReaderScreen(
                             colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
                         )
                     },
+                    onBeginTtsFingerScrub = {
+                        isTtsFingerScrubbing = true
+                        ttsController.beginScrollScrub()
+                    },
+                    onMoveTtsFingerScrub = { blkIdx, charOff ->
+                        ttsController.updateScrubTargetAtChar(blkIdx, charOff)
+                    },
+                    onCommitTtsFingerScrub = {
+                        isTtsFingerScrubbing = false
+                        ttsScrubEdgeRootPos = null
+                        ttsController.commitScrollScrub()
+                    },
+                    onTtsScrubEdgePosChange = { pos -> ttsScrubEdgeRootPos = pos },
                     onToggleBookmark = { toggleBookmarkAtCurrentPosition() },
                     onOpenIllustration = { path -> viewerIllustrationPath = path },
                     prefManager = prefManager,
@@ -1523,6 +1225,7 @@ fun OmniReaderScreen(
                     liveReaderSettings = liveReaderSettings,
                     showTtsControls = showTtsControls,
                     isScreenLocked = isTtsScreenLocked,
+                    isTtsFingerScrubbing = isTtsFingerScrubbing,
                     prefManager = prefManager,
                     scope = scope,
                     onUpdateLiveSettings = { liveReaderSettings = it },
@@ -1674,12 +1377,12 @@ fun OmniReaderScreen(
                                 ch to found
                             }
                             val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                            listState.requestScrollToItem(destBlk, 0)
                             currentChapterIndex = match.chapterIndex
                             currentChapter = loaded
                             pendingScrollToBottom = false
-                            pendingBlockScrollIndex = destBlk
+                            pendingBlockScrollIndex = -1
                             pendingBlockScrollOffset = 0
-                            scrollTriggerNonce++
                             val latest = activeJumpSession
                             if (latest != null && latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == idx) {
                                 activeJumpSession = latest.copy(

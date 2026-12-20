@@ -4,6 +4,19 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Layered Highlight Colors & Brighter Sub-Selection:**
+  - Long-pressing inside an existing highlight now selects just the word/phrase under your finger with a noticeably brighter overlay so you can pick a different color or add a note right inside it. Shorter inner highlights and notes now always layer clearly on top of longer highlights.
+  - Tapping a highlight still selects its entire passage cleanly (for deleting or recoloring), and tapping a note still opens the note popup with **Select**, **Edit**, and **Delete**.
+- **True Scroll-Locked Finger-Pointing During Read Aloud:**
+  - Free page scrolling is now completely locked while Read Aloud is active. Dragging your finger over any sentence glides the Read Aloud highlight straight under your finger with a subtle tap feel, and lifting your finger starts reading immediately from that exact spot (gently scrolling if you hold near the top or bottom edge). Locking the screen blocks dragging and tapping entirely behind the bottom-right padlock icon.
+- **Bigger Short-Line Read Aloud Buffer:**
+  - Short dialogue lines now download further ahead in parallel (at least 6 lines and roughly 1,800 characters ahead) and keep the last few lines cached so rapid back-and-forth dialogue stays smooth without running out of buffer.
+- **Instant, Smooth Highlight Jumping & Reader Speedup:**
+  - Cross-chapter jumps (highlights, bookmarks, TOC, and search) now open straight on the exact paragraph on the very first frame with no quick flash at the top, and nearby jumps inside the same chapter glide smoothly instead of snapping.
+  - Imported off-by-one bookmarks and highlights are now repaired automatically in the background across every chapter so stepping with the bottom jump bar arrows feels instant.
+  - Streamlined the reading screen further so Android optimizes it cleanly without repeated background stalls.
+- **Full-Height Color Bar in Highlights & Notes:**
+  - The colored accent bar on the left side of every Highlight and Note row now stretches cleanly edge-to-edge from top to bottom regardless of how tall the quote or attached picture is.
 - **Exact Full-Span Highlight & Note Selection:**
   - Tapping or holding any highlight now always selects the **entire** highlighted passage — including multi-paragraph highlights that cross over illustrations and headings — instead of randomly grabbing a single word or drifting off by a few letters.
   - Holding a note selects its entire noted passage right away, and tapping a note popup now includes a quick **Select** button alongside **Edit** and **Delete** so you can adjust its color, style, copy, or share the exact passage in one tap.
@@ -53,6 +66,13 @@
 
 ## Technical Details
 
+- **Highlight Layering, TTS Finger-Scrub, Short-Line Buffer, Smooth Jumps, `ReaderSideEffectsHost` & Full-Height Row Bars (`ReaderCanvasBlocks`, `ReaderTtsController`, `ReaderTtsOverlayDock`, `ReaderCanvasHost`, `ReaderSideEffectsHost`, `ReaderJumpNavigatorBar`, `ReaderNavigationScreen`, `OmniReaderScreen`):**
+  - Sorted `resolveBlockHighlightsForText` longest-first (with notes last) so nested inner highlights and notes render on top; bumped active solid selection alpha to `0.78f` (base highlight `0.44f`) and restored independent sub-selection on long-press while keeping tap-to-select-full-span.
+  - Re-locked `LazyColumn` `userScrollEnabled = !ttsState.isActive`; added `ReaderTtsController.updateScrubTargetAtChar(blockIndex, charOffset)` and always-play-on-move `commitScrollScrub()`; replaced `collectIsDraggedAsState()`/`snapshotFlow` scroll-scrubbing in `ReaderTtsDockHost` with direct single-finger pointer scrubbing in `ReaderCanvasHost` plus gentle 72dp top/bottom edge auto-scroll in `ReaderSideEffectsHost`.
+  - Upgraded `ReaderTtsController` lookahead with `Semaphore(6)`, `computePrefetchWindowEnd` (minimum 6 segments AND 1,800 chars, up to 18 segments ahead), 4-segment back retention, and `80L` ms producer polling to prevent buffer drain on short dialogue lines.
+  - Extracted lifecycle, session, indexing, persistence, auto-scroll, background off-by-1 annotation reconciliation (`blockIndex == 0` at any chapter), and edge auto-scroll effects into `ReaderSideEffectsHost.kt`, dropping `OmniReaderScreen` comfortably below ART's 16,384 DEX instruction JIT ceiling (was `18,944`).
+  - Added immediate `listState.requestScrollToItem(...)` before chapter state commits to eliminate Frame-1 block-0 flashes, smooth `animateScrollToItem` for same-chapter jump steps within 24 blocks, and adjacent ±1 chapter prefetching for `blockIndex == 0` jump targets in `ReaderJumpNavigatorBar`.
+  - Updated `HighlightOrNoteRow` in `ReaderNavigationScreen` to `height(IntrinsicSize.Min)` with a `fillMaxHeight()` edge-to-edge `4.dp` color bar.
 - **Exact Highlight/Note Span Resolution & Reader JIT Optimization (`ReaderAnnotationLocator`, `ReaderCanvasBlocks`, `ReaderCanvasHost`, `ReaderSelectionHighlightMenu`, `OmniReaderOverlaysHost`, `OmniReaderScreen`, `ReaderEngineRulesTest`):**
   - Added `ResolvedHighlightSpan`, `ChapterHighlightIndex`, `blockPlainText()`, `resolveHighlightSpan()`, and `buildChapterHighlightIndex()` in `ReaderAnnotationLocator` to resolve drifted single-paragraph and multi-paragraph highlights (skipping intervening non-text blocks like illustrations) once per chapter/highlight update with O(1) per-block maps.
   - Unified highlight resolution and hit-testing across `EpubBlock.Heading`, `EpubBlock.Paragraph`, and `ReaderStyledBoxBlock` via shared `resolveBlockHighlightsForText()`, `findExactHighlightAt()`, and `findHighlightHitAt()` helpers; fixed multi-paragraph `WAVY` selection drawing to use per-block start/end bounds; updated tap and long-press handlers to select the exact full span of highlights/notes (only expanding on drag past `touchSlop`).

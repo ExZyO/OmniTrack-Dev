@@ -6,7 +6,6 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +47,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
@@ -95,6 +93,7 @@ fun ReaderTtsDockHost(
     liveReaderSettings: ReaderThemeSettings,
     showTtsControls: Boolean,
     isScreenLocked: Boolean,
+    isTtsFingerScrubbing: Boolean = false,
     prefManager: PreferenceManager,
     scope: CoroutineScope,
     onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
@@ -112,62 +111,14 @@ fun ReaderTtsDockHost(
         ttsController.updateSettings(liveReaderSettings)
     }
 
-    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
-    var isScrubbingScroll by remember { mutableStateOf(false) }
-
-    LaunchedEffect(ttsState.isActive, isScreenLocked, isUserDragging, listState.isScrollInProgress) {
-        if (!ttsState.isActive || isScreenLocked) {
-            if (isScrubbingScroll) {
-                isScrubbingScroll = false
-                ttsController.commitScrollScrub()
-            }
-            return@LaunchedEffect
-        }
-        if (isUserDragging) {
-            if (!isScrubbingScroll) {
-                isScrubbingScroll = true
-                ttsController.beginScrollScrub()
-            }
-        } else if (isScrubbingScroll && !listState.isScrollInProgress) {
-            isScrubbingScroll = false
-            ttsController.commitScrollScrub()
-        }
-    }
-
-    LaunchedEffect(ttsState.isActive, isScrubbingScroll) {
-        if (!ttsState.isActive || !isScrubbingScroll) return@LaunchedEffect
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val visible = info.visibleItemsInfo
-            val viewportH = info.viewportSize.height.coerceAtLeast(1)
-            if (visible.isEmpty()) return@snapshotFlow null
-            val anchorY = when {
-                !listState.canScrollBackward -> 0
-                !listState.canScrollForward -> viewportH - 1
-                else -> (viewportH * 0.22f).toInt()
-            }
-            val item = visible.firstOrNull { anchorY in it.offset..(it.offset + it.size) }
-                ?: visible.minByOrNull { kotlin.math.abs((it.offset + it.size * 0.5f) - anchorY) }
-                ?: return@snapshotFlow null
-            val size = item.size.coerceAtLeast(1).toFloat()
-            val frac = ((anchorY - item.offset) / size).coerceIn(0f, 0.999f)
-            item.index to frac
-        }.collect { pair ->
-            if (pair != null) {
-                ttsController.updateScrollScrubTarget(pair.first, pair.second)
-            }
-        }
-    }
-
     LaunchedEffect(
         ttsState.isActive,
         ttsState.currentSegment?.blockIndex,
         ttsState.currentSegment?.index,
         showTtsControls,
-        isScrubbingScroll,
-        isUserDragging
+        isTtsFingerScrubbing
     ) {
-        if (!ttsState.isActive || isScrubbingScroll || isUserDragging) return@LaunchedEffect
+        if (!ttsState.isActive || isTtsFingerScrubbing) return@LaunchedEffect
         val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height

@@ -14,10 +14,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1013,20 +1015,19 @@ private fun HighlightOrNoteRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .clickable { onJump() }
-            .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            .padding(end = 6.dp),
         verticalAlignment = Alignment.Top
     ) {
         Box(
             modifier = Modifier
-                .padding(top = 3.dp)
                 .width(4.dp)
-                .height(44.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxHeight()
                 .background(Color(hl.colorArgb))
         )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f).padding(vertical = 12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1120,28 +1121,30 @@ private fun HighlightOrNoteRow(
                 }
             }
         }
-        HoldableCopyIconButton(
-            onQuickCopy = {
-                val copyText = buildString {
-                    append(hl.selectedText)
-                    if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
+        Box(modifier = Modifier.padding(top = 6.dp)) {
+            HoldableCopyIconButton(
+                onQuickCopy = {
+                    val copyText = buildString {
+                        append(hl.selectedText)
+                        if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
+                    }
+                    onCopy("Highlight", copyText)
+                },
+                onCopyTxt = {
+                    onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+                },
+                onCopyHtml = {
+                    onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
+                },
+                onExportTxt = {
+                    onExportTxt("${safeBase}_highlight.txt", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+                },
+                onExportHtml = {
+                    onExportHtml("${safeBase}_highlight.html", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
                 }
-                onCopy("Highlight", copyText)
-            },
-            onCopyTxt = {
-                onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
-            },
-            onCopyHtml = {
-                onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
-            },
-            onExportTxt = {
-                onExportTxt("${safeBase}_highlight.txt", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
-            },
-            onExportHtml = {
-                onExportHtml("${safeBase}_highlight.html", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
-            }
-        )
-        IconButton(onClick = onDelete) {
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.padding(top = 6.dp)) {
             Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
         }
     }

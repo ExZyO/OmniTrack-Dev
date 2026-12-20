@@ -94,7 +94,7 @@ class ReaderTtsController(
     private val pcmPlayer = PcmAudioPlayer()
     private val edgeChunkCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
     private val inFlightChunks = ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>()
-    private val prefetchSemaphore = Semaphore(4)
+    private val prefetchSemaphore = Semaphore(6)
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var previewJob: Job? = null
@@ -350,18 +350,50 @@ class ReaderTtsController(
         }
     }
 
+    fun updateScrubTargetAtChar(blockIndex: Int, charOffset: Int): Boolean {
+        if (!_uiState.value.isActive || segments.isEmpty()) return false
+        val matchingIndices = ArrayList<Int>()
+        for (i in segments.indices) {
+            if (segments[i].blockIndex == blockIndex) matchingIndices.add(i)
+        }
+        val resolvedSeg = if (matchingIndices.isNotEmpty()) {
+            matchingIndices.firstOrNull { idx ->
+                val seg = segments[idx]
+                charOffset >= seg.startOffsetInBlock && charOffset < seg.endOffsetInBlock
+            } ?: matchingIndices.minByOrNull { idx ->
+                val seg = segments[idx]
+                when {
+                    charOffset < seg.startOffsetInBlock -> seg.startOffsetInBlock - charOffset
+                    charOffset >= seg.endOffsetInBlock -> charOffset - (seg.endOffsetInBlock - 1)
+                    else -> 0
+                }
+            } ?: matchingIndices.first()
+        } else {
+            ReaderTtsSegmenter.findSegmentForBlock(segments, blockIndex)
+        }
+        if (resolvedSeg != currentSegIndex) {
+            currentSegIndex = resolvedSeg
+            _uiState.value = _uiState.value.copy(
+                currentSegment = segments[currentSegIndex],
+                activeWordStartInBlock = -1,
+                activeWordEndInBlock = -1,
+                isBuffering = false
+            )
+            return true
+        }
+        return false
+    }
+
     fun commitScrollScrub() {
         if (!isScrollScrubbing) return
         isScrollScrubbing = false
         if (!_uiState.value.isActive) return
-        if (wasPlayingBeforeScrub) {
-            if (currentSegIndex != scrubStartSegIndex) {
-                AppLogger.d("ReaderTTS", "scrollScrub commit seg=$scrubStartSegIndex -> $currentSegIndex")
-                pausedFlag.set(false)
-                beginPlaybackAtCurrentSegment()
-            } else {
-                resumeInternal()
-            }
+        if (currentSegIndex != scrubStartSegIndex) {
+            AppLogger.d("ReaderTTS", "scrollScrub commit seg=$scrubStartSegIndex -> $currentSegIndex")
+            pausedFlag.set(false)
+            beginPlaybackAtCurrentSegment()
+        } else if (wasPlayingBeforeScrub) {
+            resumeInternal()
         }
     }
 
@@ -549,6 +581,23 @@ class ReaderTtsController(
         }
     }
 
+    private fun computePrefetchWindowEnd(playIdx: Int): Int {
+        if (segments.isEmpty()) return 0
+        val minEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
+        val maxEnd = (playIdx + 18).coerceAtMost(segments.lastIndex)
+        var end = minEnd
+        var chars = 0
+        for (i in (playIdx + 1)..maxEnd) {
+            chars += segments[i].speakText.length
+            if (i >= minEnd && chars >= 1800) {
+                end = i
+                break
+            }
+            end = i
+        }
+        return end
+    }
+
     private fun getOrStartChunkFetch(
         idx: Int,
         gen: Int,
@@ -590,10 +639,10 @@ class ReaderTtsController(
                         )
                         edgeChunkCache[idx] = chunk
                         val playIdx = currentSegIndex
-                        val winEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
+                        val winEnd = computePrefetchWindowEnd(playIdx)
                         val aheadCount = ((playIdx + 1)..winEnd).count { edgeChunkCache.containsKey(it) }
                         _uiState.value = _uiState.value.copy(bufferedAhead = aheadCount)
-                        AppLogger.d("ReaderTTS", "TTS chunk #$idx ready (synth=${synthMs}ms, decode=${decodeMs}ms, pcm=${trimmed.samples.size}, words=${synth.wordTimings.size}, ahead=$aheadCount/6)")
+                        AppLogger.d("ReaderTTS", "TTS chunk #$idx ready (synth=${synthMs}ms, decode=${decodeMs}ms, pcm=${trimmed.samples.size}, words=${synth.wordTimings.size}, ahead=$aheadCount/${(winEnd - playIdx).coerceAtLeast(1)})")
                         chunk
                     }
                 } finally {
@@ -608,21 +657,21 @@ class ReaderTtsController(
         val targetSpeed = settings.ttsSpeed
         val targetPitch = settings.ttsPitch
 
-        // Producer: launch up to 3 parallel deduplicated fetches keeping 6 chunks buffered ahead
+        // Producer: launch up to 6 parallel deduplicated fetches keeping at least 6 chunks / 1,800 chars buffered ahead
         edgePrefetchJob = scope.launch(Dispatchers.IO) {
             while (isActive && generation.get() == gen) {
                 val playIdx = currentSegIndex
                 edgeChunkCache.keys.forEach { k ->
-                    if (k < playIdx - 1) edgeChunkCache.remove(k)
+                    if (k < playIdx - 4) edgeChunkCache.remove(k)
                 }
-                val windowEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
+                val windowEnd = computePrefetchWindowEnd(playIdx)
                 for (i in playIdx..windowEnd) {
                     if (generation.get() != gen || !isActive) break
                     if (!edgeChunkCache.containsKey(i) && !inFlightChunks.containsKey(i)) {
                         getOrStartChunkFetch(i, gen, targetVoice, targetSpeed, targetPitch)
                     }
                 }
-                delay(120L)
+                delay(80L)
             }
         }
 
@@ -658,7 +707,8 @@ class ReaderTtsController(
 
                 if (generation.get() != gen || !isActive) break
                 var wordCursor = 0
-                val aheadCount = ((idx + 1)..(idx + 6).coerceAtMost(segments.lastIndex)).count { edgeChunkCache.containsKey(it) }
+                val winEnd = computePrefetchWindowEnd(idx)
+                val aheadCount = ((idx + 1)..winEnd).count { edgeChunkCache.containsKey(it) }
                 _uiState.value = _uiState.value.copy(
                     isBuffering = false,
                     isPlaying = !pausedFlag.get(),
