@@ -279,8 +279,9 @@ object EpubHtmlBlockParser {
                 val fontStyleVal = CSS_FONT_STYLE_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
                 val isItalic = fontStyleVal == "italic" || fontStyleVal == "oblique"
                 val fontWeightVal = CSS_FONT_WEIGHT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val numericFontWeight = fontWeightVal?.toIntOrNull() ?: 0
                 val isBold = fontWeightVal == "bold" || fontWeightVal == "bolder" ||
-                    (fontWeightVal?.toIntOrNull()?.let { it >= 600 } == true)
+                    numericFontWeight >= 600
                 val decVal = CSS_TEXT_DEC_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
                 val isUnderline = "underline" in decVal && "none" !in decVal
                 val isStrikethrough = "line-through" in decVal
