@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
-import com.omnitrack.app.data.db.entity.TrackingStatus
+import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock

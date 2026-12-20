@@ -913,12 +913,6 @@ fun ReaderChapterBlockItem(
                                     return@awaitEachGesture
                                 }
 
-                                // Long-press fired! If pressing inside an existing highlight/note, select its ENTIRE span cleanly
-                                val layout = textLayoutResult ?: return@awaitEachGesture
-                                if (effectiveBlock.text.isBlank()) return@awaitEachGesture
-                                val annLen = latestAnnotated.length.coerceAtLeast(1)
-                                val startChar = resolveCharIndexFromTouch(layout, downPos, annLen)
-                                val rawIdx = (startChar - offsetShift).coerceIn(0, (effectiveBlock.text.length - 1).coerceAtLeast(0))
                                 // Long-press fired! Select word at finger (even inside an existing highlight for independent sub-selection & color layering!)
                                 val layout = textLayoutResult ?: return@awaitEachGesture
                                 if (effectiveBlock.text.isBlank()) return@awaitEachGesture
