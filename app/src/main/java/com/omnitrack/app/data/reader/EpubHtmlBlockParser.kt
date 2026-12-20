@@ -532,7 +532,8 @@ object EpubHtmlBlockParser {
                 for (cls in cur.classNames()) {
                     val info = effectiveCssStyles[cls]
                     if (info?.textAlign != null) return info.textAlign
-                    if (info?.isCentered == true) return "center"
+                    val classIsCentered = info != null && info.isCentered
+                    if (classIsCentered) return "center"
                 }
                 val tagInfo = effectiveCssStyles["__tag__${cur.tagName().lowercase()}"]
                 if (tagInfo?.textAlign != null) return tagInfo.textAlign
