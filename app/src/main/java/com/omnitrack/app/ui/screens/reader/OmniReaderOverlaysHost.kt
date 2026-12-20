@@ -449,6 +449,7 @@ fun OmniReaderOverlaysHost(
             onJumpToMatchWithOptions = { match, allMatches, cleanQ, caseSens, whole ->
                 onJumpToSearchMatchWithContext(match, allMatches, cleanQ, caseSens, whole)
             },
+            onQueryFtsCandidates = { q -> activeSession.queryFtsCandidateChapters(q) },
             onDismiss = { onShowSearchChange(false) },
             compiledReplaceRules = compiledReplaceRules,
             initialQuery = searchInitialQuery

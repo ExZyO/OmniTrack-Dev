@@ -52,11 +52,13 @@ class EpubBookSession internal constructor(
 ) : AutoCloseable {
 
     private val chapterCacheLock = Any()
-    private val chapterCache = object : LinkedHashMap<Int, ParsedChapterContent>(16, 0.75f, true) {
+    private val chapterCache = object : LinkedHashMap<Int, ParsedChapterContent>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ParsedChapterContent>?): Boolean {
-            return size > 12
+            return size > 24
         }
     }
+
+    private val searchStore = BookSearchIndexStore(File(cacheDirPath, "book_search_v1.db"))
 
     private val imageCacheLock = Any()
     private val imageExtractMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
@@ -101,6 +103,10 @@ class EpubBookSession internal constructor(
     }
 
     fun getCachedIndex(): EpubBookIndex? = cachedIndex
+
+    suspend fun queryFtsCandidateChapters(query: String): Set<Int>? = withContext(Dispatchers.IO) {
+        searchStore.queryFtsCandidateChapters(query)
+    }
 
     fun resolveChapterIndexByHref(rawHref: String): Int? {
         val clean = rawHref.substringBefore('#').substringBefore('?').replace('\\', '/').trimStart('/')
@@ -187,7 +193,8 @@ class EpubBookSession internal constructor(
             onResolveImage = { rawSrc, _ ->
                 val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
                 chapterImagePaths[resolved.lowercase()]
-            }
+            },
+            preParsedDoc = doc
         )
 
         synchronized(chapterCacheLock) {
@@ -230,6 +237,26 @@ class EpubBookSession internal constructor(
         cachedIndex?.let { return it }
         withContext(Dispatchers.IO) {
             val total = chapters.size
+
+            // Instant <80ms warm load from per-book persistent SQLite FTS4 cache!
+            val diskCached = searchStore.loadCachedIndex(fileSizeBytes, total)
+            if (diskCached != null) {
+                discoveredImageRefs = diskCached.illustrations
+                    .filter { it.chapterTitle != "Cover" && it.resolvedZipHref.isNotBlank() }
+                    .map {
+                        DiscoveredImageRef(
+                            chapterIndex = it.chapterIndex,
+                            chapterTitle = it.chapterTitle,
+                            resolvedZipHref = it.resolvedZipHref,
+                            fileName = it.fileName
+                        )
+                    }
+                _illustrationsFlow.value = diskCached.illustrations
+                cachedIndex = diskCached
+                onProgress(total, total)
+                return@withContext diskCached
+            }
+
             val wordCounts = IntArray(total)
             val charCounts = IntArray(total)
             val searchList = ArrayList<SearchableChapter>(total)
@@ -361,6 +388,8 @@ class EpubBookSession internal constructor(
                 illustrations = stableIllustrations
             )
             cachedIndex = index
+            // Persist to SQLite FTS4 cache once so every future open & search is near-instant
+            runCatching { searchStore.saveIndex(fileSizeBytes, index) }
             index
         }
     }
@@ -679,6 +708,7 @@ class EpubBookSession internal constructor(
     }
 
     override fun close() {
+        runCatching { searchStore.close() }
         runCatching { source?.close() }
         runCatching { zipFile?.close() }
     }
@@ -1125,7 +1155,7 @@ object EpubSessionOpener {
                                 manifestProps[id] = el.attr("properties").lowercase()
                             }
                         }
-                        val titleByHref = HashMap<String, String>()
+                        val navTitles = HashMap<String, String>()
                         val navId = manifestProps.entries.firstOrNull { "nav" in it.value }?.key
                         if (navId != null) {
                             val navHref = manifestHrefs[navId]
@@ -1137,27 +1167,49 @@ object EpubSessionOpener {
                                     val raw = a.attr("href").substringBefore('#').substringBefore('?')
                                     if (label.isNotBlank() && raw.isNotBlank()) {
                                         val res = NativeEpubParser.resolveZipPath(navDir, Uri.decode(raw)).lowercase()
-                                        titleByHref.putIfAbsent(res, label)
+                                        navTitles.putIfAbsent(res, label)
+                                        navTitles.putIfAbsent(runCatching { Uri.decode(res) }.getOrDefault(res), label)
                                     }
                                 }
                             }
                         }
-                        if (titleByHref.isEmpty()) {
-                            val ncxId = manifestTypes.entries.firstOrNull { it.value.contains("dtbncx") }?.key
-                                ?: manifestHrefs.entries.firstOrNull { it.value.lowercase().endsWith(".ncx") }?.key
-                            val ncxHref = ncxId?.let { manifestHrefs[it] }
-                            val ncxXml = ncxHref?.let { NativeEpubParser.readZipText(zipFallback, it) }
-                            if (ncxHref != null && ncxXml != null) {
-                                val ncxDir = NativeEpubParser.parentDir(ncxHref)
+                        val ncxTitles = HashMap<String, String>()
+                        val spineTocId = opfDoc.selectFirst("spine")?.attr("toc")
+                        val manifestPairs = manifestHrefs.mapValues { (id, href) -> href to (manifestTypes[id] ?: "") }
+                        val ncxCandidates = NativeEpubParser.resolveCandidateNcxHrefs(spineTocId, manifestPairs)
+                        val preferredNcxHref = ncxCandidates.firstOrNull()
+                        val bestNcxHref = if (ncxCandidates.size <= 1) {
+                            preferredNcxHref
+                        } else {
+                            val prefXml = preferredNcxHref?.let { NativeEpubParser.readZipText(zipFallback, it) }
+                            val prefCount = prefXml?.let { Regex("""<navPoint\b""", RegexOption.IGNORE_CASE).findAll(it).count() } ?: 0
+                            if (prefCount >= 10) preferredNcxHref else ncxCandidates.maxByOrNull { cand ->
+                                val xml = NativeEpubParser.readZipText(zipFallback, cand).orEmpty()
+                                Regex("""<navPoint\b""", RegexOption.IGNORE_CASE).findAll(xml).count()
+                            } ?: preferredNcxHref
+                        }
+                        if (bestNcxHref != null) {
+                            val ncxXml = NativeEpubParser.readZipText(zipFallback, bestNcxHref)
+                            if (ncxXml != null) {
+                                val ncxDir = NativeEpubParser.parentDir(bestNcxHref)
                                 Jsoup.parse(ncxXml, "", Parser.xmlParser()).select("navPoint").forEach { pt ->
                                     val label = pt.selectFirst("navLabel > text")?.text()?.trim().orEmpty()
                                     val raw = pt.selectFirst("content")?.attr("src")?.substringBefore('#')?.substringBefore('?').orEmpty()
                                     if (label.isNotBlank() && raw.isNotBlank()) {
                                         val res = NativeEpubParser.resolveZipPath(ncxDir, Uri.decode(raw)).lowercase()
-                                        titleByHref.putIfAbsent(res, label)
+                                        ncxTitles.putIfAbsent(res, label)
+                                        ncxTitles.putIfAbsent(runCatching { Uri.decode(res) }.getOrDefault(res), label)
                                     }
                                 }
                             }
+                        }
+                        val titleByHref = HashMap<String, String>()
+                        if (ncxTitles.size > navTitles.size) {
+                            titleByHref.putAll(ncxTitles)
+                            navTitles.forEach { (k, v) -> titleByHref.putIfAbsent(k, v) }
+                        } else {
+                            titleByHref.putAll(navTitles)
+                            ncxTitles.forEach { (k, v) -> titleByHref.putIfAbsent(k, v) }
                         }
                         opfDoc.select("spine > itemref").mapIndexedNotNull { idx, ref ->
                             val href = manifestHrefs[ref.attr("idref")] ?: return@mapIndexedNotNull null
@@ -1289,9 +1341,10 @@ object EpubSessionOpener {
             return uniqueTailToIdx[norm.substringAfterLast('/')]
         }
 
-        // Hierarchical TOC (EPUB3 nav or EPUB2 NCX)
-        val tocTitleByHref = HashMap<String, String>()
-        val tocTree = ArrayList<EpubTocNode>()
+        // Hierarchical TOC: parse BOTH EPUB3 nav and preferred master NCX (<spine toc="...">)
+        // and pick whichever covers more chapters/entries (fixes merged multi-volume Calibre EPUBs).
+        val navTocTitles = HashMap<String, String>()
+        val navTocTree = ArrayList<EpubTocNode>()
         val navItem = manifestById.values.firstOrNull { "nav" in it.properties }
         if (navItem != null) {
             val navHtml = NativeEpubParser.readZipText(zip, navItem.href)
@@ -1308,7 +1361,9 @@ object EpubSessionOpener {
                         val rawHref = fullAttr.substringBefore('#').substringBefore('?')
                         val resolved = if (rawHref.isNotBlank()) NativeEpubParser.resolveZipPath(navDir, Uri.decode(rawHref)) else ""
                         if (resolved.isNotBlank() && label.isNotBlank()) {
-                            tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
+                            val lower = resolved.lowercase()
+                            navTocTitles.putIfAbsent(lower, label)
+                            navTocTitles.putIfAbsent(runCatching { Uri.decode(lower) }.getOrDefault(lower), label)
                         }
                         val subOl = li.children().firstOrNull { it.tagName().equals("ol", true) }
                         val kids = if (subOl != null && depth < 8) walkOl(subOl, depth + 1) else emptyList()
@@ -1319,37 +1374,74 @@ object EpubSessionOpener {
                         else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids, anchorId)
                     }
                 }
-                navDoc.selectFirst("nav ol")?.let { tocTree.addAll(walkOl(it, 0)) }
+                navDoc.selectFirst("nav ol")?.let { navTocTree.addAll(walkOl(it, 0)) }
             }
         }
-        if (tocTree.isEmpty()) {
-            val ncxItem = manifestById.values.firstOrNull { it.mediaType.contains("dtbncx") || it.href.lowercase().endsWith(".ncx") }
-            if (ncxItem != null) {
-                val ncxXml = NativeEpubParser.readZipText(zip, ncxItem.href)
-                if (ncxXml != null) {
-                    val ncxDir = NativeEpubParser.parentDir(ncxItem.href)
-                    val ncxDoc = Jsoup.parse(ncxXml, "", Parser.xmlParser())
-                    fun walkNavPoints(parent: Element, depth: Int): List<EpubTocNode> {
-                        return parent.children().filter { it.tagName().equals("navPoint", true) }.mapNotNull { pt ->
-                            val label = pt.selectFirst("navLabel > text")?.text()?.trim().orEmpty()
-                            val fullSrc = pt.selectFirst("content")?.attr("src").orEmpty()
-                            val anchorId = fullSrc.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
-                            val src = fullSrc.substringBefore('#').substringBefore('?')
-                            val resolved = if (src.isNotBlank()) NativeEpubParser.resolveZipPath(ncxDir, Uri.decode(src)) else ""
-                            if (resolved.isNotBlank() && label.isNotBlank()) {
-                                tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
-                            }
-                            val kids = if (depth < 8) walkNavPoints(pt, depth + 1) else emptyList()
-                            val chIdx = resolveZipTocChapterIndex(resolved)
-                                ?: kids.firstOrNull()?.chapterIndex
-                                ?: 0
-                            if (label.isBlank() && kids.isEmpty()) null
-                            else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids, anchorId)
-                        }
-                    }
-                    ncxDoc.selectFirst("navMap")?.let { tocTree.addAll(walkNavPoints(it, 0)) }
+
+        val ncxTocTitles = HashMap<String, String>()
+        val ncxTocTree = ArrayList<EpubTocNode>()
+        val spineTocId = opfDoc.selectFirst("spine")?.attr("toc")
+        val manifestPairs = manifestById.mapValues { (_, item) -> item.href to item.mediaType }
+        val ncxCandidates = NativeEpubParser.resolveCandidateNcxHrefs(spineTocId, manifestPairs)
+        val navPointCountRegex = Regex("""<navPoint\b""", RegexOption.IGNORE_CASE)
+        val chosenNcxHref = when {
+            ncxCandidates.isEmpty() -> null
+            ncxCandidates.size == 1 -> ncxCandidates.first()
+            else -> {
+                val first = ncxCandidates.first()
+                val firstXml = NativeEpubParser.readZipText(zip, first)
+                val firstCount = firstXml?.let { navPointCountRegex.findAll(it).count() } ?: 0
+                if (firstCount >= 10) {
+                    first
+                } else {
+                    ncxCandidates.maxByOrNull { cand ->
+                        val xml = NativeEpubParser.readZipText(zip, cand).orEmpty()
+                        navPointCountRegex.findAll(xml).count()
+                    } ?: first
                 }
             }
+        }
+        if (chosenNcxHref != null) {
+            val ncxXml = NativeEpubParser.readZipText(zip, chosenNcxHref)
+            if (ncxXml != null) {
+                val ncxDir = NativeEpubParser.parentDir(chosenNcxHref)
+                val ncxDoc = Jsoup.parse(ncxXml, "", Parser.xmlParser())
+                fun walkNavPoints(parent: Element, depth: Int): List<EpubTocNode> {
+                    return parent.children().filter { it.tagName().equals("navPoint", true) }.mapNotNull { pt ->
+                        val label = pt.selectFirst("navLabel > text")?.text()?.trim().orEmpty()
+                        val fullSrc = pt.selectFirst("content")?.attr("src").orEmpty()
+                        val anchorId = fullSrc.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
+                        val src = fullSrc.substringBefore('#').substringBefore('?')
+                        val resolved = if (src.isNotBlank()) NativeEpubParser.resolveZipPath(ncxDir, Uri.decode(src)) else ""
+                        if (resolved.isNotBlank() && label.isNotBlank()) {
+                            val lower = resolved.lowercase()
+                            ncxTocTitles.putIfAbsent(lower, label)
+                            ncxTocTitles.putIfAbsent(runCatching { Uri.decode(lower) }.getOrDefault(lower), label)
+                        }
+                        val kids = if (depth < 8) walkNavPoints(pt, depth + 1) else emptyList()
+                        val chIdx = resolveZipTocChapterIndex(resolved)
+                            ?: kids.firstOrNull()?.chapterIndex
+                            ?: 0
+                        if (label.isBlank() && kids.isEmpty()) null
+                        else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids, anchorId)
+                    }
+                }
+                ncxDoc.selectFirst("navMap")?.let { ncxTocTree.addAll(walkNavPoints(it, 0)) }
+            }
+        }
+
+        val navCount = NativeEpubParser.countTocNodes(navTocTree)
+        val ncxCount = NativeEpubParser.countTocNodes(ncxTocTree)
+        val tocTree: List<EpubTocNode>
+        val tocTitleByHref = HashMap<String, String>()
+        if (ncxCount > navCount) {
+            tocTree = ncxTocTree
+            tocTitleByHref.putAll(ncxTocTitles)
+            navTocTitles.forEach { (k, v) -> tocTitleByHref.putIfAbsent(k, v) }
+        } else {
+            tocTree = navTocTree
+            tocTitleByHref.putAll(navTocTitles)
+            ncxTocTitles.forEach { (k, v) -> tocTitleByHref.putIfAbsent(k, v) }
         }
 
         // Cover

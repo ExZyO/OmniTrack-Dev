@@ -21,7 +21,9 @@ data class CssClassStyleInfo(
     val textColorArgb: Int? = null,
     val backgroundColorArgb: Int? = null,
     val borderColorArgb: Int? = null,
-    val fontSizeScale: Float? = null
+    val fontSizeScale: Float? = null,
+    val hasLeftBorderOnly: Boolean = false,
+    val hasIndent: Boolean = false
 )
 
 data class ParsedChapterContent(
@@ -44,6 +46,9 @@ object EpubHtmlBlockParser {
     private val CSS_RULE_REGEX = Regex("""([^{}]+)\{([^}]*)\}""")
     private val CSS_FONT_FAMILY_REGEX = Regex("""font-family\s*:\s*['"]?([^;'"]+)['"]?""", RegexOption.IGNORE_CASE)
     private val CSS_BORDER_REGEX = Regex("""border(?:-(?:top|bottom|left|right|style|width))?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_FULL_BORDER_REGEX = Regex("""(?:^|[;\s])border\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_BORDER_LEFT_REGEX = Regex("""border-left(?:-width)?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+    private val CSS_INDENT_REGEX = Regex("""(?:padding|margin)-left\s*:\s*([0-9.]+)\s*(em|rem|px|pt)""", RegexOption.IGNORE_CASE)
     private val CSS_BORDER_COLOR_REGEX = Regex("""border(?:-(?:top|bottom|left|right))?-color\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
     private val CSS_COLOR_TOKEN_REGEX = Regex("""#[0-9a-fA-F]{3,6}|rgba?\([^)]+\)|\b[a-zA-Z]{3,}\b""")
     private val CSS_BG_REGEX = Regex("""background(?:-color)?\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
@@ -261,6 +266,27 @@ object EpubHtmlBlockParser {
                 val ff = CSS_FONT_FAMILY_REGEX.find(body)?.groupValues?.get(1)
                     ?.split(',')?.firstOrNull()?.trim()?.trim('"', '\'')
                     ?.takeIf { it.isNotBlank() }
+                val fullBorderVal = CSS_FULL_BORDER_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val hasFullBorder = fullBorderVal != null &&
+                    fullBorderVal != "none" &&
+                    fullBorderVal != "0" &&
+                    fullBorderVal != "0px" &&
+                    !fullBorderVal.startsWith("0 ") &&
+                    fullBorderVal != "hidden"
+                val leftBorderVal = CSS_BORDER_LEFT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val hasLeftBorder = leftBorderVal != null &&
+                    leftBorderVal != "none" &&
+                    leftBorderVal != "0" &&
+                    leftBorderVal != "0px" &&
+                    !leftBorderVal.startsWith("0 ") &&
+                    leftBorderVal != "hidden"
+                val hasLeftBorderOnly = hasLeftBorder && !hasFullBorder
+                val indentMatch = CSS_INDENT_REGEX.find(body)
+                val hasIndent = if (indentMatch != null) {
+                    val v = indentMatch.groupValues[1].toFloatOrNull() ?: 0f
+                    val u = indentMatch.groupValues[2].lowercase()
+                    if (u == "px" || u == "pt") v >= 8f else v >= 0.5f
+                } else false
                 val borderVal = CSS_BORDER_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
                 val hasBorder = borderVal != null &&
                     borderVal != "none" &&
@@ -326,7 +352,9 @@ object EpubHtmlBlockParser {
                             textColorArgb = colorArgb,
                             backgroundColorArgb = bgColorArgb,
                             borderColorArgb = borderColorArgb,
-                            fontSizeScale = sizeScale
+                            fontSizeScale = sizeScale,
+                            hasLeftBorderOnly = hasLeftBorderOnly,
+                            hasIndent = hasIndent
                         )
                     } else {
                         val mergedAlign = alignVal ?: prev.textAlign
@@ -346,7 +374,9 @@ object EpubHtmlBlockParser {
                             textColorArgb = colorArgb ?: prev.textColorArgb,
                             backgroundColorArgb = bgColorArgb ?: prev.backgroundColorArgb,
                             borderColorArgb = borderColorArgb ?: prev.borderColorArgb,
-                            fontSizeScale = sizeScale ?: prev.fontSizeScale
+                            fontSizeScale = sizeScale ?: prev.fontSizeScale,
+                            hasLeftBorderOnly = hasLeftBorderOnly || prev.hasLeftBorderOnly,
+                            hasIndent = hasIndent || prev.hasIndent
                         )
                     }
                 }
@@ -399,9 +429,10 @@ object EpubHtmlBlockParser {
         fallbackTitle: String,
         tocTitle: String?,
         cssStyles: Map<String, CssClassStyleInfo>,
-        onResolveImage: (rawSrc: String, altCaption: String) -> Pair<Int, String>? = { _, _ -> null }
+        onResolveImage: (rawSrc: String, altCaption: String) -> Pair<Int, String>? = { _, _ -> null },
+        preParsedDoc: org.jsoup.nodes.Document? = null
     ): ParsedChapterContent {
-        val doc = Jsoup.parse(html)
+        val doc = preParsedDoc ?: Jsoup.parse(html)
         val body = doc.body()
         if (body == null) {
             return ParsedChapterContent(
@@ -614,27 +645,131 @@ object EpubHtmlBlockParser {
             return Triple(bgColor, borderColor, textColor)
         }
 
+        fun isLeftBorderOnlyBox(el: Element): Boolean {
+            val style = el.attr("style").lowercase()
+            val inlineFull = CSS_FULL_BORDER_REGEX.find(style)?.groupValues?.get(1)?.trim()
+            val hasInlineFull = inlineFull != null &&
+                inlineFull != "none" && inlineFull != "0" && inlineFull != "0px" && !inlineFull.startsWith("0 ")
+            if (hasInlineFull) return false
+            val inlineLeft = CSS_BORDER_LEFT_REGEX.find(style)?.groupValues?.get(1)?.trim()
+            val hasInlineLeft = inlineLeft != null &&
+                inlineLeft != "none" && inlineLeft != "0" && inlineLeft != "0px" && !inlineLeft.startsWith("0 ")
+            if (hasInlineLeft) return true
+
+            var sawFull = false
+            var sawLeftOnly = false
+            for (cls in el.classNames()) {
+                val info = effectiveCssStyles[cls] ?: continue
+                if (info.hasBorder && !info.hasLeftBorderOnly) sawFull = true
+                if (info.hasLeftBorderOnly) sawLeftOnly = true
+            }
+            return sawLeftOnly && !sawFull
+        }
+
+        val boxBlockTags = setOf(
+            "div", "section", "article", "header", "footer", "p",
+            "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr",
+            "blockquote", "dt", "dd", "pre", "ul", "ol", "dl"
+        )
+
         fun extractBoxTitleAndParagraphs(boxEl: Element): Pair<String?, List<EpubBlock.Paragraph>> {
             val directKids = boxEl.children()
             var boxTitle: String? = null
             var skippedHeadingEl: Element? = null
             val firstKid = directKids.firstOrNull()
-            if (firstKid != null && firstKid.tagName().lowercase() in setOf("legend", "h1", "h2", "h3", "h4")) {
-                val t = firstKid.text().trim()
-                if (t.isNotBlank()) {
-                    boxTitle = t
-                    skippedHeadingEl = firstKid
+            if (firstKid != null) {
+                val fkTag = firstKid.tagName().lowercase()
+                val fkClasses = firstKid.className().lowercase()
+                val fkHasBlockKids = firstKid.children().any { it.tagName().lowercase() in boxBlockTags }
+                val isHeadingTitle = fkTag in setOf("legend", "h1", "h2", "h3", "h4")
+                val isStyledHeaderDiv = !fkHasBlockKids &&
+                    fkTag in setOf("div", "header") &&
+                    ("header" in fkClasses || "title" in fkClasses)
+                if (isHeadingTitle || isStyledHeaderDiv) {
+                    val t = firstKid.text().trim()
+                    if (t.isNotBlank() && t.length <= 140) {
+                        boxTitle = t
+                        skippedHeadingEl = firstKid
+                    }
                 }
             }
 
             val inner = ArrayList<EpubBlock.Paragraph>()
-            val leafBlocks = boxEl.select("p, h1, h2, h3, h4, li, tr")
-            if (leafBlocks.isNotEmpty()) {
-                leafBlocks.forEach { child ->
-                    if (child === skippedHeadingEl) return@forEach
-                    buildParagraphBlock(child)?.let { inner.add(it) }
+
+            fun shouldIndentContainer(el: Element): Boolean {
+                val t = el.tagName().lowercase()
+                if (t == "ul" || t == "ol") return true
+                val clsLower = el.className().lowercase()
+                if ("list" in clsLower || "indent" in clsLower || "sub" in clsLower) return true
+                val style = el.attr("style")
+                if (style.isNotBlank()) {
+                    val im = CSS_INDENT_REGEX.find(style)
+                    if (im != null) {
+                        val v = im.groupValues[1].toFloatOrNull() ?: 0f
+                        val u = im.groupValues[2].lowercase()
+                        if (if (u == "px" || u == "pt") v >= 8f else v >= 0.5f) return true
+                    }
+                }
+                return el.classNames().any { effectiveCssStyles[it]?.hasIndent == true }
+            }
+
+            fun flushInlineBuffer(nodes: MutableList<Node>, indentLevel: Int) {
+                if (nodes.isEmpty()) return
+                val wrapper = Element("p")
+                nodes.forEach { wrapper.appendChild(it.clone()) }
+                nodes.clear()
+                buildParagraphBlock(wrapper)?.let { p ->
+                    inner.add(if (indentLevel > 0) p.copy(indentLevel = indentLevel) else p)
                 }
             }
+
+            fun walkBox(container: Element, indentLevel: Int) {
+                val inlineBuf = ArrayList<Node>()
+                for (childNode in container.childNodes()) {
+                    if (childNode is Element) {
+                        val cTag = childNode.tagName().lowercase()
+                        if (childNode === skippedHeadingEl) continue
+                        if (cTag in setOf("script", "style")) continue
+                        if (cTag in boxBlockTags) {
+                            flushInlineBuffer(inlineBuf, indentLevel)
+                            val hasBlockKids = childNode.children().any { it.tagName().lowercase() in boxBlockTags }
+                            if (hasBlockKids) {
+                                val nextIndent = (indentLevel + if (shouldIndentContainer(childNode)) 1 else 0).coerceAtMost(3)
+                                if (cTag == "li") {
+                                    val liHead = childNode.clone()
+                                    liHead.children().filter { it.tagName().lowercase() in setOf("ol", "ul") }.forEach { it.remove() }
+                                    val prefix = if (container.tagName().lowercase() == "ol") "${childNode.elementSiblingIndex() + 1}. " else "• "
+                                    buildParagraphBlock(liHead, listPrefix = prefix)?.let { p ->
+                                        inner.add(p.copy(indentLevel = indentLevel))
+                                    }
+                                    childNode.children().filter { it.tagName().lowercase() in setOf("ol", "ul") }.forEach {
+                                        walkBox(it, (indentLevel + 1).coerceAtMost(3))
+                                    }
+                                } else {
+                                    walkBox(childNode, nextIndent)
+                                }
+                            } else {
+                                val prefix = if (cTag == "li") {
+                                    if (container.tagName().lowercase() == "ol") "${childNode.elementSiblingIndex() + 1}. " else "• "
+                                } else null
+                                buildParagraphBlock(childNode, defaultMonospace = cTag == "pre", listPrefix = prefix)?.let { p ->
+                                    inner.add(p.copy(indentLevel = indentLevel))
+                                }
+                            }
+                        } else {
+                            inlineBuf.add(childNode)
+                        }
+                    } else if (childNode is TextNode) {
+                        if (childNode.wholeText.any { !isInvisibleTrimChar(it) } || inlineBuf.isNotEmpty()) {
+                            inlineBuf.add(childNode)
+                        }
+                    }
+                }
+                flushInlineBuffer(inlineBuf, indentLevel)
+            }
+
+            walkBox(boxEl, 0)
+
             if (inner.isEmpty() && boxTitle == null) {
                 val (raw, spans) = extractFormattedText(boxEl, effectiveCssStyles, false)
                 val trimmed = raw.trim(::isInvisibleTrimChar)
@@ -885,7 +1020,8 @@ object EpubHtmlBlockParser {
                                         isCentered = isCenteredElement(child),
                                         backgroundColorArgb = boxBg,
                                         borderColorArgb = boxBorder,
-                                        textColorArgb = boxText
+                                        textColorArgb = boxText,
+                                        isLeftBorderOnly = isLeftBorderOnlyBox(child)
                                     )
                                 )
                                 if (boxTitle != null) {

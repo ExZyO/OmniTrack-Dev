@@ -46,7 +46,8 @@ data class ReaderJumpTarget(
     val occurrenceInChapter: Int = -1,
     val highlightId: Long = 0L,
     val startOffset: Int = -1,
-    val endOffset: Int = -1
+    val endOffset: Int = -1,
+    val bookmarkId: Long = 0L
 )
 
 data class ReaderJumpSession(

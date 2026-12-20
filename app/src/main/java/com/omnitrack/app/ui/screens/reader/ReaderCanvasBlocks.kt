@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -177,6 +179,7 @@ class ReaderSelectionLayoutRegistry {
             return when (val b = allBlocks.getOrNull(bIdx)) {
                 is EpubBlock.Paragraph -> ReaderTextReplacer.applyToParagraph(b, compiledReplaceRules).text
                 is EpubBlock.Heading -> ReaderTextReplacer.apply(b.text, compiledReplaceRules)
+                is EpubBlock.StyledBox -> b.combinedPlainText(compiledReplaceRules)
                 else -> null
             }
         }
@@ -877,156 +880,32 @@ fun ReaderChapterBlockItem(
         }
 
         is EpubBlock.StyledBox -> {
-            if (settings.enableHtmlBoxStyling) {
-                val textIsLight = (0.299f * canvasTextColor.red + 0.587f * canvasTextColor.green + 0.114f * canvasTextColor.blue) > 0.5f
-                val boxBgColor = block.backgroundColorArgb?.let { raw ->
-                    val c = Color(raw)
-                    val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
-                    if (textIsLight && lum > 0.65f) Color.White.copy(alpha = 0.06f)
-                    else if (!textIsLight && lum < 0.25f) Color.Black.copy(alpha = 0.06f)
-                    else c.copy(alpha = c.alpha.coerceAtMost(0.24f))
-                } ?: Color.Transparent
-                val boxBorderColor = block.borderColorArgb?.let { raw ->
-                    adaptCssColorForCanvas(raw, canvasTextColor).copy(alpha = 0.65f)
-                } ?: SCENARIO_BORDER_GRAY
-                val boxBaseTextColor = block.textColorArgb?.let { raw ->
-                    adaptCssColorForCanvas(raw, canvasTextColor)
-                } ?: canvasTextColor
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 10.dp)
-                        .background(boxBgColor)
-                        .border(1.dp, boxBorderColor)
-                        .clickable {
-                            if (activeSelection != null) onClearSelection() else onToggleOverlayOrStopScroll()
-                        }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (!block.title.isNullOrBlank()) {
-                        val boxTitleText = remember(block.title, compiledReplaceRules) {
-                            ReaderTextReplacer.apply(block.title, compiledReplaceRules)
-                        }
-                        Text(
-                            text = boxTitleText,
-                            color = boxBaseTextColor,
-                            fontSize = (settings.fontSizeSp + 0.5f).sp,
-                            lineHeight = ((settings.fontSizeSp + 0.5f) * 1.35f).sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Serif,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (block.lines.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                    block.lines.forEach { ln ->
-                        val effLn = remember(ln, compiledReplaceRules) {
-                            ReaderTextReplacer.applyToParagraph(ln, compiledReplaceRules)
-                        }
-                        val lnResolvedHighlights = remember(effLn.text, blockHighlights) {
-                            blockHighlights.mapNotNull { hl ->
-                                val needle = hl.selectedText.trim()
-                                val found = if (needle.length >= 2) effLn.text.indexOf(needle, ignoreCase = true) else -1
-                                if (found >= 0) {
-                                    ResolvedBlockHighlight(hl, found, (found + needle.length).coerceAtMost(effLn.text.length))
-                                } else null
-                            }
-                        }
-                        val lnAnnotated = remember(effLn, lnResolvedHighlights) {
-                            buildParagraphAnnotatedString(effLn, "", lnResolvedHighlights, null)
-                        }
-                        val lnTextColor = effLn.defaultTextColorArgb?.let {
-                            adaptCssColorForCanvas(it, canvasTextColor)
-                        } ?: boxBaseTextColor
-                        val lnStyle = TextStyle(
-                            color = lnTextColor,
-                            fontSize = settings.fontSizeSp.sp,
-                            lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                            fontFamily = FontFamily.Serif,
-                            textAlign = if (effLn.isCentered || block.isCentered) TextAlign.Center else TextAlign.Start
-                        )
-                        var lnLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-                        var lnRootPos by remember { mutableStateOf(Offset.Zero) }
-                        Text(
-                            text = lnAnnotated,
-                            style = lnStyle,
-                            onTextLayout = { lnLayout = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { lnRootPos = it.positionInRoot() }
-                                .pointerInput(lnAnnotated, lnResolvedHighlights) {
-                                    detectTapGestures(
-                                        onTap = { tapPos ->
-                                            if (activeSelection != null) {
-                                                onClearSelection()
-                                                return@detectTapGestures
-                                            }
-                                            val l = lnLayout
-                                            if (l != null && lnAnnotated.isNotEmpty()) {
-                                                val hitLink = findClosestLinkHit(
-                                                    annotated = lnAnnotated,
-                                                    layout = l,
-                                                    tapPos = tapPos,
-                                                    maxDistancePx = 24.dp.toPx()
-                                                )
-                                                if (hitLink != null) {
-                                                    val (ann, rect) = hitLink
-                                                    val label = lnAnnotated.text.substring(
-                                                        ann.start.coerceIn(0, lnAnnotated.length),
-                                                        ann.end.coerceIn(0, lnAnnotated.length)
-                                                    ).trim()
-                                                    val anchor = lnRootPos + Offset((rect.left + rect.right) / 2f, rect.top)
-                                                    onLinkClick(ann.item, label, anchor)
-                                                    return@detectTapGestures
-                                                }
-                                                val charIdx = l.getOffsetForPosition(tapPos).coerceIn(0, (lnAnnotated.length - 1).coerceAtLeast(0))
-                                                val hitHl = lnResolvedHighlights.firstOrNull { charIdx >= it.startOffset && charIdx < it.endOffset }
-                                                if (hitHl != null) {
-                                                    onTapHighlight(hitHl.entity, effLn.text, lnRootPos + tapPos)
-                                                    return@detectTapGestures
-                                                }
-                                            }
-                                            onToggleOverlayOrStopScroll()
-                                        },
-                                        onLongPress = { pressPos ->
-                                            val l = lnLayout ?: return@detectTapGestures
-                                            if (effLn.text.isBlank()) return@detectTapGestures
-                                            val charIdx = l.getOffsetForPosition(pressPos).coerceIn(0, (lnAnnotated.length - 1).coerceAtLeast(0))
-                                            val (selStart, selEnd) = findWordBoundsAt(effLn.text, charIdx)
-                                            onStartSelection(
-                                                ActiveInPlaceSelection(
-                                                    blockIndex = blockIndex,
-                                                    paragraphText = effLn.text,
-                                                    startOffset = selStart,
-                                                    endOffset = selEnd,
-                                                    style = "HIGHLIGHT",
-                                                    colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
-                                                    existingHighlight = null,
-                                                    anchorOffset = lnRootPos + pressPos
-                                                )
-                                            )
-                                        }
-                                    )
-                                }
-                        )
-                    }
-                }
-            } else {
-                block.lines.forEach { ln ->
-                    Text(
-                        text = ln.text,
-                        color = canvasTextColor,
-                        fontSize = settings.fontSizeSp.sp,
-                        lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                        fontFamily = bodyFontFamily,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+            ReaderStyledBoxBlock(
+                block = block,
+                blockIndex = blockIndex,
+                settings = settings,
+                canvasTextColor = canvasTextColor,
+                bodyFontFamily = bodyFontFamily,
+                compiledReplaceRules = compiledReplaceRules,
+                blockHighlights = blockHighlights,
+                bookWideHighlights = bookWideHighlights,
+                projectedBlockHighlights = projectedBlockHighlights,
+                activeSelection = activeSelection,
+                selectionRegistry = selectionRegistry,
+                activeSearchHighlightQuery = activeSearchHighlightQuery,
+                activeSearchCaseSensitive = activeSearchCaseSensitive,
+                activeSearchWholeWord = activeSearchWholeWord,
+                activeSearchPrimaryRange = activeSearchPrimaryRange,
+                allBlocks = allBlocks,
+                isJumpFlashTarget = isJumpFlashTarget,
+                onLongPressDragStateChange = onLongPressDragStateChange,
+                onToggleOverlayOrStopScroll = onToggleOverlayOrStopScroll,
+                onLinkClick = onLinkClick,
+                onTapHighlight = onTapHighlight,
+                onStartSelection = onStartSelection,
+                onUpdateSelection = onUpdateSelection,
+                onClearSelection = onClearSelection
+            )
         }
 
         is EpubBlock.Table -> {
@@ -1687,5 +1566,549 @@ private fun buildParagraphAnnotatedString(
                 addStyle(selSpan, start = s, end = e)
             }
         }
+    }
+}
+
+@Composable
+private fun ReaderStyledBoxBlock(
+    block: EpubBlock.StyledBox,
+    blockIndex: Int,
+    settings: ReaderThemeSettings,
+    canvasTextColor: Color,
+    bodyFontFamily: FontFamily,
+    compiledReplaceRules: List<CompiledReplaceRule>,
+    blockHighlights: List<ReaderHighlightEntity>,
+    bookWideHighlights: List<ReaderHighlightEntity>,
+    projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>?,
+    activeSelection: ActiveInPlaceSelection?,
+    selectionRegistry: ReaderSelectionLayoutRegistry?,
+    activeSearchHighlightQuery: String?,
+    activeSearchCaseSensitive: Boolean,
+    activeSearchWholeWord: Boolean,
+    activeSearchPrimaryRange: IntRange?,
+    allBlocks: List<EpubBlock>,
+    isJumpFlashTarget: Boolean,
+    onLongPressDragStateChange: ((Boolean, Offset?) -> Unit)?,
+    onToggleOverlayOrStopScroll: () -> Unit,
+    onLinkClick: (String, String, Offset) -> Unit,
+    onTapHighlight: (ReaderHighlightEntity, String, Offset) -> Unit,
+    onStartSelection: (ActiveInPlaceSelection) -> Unit,
+    onUpdateSelection: (ActiveInPlaceSelection) -> Unit,
+    onClearSelection: () -> Unit
+) {
+    val effTitle = remember(block.title, compiledReplaceRules) {
+        block.title?.takeIf { it.isNotBlank() }?.let { ReaderTextReplacer.apply(it, compiledReplaceRules) }
+    }
+    val effLines = remember(block.lines, compiledReplaceRules) {
+        block.lines.map { ReaderTextReplacer.applyToParagraph(it, compiledReplaceRules) }
+    }
+    val combinedText = remember(effTitle, effLines) {
+        buildString {
+            if (!effTitle.isNullOrBlank()) append(effTitle)
+            effLines.forEach { ln ->
+                if (isNotEmpty()) append('\n')
+                append(ln.text)
+            }
+        }
+    }
+    if (combinedText.isEmpty()) return
+
+    val resolvedHighlights = remember(combinedText, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
+        val list = ArrayList<ResolvedBlockHighlight>(blockHighlights.size + (projectedBlockHighlights?.size ?: 0) + 4)
+        if (projectedBlockHighlights != null) {
+            projectedBlockHighlights.forEach { (hl, range) ->
+                val s = range.first.coerceIn(0, combinedText.length)
+                val e = (range.last + 1).coerceIn(s, combinedText.length)
+                if (e > s) list.add(ResolvedBlockHighlight(hl, s, e))
+            }
+        } else {
+            blockHighlights.forEach { hl ->
+                val needle = hl.selectedText.trim()
+                val sRaw = hl.startOffset.coerceIn(0, combinedText.length)
+                val eRaw = hl.endOffset.coerceIn(sRaw, combinedText.length)
+                val rawMatches = eRaw > sRaw && (needle.isEmpty() || combinedText.substring(sRaw, eRaw).equals(needle, ignoreCase = true))
+                if (rawMatches) {
+                    list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
+                } else if (needle.length >= 2) {
+                    val foundIdx = combinedText.indexOf(needle, ignoreCase = true)
+                    if (foundIdx >= 0) {
+                        list.add(ResolvedBlockHighlight(hl, foundIdx, (foundIdx + needle.length).coerceAtMost(combinedText.length)))
+                    } else if (eRaw > sRaw) {
+                        list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
+                    }
+                } else if (eRaw > sRaw) {
+                    list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
+                }
+            }
+        }
+        if (bookWideHighlights.isNotEmpty()) {
+            bookWideHighlights.forEach { bw ->
+                ReaderAnnotationLocator.findBookWideHighlightRanges(combinedText, bw.selectedText).forEach { r ->
+                    val already = list.any { it.entity.id == bw.id && it.startOffset == r.first && it.endOffset == r.last + 1 }
+                    if (!already) list.add(ResolvedBlockHighlight(bw, r.first, r.last + 1))
+                }
+            }
+        }
+        list
+    }
+
+    val selectionForThisBlock = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
+    val selStart = selectionForThisBlock?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
+    val selEnd = selectionForThisBlock?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else combinedText.length } ?: 0
+
+    val annotated = remember(
+        effTitle,
+        effLines,
+        combinedText,
+        block.isCentered,
+        canvasTextColor,
+        resolvedHighlights,
+        selectionForThisBlock,
+        selStart,
+        selEnd,
+        activeSearchHighlightQuery,
+        activeSearchCaseSensitive,
+        activeSearchWholeWord,
+        activeSearchPrimaryRange
+    ) {
+        buildAnnotatedString {
+            var cursor = 0
+            if (!effTitle.isNullOrBlank()) {
+                val tStart = cursor
+                append(effTitle)
+                val tEnd = length
+                addStyle(
+                    SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = TextUnit(1.06f, TextUnitType.Em)
+                    ),
+                    tStart,
+                    tEnd
+                )
+                addStyle(
+                    ParagraphStyle(
+                        textAlign = TextAlign.Center,
+                        lineHeight = (settings.fontSizeSp * 1.35f).sp
+                    ),
+                    tStart,
+                    tEnd
+                )
+                cursor = tEnd
+            }
+            effLines.forEachIndexed { idx, ln ->
+                if (cursor > 0) {
+                    append('\n')
+                    cursor++
+                }
+                val lStart = cursor
+                append(ln.text)
+                val lEnd = length
+                if (lEnd > lStart) {
+                    val lnAlign = when {
+                        ln.isCentered || block.isCentered -> TextAlign.Center
+                        ln.isRightAligned -> TextAlign.End
+                        else -> TextAlign.Start
+                    }
+                    val indentSp = (ln.indentLevel.coerceIn(0, 3) * 14).sp
+                    addStyle(
+                        ParagraphStyle(
+                            textAlign = lnAlign,
+                            textIndent = if (ln.indentLevel > 0) TextIndent(firstLine = indentSp, restLine = indentSp) else null
+                        ),
+                        lStart,
+                        lEnd
+                    )
+                    if (ln.defaultTextColorArgb != null) {
+                        addStyle(
+                            SpanStyle(color = adaptCssColorForCanvas(ln.defaultTextColorArgb!!, canvasTextColor)),
+                            lStart,
+                            lEnd
+                        )
+                    }
+                    ln.spans.forEach { sp ->
+                        val s = (lStart + sp.start).coerceIn(lStart, lEnd)
+                        val e = (lStart + sp.end).coerceIn(s, lEnd)
+                        if (e > s) {
+                            val isLink = !sp.linkHref.isNullOrBlank()
+                            val textDec = when {
+                                (isLink || sp.underline) && sp.strikethrough ->
+                                    TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                                isLink || sp.underline -> TextDecoration.Underline
+                                sp.strikethrough -> TextDecoration.LineThrough
+                                else -> null
+                            }
+                            addStyle(
+                                SpanStyle(
+                                    fontStyle = if (sp.italic) FontStyle.Italic else null,
+                                    fontWeight = if (sp.bold) FontWeight.Bold else null,
+                                    textDecoration = textDec,
+                                    fontFamily = if (sp.monospace) FontFamily.Monospace else null,
+                                    fontSize = when {
+                                        sp.isSuperscript || sp.isSubscript -> (sp.fontSizeScale ?: 0.78f).let { TextUnit(it, TextUnitType.Em) }
+                                        sp.fontSizeScale != null -> TextUnit(sp.fontSizeScale, TextUnitType.Em)
+                                        else -> TextUnit.Unspecified
+                                    },
+                                    baselineShift = when {
+                                        sp.isSuperscript -> BaselineShift.Superscript
+                                        sp.isSubscript -> BaselineShift.Subscript
+                                        else -> null
+                                    },
+                                    fontFeatureSettings = if (sp.isSmallCaps) "smcp" else null,
+                                    color = when {
+                                        isLink -> LINK_NIGHT_BLUE
+                                        sp.textColorArgb != null -> adaptCssColorForCanvas(sp.textColorArgb, canvasTextColor)
+                                        else -> Color.Unspecified
+                                    }
+                                ),
+                                s,
+                                e
+                            )
+                            if (isLink) {
+                                addStringAnnotation("EPUB_LINK", sp.linkHref!!, s, e)
+                            }
+                        }
+                    }
+                }
+                cursor = lEnd
+            }
+
+            resolvedHighlights.forEach { hl ->
+                val s = hl.startOffset.coerceIn(0, combinedText.length)
+                val e = hl.endOffset.coerceIn(s, combinedText.length)
+                if (e > s) {
+                    val hlColor = Color(hl.entity.colorArgb)
+                    val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
+                    when {
+                        hl.entity.style == "UNDERLINE" || hl.entity.style == "WAVY" ->
+                            addStyle(SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor), s, e)
+                        hl.entity.style == "STRIKE" ->
+                            addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
+                        hasNote ->
+                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.42f), textDecoration = TextDecoration.Underline), s, e)
+                        else ->
+                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.48f)), s, e)
+                    }
+                }
+            }
+
+            val sq = activeSearchHighlightQuery?.trim().orEmpty()
+            if (sq.isNotEmpty()) {
+                ReaderAnnotationLocator.findSearchMatchesInText(
+                    text = combinedText,
+                    query = sq,
+                    caseSensitive = activeSearchCaseSensitive,
+                    wholeWord = activeSearchWholeWord
+                ).forEach { r ->
+                    val s = r.first.coerceIn(0, combinedText.length)
+                    val e = (r.last + 1).coerceIn(s, combinedText.length)
+                    if (e > s) {
+                        val isActive = activeSearchPrimaryRange != null &&
+                            r.first <= activeSearchPrimaryRange.last &&
+                            r.last >= activeSearchPrimaryRange.first
+                        addStyle(
+                            if (isActive) SpanStyle(
+                                background = SEARCH_MATCH_ACTIVE_GOLD,
+                                color = Color.Black,
+                                fontWeight = FontWeight.SemiBold
+                            ) else SpanStyle(background = SEARCH_MATCH_SECONDARY_GOLD),
+                            s,
+                            e
+                        )
+                    }
+                }
+            }
+
+            if (selectionForThisBlock != null) {
+                val s = selStart.coerceIn(0, combinedText.length)
+                val e = selEnd.coerceIn(s, combinedText.length)
+                if (e > s) {
+                    val selColor = Color(selectionForThisBlock.colorArgb)
+                    val selStyle = if (selectionForThisBlock.style == "SOLID") "HIGHLIGHT" else selectionForThisBlock.style
+                    val selSpan = when (selStyle) {
+                        "UNDERLINE" -> SpanStyle(textDecoration = TextDecoration.Underline, color = selColor, background = selColor.copy(alpha = 0.14f))
+                        "WAVY" -> SpanStyle(color = selColor, background = selColor.copy(alpha = 0.12f))
+                        "STRIKE" -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = selColor, background = selColor.copy(alpha = 0.14f))
+                        else -> SpanStyle(background = selColor.copy(alpha = 0.52f), color = Color.White)
+                    }
+                    addStyle(selSpan, s, e)
+                }
+            }
+        }
+    }
+
+    val textIsLight = (0.299f * canvasTextColor.red + 0.587f * canvasTextColor.green + 0.114f * canvasTextColor.blue) > 0.5f
+    val boxBgColor = block.backgroundColorArgb?.let { raw ->
+        val c = Color(raw)
+        val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+        if (textIsLight && lum > 0.65f) Color.White.copy(alpha = 0.06f)
+        else if (!textIsLight && lum < 0.25f) Color.Black.copy(alpha = 0.06f)
+        else c.copy(alpha = c.alpha.coerceAtMost(0.24f))
+    } ?: Color.Transparent
+    val boxBorderColor = block.borderColorArgb?.let { raw ->
+        adaptCssColorForCanvas(raw, canvasTextColor).copy(alpha = 0.68f)
+    } ?: SCENARIO_BORDER_GRAY
+    val boxBaseTextColor = block.textColorArgb?.let { raw ->
+        adaptCssColorForCanvas(raw, canvasTextColor)
+    } ?: canvasTextColor
+
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var textRootPos by remember { mutableStateOf(Offset.Zero) }
+    val latestSelection by rememberUpdatedState(activeSelection)
+    val latestResolvedHighlights by rememberUpdatedState(resolvedHighlights)
+    val latestAnnotated by rememberUpdatedState(annotated)
+    val latestAllBlocks by rememberUpdatedState(allBlocks)
+    val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
+    val latestOnLongPressDragStateChange by rememberUpdatedState(onLongPressDragStateChange)
+    val latestOnStartSelection by rememberUpdatedState(onStartSelection)
+    val latestOnUpdateSelection by rememberUpdatedState(onUpdateSelection)
+    val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestOnTapHighlight by rememberUpdatedState(onTapHighlight)
+    val latestOnLinkClick by rememberUpdatedState(onLinkClick)
+    val latestOnToggleOverlay by rememberUpdatedState(onToggleOverlayOrStopScroll)
+
+    DisposableEffect(selectionRegistry, blockIndex) {
+        onDispose { selectionRegistry?.unregister(blockIndex) }
+    }
+
+    val containerModifier = Modifier
+        .fillMaxWidth()
+        .then(
+            if (isJumpFlashTarget) Modifier
+                .background(SEARCH_MATCH_GOLD.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
+                .drawBehind {
+                    drawRect(color = Color(0xFFF3C64F), topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+                }
+                .padding(start = 6.dp)
+            else Modifier
+        )
+        .then(
+            when {
+                !settings.enableHtmlBoxStyling -> Modifier.padding(vertical = 4.dp)
+                block.isLeftBorderOnly -> Modifier
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .background(boxBgColor)
+                    .drawBehind {
+                        drawRect(
+                            color = boxBorderColor,
+                            topLeft = Offset.Zero,
+                            size = Size(3.dp.toPx(), size.height)
+                        )
+                    }
+                    .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                else -> Modifier
+                    .padding(horizontal = 4.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(boxBgColor)
+                    .border(1.dp, boxBorderColor, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            }
+        )
+
+    Box(modifier = containerModifier) {
+        Text(
+            text = annotated,
+            style = TextStyle(
+                color = boxBaseTextColor,
+                fontSize = settings.fontSizeSp.sp,
+                lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                fontFamily = if (settings.enableHtmlBoxStyling && !block.isLeftBorderOnly) FontFamily.Serif else bodyFontFamily,
+                textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start
+            ),
+            onTextLayout = { layout ->
+                textLayoutResult = layout
+                selectionRegistry?.register(
+                    BlockLayoutSnapshot(
+                        blockIndex = blockIndex,
+                        layout = layout,
+                        rawText = combinedText,
+                        offsetShift = 0,
+                        rootTopLeft = textRootPos,
+                        rootBottom = textRootPos.y + layout.size.height.toFloat()
+                    )
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    textRootPos = coords.positionInRoot()
+                    val layout = textLayoutResult
+                    if (layout != null) {
+                        selectionRegistry?.register(
+                            BlockLayoutSnapshot(
+                                blockIndex = blockIndex,
+                                layout = layout,
+                                rawText = combinedText,
+                                offsetShift = 0,
+                                rootTopLeft = textRootPos,
+                                rootBottom = textRootPos.y + layout.size.height.toFloat()
+                            )
+                        )
+                    }
+                }
+                .drawBehind {
+                    val layout = textLayoutResult ?: return@drawBehind
+                    val len = annotated.length
+                    if (len <= 0) return@drawBehind
+                    resolvedHighlights.forEach { hl ->
+                        if (hl.entity.style == "WAVY") {
+                            val s = hl.startOffset.coerceIn(0, len)
+                            val e = hl.endOffset.coerceIn(s, len)
+                            if (e > s) drawWavyUnderline(layout, s, e, Color(hl.entity.colorArgb))
+                        }
+                    }
+                    if (selectionForThisBlock != null && selectionForThisBlock.style == "WAVY") {
+                        val s = selStart.coerceIn(0, len)
+                        val e = selEnd.coerceIn(s, len)
+                        if (e > s) drawWavyUnderline(layout, s, e, Color(selectionForThisBlock.colorArgb))
+                    }
+                }
+                .pointerInput(blockIndex, combinedText) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                    val linkHitRadiusPx = 24.dp.toPx()
+                    val highlightHitPadPx = 18.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        var cancelledOrDragged = false
+                        var upEventPos: Offset? = null
+                        val longPressResult = withTimeoutOrNull(longPressTimeout) {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    upEventPos = change.position
+                                    break
+                                }
+                                if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) > touchSlop) {
+                                    cancelledOrDragged = true
+                                    break
+                                }
+                            }
+                        }
+
+                        if (longPressResult != null) {
+                            val tapPos = upEventPos
+                            if (!cancelledOrDragged && tapPos != null) {
+                                if (latestSelection != null) {
+                                    latestOnClearSelection()
+                                    return@awaitEachGesture
+                                }
+                                val layout = textLayoutResult
+                                val ann = latestAnnotated
+                                if (layout != null && ann.isNotEmpty()) {
+                                    val hitLink = findClosestLinkHit(ann, layout, tapPos, linkHitRadiusPx)
+                                    if (hitLink != null) {
+                                        val (linkAnn, linkRect) = hitLink
+                                        val label = ann.text.substring(
+                                            linkAnn.start.coerceIn(0, ann.length),
+                                            linkAnn.end.coerceIn(0, ann.length)
+                                        ).trim()
+                                        latestOnLinkClick(linkAnn.item, label, textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top))
+                                        return@awaitEachGesture
+                                    }
+                                    val charIdx = resolveCharIndexFromTouch(layout, tapPos, ann.length).coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                    val exactHits = latestResolvedHighlights.filter { charIdx >= it.startOffset && charIdx < it.endOffset }
+                                    val hitCandidates = if (exactHits.isNotEmpty()) exactHits else {
+                                        latestResolvedHighlights.filter { hl ->
+                                            val sIdx = hl.startOffset.coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                            val eIdx = (hl.endOffset - 1).coerceIn(sIdx, (ann.length - 1).coerceAtLeast(0))
+                                            val sBox = runCatching { layout.getBoundingBox(sIdx) }.getOrNull()
+                                            val eBox = runCatching { layout.getBoundingBox(eIdx) }.getOrNull()
+                                            val charBox = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
+                                            (sBox != null && distanceToRect(tapPos, sBox) <= highlightHitPadPx) ||
+                                                (eBox != null && distanceToRect(tapPos, eBox) <= highlightHitPadPx) ||
+                                                (charBox != null && distanceToRect(tapPos, charBox) <= highlightHitPadPx && charIdx in (hl.startOffset - 2)..(hl.endOffset + 2))
+                                        }
+                                    }
+                                    val hit = hitCandidates.minWithOrNull(
+                                        compareByDescending<ResolvedBlockHighlight> {
+                                            !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank()
+                                        }.thenBy { it.endOffset - it.startOffset }
+                                    )
+                                    if (hit != null) {
+                                        val midIdx = ((hit.startOffset + hit.endOffset) / 2).coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                        val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                        val hitAnchor = if (hitBox != null) textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top) else textRootPos + tapPos
+                                        latestOnTapHighlight(hit.entity, combinedText, hitAnchor)
+                                        return@awaitEachGesture
+                                    }
+                                }
+                                latestOnToggleOverlay()
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        val layout = textLayoutResult ?: return@awaitEachGesture
+                        val annLen = latestAnnotated.length.coerceAtLeast(1)
+                        val startChar = resolveCharIndexFromTouch(layout, downPos, annLen).coerceIn(0, (combinedText.length - 1).coerceAtLeast(0))
+                        val (wordStart, wordEnd) = findWordBoundsAt(combinedText, startChar)
+                        val startBox = runCatching { layout.getBoundingBox(wordStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                        val anchor = if (startBox != null) textRootPos + Offset((startBox.left + startBox.right) / 2f, startBox.top) else textRootPos + downPos
+                        latestOnStartSelection(
+                            ActiveInPlaceSelection(
+                                blockIndex = blockIndex,
+                                paragraphText = combinedText,
+                                startOffset = wordStart,
+                                endOffset = wordEnd,
+                                style = "HIGHLIGHT",
+                                colorArgb = PRESET_HIGHLIGHT_COLORS.first(),
+                                existingHighlight = null,
+                                anchorOffset = anchor
+                            )
+                        )
+                        latestOnLongPressDragStateChange?.invoke(true, textRootPos + downPos)
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                change.consume()
+                                val curSel = latestSelection ?: continue
+                                val rootTouch = textRootPos + change.position
+                                latestOnLongPressDragStateChange?.invoke(true, rootTouch)
+                                val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
+                                if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                    latestOnUpdateSelection(
+                                        selectionRegistry.buildSelectionBetween(
+                                            anchorBlock = blockIndex,
+                                            anchorOffset = wordStart,
+                                            focusBlock = crossHit.first,
+                                            focusOffset = crossHit.second,
+                                            base = curSel,
+                                            allBlocks = latestAllBlocks,
+                                            compiledReplaceRules = latestReplaceRules
+                                        )
+                                    )
+                                } else {
+                                    val curChar = resolveCharIndexFromTouch(layout, change.position, annLen).coerceIn(0, combinedText.length)
+                                    val newStart = minOf(wordStart, curChar)
+                                    val newEnd = maxOf(wordEnd, curChar).coerceAtLeast((newStart + 1).coerceAtMost(combinedText.length))
+                                    if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
+                                        newStart != curSel.startOffset || newEnd != curSel.endOffset
+                                    ) {
+                                        val newBox = runCatching { layout.getBoundingBox(newStart.coerceIn(0, annLen - 1)) }.getOrNull()
+                                        val newAnchor = if (newBox != null) textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top) else curSel.anchorOffset
+                                        latestOnUpdateSelection(
+                                            curSel.copy(
+                                                blockIndex = blockIndex,
+                                                paragraphText = combinedText,
+                                                startOffset = newStart,
+                                                endOffset = newEnd,
+                                                endBlockIndex = blockIndex,
+                                                endBlockOffset = newEnd,
+                                                multiParagraphText = null,
+                                                anchorOffset = newAnchor
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        } finally {
+                            latestOnLongPressDragStateChange?.invoke(false, null)
+                        }
+                    }
+                }
+        )
     }
 }

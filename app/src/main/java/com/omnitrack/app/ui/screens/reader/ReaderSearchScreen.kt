@@ -89,6 +89,7 @@ fun ReaderSearchScreen(
     onDismiss: () -> Unit,
     onJumpToMatchWithContext: ((ReaderSearchMatch, List<ReaderSearchMatch>, String) -> Unit)? = null,
     onJumpToMatchWithOptions: ((ReaderSearchMatch, List<ReaderSearchMatch>, String, Boolean, Boolean) -> Unit)? = null,
+    onQueryFtsCandidates: (suspend (String) -> Set<Int>?)? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     currentChapter: ParsedChapterContent? = null,
     initialQuery: String = ""
@@ -111,7 +112,25 @@ fun ReaderSearchScreen(
         runCatching { keyboardController?.show() }
     }
 
-    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapter, currentChapterIndex, compiledReplaceRules) {
+    var searchableChaptersWithRules by remember { mutableStateOf<List<SearchableChapter>?>(null) }
+    LaunchedEffect(bookIndex, compiledReplaceRules) {
+        val idx = bookIndex
+        if (idx == null || compiledReplaceRules.isEmpty()) {
+            searchableChaptersWithRules = null
+            return@LaunchedEffect
+        }
+        searchableChaptersWithRules = withContext(Dispatchers.Default) {
+            idx.searchChapters.map { ch ->
+                ch.copy(
+                    blocks = ch.blocks.map { blk ->
+                        blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
+                    }
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapter, currentChapterIndex, searchableChaptersWithRules, compiledReplaceRules) {
         val q = query.trim()
         val idx = bookIndex
         if (q.isEmpty()) {
@@ -121,16 +140,17 @@ fun ReaderSearchScreen(
         }
         isSearching = true
         try {
-            kotlinx.coroutines.delay(if (q.length == 1) 240L else 150L)
+            kotlinx.coroutines.delay(if (q.length == 1) 180L else 80L)
             val baseChapters = if (idx != null && idx.totalChars > 0) {
-                idx.searchChapters
+                if (compiledReplaceRules.isEmpty()) idx.searchChapters
+                else searchableChaptersWithRules ?: idx.searchChapters
             } else if (currentChapter != null) {
                 val fallbackText = buildString {
                     currentChapter.blocks.forEach { blk ->
                         val piece = when (blk) {
                             is EpubBlock.Paragraph -> blk.text
                             is EpubBlock.Heading -> blk.text
-                            is EpubBlock.StyledBox -> blk.lines.joinToString("\n") { it.text }
+                            is EpubBlock.StyledBox -> blk.combinedPlainText()
                             else -> ""
                         }
                         if (piece.isNotBlank()) {
@@ -156,19 +176,19 @@ fun ReaderSearchScreen(
             }
             val found = withContext(Dispatchers.Default) {
                 runCatching {
-                    val searchable = if (compiledReplaceRules.isEmpty()) {
-                        baseChapters
-                    } else {
-                        baseChapters.map { ch ->
-                            ch.copy(
-                                blocks = ch.blocks.map { blk ->
-                                    blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
-                                }
-                            )
-                        }
-                    }
-                    ReaderSearchEngine.search(
-                        chapters = searchable,
+                    // Use on-disk SQLite FTS4 to narrow whole-word searches across 1,000+ chapters in ~1–3ms
+                    val ftsCandidates = if (
+                        wholeWord &&
+                        compiledReplaceRules.isEmpty() &&
+                        idx != null &&
+                        onQueryFtsCandidates != null &&
+                        q.length >= 2
+                    ) {
+                        onQueryFtsCandidates(q)
+                    } else null
+
+                    ReaderSearchEngine.searchFast(
+                        chapters = baseChapters,
                         query = q,
                         currentChapterIndex = currentChapterIndex,
                         currentBlockIndex = 0,
@@ -176,6 +196,7 @@ fun ReaderSearchScreen(
                         caseSensitive = caseSensitive,
                         wholeWord = wholeWord,
                         maxResults = 50_000,
+                        candidateChapterIndices = ftsCandidates,
                         isCancelled = { !coroutineContext.isActive }
                     )
                 }.getOrDefault(emptyList())

@@ -65,7 +65,8 @@ sealed interface EpubBlock {
         val isFootnote: Boolean = false,
         val isBlockquote: Boolean = false,
         val listPrefix: String? = null,
-        val defaultTextColorArgb: Int? = null
+        val defaultTextColorArgb: Int? = null,
+        val indentLevel: Int = 0
     ) : EpubBlock
 
     data class Illustration(
@@ -85,8 +86,23 @@ sealed interface EpubBlock {
         val isCentered: Boolean = false,
         val backgroundColorArgb: Int? = null,
         val borderColorArgb: Int? = null,
-        val textColorArgb: Int? = null
-    ) : EpubBlock
+        val textColorArgb: Int? = null,
+        val isLeftBorderOnly: Boolean = false
+    ) : EpubBlock {
+        fun combinedPlainText(compiledReplaceRules: List<CompiledReplaceRule> = emptyList()): String {
+            val sb = StringBuilder()
+            if (!title.isNullOrBlank()) {
+                val effTitle = if (compiledReplaceRules.isEmpty()) title else ReaderTextReplacer.apply(title, compiledReplaceRules)
+                if (effTitle.isNotEmpty()) sb.append(effTitle)
+            }
+            for (ln in lines) {
+                val effText = if (compiledReplaceRules.isEmpty()) ln.text else ReaderTextReplacer.applyToParagraph(ln, compiledReplaceRules).text
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(effText)
+            }
+            return sb.toString()
+        }
+    }
 
     data class Table(
         override val chapterIndex: Int,
@@ -1807,6 +1823,138 @@ object NativeEpubParser {
         val opfPath = findOpfPath(zip) ?: return 0
         val opfXml = readZipText(zip, opfPath) ?: return 0
         return countOpfSpineItemsFromXml(opfXml)
+    }
+
+    /**
+     * Recursively counts every node inside a hierarchical [EpubTocNode] tree.
+     */
+    fun countTocNodes(nodes: List<EpubTocNode>): Int {
+        var total = 0
+        for (node in nodes) {
+            total += 1 + countTocNodes(node.children)
+        }
+        return total
+    }
+
+    /**
+     * Picks the master NCX href from an OPF manifest, preferring `<spine toc="...">` first
+     * (critical for merged multi-volume EPUBs that bundle dozens of per-volume `*_toc.ncx` files),
+     * then an unprefixed `toc.ncx`, then the first NCX entry.
+     */
+    fun resolvePreferredNcxHref(
+        spineTocId: String?,
+        manifestById: Map<String, Pair<String, String>>
+    ): String? {
+        val trimmedTocId = spineTocId?.trim().orEmpty()
+        if (trimmedTocId.isNotBlank()) {
+            manifestById[trimmedTocId]?.first?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        val ncxCandidates = manifestById.values
+            .filter { (href, mime) ->
+                mime.contains("dtbncx", ignoreCase = true) || href.lowercase().endsWith(".ncx")
+            }
+            .map { it.first }
+        if (ncxCandidates.isEmpty()) return null
+        return ncxCandidates.firstOrNull { href ->
+            href.substringAfterLast('/').equals("toc.ncx", ignoreCase = true)
+        } ?: ncxCandidates.firstOrNull { href ->
+            href.substringAfterLast('/').equals("index.ncx", ignoreCase = true)
+        } ?: ncxCandidates.first()
+    }
+
+    /**
+     * Collects all candidate NCX hrefs in priority order (`<spine toc="...">` first, then
+     * unprefixed `toc.ncx`, then remaining NCX items).
+     */
+    fun resolveCandidateNcxHrefs(
+        spineTocId: String?,
+        manifestById: Map<String, Pair<String, String>>
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        val trimmedTocId = spineTocId?.trim().orEmpty()
+        if (trimmedTocId.isNotBlank()) {
+            manifestById[trimmedTocId]?.first?.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        }
+        val ncxCandidates = manifestById.values
+            .filter { (href, mime) ->
+                mime.contains("dtbncx", ignoreCase = true) || href.lowercase().endsWith(".ncx")
+            }
+            .map { it.first }
+        ncxCandidates.firstOrNull { it.substringAfterLast('/').equals("toc.ncx", ignoreCase = true) }?.let { ordered.add(it) }
+        ncxCandidates.firstOrNull { it.substringAfterLast('/').equals("index.ncx", ignoreCase = true) }?.let { ordered.add(it) }
+        ordered.addAll(ncxCandidates)
+        return ordered.toList()
+    }
+
+    /**
+     * Resolved active reading location inside a hierarchical TOC tree using the exact same
+     * key scheme (`"$prefix/$idx:${node.title}"` starting at `"root"`) as `ReaderNavigationScreen`.
+     */
+    data class ActiveTocPath(
+        val activeNodeKey: String?,
+        val activeNodeTitle: String?,
+        val ancestorKeys: Set<String>
+    )
+
+    fun resolveActiveTocPath(tocTree: List<EpubTocNode>, currentChapterIndex: Int): ActiveTocPath {
+        if (tocTree.isEmpty()) return ActiveTocPath(null, null, emptySet())
+
+        data class Candidate(
+            val key: String,
+            val title: String,
+            val chapterIndex: Int,
+            val depth: Int,
+            val ancestors: List<String>,
+            val order: Int
+        )
+
+        var orderCounter = 0
+        var bestExact: Candidate? = null
+        var bestPreceding: Candidate? = null
+
+        fun walk(nodes: List<EpubTocNode>, prefix: String, ancestors: List<String>) {
+            nodes.forEachIndexed { idx, node ->
+                val key = "$prefix/$idx:${node.title}"
+                val order = orderCounter++
+                val cand = Candidate(
+                    key = key,
+                    title = node.title,
+                    chapterIndex = node.chapterIndex,
+                    depth = node.depth,
+                    ancestors = ancestors,
+                    order = order
+                )
+                if (node.chapterIndex == currentChapterIndex) {
+                    val prev = bestExact
+                    if (prev == null ||
+                        cand.depth > prev.depth ||
+                        (cand.depth == prev.depth && cand.order > prev.order)
+                    ) {
+                        bestExact = cand
+                    }
+                } else if (node.chapterIndex < currentChapterIndex) {
+                    val prev = bestPreceding
+                    if (prev == null ||
+                        cand.chapterIndex > prev.chapterIndex ||
+                        (cand.chapterIndex == prev.chapterIndex && cand.depth > prev.depth) ||
+                        (cand.chapterIndex == prev.chapterIndex && cand.depth == prev.depth && cand.order > prev.order)
+                    ) {
+                        bestPreceding = cand
+                    }
+                }
+                if (node.children.isNotEmpty()) {
+                    walk(node.children, key, ancestors + key)
+                }
+            }
+        }
+
+        walk(tocTree, "root", emptyList())
+        val winner = bestExact ?: bestPreceding ?: return ActiveTocPath(null, null, emptySet())
+        return ActiveTocPath(
+            activeNodeKey = winner.key,
+            activeNodeTitle = winner.title,
+            ancestorKeys = winner.ancestors.toSet()
+        )
     }
 
     internal fun findOpfPath(zip: ZipFile): String? {

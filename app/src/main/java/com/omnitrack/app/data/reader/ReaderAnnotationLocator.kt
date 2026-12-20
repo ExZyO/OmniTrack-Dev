@@ -112,7 +112,7 @@ object ReaderAnnotationLocator {
                 val rawText = when (block) {
                     is EpubBlock.Paragraph -> block.text
                     is EpubBlock.Heading -> block.text
-                    is EpubBlock.StyledBox -> block.lines.joinToString(" ") { it.text }.takeIf { it.isNotBlank() }
+                    is EpubBlock.StyledBox -> block.combinedPlainText().takeIf { it.isNotBlank() }
                     else -> null
                 } ?: return@forEachIndexed
 
@@ -199,7 +199,7 @@ object ReaderAnnotationLocator {
             val rawText = when (block) {
                 is EpubBlock.Paragraph -> block.text
                 is EpubBlock.Heading -> block.text
-                is EpubBlock.StyledBox -> block.lines.joinToString("\n") { it.text }.takeIf { it.isNotBlank() }
+                is EpubBlock.StyledBox -> block.combinedPlainText().takeIf { it.isNotBlank() }
                 else -> null
             } ?: return@forEachIndexed
             val hits = findSearchMatchesInText(rawText, cleanQuery, caseSensitive, wholeWord)
@@ -335,6 +335,7 @@ object ReaderAnnotationLocator {
         val rawText = when (val b = blocks.getOrNull(targetBlockIndex)) {
             is EpubBlock.Paragraph -> b.text
             is EpubBlock.Heading -> b.text
+            is EpubBlock.StyledBox -> b.combinedPlainText()
             else -> return emptyList()
         }
         return projectHighlightRangesForBlockText(

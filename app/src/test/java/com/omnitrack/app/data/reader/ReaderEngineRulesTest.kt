@@ -685,4 +685,141 @@ class ReaderEngineRulesTest {
         assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.MANGA))
         assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.GAME))
     }
+
+    @Test
+    fun nativeEpubParser_resolvePreferredNcxHref_prefersSpineTocOverVolumeNcx() {
+        val manifest = linkedMapOf(
+            "b12_ncx" to ("OEBPS/b12_toc.ncx" to "application/x-dtbncx+xml"),
+            "b13_ncx" to ("OEBPS/b13_toc.ncx" to "application/x-dtbncx+xml"),
+            "ncx" to ("OEBPS/toc.ncx" to "application/x-dtbncx+xml")
+        )
+        assertEquals("OEBPS/toc.ncx", NativeEpubParser.resolvePreferredNcxHref("ncx", manifest))
+        assertEquals("OEBPS/toc.ncx", NativeEpubParser.resolvePreferredNcxHref(null, manifest))
+        val candidates = NativeEpubParser.resolveCandidateNcxHrefs("ncx", manifest)
+        assertEquals("OEBPS/toc.ncx", candidates.first())
+        assertEquals(3, candidates.size)
+    }
+
+    @Test
+    fun nativeEpubParser_resolveActiveTocPath_tracksCollapsedAncestorsAndIntermediateSpine() {
+        val tree = listOf(
+            EpubTocNode(
+                title = "Year 1, Volume 1",
+                href = "y1v1.xhtml",
+                chapterIndex = 0,
+                depth = 0,
+                children = listOf(
+                    EpubTocNode("Chapter 1", "ch1.xhtml", chapterIndex = 1, depth = 1),
+                    EpubTocNode("Chapter 2", "ch2.xhtml", chapterIndex = 5, depth = 1)
+                )
+            ),
+            EpubTocNode(
+                title = "Year 2, Volume 1",
+                href = "y2v1.xhtml",
+                chapterIndex = 20,
+                depth = 0,
+                children = listOf(
+                    EpubTocNode("Prologue", "y2_pro.xhtml", chapterIndex = 20, depth = 1),
+                    EpubTocNode("Chapter 1: True Ability", "y2_c1.xhtml", chapterIndex = 24, depth = 1)
+                )
+            )
+        )
+
+        // Exact match on a nested chapter sharing chapterIndex with its parent volume picks the child!
+        val prologue = NativeEpubParser.resolveActiveTocPath(tree, 20)
+        assertEquals("Prologue", prologue.activeNodeTitle)
+        assertEquals(setOf("root/1:Year 2, Volume 1"), prologue.ancestorKeys)
+
+        // Intermediate spine file (chapter 26 between 24 and end) falls back to nearest preceding chapter
+        val mid = NativeEpubParser.resolveActiveTocPath(tree, 26)
+        assertEquals("Chapter 1: True Ability", mid.activeNodeTitle)
+        assertEquals(setOf("root/1:Year 2, Volume 1"), mid.ancestorKeys)
+        assertTrue(mid.activeNodeKey == "root/1:Year 2, Volume 1/1:Chapter 1: True Ability")
+    }
+
+    @Test
+    fun htmlBlockParser_parsesNestedDivCardsAndLeftBorderNotesAndCombinedOffsetsMatch() {
+        val css = listOf(
+            """
+            .rules_card { border: 1px solid #e0e0e0; padding: 1em; }
+            .token-rules_list { padding-left: 1.4em; }
+            .translator-note { border-left: 3px solid #ccc; padding: 0.5em 1em; }
+            """.trimIndent()
+        )
+        val styles = EpubHtmlBlockParser.parseCssClassStyles(css)
+        val html = """
+            <html><body>
+              <div class="rules_card token-rules">
+                <div class="token-rules_header"><strong>Token Distribution Rules</strong></div>
+                <div class="roster__class"><b>Individual Assignments:</b></div>
+                <div class="token-rules_list">
+                  <div>• All tokens earned personally are front-side.</div>
+                </div>
+              </div>
+              <div class="translator-note"><b>Translator's Note:</b> Dogeza is a formal apology.</div>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = html,
+            chapterIndex = 0,
+            fallbackTitle = "Ch 2",
+            tocTitle = "Ch 2",
+            cssStyles = styles
+        )
+        val boxes = parsed.blocks.filterIsInstance<EpubBlock.StyledBox>()
+        assertEquals(2, boxes.size)
+
+        val rulesBox = boxes[0]
+        assertFalse(rulesBox.isLeftBorderOnly)
+        assertEquals("Token Distribution Rules", rulesBox.title)
+        assertEquals(2, rulesBox.lines.size)
+        assertEquals(0, rulesBox.lines[0].indentLevel)
+        assertEquals(1, rulesBox.lines[1].indentLevel)
+        assertTrue(rulesBox.lines[0].spans.any { it.bold })
+
+        val noteBox = boxes[1]
+        assertTrue(noteBox.isLeftBorderOnly)
+
+        // Verify combinedPlainText matches ReaderAnnotationLocator offsets 1:1
+        val located = ReaderAnnotationLocator.locateInBlocks(parsed.blocks, "front-side")
+        assertNotNull(located)
+        assertEquals(0, located!!.blockIndex)
+        val combined = rulesBox.combinedPlainText()
+        assertEquals("front-side", combined.substring(located.startOffset, located.endOffset))
+
+        val occ = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(parsed.blocks, "front-side", 0)
+        assertNotNull(occ)
+        assertEquals(located.startOffset, occ!!.startOffset)
+        assertEquals(located.endOffset, occ.endOffset)
+    }
+
+    @Test
+    fun bookSearchIndexStore_buildFtsPrefixQueryAndCandidateFilterWorkSafely() {
+        assertEquals("\"main\"* \"scenario\"*", BookSearchIndexStore.buildFtsPrefixQuery("Main Scenario #1"))
+        assertEquals("\"dokja\"*", BookSearchIndexStore.buildFtsPrefixQuery("  \"Dokja's\"! "))
+        assertEquals(null, BookSearchIndexStore.buildFtsPrefixQuery("a"))
+        assertEquals(null, BookSearchIndexStore.buildFtsPrefixQuery("!!!"))
+        assertEquals(null, BookSearchIndexStore.buildFtsPrefixQuery("김독자"))
+
+        val chapters = listOf(
+            SearchableChapter(0, "Ch 1", listOf(SearchableChapterBlock(0, "Kim Dokja opened the book."))),
+            SearchableChapter(1, "Ch 2", listOf(SearchableChapterBlock(0, "Yoo Joonghyuk stood on the bridge."))),
+            SearchableChapter(2, "Ch 3", listOf(SearchableChapterBlock(0, "Kim DOKJA smiled calmly.")))
+        )
+        val filtered = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "dokja",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL,
+            caseSensitive = false,
+            wholeWord = false,
+            candidateChapterIndices = setOf(2)
+        )
+        assertEquals(1, filtered.size)
+        assertEquals(2, filtered.first().chapterIndex)
+        assertEquals(0, filtered.first().matchOccurrenceInChapter)
+        assertTrue(filtered.first().snippet.contains("DOKJA"))
+    }
 }

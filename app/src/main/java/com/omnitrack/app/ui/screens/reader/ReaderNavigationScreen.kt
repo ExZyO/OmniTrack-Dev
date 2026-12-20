@@ -60,6 +60,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -87,6 +88,7 @@ import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.EpubIllustration
 import com.omnitrack.app.data.reader.EpubTocNode
+import com.omnitrack.app.data.reader.NativeEpubParser
 import com.omnitrack.app.data.reader.ReaderAnnotationsExporter
 import com.omnitrack.app.data.reader.ReaderImageExporter
 import java.io.File
@@ -513,6 +515,9 @@ fun ReaderNavigationScreen(
 
             when (activeTab) {
                 0 -> {
+                    val activeTocPath = remember(tocTree, currentChapterIndex) {
+                        NativeEpubParser.resolveActiveTocPath(tocTree, currentChapterIndex)
+                    }
                     val flatVisibleNodes = remember(tocTree, collapsedNodeKeys.toMap(), isReversed) {
                         val list = buildList<Pair<String, EpubTocNode>> {
                             fun walk(nodes: List<EpubTocNode>, prefix: String) {
@@ -530,6 +535,21 @@ fun ReaderNavigationScreen(
                         if (isReversed) list.reversed() else list
                     }
 
+                    var didAutoScrollToc by remember(currentChapterIndex, tocTree) { mutableStateOf(false) }
+                    LaunchedEffect(activeTab, flatVisibleNodes.size, activeTocPath.activeNodeKey) {
+                        if (activeTab == 0 && !didAutoScrollToc && flatVisibleNodes.isNotEmpty()) {
+                            val targetIdx = flatVisibleNodes.indexOfFirst { (k, _) ->
+                                k == activeTocPath.activeNodeKey
+                            }.takeIf { it >= 0 } ?: flatVisibleNodes.indexOfLast { (k, _) ->
+                                k in activeTocPath.ancestorKeys
+                            }
+                            if (targetIdx >= 0) {
+                                tocListState.scrollToItem((targetIdx - 3).coerceAtLeast(0))
+                            }
+                            didAutoScrollToc = true
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = tocListState,
@@ -537,14 +557,24 @@ fun ReaderNavigationScreen(
                             contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp, end = 12.dp)
                         ) {
                             items(flatVisibleNodes, key = { it.first }) { (key, node) ->
-                                val isCurrent = node.chapterIndex == currentChapterIndex
+                                val isExactCurrent = key == activeTocPath.activeNodeKey
+                                val isActiveAncestor = key in activeTocPath.ancestorKeys
                                 val isCollapsed = collapsedNodeKeys[key] == true
+                                val isCollapsedActiveBranch = isActiveAncestor && isCollapsed
                                 val hasKids = node.children.isNotEmpty()
+                                val goldAccent = Color(0xFFF3C64F)
+
+                                val rowBg = when {
+                                    isExactCurrent -> Color.White.copy(alpha = 0.16f)
+                                    isCollapsedActiveBranch -> Color.White.copy(alpha = 0.13f)
+                                    isActiveAncestor -> Color.White.copy(alpha = 0.06f)
+                                    else -> Color.Transparent
+                                }
 
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                        .background(rowBg)
                                         .clickable {
                                             if (onSelectTocNode != null) {
                                                 onSelectTocNode(node)
@@ -553,33 +583,72 @@ fun ReaderNavigationScreen(
                                             }
                                             onDismiss()
                                         }
-                                        .padding(start = (16 + node.depth * 24).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                                        .padding(start = (12 + node.depth * 24).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (node.depth > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(2.dp)
-                                                .height(22.dp)
-                                                .background(Color.White.copy(alpha = if (isCurrent) 0.9f else 0.3f))
-                                        )
-                                        Spacer(Modifier.width(12.dp))
+                                    when {
+                                        isExactCurrent || isCollapsedActiveBranch -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(3.dp)
+                                                    .height(if (isCollapsedActiveBranch) 34.dp else 24.dp)
+                                                    .background(goldAccent)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        isActiveAncestor -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(2.5.dp)
+                                                    .height(22.dp)
+                                                    .background(goldAccent.copy(alpha = 0.75f))
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        node.depth > 0 -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(2.dp)
+                                                    .height(22.dp)
+                                                    .background(Color.White.copy(alpha = 0.3f))
+                                            )
+                                            Spacer(Modifier.width(12.dp))
+                                        }
+                                        else -> {
+                                            Spacer(Modifier.width(4.dp))
+                                        }
                                     }
-                                    Text(
-                                        text = node.title,
-                                        color = Color.White,
-                                        fontSize = when (node.depth) { 0 -> 15.sp; 1 -> 14.sp; else -> 13.sp },
-                                        fontWeight = when { isCurrent -> FontWeight.Bold; node.depth == 0 -> FontWeight.SemiBold; else -> FontWeight.Normal },
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = node.title,
+                                            color = if (isExactCurrent || isCollapsedActiveBranch) Color.White else Color.White.copy(alpha = if (isActiveAncestor) 1f else 0.92f),
+                                            fontSize = when (node.depth) { 0 -> 15.sp; 1 -> 14.sp; else -> 13.sp },
+                                            fontWeight = when {
+                                                isExactCurrent || isCollapsedActiveBranch -> FontWeight.Bold
+                                                isActiveAncestor || node.depth == 0 -> FontWeight.SemiBold
+                                                else -> FontWeight.Normal
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isCollapsedActiveBranch && !activeTocPath.activeNodeTitle.isNullOrBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "Reading: ${activeTocPath.activeNodeTitle}",
+                                                color = goldAccent,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                     if (hasKids) {
                                         IconButton(onClick = { collapsedNodeKeys[key] = !isCollapsed }, modifier = Modifier.size(34.dp)) {
                                             Icon(
                                                 imageVector = if (isCollapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
                                                 contentDescription = if (isCollapsed) "Expand" else "Collapse",
-                                                tint = Color.White
+                                                tint = if (isCollapsedActiveBranch || isActiveAncestor) goldAccent else Color.White
                                             )
                                         }
                                     }

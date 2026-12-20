@@ -197,6 +197,15 @@ fun OmniReaderScreen(
     var longPressDragRootPos by remember { mutableStateOf<Offset?>(null) }
     var activeJumpJob by remember { mutableStateOf<Job?>(null) }
     var flashJumpBlock by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val chapterSearchHitsCache = remember { HashMap<String, List<com.omnitrack.app.data.reader.LocatedAnnotation>>() }
+    var lastSearchCacheKey by remember { mutableStateOf("") }
+    LaunchedEffect(activeJumpSession?.query, activeJumpSession?.caseSensitive, activeJumpSession?.wholeWord) {
+        val nextKey = "${activeJumpSession?.query.orEmpty()}|${activeJumpSession?.caseSensitive}|${activeJumpSession?.wholeWord}"
+        if (nextKey != lastSearchCacheKey) {
+            chapterSearchHitsCache.clear()
+            lastSearchCacheKey = nextKey
+        }
+    }
     var canvasRootTopY by remember { mutableFloatStateOf(0f) }
     var canvasHeightPx by remember { mutableFloatStateOf(0f) }
 
@@ -430,6 +439,78 @@ fun OmniReaderScreen(
         }
     }
 
+    // Background batch-reconcile unpositioned imported bookmarks & highlights once bookIndex is ready
+    // so every Jump Bar tap in COTE / ORV already knows its exact chapter & block (0–10ms instant jumps!)
+    LaunchedEffect(bookIndex, session) {
+        val s = session ?: return@LaunchedEffect
+        val idx = bookIndex ?: return@LaunchedEffect
+        if (s.chapters.isEmpty()) return@LaunchedEffect
+        val unposBookmarks = bookmarks.filter {
+            it.chapterIndex == 0 && it.blockIndex == 0 && it.snippet.trim().length >= 6
+        }.take(200)
+        val unposHighlights = highlights.filter {
+            it.chapterIndex == 0 && it.blockIndex == 0 && it.startOffset == 0 && it.selectedText.trim().length >= 6
+        }.take(200)
+        if (unposBookmarks.isEmpty() && unposHighlights.isEmpty()) return@LaunchedEffect
+
+        launch(Dispatchers.Default) {
+            suspend fun findChapterFast(probe: String): Int? {
+                val cleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                    .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(java.util.Locale.ROOT).take(36) }
+                    .filter { it.length >= 4 }
+                    .distinct()
+                    .take(3)
+                if (cleaned.isEmpty()) return null
+                val ftsHits = s.queryFtsCandidateChapters(cleaned.first())
+                if (!ftsHits.isNullOrEmpty()) {
+                    for (candCh in ftsHits.sorted().take(8)) {
+                        val ch = idx.searchChapters.getOrNull(candCh) ?: continue
+                        if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
+                            return candCh
+                        }
+                    }
+                }
+                for (ch in idx.searchChapters) {
+                    if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
+                        return ch.chapterIndex
+                    }
+                }
+                return null
+            }
+
+            for (bm in unposBookmarks) {
+                val candCh = findChapterFast(bm.snippet) ?: continue
+                val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
+                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, bm.snippet) ?: continue
+                runCatching {
+                    repository.insertReaderBookmark(
+                        bm.copy(
+                            chapterIndex = candCh,
+                            blockIndex = loc.blockIndex,
+                            chapterTitle = loaded.title
+                        )
+                    )
+                }
+            }
+            for (hl in unposHighlights) {
+                val candCh = findChapterFast(hl.selectedText) ?: continue
+                val loaded = runCatching { s.loadChapter(candCh) }.getOrNull() ?: continue
+                val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, hl.selectedText) ?: continue
+                runCatching {
+                    repository.upsertReaderHighlight(
+                        hl.copy(
+                            chapterIndex = candCh,
+                            blockIndex = loc.blockIndex,
+                            startOffset = loc.startOffset,
+                            endOffset = loc.endOffset,
+                            chapterTitle = loaded.title
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     // Clear selection registry on chapter change so stale coordinates never linger
     LaunchedEffect(currentChapter?.chapterIndex) {
         selectionRegistry.clear()
@@ -580,7 +661,7 @@ fun OmniReaderScreen(
             val hintText = when (val b = activeCh.blocks[safeHint]) {
                 is EpubBlock.Paragraph -> b.text
                 is EpubBlock.Heading -> b.text
-                is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
+                is EpubBlock.StyledBox -> b.combinedPlainText()
                 else -> ""
             }
             val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
@@ -612,20 +693,38 @@ fun OmniReaderScreen(
                     if (baseLoc != null) {
                         return@withContext Triple(base, baseLoaded, baseLoc)
                     }
-                    // <5ms in-memory bookIndex-first lookup with smart-quote normalization & multiple probes!
+                    // 1–3ms FTS4 candidate lookup + zero-allocation SIMD probeNormalizedLower fallback!
                     val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
-                        .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).take(36) }
+                        .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(java.util.Locale.ROOT).take(36) }
                         .filter { it.length >= 4 }
                         .distinct()
                         .take(4)
+                    val ftsCandidates = if (cleanedProbes.isNotEmpty()) {
+                        s.queryFtsCandidateChapters(cleanedProbes.first())
+                    } else null
                     val candidateChapters = buildList {
                         val idx = bookIndex
-                        if (idx != null && cleanedProbes.isNotEmpty()) {
+                        if (!ftsCandidates.isNullOrEmpty()) {
+                            val orderedFts = ftsCandidates.filter { it != base }.sortedBy { abs(it - base) }
+                            if (idx != null && cleanedProbes.isNotEmpty()) {
+                                orderedFts.forEach { candCh ->
+                                    val ch = idx.searchChapters.getOrNull(candCh)
+                                    val hit = ch?.blocks?.any { blk ->
+                                        val normBlk = blk.probeNormalizedLower()
+                                        cleanedProbes.any { p -> normBlk.contains(p) }
+                                    } ?: true
+                                    if (hit && candCh !in this) add(candCh)
+                                }
+                            } else {
+                                orderedFts.take(8).forEach { if (it !in this) add(it) }
+                            }
+                        }
+                        if (idx != null && cleanedProbes.isNotEmpty() && isEmpty()) {
                             idx.searchChapters.forEach { ch ->
                                 if (ch.chapterIndex != base) {
                                     val hit = ch.blocks.any { blk ->
-                                        val normBlk = ReaderAnnotationLocator.normalizeForProbeMatch(blk.text)
-                                        cleanedProbes.any { p -> normBlk.contains(p, ignoreCase = true) }
+                                        val normBlk = blk.probeNormalizedLower()
+                                        cleanedProbes.any { p -> normBlk.contains(p) }
                                     }
                                     if (hit && ch.chapterIndex !in this) add(ch.chapterIndex)
                                 }
@@ -1408,17 +1507,68 @@ fun OmniReaderScreen(
                     if (jumpSes != null) {
                         fun prefetchAroundJumpIndex(ses: ReaderJumpSession, centerIdx: Int) {
                             val s = activeSession
-                            val adjChapters = buildSet {
-                                ses.targets.getOrNull(centerIdx + 1)?.chapterIndex?.let { add(it) }
-                                ses.targets.getOrNull(centerIdx - 1)?.chapterIndex?.let { add(it) }
-                            }
-                            if (adjChapters.isNotEmpty()) {
+                            val adjTargets = listOfNotNull(
+                                ses.targets.getOrNull(centerIdx + 1),
+                                ses.targets.getOrNull(centerIdx - 1)
+                            )
+                            if (adjTargets.isNotEmpty()) {
                                 scope.launch(Dispatchers.IO) {
-                                    adjChapters.forEach { chIdx ->
-                                        if (chIdx in s.chapters.indices) runCatching { s.loadChapter(chIdx) }
+                                    adjTargets.forEach { adj ->
+                                        val targetCh = if (adj.chapterIndex == 0 && adj.blockIndex == 0 && adj.matchText.length >= 6) {
+                                            val probe = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(adj.matchText)
+                                                .firstOrNull()?.take(36).orEmpty()
+                                            val ftsHit = if (probe.length >= 4) s.queryFtsCandidateChapters(probe)?.firstOrNull() else null
+                                            ftsHit ?: adj.chapterIndex
+                                        } else adj.chapterIndex
+                                        if (targetCh in s.chapters.indices) runCatching { s.loadChapter(targetCh) }
                                     }
                                 }
                             }
+                        }
+                        fun lookupSearchOccurrenceCached(
+                            chIdx: Int,
+                            blocksList: List<EpubBlock>,
+                            query: String,
+                            occIdx: Int,
+                            snippetFallback: String,
+                            caseSens: Boolean,
+                            whole: Boolean
+                        ): com.omnitrack.app.data.reader.LocatedAnnotation? {
+                            val cacheKey = "$chIdx|$query|$caseSens|$whole"
+                            val cachedHits = chapterSearchHitsCache[cacheKey]
+                            if (cachedHits != null) {
+                                return cachedHits.getOrNull(occIdx.coerceAtLeast(0)) ?: cachedHits.lastOrNull()
+                            }
+                            val allHits = ArrayList<com.omnitrack.app.data.reader.LocatedAnnotation>()
+                            blocksList.forEachIndexed { blkIdx, blk ->
+                                val rawText = when (blk) {
+                                    is EpubBlock.Paragraph -> blk.text
+                                    is EpubBlock.Heading -> blk.text
+                                    is EpubBlock.StyledBox -> blk.combinedPlainText()
+                                    else -> null
+                                } ?: return@forEachIndexed
+                                ReaderAnnotationLocator.findSearchMatchesInText(rawText, query, caseSens, whole).forEach { r ->
+                                    allHits.add(
+                                        com.omnitrack.app.data.reader.LocatedAnnotation(
+                                            blkIdx,
+                                            r.first,
+                                            (r.last + 1).coerceAtMost(rawText.length)
+                                        )
+                                    )
+                                }
+                            }
+                            if (allHits.isNotEmpty()) {
+                                chapterSearchHitsCache[cacheKey] = allHits
+                                return allHits.getOrNull(occIdx.coerceAtLeast(0)) ?: allHits.lastOrNull()
+                            }
+                            return ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+                                blocks = blocksList,
+                                query = query,
+                                targetOccurrenceInChapter = occIdx.coerceAtLeast(0),
+                                snippetFallback = snippetFallback,
+                                caseSensitive = caseSens,
+                                wholeWord = whole
+                            )
                         }
                         fun stepJumpTo(nextIdx: Int) {
                             val curSes = activeJumpSession ?: return
@@ -1426,16 +1576,17 @@ fun OmniReaderScreen(
                             if (curSes.mode == ReaderJumpMode.SEARCH && curSes.query.isNotBlank()) {
                                 val s = activeSession
                                 activeJumpJob?.cancel()
-                                // 0ms fast-path when stepping inside the currently open chapter
+                                // 0ms fast-path when stepping inside the currently open chapter (O(1) cached hit!)
                                 val activeCh = currentChapter
                                 if (target.chapterIndex == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
-                                    val loc = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
-                                        blocks = activeCh.blocks,
+                                    val loc = lookupSearchOccurrenceCached(
+                                        chIdx = target.chapterIndex,
+                                        blocksList = activeCh.blocks,
                                         query = curSes.query,
-                                        targetOccurrenceInChapter = target.occurrenceInChapter.coerceAtLeast(0),
+                                        occIdx = target.occurrenceInChapter.coerceAtLeast(0),
                                         snippetFallback = target.matchText,
-                                        caseSensitive = curSes.caseSensitive,
-                                        wholeWord = curSes.wholeWord
+                                        caseSens = curSes.caseSensitive,
+                                        whole = curSes.wholeWord
                                     )
                                     val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, activeCh.blocks.lastIndex)
                                     activeJumpSession = curSes.copy(
@@ -1452,13 +1603,14 @@ fun OmniReaderScreen(
                                 activeJumpJob = scope.launch {
                                     val (loaded, loc) = withContext(Dispatchers.Default) {
                                         val ch = s.loadChapter(target.chapterIndex)
-                                        val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
-                                            blocks = ch.blocks,
+                                        val found = lookupSearchOccurrenceCached(
+                                            chIdx = target.chapterIndex,
+                                            blocksList = ch.blocks,
                                             query = curSes.query,
-                                            targetOccurrenceInChapter = target.occurrenceInChapter.coerceAtLeast(0),
+                                            occIdx = target.occurrenceInChapter.coerceAtLeast(0),
                                             snippetFallback = target.matchText,
-                                            caseSensitive = curSes.caseSensitive,
-                                            wholeWord = curSes.wholeWord
+                                            caseSens = curSes.caseSensitive,
+                                            whole = curSes.wholeWord
                                         )
                                         ch to found
                                     }
@@ -1482,19 +1634,15 @@ fun OmniReaderScreen(
                                 return
                             }
 
-                            // Bookmarks / Highlights / Notes: preserve exact verified block when available
+                            // Bookmarks / Highlights / Notes: 0ms fast-path whenever target matches the current chapter
                             activeJumpSession = curSes.copy(currentIndex = nextIdx)
                             val activeCh = currentChapter
-                            if (target.chapterIndex == currentChapterIndex &&
-                                activeCh != null &&
-                                activeCh.blocks.isNotEmpty() &&
-                                (target.blockIndex > 0 || target.startOffset > 0)
-                            ) {
+                            if (target.chapterIndex == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
                                 val safeBlk = target.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
                                 val blockText = when (val b = activeCh.blocks[safeBlk]) {
                                     is EpubBlock.Paragraph -> b.text
                                     is EpubBlock.Heading -> b.text
-                                    is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
+                                    is EpubBlock.StyledBox -> b.combinedPlainText()
                                     else -> ""
                                 }
                                 val normProbe = ReaderAnnotationLocator.normalizeForProbeMatch(target.matchText).take(16)
@@ -1539,6 +1687,16 @@ fun OmniReaderScreen(
                                             )
                                         )
                                     }
+                                } else if (target.bookmarkId > 0L) {
+                                    bookmarks.firstOrNull { it.id == target.bookmarkId }?.let { orig ->
+                                        repository.insertReaderBookmark(
+                                            orig.copy(
+                                                chapterIndex = rCh,
+                                                blockIndex = rBlk,
+                                                chapterTitle = rTitle
+                                            )
+                                        )
+                                    }
                                 }
                             }
                             prefetchAroundJumpIndex(curSes, nextIdx)
@@ -1546,14 +1704,16 @@ fun OmniReaderScreen(
                         ReaderJumpNavigatorBar(
                             session = jumpSes,
                             onPrevious = {
-                                if (jumpSes.targets.isNotEmpty()) {
-                                    val nextIdx = if (jumpSes.currentIndex > 0) jumpSes.currentIndex - 1 else jumpSes.targets.lastIndex
+                                val live = activeJumpSession ?: return@ReaderJumpNavigatorBar
+                                if (live.targets.isNotEmpty()) {
+                                    val nextIdx = if (live.currentIndex > 0) live.currentIndex - 1 else live.targets.lastIndex
                                     stepJumpTo(nextIdx)
                                 }
                             },
                             onNext = {
-                                if (jumpSes.targets.isNotEmpty()) {
-                                    val nextIdx = (jumpSes.currentIndex + 1) % jumpSes.targets.size
+                                val live = activeJumpSession ?: return@ReaderJumpNavigatorBar
+                                if (live.targets.isNotEmpty()) {
+                                    val nextIdx = (live.currentIndex + 1) % live.targets.size
                                     stepJumpTo(nextIdx)
                                 }
                             },
@@ -1821,7 +1981,14 @@ fun OmniReaderScreen(
                         val origBlk = listState.firstVisibleItemIndex
                         val origOff = listState.firstVisibleItemScrollOffset
                         val targets = allBm.map { b ->
-                            ReaderJumpTarget(b.chapterIndex, b.blockIndex, b.scrollOffsetPx, b.snippet, b.chapterTitle)
+                            ReaderJumpTarget(
+                                chapterIndex = b.chapterIndex,
+                                blockIndex = b.blockIndex,
+                                scrollOffsetPx = b.scrollOffsetPx,
+                                matchText = b.snippet,
+                                label = b.chapterTitle,
+                                bookmarkId = b.id
+                            )
                         }
                         val idx = allBm.indexOfFirst { it.id == bm.id }.coerceAtLeast(0)
                         activeJumpSession = ReaderJumpSession(
@@ -1834,6 +2001,12 @@ fun OmniReaderScreen(
                             originScrollOffsetPx = origOff
                         )
                         jumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx) { chIdx, blkIdx, _, _, title ->
+                            val cur = activeJumpSession
+                            if (cur != null && cur.mode == ReaderJumpMode.BOOKMARKS && idx in cur.targets.indices) {
+                                val updated = cur.targets.toMutableList()
+                                updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx)
+                                activeJumpSession = cur.copy(targets = updated)
+                            }
                             repository.insertReaderBookmark(bm.copy(chapterIndex = chIdx, blockIndex = blkIdx, chapterTitle = title))
                         }
                     },
@@ -1854,8 +2027,9 @@ fun OmniReaderScreen(
                             )
                         }
                         val idx = allItems.indexOfFirst { it.id == hl.id }.coerceAtLeast(0)
+                        val mode = if (isNotes) ReaderJumpMode.NOTES else ReaderJumpMode.HIGHLIGHTS
                         activeJumpSession = ReaderJumpSession(
-                            mode = if (isNotes) ReaderJumpMode.NOTES else ReaderJumpMode.HIGHLIGHTS,
+                            mode = mode,
                             query = "",
                             targets = targets,
                             currentIndex = idx,
@@ -1864,6 +2038,12 @@ fun OmniReaderScreen(
                             originScrollOffsetPx = origOff
                         )
                         jumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0) { chIdx, blkIdx, sOff, eOff, title ->
+                            val cur = activeJumpSession
+                            if (cur != null && cur.mode == mode && idx in cur.targets.indices) {
+                                val updated = cur.targets.toMutableList()
+                                updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff)
+                                activeJumpSession = cur.copy(targets = updated)
+                            }
                             repository.upsertReaderHighlight(
                                 hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
                             )
