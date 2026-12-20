@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  bisect:
+  probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [data_domain, ui_common, detail_home, reader_settings, head_kotlin_2_1_21]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,92 +21,50 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: Binary Search Hanging Kotlin File
+      - name: Probe ${{ matrix.group }}
         run: |
           set +e
-          mapfile -t FILES < <(
-            git diff --name-only 1092ef6 HEAD -- app/ | awk '
-              /\/data\// { print "1 " $0; next }
-              /\/domain\// { print "2 " $0; next }
-              /\/ui\/components\// { print "3 " $0; next }
-              /\/ui\/navigation\// { print "4 " $0; next }
-              /\/ui\/screens\// { print "5 " $0; next }
-              { print "6 " $0 }
-            ' | sort | cut -d" " -f2-
-          )
-          N=${#FILES[@]}
-          echo "Total changed files to bisect: $N"
-          for idx in "${!FILES[@]}"; do
-            echo "  [$((idx+1))] ${FILES[$idx]}"
-          done
-
-          # Step A: Full compile of known-green baseline 1092ef6 (takes ~3-4m cold)
-          git checkout 1092ef6 -- app/
-          rm -f app/src/main/java/com/omnitrack/app/ui/components/TappableSlider.kt
-          echo "=== Baseline 1092ef6 full compile check (timeout 420s) ==="
-          START_TS=$(date +%s)
-          timeout 420 ./gradlew compileDebugKotlin --max-workers=2 --console=plain
-          BASE_RC=$?
-          echo "Baseline 1092ef6 exit code: $BASE_RC in $(( $(date +%s) - START_TS ))s"
-          if [ "$BASE_RC" -ne 0 ]; then
-            echo "ERROR: Baseline 1092ef6 did not succeed (rc=$BASE_RC), aborting bisect."
-            exit 1
-          fi
-          cp -a app/build /tmp/baseline_build
-
-          # Step B: Confirm HEAD hangs incrementally on top of warm baseline
-          git checkout HEAD -- app/
-          echo "=== Confirm HEAD incremental hang (timeout 150s) ==="
-          START_TS=$(date +%s)
-          timeout 150 ./gradlew compileDebugKotlin --max-workers=2 --console=plain > /tmp/head_out.txt 2>&1
-          HEAD_RC=$?
-          echo "HEAD incremental exit code: $HEAD_RC in $(( $(date +%s) - START_TS ))s"
-          if [ "$HEAD_RC" -ne 124 ]; then
-            echo "SURPRISE: HEAD did NOT hang! Exit=$HEAD_RC"
-            tail -n 40 /tmp/head_out.txt
+          GROUP="${{ matrix.group }}"
+          if [ "$GROUP" = "head_kotlin_2_1_21" ]; then
+            sed -i 's/^kotlin = "2.1.10"/kotlin = "2.1.21"/' gradle/libs.versions.toml
+            sed -i 's/^ksp = "2.1.10-1.0.30"/ksp = "2.1.21-2.0.1"/' gradle/libs.versions.toml
+            echo "=== Testing HEAD with Kotlin 2.1.21 + KSP 2.1.21-2.0.1 ==="
+            timeout 480 ./gradlew compileDebugKotlin --max-workers=2 --console=plain
+            RC=$?
+            echo "RESULT [$GROUP]: exit=$RC (0=PASS, 124=HANG, 1=ERR)"
             exit 0
           fi
-          ./gradlew --stop >/dev/null 2>&1 || true
 
-          # Step C: Binary search over FILES[0..N-1] with warm incremental baseline
-          lo=1
-          hi=$N
-          while [ "$lo" -lt "$hi" ]; do
-            mid=$(( (lo + hi) / 2 ))
-            rm -rf app/build && cp -a /tmp/baseline_build app/build
-            git checkout 1092ef6 -- app/
-            rm -f app/src/main/java/com/omnitrack/app/ui/components/TappableSlider.kt
-            git checkout HEAD -- "${FILES[@]:0:mid}"
-            echo "=== BISECT step: lo=$lo hi=$hi testing prefix 1..$mid (last=${FILES[$((mid-1))]}) ==="
-            START_TS=$(date +%s)
-            timeout 120 ./gradlew compileDebugKotlin --max-workers=2 --console=plain > /tmp/bisect_out.txt 2>&1
-            RC=$?
-            echo "  -> exit code=$RC in $(( $(date +%s) - START_TS ))s (124=HUNG)"
-            if [ "$RC" -eq 124 ]; then
-              ./gradlew --stop >/dev/null 2>&1 || true
-              hi=$mid
-            else
-              tail -n 12 /tmp/bisect_out.txt
-              lo=$(( mid + 1 ))
-            fi
-          done
+          # Reset app/ to known-good 1092ef6 first
+          git checkout 1092ef6 -- app/
+          rm -f app/src/main/java/com/omnitrack/app/ui/components/TappableSlider.kt
 
-          CULPRIT="${FILES[$((lo-1))]}"
-          echo "================================================"
-          echo "EXACT CULPRIT FILE (#$lo): $CULPRIT"
-          echo "================================================"
+          case "$GROUP" in
+            data_domain)
+              mapfile -t LIST < <(git diff --name-only 1092ef6 HEAD -- app/ | grep -E '/(data|domain)/')
+              ;;
+            ui_common)
+              mapfile -t LIST < <(git diff --name-only 1092ef6 HEAD -- app/ | grep -E '/(ui/components|ui/navigation|MainActivity\.kt)')
+              ;;
+            detail_home)
+              mapfile -t LIST < <(git diff --name-only 1092ef6 HEAD -- app/ | grep -E '/ui/screens/(detail|home)/')
+              ;;
+            reader_settings)
+              mapfile -t LIST < <(git diff --name-only 1092ef6 HEAD -- app/ | grep -E '/ui/screens/(reader|settings)/')
+              ;;
+          esac
 
-          # Step D: Verify HEAD minus ONLY $CULPRIT compiles without hanging!
-          rm -rf app/build && cp -a /tmp/baseline_build app/build
-          git checkout HEAD -- app/
-          if [ "$CULPRIT" = "app/src/main/java/com/omnitrack/app/ui/components/TappableSlider.kt" ]; then
-            rm -f "$CULPRIT"
-          else
-            git checkout 1092ef6 -- "$CULPRIT"
-          fi
-          echo "=== Verifying HEAD minus ONLY $CULPRIT (timeout 150s) ==="
+          echo "=== Applying ${#LIST[@]} files for [$GROUP] on top of 1092ef6 ==="
+          printf '  %s\n' "${LIST[@]}"
+          git checkout HEAD -- "${LIST[@]}"
+
           START_TS=$(date +%s)
-          timeout 150 ./gradlew compileDebugKotlin --max-workers=2 --console=plain > /tmp/verify_out.txt 2>&1
-          V_RC=$?
-          echo "Verification exit code (non-124 proves culprit!): $V_RC in $(( $(date +%s) - START_TS ))s"
-          tail -n 25 /tmp/verify_out.txt
+          timeout 360 ./gradlew compileDebugKotlin --max-workers=2 --console=plain > /tmp/probe.log 2>&1
+          RC=$?
+          ELAPSED=$(( $(date +%s) - START_TS ))
+          echo "RESULT [$GROUP]: exit=$RC in ${ELAPSED}s (0=PASS, 124=HANG, 1=ERR)"
+          if [ "$RC" -ne 0 ]; then
+            echo "--- tail of log ---"
+            grep -E "e: |OOM|OutOfMemory|StackOverflow|BUILD |FAILURE" /tmp/probe.log | head -n 25 || true
+            tail -n 20 /tmp/probe.log
+          fi
