@@ -45,6 +45,14 @@ data class ReaderSearchMatch(
     val charStartInChapter: Int = 0
 )
 
+data class ReaderSearchStats(
+    val engine: String,
+    val asciiSkipped: Int,
+    val totalChapters: Int,
+    val firstBatchMs: Long,
+    val totalMs: Long
+)
+
 /**
  * Pure, instant full-book search engine supporting Search Ahead / Search Backwards from the
  * user's exact current reading spot, Case-Sensitive search, and Whole-Word matching.
@@ -292,19 +300,31 @@ object ReaderSearchEngine {
         candidateChapterIndices: Set<Int>? = null,
         maxStoredHits: Int = SearchHitTable.MAX_STORED_HITS,
         isCancelled: () -> Boolean = { false },
-        onStats: ((asciiSkipped: Int, totalChapters: Int, elapsedMs: Long) -> Unit)? = null
+        onBatchUpdate: (suspend (snapshot: SearchHitTable, isFinal: Boolean) -> Unit)? = null,
+        onStats: ((asciiSkipped: Int, totalChapters: Int, elapsedMs: Long) -> Unit)? = null,
+        onDetailedStats: ((ReaderSearchStats) -> Unit)? = null
     ): SearchHitTable {
         val t0 = System.currentTimeMillis()
+        var firstBatchMs = -1L
+        var lastEmitMs = 0L
+        var emittedOnce = false
         val result = SearchHitTable(initialCapacity = 256, maxStoredHits = maxStoredHits)
         val cleanQuery = normalizeForSearch(query.trim())
-        if (cleanQuery.isEmpty() || store.chapterCount <= 0 || isCancelled()) return result
-        if (candidateChapterIndices != null && candidateChapterIndices.isEmpty()) return result
+        if (cleanQuery.isEmpty() || store.chapterCount <= 0 || isCancelled()) {
+            onBatchUpdate?.invoke(result, true)
+            return result
+        }
+        if (candidateChapterIndices != null && candidateChapterIndices.isEmpty()) {
+            onBatchUpdate?.invoke(result, true)
+            return result
+        }
 
         val hasReplaceRules = compiledReplaceRules.isNotEmpty()
         val canBytePreScan = !hasReplaceRules && BookTextMmapStore.canUseAsciiBytePreScan(cleanQuery)
         val asciiNeedle = if (canBytePreScan) {
             BookTextMmapStore.toAsciiNeedleBytes(cleanQuery, caseSensitive)
         } else null
+        val engineName = if (asciiNeedle != null) "kotlin_bmh" else "unicode"
         val cleanQueryLower = if (caseSensitive) cleanQuery else cleanQuery.lowercase(Locale.ROOT)
         val needleStr = if (caseSensitive) cleanQuery else cleanQueryLower
         val wholeWordRegex = if (wholeWord) {
@@ -324,13 +344,19 @@ object ReaderSearchEngine {
                 add(chIdx)
             }
         }
-        if (orderedChapters.isEmpty()) return result
+        if (orderedChapters.isEmpty()) {
+            onBatchUpdate?.invoke(result, true)
+            return result
+        }
 
         val workers = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
         val batches = orderedChapters.chunked(16)
         val asciiSkipped = AtomicInteger(0)
         val workerLocalScratch = object : ThreadLocal<CharArray>() {
             override fun initialValue(): CharArray = CharArray(32 * 1024)
+        }
+        val workerLocalBytes = object : ThreadLocal<ByteArray>() {
+            override fun initialValue(): ByteArray = ByteArray(64 * 1024)
         }
 
         return coroutineScope {
@@ -346,11 +372,14 @@ object ReaderSearchEngine {
                             needleStr = needleStr,
                             asciiNeedle = asciiNeedle,
                             caseSensitive = caseSensitive,
+                            wholeWord = wholeWord,
                             wholeWordRegex = wholeWordRegex,
                             compiledReplaceRules = compiledReplaceRules,
                             maxHitsPerChapter = maxStoredHits,
                             scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
                             scratchSaver = { workerLocalScratch.set(it) },
+                            byteScratchProvider = { workerLocalBytes.get() ?: ByteArray(64 * 1024) },
+                            byteScratchSaver = { workerLocalBytes.set(it) },
                             isCancelled = isCancelled,
                             asciiSkipped = asciiSkipped
                         )
@@ -367,11 +396,14 @@ object ReaderSearchEngine {
                                 needleStr = needleStr,
                                 asciiNeedle = asciiNeedle,
                                 caseSensitive = caseSensitive,
+                                wholeWord = wholeWord,
                                 wholeWordRegex = wholeWordRegex,
                                 compiledReplaceRules = compiledReplaceRules,
                                 maxHitsPerChapter = maxStoredHits,
                                 scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
                                 scratchSaver = { workerLocalScratch.set(it) },
+                                byteScratchProvider = { workerLocalBytes.get() ?: ByteArray(64 * 1024) },
+                                byteScratchSaver = { workerLocalBytes.set(it) },
                                 isCancelled = isCancelled,
                                 asciiSkipped = asciiSkipped
                             )
@@ -383,8 +415,33 @@ object ReaderSearchEngine {
                 for (part in partials) {
                     result.appendFrom(part)
                 }
+                val now = System.currentTimeMillis()
+                if (firstBatchMs < 0L && result.size > 0) {
+                    firstBatchMs = now - t0
+                }
+                if (onBatchUpdate != null && !isCancelled()) {
+                    val shouldEmitFirst = !emittedOnce && (result.size >= 64 || batch === batches.first())
+                    val shouldThrottleEmit = emittedOnce && (now - lastEmitMs) >= 50L
+                    if (shouldEmitFirst || shouldThrottleEmit) {
+                        emittedOnce = true
+                        lastEmitMs = now
+                        onBatchUpdate(result.snapshotCopy(), false)
+                    }
+                }
             }
-            onStats?.invoke(asciiSkipped.get(), orderedChapters.size, System.currentTimeMillis() - t0)
+            val totalMs = System.currentTimeMillis() - t0
+            if (firstBatchMs < 0L) firstBatchMs = totalMs
+            onBatchUpdate?.invoke(result.snapshotCopy(), true)
+            onStats?.invoke(asciiSkipped.get(), orderedChapters.size, totalMs)
+            onDetailedStats?.invoke(
+                ReaderSearchStats(
+                    engine = engineName,
+                    asciiSkipped = asciiSkipped.get(),
+                    totalChapters = orderedChapters.size,
+                    firstBatchMs = firstBatchMs,
+                    totalMs = totalMs
+                )
+            )
             result
         }
     }
@@ -397,43 +454,48 @@ object ReaderSearchEngine {
         needleStr: String,
         asciiNeedle: ByteArray?,
         caseSensitive: Boolean,
+        wholeWord: Boolean,
         wholeWordRegex: Regex?,
         compiledReplaceRules: List<CompiledReplaceRule>,
         maxHitsPerChapter: Int,
         scratchProvider: () -> CharArray,
         scratchSaver: (CharArray) -> Unit,
+        byteScratchProvider: () -> ByteArray,
+        byteScratchSaver: (ByteArray) -> Unit,
         isCancelled: () -> Boolean,
         asciiSkipped: AtomicInteger? = null
     ): SearchHitTable {
         val local = SearchHitTable(initialCapacity = 64, maxStoredHits = maxHitsPerChapter)
         var scratch = scratchProvider()
+        var byteScratch = byteScratchProvider()
         val hasRules = compiledReplaceRules.isNotEmpty()
         for (chIdx in batch) {
             if (isCancelled()) break
             if (store.byteLength(chIdx) < needleStr.length) continue
             val isAhead = chIdx >= currentChapterIndex
 
-            // Fast skip / pure-ASCII direct byte scan
-            if (asciiNeedle != null) {
-                if (store.isPureAscii(chIdx) && wholeWordRegex == null) {
-                    scanPureAsciiBytesInto(
-                        store = store,
-                        chapterIndex = chIdx,
-                        asciiNeedle = asciiNeedle,
-                        caseSensitive = caseSensitive,
-                        isAhead = isAhead,
-                        reverseEmit = direction == ReaderSearchDirection.BACKWARDS,
-                        out = local,
-                        isCancelled = isCancelled
-                    )
-                    continue
-                } else {
-                    // Self-synchronizing UTF-8 byte pre-filter: skips non-matching chapters with 0 decoding!
-                    if (!store.chapterContainsAsciiBytes(chIdx, asciiNeedle, caseSensitive)) {
-                        asciiSkipped?.incrementAndGet()
-                        continue
-                    }
+            // Zero-decode ByteArray BMH fast path (handles both pure-ASCII AND mixed UTF-8 chapters
+            // with exact UTF-16 Char offsets and zero String/CharArray allocation!)
+            if (asciiNeedle != null && store.byteLength(chIdx) <= MEGA_CHAPTER_BYTES) {
+                val (copiedBytes, byteLen) = store.copyChapterBytesInto(chIdx, byteScratch)
+                byteScratch = copiedBytes
+                val hitsBefore = local.totalMatchCount
+                Utf8BmhScanner.scanChapterBytes(
+                    bytes = copiedBytes,
+                    length = byteLen,
+                    chapterIndex = chIdx,
+                    asciiNeedle = asciiNeedle,
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord,
+                    isAhead = isAhead,
+                    reverseEmit = direction == ReaderSearchDirection.BACKWARDS,
+                    out = local,
+                    isCancelled = isCancelled
+                )
+                if (local.totalMatchCount == hitsBefore) {
+                    asciiSkipped?.incrementAndGet()
                 }
+                continue
             }
 
             // Decode single chapter into reused thread-local CharArray (exact UTF-16 Char offsets)
@@ -500,6 +562,7 @@ object ReaderSearchEngine {
             }
         }
         scratchSaver(scratch)
+        byteScratchSaver(byteScratch)
         return local
     }
 

@@ -45,6 +45,30 @@ class BookTextMmapStore private constructor(
     fun byteLength(chapterIndex: Int): Int =
         if (chapterIndex in 0 until chapterCount) byteLengths[chapterIndex] else 0
 
+    fun byteOffset(chapterIndex: Int): Long =
+        if (chapterIndex in 0 until chapterCount) byteOffsets[chapterIndex] else 0L
+
+    internal fun rawMappedBuffer(): ByteBuffer? = synchronized(lock) { mapped }
+
+    internal fun rawByteOffsets(): LongArray = byteOffsets
+
+    internal fun rawByteLengths(): IntArray = byteLengths
+
+    /**
+     * Copies a chapter's raw UTF-8 bytes into a caller-owned reusable [ByteArray] scratch buffer
+     * so ART runs tight `ByteArray` BMH loops instead of per-byte `MappedByteBuffer.get(i)`.
+     */
+    fun copyChapterBytesInto(
+        chapterIndex: Int,
+        scratchBytes: ByteArray
+    ): Pair<ByteArray, Int> {
+        val slice = duplicateChapterBytes(chapterIndex) ?: return scratchBytes to 0
+        val len = slice.remaining()
+        val out = if (scratchBytes.size >= len) scratchBytes else ByteArray(maxOf(len, scratchBytes.size * 2))
+        slice.get(out, 0, len)
+        return out to len
+    }
+
     /**
      * Thread-safe slice view of the chapter's raw UTF-8 bytes in the OS page cache.
      * Returns `null` for empty/missing chapters or after [close].

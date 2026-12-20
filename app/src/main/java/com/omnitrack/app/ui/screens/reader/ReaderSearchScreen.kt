@@ -139,7 +139,7 @@ fun ReaderSearchScreen(
         }
         isSearching = true
         try {
-            kotlinx.coroutines.delay(if (q.length == 1) 180L else 80L)
+            kotlinx.coroutines.delay(if (q.length == 1) 120L else 80L)
             if (textMmapStore != null && idx != null && idx.totalChars > 0) {
                 val foundTable = withContext(Dispatchers.Default) {
                     runCatching {
@@ -151,9 +151,7 @@ fun ReaderSearchScreen(
                         ) {
                             onQueryFtsCandidates(q)
                         } else null
-                        var skippedCh = 0
-                        var scannedCh = 0
-                        var elapsedMs = 0L
+                        var finalStats: com.omnitrack.app.data.reader.ReaderSearchStats? = null
                         val tbl = ReaderSearchEngine.searchMapped(
                             store = textMmapStore,
                             query = q,
@@ -165,15 +163,23 @@ fun ReaderSearchScreen(
                             candidateChapterIndices = ftsCandidates,
                             maxStoredHits = SearchHitTable.MAX_STORED_HITS,
                             isCancelled = { !coroutineContext.isActive },
-                            onStats = { skipped, totalCh, ms ->
-                                skippedCh = skipped
-                                scannedCh = totalCh
-                                elapsedMs = ms
-                            }
+                            onBatchUpdate = { snap, isFinal ->
+                                if (coroutineContext.isActive) {
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (coroutineContext.isActive) {
+                                            hitTable = snap
+                                            fallbackMatches = emptyList()
+                                            if (isFinal) isSearching = false
+                                        }
+                                    }
+                                }
+                            },
+                            onDetailedStats = { finalStats = it }
                         )
+                        val st = finalStats
                         AppLogger.d(
                             "ReaderSearch",
-                            "mapped=true qLen=${q.length} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=$skippedCh/$scannedCh ms=$elapsedMs"
+                            "engine=${st?.engine ?: "unknown"} mapped=true qLen=${q.length} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=${st?.totalMs ?: -1}"
                         )
                         tbl
                     }.getOrDefault(SearchHitTable(16))

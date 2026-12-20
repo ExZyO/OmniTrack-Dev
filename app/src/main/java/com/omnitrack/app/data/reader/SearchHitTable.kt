@@ -88,6 +88,21 @@ class SearchHitTable(
         if (overflow > 0) totalMatchCount += overflow
     }
 
+    /** Creates an immutable-length snapshot copy safe to pass to Compose during progressive streaming. */
+    fun snapshotCopy(): SearchHitTable {
+        val snap = SearchHitTable(initialCapacity = size.coerceAtLeast(16), maxStoredHits = maxStoredHits)
+        if (size > 0) {
+            System.arraycopy(chapterIndices, 0, snap.chapterIndices, 0, size)
+            System.arraycopy(charStarts, 0, snap.charStarts, 0, size)
+            System.arraycopy(charEnds, 0, snap.charEnds, 0, size)
+            System.arraycopy(occurrencesInChapter, 0, snap.occurrencesInChapter, 0, size)
+            System.arraycopy(flags, 0, snap.flags, 0, size)
+            snap.size = size
+        }
+        snap.totalMatchCount = totalMatchCount
+        return snap
+    }
+
     private fun ensureCapacity(needed: Int) {
         if (needed <= capacity) return
         val grown = minOf(maxStoredHits.coerceAtLeast(needed), maxOf(capacity * 2, needed))
