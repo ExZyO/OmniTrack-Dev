@@ -543,7 +543,7 @@ fun ReaderCanvasHost(
                     val nextIsImg = idx < blocks.lastIndex && blocks[idx + 1] is EpubBlock.Illustration
                     val gapAfter = if (isImg && nextIsImg) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
                     val blockHls = chapterHighlightIndex.blockHighlightsByBlock[idx].orEmpty()
-                    val projectedHls = chapterHighlightIndex.projectedByBlock[idx].orEmpty()
+                    val projectedHls = chapterHighlightIndex.projectedByBlock[idx]
                     Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfter)) {
                         ReaderChapterBlockItem(
                             block = block,

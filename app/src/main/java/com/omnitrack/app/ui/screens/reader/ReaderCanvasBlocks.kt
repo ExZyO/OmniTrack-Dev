@@ -84,6 +84,7 @@ import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.util.AppLogger
 import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -289,7 +290,7 @@ internal data class ResolvedBlockHighlight(
     val endOffset: Int
 )
 
-private fun resolveBlockHighlightsForText(
+internal fun resolveBlockHighlightsForText(
     blockText: String,
     blockHighlights: List<ReaderHighlightEntity>,
     projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>?,
@@ -299,28 +300,44 @@ private fun resolveBlockHighlightsForText(
         (blockHighlights.isEmpty() && projectedBlockHighlights.isNullOrEmpty() && bookWideHighlights.isEmpty())
     ) return emptyList()
     val list = ArrayList<ResolvedBlockHighlight>(blockHighlights.size + (projectedBlockHighlights?.size ?: 0) + 4)
+    val coveredIds = HashSet<Long>(blockHighlights.size + (projectedBlockHighlights?.size ?: 0) + 4)
     if (projectedBlockHighlights != null) {
         projectedBlockHighlights.forEach { (hl, range) ->
             val s = range.first.coerceIn(0, blockText.length)
             val e = (range.last + 1).coerceIn(s, blockText.length)
-            if (e > s) list.add(ResolvedBlockHighlight(hl, s, e))
+            if (e > s) {
+                list.add(ResolvedBlockHighlight(hl, s, e))
+                if (hl.id > 0L) coveredIds.add(hl.id)
+            }
         }
-    } else {
+    }
+    // Always merge any blockHighlights whose ID was missing/unprojected (e.g. inner highlight
+    // that failed span projection) with strict bounds validation.
+    if (blockHighlights.isNotEmpty()) {
         blockHighlights.forEach { hl ->
-            val needle = hl.selectedText.trim()
+            if (hl.id > 0L && hl.id in coveredIds) return@forEach
+            val isMultiLine = hl.selectedText.contains('\n')
+            val needle = if (isMultiLine) {
+                hl.selectedText.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            } else {
+                hl.selectedText.trim()
+            }
             val sRaw = hl.startOffset.coerceIn(0, blockText.length)
-            val eRaw = hl.endOffset.coerceIn(sRaw, blockText.length)
-            val rawMatches = eRaw > sRaw && (needle.isEmpty() || blockText.substring(sRaw, eRaw).equals(needle, ignoreCase = true))
+            val eRaw = if (isMultiLine) blockText.length else hl.endOffset.coerceIn(sRaw, blockText.length)
+            val rawMatches = eRaw > sRaw && (needle.isEmpty() || (
+                if (isMultiLine) blockText.substring(sRaw, eRaw).contains(needle, ignoreCase = true)
+                else blockText.substring(sRaw, eRaw).equals(needle, ignoreCase = true)
+                ))
             if (rawMatches) {
                 list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
             } else if (needle.length >= 2) {
                 val foundIdx = blockText.indexOf(needle, ignoreCase = true)
                 if (foundIdx >= 0) {
                     list.add(ResolvedBlockHighlight(hl, foundIdx, (foundIdx + needle.length).coerceAtMost(blockText.length)))
-                } else if (eRaw > sRaw) {
+                } else if (!isMultiLine && eRaw > sRaw && eRaw <= blockText.length) {
                     list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
                 }
-            } else if (eRaw > sRaw) {
+            } else if (!isMultiLine && eRaw > sRaw && eRaw <= blockText.length) {
                 list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
             }
         }
@@ -343,19 +360,24 @@ private fun resolveBlockHighlightsForText(
     )
 }
 
+internal fun selectBestHighlightCandidate(candidates: List<ResolvedBlockHighlight>): ResolvedBlockHighlight? {
+    if (candidates.isEmpty()) return null
+    // Strictly innermost/shortest first -> notes/images -> newest id
+    return candidates.minWithOrNull(
+        compareBy<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
+            .thenByDescending { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
+            .thenByDescending { it.entity.id }
+    )
+}
+
 internal fun findExactHighlightAt(
     highlights: List<ResolvedBlockHighlight>,
     rawCharIdx: Int
 ): ResolvedBlockHighlight? {
     if (highlights.isEmpty()) return null
-    // Innermost/shortest first so nested highlights are always independently tappable;
-    // when two spans have identical length, prioritize the one carrying a note/image.
-    return highlights
-        .filter { rawCharIdx >= it.startOffset && rawCharIdx < it.endOffset }
-        .minWithOrNull(
-            compareBy<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
-                .thenByDescending { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
-        )
+    return selectBestHighlightCandidate(
+        highlights.filter { rawCharIdx >= it.startOffset && rawCharIdx < it.endOffset }
+    )
 }
 
 internal fun findHighlightHitAt(
@@ -364,14 +386,54 @@ internal fun findHighlightHitAt(
     tapPos: Offset,
     annotatedLength: Int,
     offsetShift: Int,
-    highlightHitPadPx: Float
+    highlightHitPadPx: Float,
+    pillPadHPx: Float = 0f,
+    blockIndexForLog: Int = -1
 ): ResolvedBlockHighlight? {
-    if (highlights.isEmpty() || annotatedLength <= 0) return null
+    if (highlights.isEmpty() || annotatedLength <= 0 || layout.lineCount <= 0) return null
+    // 1. Primary: Hit-test directly against rendered per-line pill rounded rects (including padHPx)
+    //    so visual highlight pills and tap targets match 1:1 even on 1-char & trailing-edge spans.
+    val tappedLine = layout.getLineForVerticalPosition(tapPos.y.coerceIn(0f, (layout.size.height - 1).coerceAtLeast(0).toFloat()))
+        .coerceIn(0, layout.lineCount - 1)
+    val directPillHits = highlights.filter { hl ->
+        val s = (hl.startOffset + offsetShift).coerceIn(0, annotatedLength - 1)
+        val e = (hl.endOffset + offsetShift - 1).coerceIn(s, annotatedLength - 1)
+        val sLine = layout.getLineForOffset(s)
+        val eLine = layout.getLineForOffset(e)
+        if (tappedLine !in sLine..eLine) return@filter false
+        val lineStart = layout.getLineStart(tappedLine).coerceIn(0, annotatedLength - 1)
+        val lineEnd = (layout.getLineEnd(tappedLine, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
+        val segStart = if (tappedLine == sLine) s else lineStart
+        val segEnd = if (tappedLine == eLine) e else lineEnd
+        val sBox = runCatching { layout.getBoundingBox(segStart) }.getOrNull() ?: return@filter false
+        val eBox = runCatching { layout.getBoundingBox(segEnd) }.getOrNull() ?: return@filter false
+        val minX = minOf(sBox.left, eBox.left) - pillPadHPx
+        val maxX = maxOf(sBox.right, eBox.right) + pillPadHPx
+        val top = layout.getLineTop(tappedLine)
+        val bottom = layout.getLineBottom(tappedLine)
+        tapPos.x in minX..maxX && tapPos.y in top..bottom
+    }
+    selectBestHighlightCandidate(directPillHits)?.let { picked ->
+        if (blockIndexForLog >= 0) {
+            AppLogger.d(
+                "ReaderHighlight",
+                "tap(pill) blk=$blockIndexForLog cands=${directPillHits.joinToString(",") { "${it.entity.id}:${it.endOffset - it.startOffset}" }} picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})"
+            )
+        }
+        return picked
+    }
+
+    // 2. Fallback: exact character offset & proximity padding
     val charIdx = resolveCharIndexFromTouch(layout, tapPos, annotatedLength)
         .coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
     val rawCharIdx = charIdx - offsetShift
-    findExactHighlightAt(highlights, rawCharIdx)?.let { return it }
-    return highlights.filter { hl ->
+    findExactHighlightAt(highlights, rawCharIdx)?.let { picked ->
+        if (blockIndexForLog >= 0) {
+            AppLogger.d("ReaderHighlight", "tap(char) blk=$blockIndexForLog raw=$rawCharIdx picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})")
+        }
+        return picked
+    }
+    val proxHits = highlights.filter { hl ->
         val sIdx = (hl.startOffset + offsetShift).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
         val eIdx = (hl.endOffset + offsetShift - 1).coerceIn(sIdx, (annotatedLength - 1).coerceAtLeast(0))
         val sBox = runCatching { layout.getBoundingBox(sIdx) }.getOrNull()
@@ -382,10 +444,12 @@ internal fun findHighlightHitAt(
         val nearChar = charBox != null && distanceToRect(tapPos, charBox) <= highlightHitPadPx &&
             rawCharIdx in (hl.startOffset - 2)..(hl.endOffset + 2)
         nearStart || nearEnd || nearChar
-    }.minWithOrNull(
-        compareBy<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
-            .thenByDescending { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
-    )
+    }
+    return selectBestHighlightCandidate(proxHits)?.also { picked ->
+        if (blockIndexForLog >= 0) {
+            AppLogger.d("ReaderHighlight", "tap(prox) blk=$blockIndexForLog raw=$rawCharIdx picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})")
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -600,7 +664,9 @@ fun ReaderChapterBlockItem(
                                         tapPos = tapPos,
                                         annotatedLength = headingAnnotated.length,
                                         offsetShift = 0,
-                                        highlightHitPadPx = highlightHitPadPx
+                                        highlightHitPadPx = highlightHitPadPx,
+                                        pillPadHPx = 1.5.dp.toPx(),
+                                        blockIndexForLog = blockIndex
                                     )
                                     if (hitHl != null) {
                                         val midIdx = ((hitHl.startOffset + hitHl.endOffset) / 2)
@@ -864,7 +930,9 @@ fun ReaderChapterBlockItem(
                                                 tapPos = tapPos,
                                                 annotatedLength = ann.length,
                                                 offsetShift = offsetShift,
-                                                highlightHitPadPx = highlightHitPadPx
+                                                highlightHitPadPx = highlightHitPadPx,
+                                                pillPadHPx = 1.5.dp.toPx(),
+                                                blockIndexForLog = blockIndex
                                             )
                                             if (hit != null) {
                                                 val midIdx = (((hit.startOffset + hit.endOffset) / 2) + offsetShift)
@@ -2140,7 +2208,9 @@ private fun ReaderStyledBoxBlock(
                                         tapPos = tapPos,
                                         annotatedLength = ann.length,
                                         offsetShift = 0,
-                                        highlightHitPadPx = highlightHitPadPx
+                                        highlightHitPadPx = highlightHitPadPx,
+                                        pillPadHPx = 1.5.dp.toPx(),
+                                        blockIndexForLog = blockIndex
                                     )
                                     if (hit != null) {
                                         val midIdx = ((hit.startOffset + hit.endOffset) / 2).coerceIn(0, (ann.length - 1).coerceAtLeast(0))

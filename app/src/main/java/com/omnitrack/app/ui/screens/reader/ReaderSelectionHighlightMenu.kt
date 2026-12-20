@@ -227,10 +227,24 @@ fun ReaderSelectionToolbar(
     modifier: Modifier = Modifier
 ) {
     val selectedSlice = selection.selectedText
-    var activeStyle by remember(selection.existingHighlight?.id, selection.blockIndex, selection.style) {
+    var activeStyle by remember(
+        selection.sourceHighlight?.id,
+        selection.existingHighlight?.id,
+        selection.blockIndex,
+        selection.startOffset,
+        selection.endBlockOffset,
+        selection.style
+    ) {
         mutableStateOf(if (selection.style == "SOLID") "HIGHLIGHT" else selection.style)
     }
-    var activeColorArgb by remember(selection.existingHighlight?.id, selection.blockIndex, selection.colorArgb) {
+    var activeColorArgb by remember(
+        selection.sourceHighlight?.id,
+        selection.existingHighlight?.id,
+        selection.blockIndex,
+        selection.startOffset,
+        selection.endBlockOffset,
+        selection.colorArgb
+    ) {
         mutableIntStateOf(selection.colorArgb)
     }
     var showCustomColorPicker by remember { mutableStateOf(false) }
