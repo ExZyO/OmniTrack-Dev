@@ -4,6 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Working Built-in Voice Preview:**
+  - Tapping the play button next to any built-in Edge-TTS voice now plays the full voice sample cleanly from start to finish. While loading it shows a small spinner, while playing it turns into a stop button you can tap again to cancel, and leaving the voice list stops the preview automatically.
+  - If a preview ever fails to connect, you now see a quick message instead of silence, and previews automatically pause ongoing reading so two voices never talk over each other.
+- **Smooth Scroll-to-Reposition, Tap-to-Resume & Cleaner Unlock Button:**
+  - Scrolling the page while Read Aloud is active now follows your finger smoothly instead of jumping or fighting you. As you scroll, the highlight moves calmly with the page without cutting off audio requests, and playback resumes right from where you let go.
+  - Tapping the middle of the screen while reading pauses and shows the Read Aloud bar; tapping the middle again hides the bar and resumes playing right away.
+  - The Lock Screen **Unlock** button is now a compact padlock icon tucked cleanly in the bottom-right corner.
 - **Focused Read Aloud Controls, Swipe-to-Step & Screen Lock:**
   - Free page scrolling is now paused while Read Aloud is active so you never lose your place: swiping up or down moves Read Aloud forward or back sentence by sentence while the page follows along automatically. Free scrolling returns as soon as you tap **Stop**.
   - Added a **Lock** icon in the top strip of the Read Aloud bar. While locked, all page taps, swipes, and long-presses are blocked behind an unobtrusive **Unlock** button at the bottom of the screen so accidental touches never interrupt listening.
@@ -39,6 +46,12 @@
 
 ## Technical Details
 
+- **Read Aloud Voice Preview Drain, Scroll-Scrub Repositioning, Tap-to-Resume & Icon Unlock (`PcmAudioPipeline`, `ReaderTtsController`, `ReaderTtsScreens`, `ReaderTtsOverlayDock`, `OmniReaderOverlaysHost`, `OmniReaderScreen`):**
+  - Added `waitForDrain: Boolean = false` to `PcmAudioPlayer.writeChunkAndTrackWords` so voice previews wait for `AudioTrack.playbackHeadPosition` to finish playing before releasing the track, leaving gapless chapter playback untouched.
+  - Added `previewVoiceShortName`, `isPreviewLoading`, `previewGeneration`, and `stopPreview()` in `ReaderTtsController`, pausing active playback during previews, enforcing audible fallback volume, surfacing error Toasts on non-cancel failures, and adding spinner/stop states plus `DisposableEffect` cleanup in `ReaderTtsVoicePickerScreen` (and `40.dp` hit target on `VoiceRowItem`).
+  - Added `beginScrollScrub()`, `updateScrollScrubTarget(blockIndex, blockFraction)` (character-weighted sentence mapping with zero audio/network churn), and `commitScrollScrub()` in `ReaderTtsController`; replaced locked 44dp vertical step gestures in `OmniReaderScreen` with `userScrollEnabled = !isTtsScreenLocked` and `snapshotFlow` + `collectIsDraggedAsState()` tracking in `ReaderTtsDockHost` (while disabling auto-scroll during drags).
+  - Updated `onToggleOverlayOrStopScroll` in `OmniReaderScreen` so tapping again while paused with the Read Aloud dock open hides the dock and resumes playback.
+  - Replaced the bottom-center text **Unlock** pill in `ReaderTtsDockHost` with a compact `44.dp` icon-only `Icons.Filled.Lock` button aligned `Alignment.BottomEnd`.
 - **Read Aloud Scroll Lock, Swipe-to-Step, Screen Lock & 2-Step Back (`ReaderTtsController`, `ReaderTtsOverlayDock`, `OmniReaderScreen`):**
   - Added public `ReaderTtsController.pause()` wrapping `pauseInternal(releaseFocus = true)`.
   - Replaced `collectIsDraggedAsState()` swipe pause/resume in `ReaderTtsDockHost` with `userScrollEnabled = !ttsState.isActive` on `LazyColumn`, disabled `chapterSwitchNestedScroll` and horizontal chapter swipe during active TTS, and routed single-finger vertical drags (44dp step threshold) in the canvas `pointerInput` directly to `nextSentence()` / `prevSentence()` with haptic feedback.

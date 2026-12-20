@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
@@ -110,13 +112,62 @@ fun ReaderTtsDockHost(
         ttsController.updateSettings(liveReaderSettings)
     }
 
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    var isScrubbingScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ttsState.isActive, isScreenLocked, isUserDragging, listState.isScrollInProgress) {
+        if (!ttsState.isActive || isScreenLocked) {
+            if (isScrubbingScroll) {
+                isScrubbingScroll = false
+                ttsController.commitScrollScrub()
+            }
+            return@LaunchedEffect
+        }
+        if (isUserDragging) {
+            if (!isScrubbingScroll) {
+                isScrubbingScroll = true
+                ttsController.beginScrollScrub()
+            }
+        } else if (isScrubbingScroll && !listState.isScrollInProgress) {
+            isScrubbingScroll = false
+            ttsController.commitScrollScrub()
+        }
+    }
+
+    LaunchedEffect(ttsState.isActive, isScrubbingScroll) {
+        if (!ttsState.isActive || !isScrubbingScroll) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val visible = info.visibleItemsInfo
+            val viewportH = info.viewportSize.height.coerceAtLeast(1)
+            if (visible.isEmpty()) return@snapshotFlow null
+            val anchorY = when {
+                !listState.canScrollBackward -> 0
+                !listState.canScrollForward -> viewportH - 1
+                else -> (viewportH * 0.22f).toInt()
+            }
+            val item = visible.firstOrNull { anchorY in it.offset..(it.offset + it.size) }
+                ?: visible.minByOrNull { kotlin.math.abs((it.offset + it.size * 0.5f) - anchorY) }
+                ?: return@snapshotFlow null
+            val size = item.size.coerceAtLeast(1).toFloat()
+            val frac = ((anchorY - item.offset) / size).coerceIn(0f, 0.999f)
+            item.index to frac
+        }.collect { pair ->
+            if (pair != null) {
+                ttsController.updateScrollScrubTarget(pair.first, pair.second)
+            }
+        }
+    }
+
     LaunchedEffect(
         ttsState.isActive,
         ttsState.currentSegment?.blockIndex,
         ttsState.currentSegment?.index,
-        showTtsControls
+        showTtsControls,
+        isScrubbingScroll,
+        isUserDragging
     ) {
-        if (!ttsState.isActive) return@LaunchedEffect
+        if (!ttsState.isActive || isScrubbingScroll || isUserDragging) return@LaunchedEffect
         val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height
@@ -144,31 +195,24 @@ fun ReaderTtsDockHost(
                         }
                     }
             )
-            // Bottom-center Unlock control sitting above the touch absorber
-            Row(
+            // Compact icon-only bottom-right Unlock button sitting above the touch absorber
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(bottom = 28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xDD101012))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
-                    .clickable(onClick = onUnlockScreen)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(end = 16.dp, bottom = 20.dp)
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xCC101012))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                    .clickable(onClick = onUnlockScreen),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = "Unlock screen",
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = "Unlock",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

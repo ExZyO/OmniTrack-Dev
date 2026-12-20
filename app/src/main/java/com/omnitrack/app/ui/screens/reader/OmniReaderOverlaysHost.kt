@@ -116,7 +116,10 @@ fun OmniReaderOverlaysHost(
     showTtsConfirmDialog: Boolean = false,
     onShowTtsConfirmDialogChange: (Boolean) -> Unit = {},
     onConfirmStartTts: () -> Unit = {},
+    previewVoiceShortName: String? = null,
+    isPreviewLoading: Boolean = false,
     onPreviewTtsVoice: (String) -> Unit = {},
+    onStopPreviewTtsVoice: () -> Unit = {},
     onOpenSystemTtsSettings: () -> Unit = {}
 ) {
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
@@ -601,11 +604,14 @@ fun OmniReaderOverlaysHost(
         ReaderTtsVoicePickerScreen(
             coverModel = activeSession.coverPath,
             settings = liveReaderSettings,
+            previewVoiceShortName = previewVoiceShortName,
+            isPreviewLoading = isPreviewLoading,
             onUpdateSettings = { next ->
                 onUpdateLiveSettings(next)
                 scope.launch { prefManager.setReaderThemeSettings(next) }
             },
             onPreviewVoice = onPreviewTtsVoice,
+            onStopPreview = onStopPreviewTtsVoice,
             onOpenSystemTtsSettings = onOpenSystemTtsSettings,
             onDismiss = { onShowTtsVoicePickerChange(false) }
         )

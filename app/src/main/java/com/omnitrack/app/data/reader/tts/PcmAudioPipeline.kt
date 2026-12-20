@@ -293,7 +293,8 @@ class PcmAudioPlayer {
         speakingIntervalMs: Int,
         onWordActive: (TtsWordTiming) -> Unit,
         isPaused: () -> Boolean,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        waitForDrain: Boolean = false
     ): Boolean {
         if (pcm.isEmpty() || isCancelled()) return false
         val audioTrack = ensureTrack(sampleRate, channelCount) ?: return false
@@ -358,6 +359,31 @@ class PcmAudioPlayer {
                 val w = audioTrack.write(silenceBuf, 0, batch, AudioTrack.WRITE_BLOCKING)
                 if (w < 0) break
                 writtenSilence += w
+            }
+        }
+
+        if (waitForDrain && !isCancelled()) {
+            val safeChannels = channelCount.coerceAtLeast(1)
+            val totalFrames = (pcm.size + silenceSamplesCount) / safeChannels.toLong()
+            val targetHead = startFrame + totalFrames
+            val maxWaitMs = ((totalFrames * 1000L) / sampleRate.coerceAtLeast(8000)) + 700L
+            val deadlineMs = System.currentTimeMillis() + maxWaitMs
+            while (!isCancelled() && System.currentTimeMillis() < deadlineMs) {
+                emitDueWords()
+                val nowFrame = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                if (nowFrame >= targetHead) break
+                try {
+                    Thread.sleep(25L)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+            if (!isCancelled()) {
+                try {
+                    Thread.sleep(60L)
+                } catch (_: InterruptedException) {
+                    return false
+                }
             }
         }
 

@@ -966,7 +966,6 @@ fun OmniReaderScreen(
     val latestSelection by rememberUpdatedState(activeSelection)
     val latestTtsActive by rememberUpdatedState(ttsState.isActive)
     val latestTtsLocked by rememberUpdatedState(isTtsScreenLocked)
-    val latestTtsController by rememberUpdatedState(ttsController)
 
     val boundaryPullRef = remember { BoundaryPullRef() }
     var gestureStartedAtBottom by remember { mutableStateOf(false) }
@@ -1266,9 +1265,6 @@ fun OmniReaderScreen(
                                 var lockMode = 0 // 0=undecided, 1=horizontal_chapter, 2=vertical_passthrough
                                 var dragX = 0f
                                 var crossedSwipeThreshold = false
-                                val stepThresholdPx = with(densityLocal) { 44.dp.toPx() }
-                                var lastStepY = firstDown.position.y
-                                var steppedTts = false
                                 velocityTracker.resetTracking()
                                 velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
 
@@ -1305,25 +1301,7 @@ fun OmniReaderScreen(
                                             }
                                             event.changes.forEach { it.consume() }
                                         }
-                                    } else if (latestTtsActive && maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null) {
-                                        val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
-                                        if (change.changedToUpIgnoreConsumed()) {
-                                            if (steppedTts) change.consume()
-                                            break
-                                        }
-                                        val deltaY = change.position.y - lastStepY
-                                        if (abs(deltaY) >= stepThresholdPx) {
-                                            change.consume()
-                                            steppedTts = true
-                                            if (deltaY < 0f) {
-                                                latestTtsController.nextSentence()
-                                            } else {
-                                                latestTtsController.prevSentence()
-                                            }
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            lastStepY = change.position.y
-                                        }
-                                    } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && latestSettings.chapterSwipeToSwitch) {
+                                    } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && !latestTtsActive && latestSettings.chapterSwipeToSwitch) {
                                         val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
                                         if (change.changedToUpIgnoreConsumed()) {
                                             if (lockMode == 1) {
@@ -1446,7 +1424,7 @@ fun OmniReaderScreen(
                     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                         LazyColumn(
                             state = listState,
-                            userScrollEnabled = !ttsState.isActive,
+                            userScrollEnabled = !isTtsScreenLocked,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -1530,6 +1508,7 @@ fun OmniReaderScreen(
                                                         showTtsControls = true
                                                     } else {
                                                         showTtsControls = false
+                                                        if (!ttsState.isPlaying) ttsController.playOrPause()
                                                     }
                                                 }
                                                 isAutoScrolling -> isAutoScrolling = false
@@ -2055,7 +2034,10 @@ fun OmniReaderScreen(
                             ttsFilters = compiledTtsFilters
                         )
                     },
+                    previewVoiceShortName = ttsState.previewVoiceShortName,
+                    isPreviewLoading = ttsState.isPreviewLoading,
                     onPreviewTtsVoice = { voiceShortName -> ttsController.previewEdgeVoice(voiceShortName) },
+                    onStopPreviewTtsVoice = { ttsController.stopPreview() },
                     onOpenSystemTtsSettings = { openAndroidTtsSettings(context) }
                 )
             }

@@ -41,9 +41,11 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,12 +102,18 @@ private val ACCENT_GOLD = Color(0xFFE2B747)
 fun ReaderTtsVoicePickerScreen(
     coverModel: String?,
     settings: ReaderThemeSettings,
+    previewVoiceShortName: String? = null,
+    isPreviewLoading: Boolean = false,
     onUpdateSettings: (ReaderThemeSettings) -> Unit,
     onPreviewVoice: (String) -> Unit,
+    onStopPreview: () -> Unit = {},
     onOpenSystemTtsSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    DisposableEffect(Unit) {
+        onDispose { onStopPreview() }
+    }
     var voices by remember { mutableStateOf(EdgeTtsClient.FALLBACK_VOICES) }
     var search by remember { mutableStateOf("") }
     var selectedLang by remember { mutableStateOf("English") }
@@ -355,6 +364,8 @@ fun ReaderTtsVoicePickerScreen(
                                 voice = voice,
                                 isSelected = settings.ttsEdgeVoiceName == voice.shortName,
                                 isFavorite = true,
+                                isPreviewing = previewVoiceShortName == voice.shortName,
+                                isPreviewLoading = isPreviewLoading,
                                 onSelect = {
                                     onUpdateSettings(
                                         settings.copy(
@@ -388,6 +399,8 @@ fun ReaderTtsVoicePickerScreen(
                             voice = voice,
                             isSelected = settings.ttsEdgeVoiceName == voice.shortName,
                             isFavorite = false,
+                            isPreviewing = previewVoiceShortName == voice.shortName,
+                            isPreviewLoading = isPreviewLoading,
                             onSelect = {
                                 onUpdateSettings(
                                     settings.copy(
@@ -415,6 +428,8 @@ private fun VoiceRowItem(
     voice: EdgeVoice,
     isSelected: Boolean,
     isFavorite: Boolean,
+    isPreviewing: Boolean,
+    isPreviewLoading: Boolean,
     onSelect: () -> Unit,
     onPreview: () -> Unit,
     onToggleFav: () -> Unit
@@ -443,8 +458,32 @@ private fun VoiceRowItem(
                 fontSize = 11.5.sp
             )
         }
-        IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = "Preview", tint = Color.White, modifier = Modifier.size(19.dp))
+        IconButton(onClick = onPreview, modifier = Modifier.size(40.dp)) {
+            when {
+                isPreviewing && isPreviewLoading -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = ACCENT_GOLD
+                    )
+                }
+                isPreviewing -> {
+                    Icon(
+                        imageVector = Icons.Filled.Stop,
+                        contentDescription = "Stop preview",
+                        tint = ACCENT_GOLD,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
         }
         IconButton(onClick = onToggleFav, modifier = Modifier.size(34.dp)) {
             Icon(

@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.widget.Toast
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
@@ -17,6 +18,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -33,6 +35,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 data class ReaderTtsUiState(
     val isActive: Boolean = false,
@@ -43,7 +46,9 @@ data class ReaderTtsUiState(
     val activeWordStartInBlock: Int = -1,
     val activeWordEndInBlock: Int = -1,
     val sleepTimerRemainingSec: Int = 0,
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val previewVoiceShortName: String? = null,
+    val isPreviewLoading: Boolean = false
 )
 
 private data class DecodedEdgeChunk(
@@ -81,6 +86,9 @@ class ReaderTtsController(
     private val pausedFlag = AtomicBoolean(false)
     private var pausedBySwipe = false
     private var wasPlayingBeforeSwipe = false
+    private var isScrollScrubbing = false
+    private var wasPlayingBeforeScrub = false
+    private var scrubStartSegIndex = 0
 
     // Edge-TTS zero-gap pipeline (4-way parallel deduplicated 6-chunk lookahead)
     private val pcmPlayer = PcmAudioPlayer()
@@ -90,6 +98,7 @@ class ReaderTtsController(
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var previewJob: Job? = null
+    private val previewGeneration = AtomicInteger(0)
 
     // Android System TTS pipeline
     private var systemTts: TextToSpeech? = null
@@ -300,9 +309,66 @@ class ReaderTtsController(
         beginPlaybackAtCurrentSegment()
     }
 
+    fun beginScrollScrub() {
+        if (!_uiState.value.isActive || isScrollScrubbing) return
+        isScrollScrubbing = true
+        wasPlayingBeforeScrub = _uiState.value.isPlaying
+        scrubStartSegIndex = currentSegIndex
+        if (wasPlayingBeforeScrub) {
+            pauseInternal(releaseFocus = false)
+        }
+    }
+
+    fun updateScrollScrubTarget(targetBlockIndex: Int, blockFraction: Float) {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        val matchingIndices = ArrayList<Int>()
+        for (i in segments.indices) {
+            if (segments[i].blockIndex == targetBlockIndex) matchingIndices.add(i)
+        }
+        val resolvedSeg = if (matchingIndices.isNotEmpty()) {
+            val maxEnd = matchingIndices.maxOf { segments[it].endOffsetInBlock }.coerceAtLeast(1)
+            val targetChar = blockFraction.coerceIn(0f, 0.999f) * maxEnd
+            matchingIndices.firstOrNull { idx ->
+                val seg = segments[idx]
+                targetChar >= seg.startOffsetInBlock && targetChar < seg.endOffsetInBlock
+            } ?: matchingIndices.minByOrNull { idx ->
+                val seg = segments[idx]
+                val mid = (seg.startOffsetInBlock + seg.endOffsetInBlock) * 0.5f
+                kotlin.math.abs(mid - targetChar)
+            } ?: matchingIndices.first()
+        } else {
+            ReaderTtsSegmenter.findSegmentForBlock(segments, targetBlockIndex)
+        }
+        if (resolvedSeg != currentSegIndex) {
+            currentSegIndex = resolvedSeg
+            _uiState.value = _uiState.value.copy(
+                currentSegment = segments[currentSegIndex],
+                activeWordStartInBlock = -1,
+                activeWordEndInBlock = -1,
+                isBuffering = false
+            )
+        }
+    }
+
+    fun commitScrollScrub() {
+        if (!isScrollScrubbing) return
+        isScrollScrubbing = false
+        if (!_uiState.value.isActive) return
+        if (wasPlayingBeforeScrub) {
+            if (currentSegIndex != scrubStartSegIndex) {
+                AppLogger.d("ReaderTTS", "scrollScrub commit seg=$scrubStartSegIndex -> $currentSegIndex")
+                pausedFlag.set(false)
+                beginPlaybackAtCurrentSegment()
+            } else {
+                resumeInternal()
+            }
+        }
+    }
+
     fun stop() {
         AppLogger.d("ReaderTTS", "stop at seg=$currentSegIndex")
         generation.incrementAndGet()
+        stopPreview()
         stopActiveEngineOnly()
         sleepTimerJob?.cancel()
         sleepTimerJob = null
@@ -311,6 +377,8 @@ class ReaderTtsController(
         clearEdgeBuffers()
         pausedFlag.set(false)
         pausedBySwipe = false
+        isScrollScrubbing = false
+        wasPlayingBeforeScrub = false
         _uiState.value = ReaderTtsUiState(isActive = false)
     }
 
@@ -320,23 +388,55 @@ class ReaderTtsController(
         edgeChunkCache.clear()
     }
 
-    fun previewEdgeVoice(voiceShortName: String) {
+    fun stopPreview() {
+        previewGeneration.incrementAndGet()
         previewJob?.cancel()
-        val prevGen = generation.get()
+        previewJob = null
+        if (_uiState.value.previewVoiceShortName != null || _uiState.value.isPreviewLoading) {
+            _uiState.value = _uiState.value.copy(
+                previewVoiceShortName = null,
+                isPreviewLoading = false
+            )
+        }
+    }
+
+    fun previewEdgeVoice(voiceShortName: String) {
+        if (_uiState.value.previewVoiceShortName == voiceShortName) {
+            stopPreview()
+            return
+        }
+        previewJob?.cancel()
+        val myPreviewGen = previewGeneration.incrementAndGet()
+        if (_uiState.value.isPlaying) {
+            pauseInternal(releaseFocus = false)
+        }
+        requestAudioFocusIfNeeded()
+        _uiState.value = _uiState.value.copy(
+            previewVoiceShortName = voiceShortName,
+            isPreviewLoading = true
+        )
+        AppLogger.d("ReaderTTS", "preview start voice=$voiceShortName")
         previewJob = scope.launch(Dispatchers.IO) {
-            val res = runCatching {
-                EdgeTtsClient.synthesize(
+            var previewPlayer: PcmAudioPlayer? = null
+            try {
+                val res = EdgeTtsClient.synthesize(
                     text = "Hello! This is a voice preview for OmniTrack Read Aloud.",
                     voiceShortName = voiceShortName,
                     speedInt = settings.ttsSpeed,
                     pitchInt = settings.ttsPitch
                 )
-            }.getOrNull() ?: return@launch
-            val decoded = PcmAudioPipeline.decodeMp3ToPcm(res.mp3Bytes) ?: return@launch
-            val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
-            val previewPlayer = PcmAudioPlayer()
-            try {
-                previewPlayer.setVolume(settings.ttsVolume / 15f)
+                val decoded = PcmAudioPipeline.decodeMp3ToPcm(res.mp3Bytes)
+                    ?: throw IllegalStateException("Could not decode preview audio")
+                val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
+                if (!isActive || previewGeneration.get() != myPreviewGen) return@launch
+                withContext(Dispatchers.Main.immediate) {
+                    if (previewGeneration.get() == myPreviewGen) {
+                        _uiState.value = _uiState.value.copy(isPreviewLoading = false)
+                    }
+                }
+                previewPlayer = PcmAudioPlayer()
+                val volume = if (settings.ttsVolume > 0) settings.ttsVolume / 15f else 0.5f
+                previewPlayer.setVolume(volume)
                 previewPlayer.writeChunkAndTrackWords(
                     pcm = trimmed.samples,
                     sampleRate = decoded.sampleRate,
@@ -346,10 +446,27 @@ class ReaderTtsController(
                     speakingIntervalMs = 0,
                     onWordActive = {},
                     isPaused = { false },
-                    isCancelled = { !isActive || generation.get() != prevGen && _uiState.value.isPlaying }
+                    isCancelled = { !isActive || previewGeneration.get() != myPreviewGen },
+                    waitForDrain = true
                 )
+                AppLogger.d("ReaderTTS", "preview finished voice=$voiceShortName")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                AppLogger.w("ReaderTTS", "preview failed voice=$voiceShortName: ${err.message}")
+                withContext(Dispatchers.Main.immediate) {
+                    if (previewGeneration.get() == myPreviewGen) {
+                        Toast.makeText(appContext, "Voice preview failed — try again", Toast.LENGTH_SHORT).show()
+                    }
+                }
             } finally {
-                previewPlayer.release()
+                runCatching { previewPlayer?.release() }
+                if (previewGeneration.get() == myPreviewGen) {
+                    _uiState.value = _uiState.value.copy(
+                        previewVoiceShortName = null,
+                        isPreviewLoading = false
+                    )
+                }
             }
         }
     }
@@ -379,6 +496,7 @@ class ReaderTtsController(
     }
 
     private fun resumeInternal() {
+        stopPreview()
         pausedFlag.set(false)
         requestAudioFocusIfNeeded()
         acquireWakeLock()
