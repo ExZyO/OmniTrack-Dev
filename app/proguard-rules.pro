@@ -56,3 +56,4 @@
 -keep class org.apache.commons.compress.** { *; }
 -dontwarn org.apache.commons.compress.**
 -keep class com.omnitrack.app.data.fanfic.** { *; }
+-keep class com.omnitrack.app.data.reader.NativeBookSearchBridge { *; }

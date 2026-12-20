@@ -324,7 +324,16 @@ object ReaderSearchEngine {
         val asciiNeedle = if (canBytePreScan) {
             BookTextMmapStore.toAsciiNeedleBytes(cleanQuery, caseSensitive)
         } else null
-        val engineName = if (asciiNeedle != null) "kotlin_bmh" else "unicode"
+        val useNativeNeon = asciiNeedle != null &&
+            !hasReplaceRules &&
+            direction != ReaderSearchDirection.BACKWARDS &&
+            NativeBookSearchBridge.isAvailable &&
+            store.rawMappedBuffer() != null
+        val engineName = when {
+            useNativeNeon -> "neon"
+            asciiNeedle != null -> "kotlin_bmh"
+            else -> "unicode"
+        }
         val cleanQueryLower = if (caseSensitive) cleanQuery else cleanQuery.lowercase(Locale.ROOT)
         val needleStr = if (caseSensitive) cleanQuery else cleanQueryLower
         val wholeWordRegex = if (wholeWord) {
@@ -360,37 +369,55 @@ object ReaderSearchEngine {
         }
 
         return coroutineScope {
+            val allOffsets = if (useNativeNeon) store.rawByteOffsets() else null
+            val allLengths = if (useNativeNeon) store.rawByteLengths() else null
+            val rawMapped = if (useNativeNeon) store.rawMappedBuffer() else null
             for (batch in batches) {
                 if (isCancelled()) return@coroutineScope SearchHitTable(16, maxStoredHits)
-                val partials = if (batch.size < 4 || workers <= 1) {
-                    listOf(
-                        scanChapterBatch(
-                            store = store,
-                            batch = batch,
-                            direction = direction,
-                            currentChapterIndex = currentChapterIndex,
-                            needleStr = needleStr,
-                            asciiNeedle = asciiNeedle,
-                            caseSensitive = caseSensitive,
-                            wholeWord = wholeWord,
-                            wholeWordRegex = wholeWordRegex,
-                            compiledReplaceRules = compiledReplaceRules,
-                            maxHitsPerChapter = maxStoredHits,
-                            scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
-                            scratchSaver = { workerLocalScratch.set(it) },
-                            byteScratchProvider = { workerLocalBytes.get() ?: ByteArray(64 * 1024) },
-                            byteScratchSaver = { workerLocalBytes.set(it) },
-                            isCancelled = isCancelled,
-                            asciiSkipped = asciiSkipped
-                        )
+                val neonUsedForBatch = if (useNativeNeon && rawMapped != null && allOffsets != null && allLengths != null && asciiNeedle != null) {
+                    val remainingBudget = (maxStoredHits - result.size).coerceAtLeast(0)
+                    val chIdxArr = IntArray(batch.size) { batch[it] }
+                    val offArr = LongArray(batch.size) { allOffsets[batch[it]] }
+                    val lenArr = IntArray(batch.size) { allLengths[batch[it]] }
+                    val packCap = minOf(remainingBudget, 32_768)
+                    val packedOut = IntArray(packCap.coerceAtLeast(1) * 4)
+                    val ret = NativeBookSearchBridge.scanBatchAscii(
+                        mappedBuffer = rawMapped,
+                        chapterOffsets = offArr,
+                        chapterLengths = lenArr,
+                        chapterIndices = chIdxArr,
+                        queryLowerBytes = asciiNeedle,
+                        caseSensitive = caseSensitive,
+                        wholeWord = wholeWord,
+                        maxNewHits = packCap,
+                        outPackedHits = packedOut
                     )
-                } else {
-                    val subSize = (batch.size + workers - 1) / workers
-                    batch.chunked(subSize).map { sub ->
-                        async(Dispatchers.Default) {
+                    if (ret >= 0L) {
+                        val stored = (ret ushr 32).toInt()
+                        val totalInBatch = (ret and 0xFFFFFFFFL).toInt()
+                        for (k in 0 until stored) {
+                            val base = k * 4
+                            val chIdx = packedOut[base]
+                            result.addHit(
+                                chapterIndex = chIdx,
+                                charStart = packedOut[base + 1],
+                                charEnd = packedOut[base + 2],
+                                occurrenceInChapter = packedOut[base + 3],
+                                isAhead = chIdx >= currentChapterIndex
+                            )
+                        }
+                        val overflow = totalInBatch - stored
+                        if (overflow > 0) result.addOverflowCount(overflow)
+                        true
+                    } else false
+                } else false
+
+                if (!neonUsedForBatch) {
+                    val partials = if (batch.size < 4 || workers <= 1) {
+                        listOf(
                             scanChapterBatch(
                                 store = store,
-                                batch = sub,
+                                batch = batch,
                                 direction = direction,
                                 currentChapterIndex = currentChapterIndex,
                                 needleStr = needleStr,
@@ -407,13 +434,38 @@ object ReaderSearchEngine {
                                 isCancelled = isCancelled,
                                 asciiSkipped = asciiSkipped
                             )
-                        }
-                    }.awaitAll()
-                }
-                if (isCancelled()) return@coroutineScope SearchHitTable(16, maxStoredHits)
-                // Strict chapter-order merge before cap check guarantees early chapters are never dropped
-                for (part in partials) {
-                    result.appendFrom(part)
+                        )
+                    } else {
+                        val subSize = (batch.size + workers - 1) / workers
+                        batch.chunked(subSize).map { sub ->
+                            async(Dispatchers.Default) {
+                                scanChapterBatch(
+                                    store = store,
+                                    batch = sub,
+                                    direction = direction,
+                                    currentChapterIndex = currentChapterIndex,
+                                    needleStr = needleStr,
+                                    asciiNeedle = asciiNeedle,
+                                    caseSensitive = caseSensitive,
+                                    wholeWord = wholeWord,
+                                    wholeWordRegex = wholeWordRegex,
+                                    compiledReplaceRules = compiledReplaceRules,
+                                    maxHitsPerChapter = maxStoredHits,
+                                    scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
+                                    scratchSaver = { workerLocalScratch.set(it) },
+                                    byteScratchProvider = { workerLocalBytes.get() ?: ByteArray(64 * 1024) },
+                                    byteScratchSaver = { workerLocalBytes.set(it) },
+                                    isCancelled = isCancelled,
+                                    asciiSkipped = asciiSkipped
+                                )
+                            }
+                        }.awaitAll()
+                    }
+                    if (isCancelled()) return@coroutineScope SearchHitTable(16, maxStoredHits)
+                    // Strict chapter-order merge before cap check guarantees early chapters are never dropped
+                    for (part in partials) {
+                        result.appendFrom(part)
+                    }
                 }
                 val now = System.currentTimeMillis()
                 if (firstBatchMs < 0L && result.size > 0) {
