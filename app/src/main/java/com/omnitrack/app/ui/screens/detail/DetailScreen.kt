@@ -3979,6 +3979,7 @@ private fun DetailPrimaryModalsHost(
     }
 
     if (modalState.showEditEntrySheet) {
+        val perEntryProgressUnits by prefManager.perEntryProgressUnits.collectAsState(initial = emptyMap())
         val currentUnitForEditor = if (item.id > 0L) perEntryProgressUnits[item.id] else null
         CustomEntryEditorSheet(
             existingItem = item,

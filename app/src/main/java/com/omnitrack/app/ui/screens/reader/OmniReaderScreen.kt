@@ -443,53 +443,6 @@ fun OmniReaderScreen(
         }
     }
 
-    // 60fps edge auto-scroll during initial long-press drag selection
-    val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
-    LaunchedEffect(isLongPressDraggingSelection) {
-        if (!isLongPressDraggingSelection) return@LaunchedEffect
-        val edgeZonePx = with(densityLocal) { 110.dp.toPx() }
-        val minStepPx = with(densityLocal) { 2.5.dp.toPx() }
-        val maxStepPx = with(densityLocal) { 14.dp.toPx() }
-        while (isLongPressDraggingSelection) {
-            val finger = latestLongPressDragPos
-            val topY = canvasRootTopY
-            val botY = canvasRootTopY + canvasHeightPx
-            val ch = currentChapter
-            val curSel = activeSelection
-            if (finger != null && ch != null && curSel != null && canvasHeightPx > 200f) {
-                val distFromTop = finger.y - topY
-                val distFromBot = botY - finger.y
-                val delta = when {
-                    distFromBot < edgeZonePx && listState.canScrollForward -> {
-                        val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
-                        minStepPx + (maxStepPx - minStepPx) * frac
-                    }
-                    distFromTop < edgeZonePx && listState.canScrollBackward -> {
-                        val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
-                        -(minStepPx + (maxStepPx - minStepPx) * frac)
-                    }
-                    else -> 0f
-                }
-                if (delta != 0f) {
-                    listState.scrollBy(delta)
-                    val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
-                    if (hit != null) {
-                        activeSelection = selectionRegistry.buildSelectionBetween(
-                            anchorBlock = curSel.blockIndex,
-                            anchorOffset = curSel.startOffset,
-                            focusBlock = hit.first,
-                            focusOffset = hit.second,
-                            base = curSel,
-                            allBlocks = ch.blocks,
-                            compiledReplaceRules = compiledReplaceRules
-                        )
-                    }
-                }
-            }
-            delay(16L)
-        }
-    }
-
     // Auto-dismiss transient popups AND clear text selection on manual user scroll
     // (keep selection alive while user is actively holding a blue handle or long-press dragging!)
     LaunchedEffect(listState.isScrollInProgress) {
@@ -835,6 +788,53 @@ fun OmniReaderScreen(
     var gestureStartedAtBottom by remember { mutableStateOf(false) }
     var gestureStartedAtTop by remember { mutableStateOf(false) }
     val densityLocal = androidx.compose.ui.platform.LocalDensity.current
+
+    // 60fps edge auto-scroll during initial long-press drag selection (after densityLocal & compiledReplaceRules)
+    val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
+    LaunchedEffect(isLongPressDraggingSelection) {
+        if (!isLongPressDraggingSelection) return@LaunchedEffect
+        val edgeZonePx = with(densityLocal) { 110.dp.toPx() }
+        val minStepPx = with(densityLocal) { 2.5.dp.toPx() }
+        val maxStepPx = with(densityLocal) { 14.dp.toPx() }
+        while (isLongPressDraggingSelection) {
+            val finger = latestLongPressDragPos
+            val topY = canvasRootTopY
+            val botY = canvasRootTopY + canvasHeightPx
+            val ch = currentChapter
+            val curSel = activeSelection
+            if (finger != null && ch != null && curSel != null && canvasHeightPx > 200f) {
+                val distFromTop = finger.y - topY
+                val distFromBot = botY - finger.y
+                val delta = when {
+                    distFromBot < edgeZonePx && listState.canScrollForward -> {
+                        val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
+                        minStepPx + (maxStepPx - minStepPx) * frac
+                    }
+                    distFromTop < edgeZonePx && listState.canScrollBackward -> {
+                        val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
+                        -(minStepPx + (maxStepPx - minStepPx) * frac)
+                    }
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    listState.scrollBy(delta)
+                    val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
+                    if (hit != null) {
+                        activeSelection = selectionRegistry.buildSelectionBetween(
+                            anchorBlock = curSel.blockIndex,
+                            anchorOffset = curSel.startOffset,
+                            focusBlock = hit.first,
+                            focusOffset = hit.second,
+                            base = curSel,
+                            allBlocks = ch.blocks,
+                            compiledReplaceRules = compiledReplaceRules
+                        )
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     fun resolveBoundaryThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
         when {

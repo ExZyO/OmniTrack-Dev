@@ -207,6 +207,7 @@ private fun computeResumeEpisodeIndex(
  * 1:1 Nuvio Reference Parity: Seasons & Episode Tracking Items emitted directly into the parent
  * LazyColumn so 1,000+ chapters/volumes scroll at locked 120Hz with zero "Show More" slicing.
  */
+@OptIn(ExperimentalFoundationApi::class)
 fun LazyListScope.detailSeriesItems(
     seriesState: DetailSeriesUiState,
     seasons: List<MediaSeason>,
