@@ -167,7 +167,7 @@ fun ReaderTtsDockHost(
                 )
             }
         }
-    } else if (ttsState.isActive && showTtsControls) {
+    } else if (ttsState.isActive && (showTtsControls || (!ttsState.isPlaying && !ttsState.statusNote.isNullOrBlank()))) {
         Box(modifier = modifier.fillMaxSize()) {
             ReaderTtsOverlayDock(
                 ttsState = ttsState,

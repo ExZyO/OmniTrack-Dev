@@ -287,6 +287,13 @@ class ReaderTtsController(
         ttsFilters: List<CompiledReplaceRule>,
         autoContinueIfActive: Boolean
     ) {
+        val unchangedWhileActive = !autoContinueIfActive &&
+            _uiState.value.isActive &&
+            blocks === currentBlocks &&
+            replaceRules == currentReplaceRules &&
+            ttsFilters == currentTtsFilters &&
+            segments.isNotEmpty()
+        if (unchangedWhileActive) return
         currentBlocks = blocks
         currentReplaceRules = replaceRules
         currentTtsFilters = ttsFilters
@@ -294,8 +301,12 @@ class ReaderTtsController(
         val built = ReaderTtsSegmenter.buildSegments(blocks, mode, replaceRules, ttsFilters)
         segments = built
         clearEdgeBuffers()
-        if (autoContinueIfActive && _uiState.value.isActive && built.isNotEmpty()) {
-            currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
+        if (_uiState.value.isActive && built.isNotEmpty() && (autoContinueIfActive || _uiState.value.isPlaying)) {
+            currentSegIndex = if (autoContinueIfActive) {
+                ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
+            } else {
+                currentSegIndex.coerceIn(0, built.lastIndex)
+            }
             pausedFlag.set(false)
             beginPlaybackAtCurrentSegment(resetFetches = true)
         } else {

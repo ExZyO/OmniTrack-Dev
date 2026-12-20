@@ -489,7 +489,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 isTtsScreenLocked -> Unit
                 ttsState.isActive -> {
                     if (!showTtsControls) {
-                        if (ttsState.isPlaying) ttsController.pause()
+                        if (ttsState.isPlaying && !ttsState.isBuffering) ttsController.pause()
                         onShowTtsControlsChange(true)
                     } else {
                         onShowTtsControlsChange(false)
@@ -608,12 +608,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onOpenSearch = { onShowOverlayChange(false); onSearchInitialQueryChange(""); onShowSearchChange(true) },
         onSpeak = {
             onShowOverlayChange(false)
-            onShowTtsControlsChange(false)
             onIsTtsScreenLockedChange(false)
             onIsAutoScrollingChange(false)
             if (liveReaderSettings.ttsConfirmBeforeSpeak) {
                 onShowTtsConfirmDialogChange(true)
             } else {
+                onShowTtsControlsChange(true)
                 ttsController.startFromBlock(
                     blocks = blocks,
                     startBlockIndex = listState.firstVisibleItemIndex,
@@ -878,7 +878,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onShowTtsConfirmDialogChange = onShowTtsConfirmDialogChange,
         onConfirmStartTts = {
             onShowOverlayChange(false)
-            onShowTtsControlsChange(false)
+            onShowTtsControlsChange(true)
             onIsTtsScreenLockedChange(false)
             ttsController.startFromBlock(
                 blocks = blocks,
