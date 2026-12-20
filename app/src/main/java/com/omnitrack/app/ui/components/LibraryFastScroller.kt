@@ -112,8 +112,7 @@ fun BoxScope.LibraryFastScroller(
     val scrollFraction by remember(gridState, listState, items.size, headerItemCount, columnsCount) {
         derivedStateOf {
             if (!isVisible || isDragging) return@derivedStateOf 0f
-            val total = (gridState?.layoutInfo?.totalItemsCount ?: listState?.layoutInfo?.totalItemsCount ?: 0)
-                .takeIf { it > 0 } ?: (headerItemCount + items.size)
+            val total = resolveScrollerTotalCount(gridState, listState, headerItemCount, items.size)
             if (total <= 1) return@derivedStateOf 0f
             if (gridState != null) {
                 val info = gridState.layoutInfo
@@ -212,74 +211,50 @@ fun BoxScope.LibraryFastScroller(
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(items.size, headerItemCount, columnsCount, sortMode) {
-                    val updateFromY: (Float) -> Unit = { posY ->
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val frac = ((posY - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        dragFraction = frac
-                        val total = (gridState?.layoutInfo?.totalItemsCount ?: listState?.layoutInfo?.totalItemsCount ?: 0)
-                            .takeIf { it > 0 } ?: (headerItemCount + items.size)
-                        if (total > 0) {
-                            val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                            dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
-                            if (frac >= 0.99f) {
-                                scope.launch {
-                                    gridState?.scrollToItem(total - 1, 10_000)
-                                    listState?.scrollToItem(total - 1, 10_000)
-                                }
-                            } else {
-                                val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
-                                scope.launch {
-                                    gridState?.scrollToItem(snappedRowIdx, 0)
-                                    listState?.scrollToItem(rawIdx, 0)
-                                }
-                            }
-                        }
-                    }
-
                     detectTapGestures { offset ->
                         isDragging = true
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        updateFromY(offset.y)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val frac = ((offset.y - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        val total = resolveScrollerTotalCount(gridState, listState, headerItemCount, items.size)
+                        if (total > 0) {
+                            val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                            dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
+                            scrollToScrollerTarget(scope, gridState, listState, rawIdx, total, columnsCount, frac >= 0.99f)
+                        }
                         isDragging = false
                     }
                 }
                 .pointerInput(items.size, headerItemCount, columnsCount, sortMode) {
-                    val updateFromY: (Float) -> Unit = { posY ->
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val frac = ((posY - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        dragFraction = frac
-                        val total = (gridState?.layoutInfo?.totalItemsCount ?: listState?.layoutInfo?.totalItemsCount ?: 0)
-                            .takeIf { it > 0 } ?: (headerItemCount + items.size)
-                        if (total > 0) {
-                            val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                            dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
-                            if (frac >= 0.99f) {
-                                scope.launch {
-                                    gridState?.scrollToItem(total - 1, 10_000)
-                                    listState?.scrollToItem(total - 1, 10_000)
-                                }
-                            } else {
-                                val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
-                                scope.launch {
-                                    gridState?.scrollToItem(snappedRowIdx, 0)
-                                    listState?.scrollToItem(rawIdx, 0)
-                                }
-                            }
-                        }
-                    }
-
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
                             isDragging = true
                             lastBubbleLabel = ""
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            updateFromY(offset.y)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val frac = ((offset.y - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            val total = resolveScrollerTotalCount(gridState, listState, headerItemCount, items.size)
+                            if (total > 0) {
+                                val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                                dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
+                                scrollToScrollerTarget(scope, gridState, listState, rawIdx, total, columnsCount, frac >= 0.99f)
+                            }
                         },
                         onDragEnd = { isDragging = false },
                         onDragCancel = { isDragging = false },
                         onVerticalDrag = { change, _ ->
                             change.consume()
-                            updateFromY(change.position.y)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val frac = ((change.position.y - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            val total = resolveScrollerTotalCount(gridState, listState, headerItemCount, items.size)
+                            if (total > 0) {
+                                val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                                dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
+                                scrollToScrollerTarget(scope, gridState, listState, rawIdx, total, columnsCount, frac >= 0.99f)
+                            }
                             val curLabel = latestBubbleLabel
                             if (curLabel != lastBubbleLabel && curLabel.isNotBlank()) {
                                 lastBubbleLabel = curLabel
@@ -300,6 +275,44 @@ fun BoxScope.LibraryFastScroller(
                     .clip(RoundedCornerShape(999.dp))
                     .background(AccentGold)
             )
+        }
+    }
+}
+
+private fun resolveScrollerTotalCount(
+    gridState: LazyGridState?,
+    listState: LazyListState?,
+    headerItemCount: Int,
+    itemsSize: Int
+): Int {
+    val layoutCount = if (gridState != null) {
+        gridState.layoutInfo.totalItemsCount
+    } else if (listState != null) {
+        listState.layoutInfo.totalItemsCount
+    } else {
+        0
+    }
+    return if (layoutCount > 0) layoutCount else (headerItemCount + itemsSize)
+}
+
+private fun scrollToScrollerTarget(
+    scope: kotlinx.coroutines.CoroutineScope,
+    gridState: LazyGridState?,
+    listState: LazyListState?,
+    rawIdx: Int,
+    total: Int,
+    columnsCount: Int,
+    snapToBottom: Boolean
+) {
+    val targetIdx = if (snapToBottom) total - 1 else rawIdx
+    val targetOffset = if (snapToBottom) 10_000 else 0
+    scope.launch {
+        if (gridState != null) {
+            val gridIdx = if (snapToBottom) targetIdx else (rawIdx / columnsCount) * columnsCount
+            gridState.scrollToItem(gridIdx, targetOffset)
+        }
+        if (listState != null) {
+            listState.scrollToItem(targetIdx, targetOffset)
         }
     }
 }

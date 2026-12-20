@@ -99,7 +99,8 @@ fun TappableSlider(
                             if (!bailedVertical) {
                                 val finalVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
                                 latestOnValueChange(finalVal)
-                                latestOnFinished?.invoke(finalVal)
+                                val onDone = latestOnFinished
+                                if (onDone != null) onDone(finalVal)
                                 change.consume()
                             }
                             isDragging = false

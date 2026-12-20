@@ -970,20 +970,22 @@ fun CustomEntryEditorSheet(
                     )
                     val coverUrlTrim = coverUrlInput.trim()
                     val coverUrlEdited = coverUrlTrim != initialCoverUrl && !pickedLocalCover
-                    val finalCustomCover = if (coverUrlEdited) {
-                        null
-                    } else {
-                        customCoverPath ?: if (coverUrlTrim.isBlank()) null else base.customCoverPath
+                    val finalCustomCover = when {
+                        coverUrlEdited -> null
+                        customCoverPath != null -> customCoverPath
+                        coverUrlTrim.isBlank() -> null
+                        else -> base.customCoverPath
                     }
                     val resolvedCoverUrl = coverUrlTrim.ifBlank {
                         finalCustomCover ?: base.coverUrl
                     }
                     val bannerUrlTrim = bannerUrlInput.trim()
                     val bannerUrlEdited = bannerUrlTrim != initialBannerUrl && !pickedLocalBanner
-                    val finalCustomBanner = if (bannerUrlEdited) {
-                        null
-                    } else {
-                        customBannerPath ?: if (bannerUrlTrim.isBlank()) null else base.customBannerPath
+                    val finalCustomBanner = when {
+                        bannerUrlEdited -> null
+                        customBannerPath != null -> customBannerPath
+                        bannerUrlTrim.isBlank() -> null
+                        else -> base.customBannerPath
                     }
                     val resolvedBannerUrl = bannerUrlTrim.takeIf { it.isNotBlank() }
                     val updated = base.copy(

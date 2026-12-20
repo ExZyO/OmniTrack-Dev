@@ -3806,7 +3806,6 @@ class PreferenceManager(private val context: Context) {
         var cachedPresentationSettings: PresentationSettings = PresentationSettings()
 
         @Volatile
-        @Volatile
         var cachedHomeHeroSettings: HomeHeroSettings = HomeHeroSettings()
 
         @Volatile

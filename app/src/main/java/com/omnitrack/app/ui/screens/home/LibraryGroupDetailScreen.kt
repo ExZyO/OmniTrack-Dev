@@ -576,10 +576,9 @@ fun LibraryGroupDetailScreen(
                         viewModel.reorderLibraryGroupMembers(groupId, orderedIds)
                         if (effectiveSettings.sortOption != "CUSTOM_ORDER" || !effectiveSettings.sortAscending) {
                             coroutineScope.launch {
-                                prefManager.setPerGroupViewSettings(
-                                    groupId,
-                                    effectiveSettings.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
-                                )
+                                prefManager.updatePerGroupSettings(groupId) { cur ->
+                                    cur.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
+                                }
                             }
                         }
                     }
