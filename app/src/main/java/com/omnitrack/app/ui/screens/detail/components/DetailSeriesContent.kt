@@ -61,6 +61,8 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,7 +83,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -221,6 +225,8 @@ fun LazyListScope.detailSeriesItems(
     layoutScale: Float = 1.0f,
     onSeasonViewModeChanged: ((String) -> Unit)? = null,
     onLayoutModeChanged: ((EpisodeLayoutMode) -> Unit)? = null,
+    onResetLayoutToCategoryDefault: (() -> Unit)? = null,
+    onSelectProgressUnit: ((String) -> Unit)? = null,
     isFillerSkipEnabled: Boolean = false,
     onToggleSkipFillers: (() -> Unit)? = null,
     isMangaMode: Boolean = false,
@@ -464,14 +470,51 @@ fun LazyListScope.detailSeriesItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val haptic = LocalHapticFeedback.current
+                var showUnitMenu by remember { mutableStateOf(false) }
                 Column {
-                    Text(
-                        text = if (isLightNovelVolumeMode) "Volumes" else if (isMangaMode) "Chapters" else "Episodes",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp
-                    )
+                    Box {
+                        Text(
+                            text = if (isLightNovelVolumeMode) "Volumes" else if (isMangaMode) "Chapters" else "Episodes",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            modifier = if (onSelectProgressUnit != null) {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showUnitMenu = true
+                                    }
+                                )
+                            } else Modifier
+                        )
+                        if (onSelectProgressUnit != null) {
+                            DropdownMenu(
+                                expanded = showUnitMenu,
+                                onDismissRequest = { showUnitMenu = false },
+                                containerColor = Color(0xFF1A1A1E)
+                            ) {
+                                listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (unitKey, label) ->
+                                    val isSel = (unitKey == "VOLUMES") == isLightNovelVolumeMode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                color = if (isSel) AccentGold else Color.White,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        onClick = {
+                                            showUnitMenu = false
+                                            onSelectProgressUnit(unitKey)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = if (isMangaMode) "$watchedInSeason of $totalInSeason read" else "$watchedInSeason of $totalInSeason watched",
                         color = Color.White.copy(alpha = 0.85f),
@@ -500,28 +543,39 @@ fun LazyListScope.detailSeriesItems(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            val nextMode = if (isLightNovelVolumeMode) {
-                                when (seriesState.currentLayoutMode) {
-                                    EpisodeLayoutMode.HORIZONTAL -> EpisodeLayoutMode.LIST
-                                    EpisodeLayoutMode.LIST -> EpisodeLayoutMode.VERTICAL_CARD
-                                    EpisodeLayoutMode.VERTICAL_CARD -> EpisodeLayoutMode.POSTER_GRID
-                                    EpisodeLayoutMode.POSTER_GRID -> EpisodeLayoutMode.TEXT_ONLY
-                                    EpisodeLayoutMode.TEXT_ONLY -> EpisodeLayoutMode.HORIZONTAL
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = {
+                                    val nextMode = if (isLightNovelVolumeMode) {
+                                        when (seriesState.currentLayoutMode) {
+                                            EpisodeLayoutMode.HORIZONTAL -> EpisodeLayoutMode.LIST
+                                            EpisodeLayoutMode.LIST -> EpisodeLayoutMode.VERTICAL_CARD
+                                            EpisodeLayoutMode.VERTICAL_CARD -> EpisodeLayoutMode.POSTER_GRID
+                                            EpisodeLayoutMode.POSTER_GRID -> EpisodeLayoutMode.TEXT_ONLY
+                                            EpisodeLayoutMode.TEXT_ONLY -> EpisodeLayoutMode.HORIZONTAL
+                                        }
+                                    } else {
+                                        when (seriesState.currentLayoutMode) {
+                                            EpisodeLayoutMode.HORIZONTAL -> EpisodeLayoutMode.LIST
+                                            EpisodeLayoutMode.LIST -> EpisodeLayoutMode.VERTICAL_CARD
+                                            EpisodeLayoutMode.VERTICAL_CARD, EpisodeLayoutMode.POSTER_GRID -> EpisodeLayoutMode.TEXT_ONLY
+                                            EpisodeLayoutMode.TEXT_ONLY -> EpisodeLayoutMode.HORIZONTAL
+                                        }
+                                    }
+                                    seriesState.currentLayoutMode = nextMode
+                                    onLayoutModeChanged?.invoke(nextMode)
+                                },
+                                onLongClick = onResetLayoutToCategoryDefault?.let { reset ->
+                                    {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        reset()
+                                    }
                                 }
-                            } else {
-                                when (seriesState.currentLayoutMode) {
-                                    EpisodeLayoutMode.HORIZONTAL -> EpisodeLayoutMode.LIST
-                                    EpisodeLayoutMode.LIST -> EpisodeLayoutMode.VERTICAL_CARD
-                                    EpisodeLayoutMode.VERTICAL_CARD, EpisodeLayoutMode.POSTER_GRID -> EpisodeLayoutMode.TEXT_ONLY
-                                    EpisodeLayoutMode.TEXT_ONLY -> EpisodeLayoutMode.HORIZONTAL
-                                }
-                            }
-                            seriesState.currentLayoutMode = nextMode
-                            onLayoutModeChanged?.invoke(nextMode)
-                        },
-                        modifier = Modifier.size(32.dp)
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
                         val displayMode = if (!isLightNovelVolumeMode && seriesState.currentLayoutMode == EpisodeLayoutMode.POSTER_GRID) {
                             EpisodeLayoutMode.LIST
@@ -537,7 +591,7 @@ fun LazyListScope.detailSeriesItems(
                         }
                         Icon(
                             imageVector = iconVector,
-                            contentDescription = "Switch Layout",
+                            contentDescription = "Switch Layout (hold to reset)",
                             tint = AccentJade,
                             modifier = Modifier.size(19.dp)
                         )

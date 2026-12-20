@@ -138,6 +138,8 @@ fun CustomEntryEditorSheet(
     initialCategoryIds: Set<Long> = emptySet(),
     initialVnRoutes: List<VnRouteEntity> = emptyList(),
     vnMeta: VnDetailMeta? = null,
+    initialProgressUnit: String? = null,
+    onProgressUnitSelected: ((String) -> Unit)? = null,
     onCreateCategory: ((String, (Long) -> Unit) -> Unit)? = null,
     onSaveFull: ((MediaItemEntity, Set<Long>, List<CustomVnRouteDraft>) -> Unit)? = null,
     onSaveWithCategories: ((MediaItemEntity, Set<Long>) -> Unit)? = null,
@@ -196,6 +198,16 @@ fun CustomEntryEditorSheet(
     }
     var totalProgressStr by remember(existingItemId) {
         mutableStateOf(initFields.totalProgressStr)
+    }
+    var selectedProgressUnit by remember(existingItemId, initialProgressUnit, selectedType) {
+        mutableStateOf(
+            when (initialProgressUnit?.uppercase()) {
+                "CHAPTERS" -> "CHAPTERS"
+                "VOLUMES" -> "VOLUMES"
+                "PAGES" -> "PAGES"
+                else -> if (selectedType == MediaType.BOOK) "PAGES" else "CHAPTERS"
+            }
+        )
     }
     var userRatingStr by remember(existingItemId) {
         mutableStateOf(initFields.userRatingStr)
@@ -696,7 +708,58 @@ fun CustomEntryEditorSheet(
                     }
                 }
 
+                // Progress unit selector for Books (Pages/Chapters/Volumes) & Novels (Chapters/Volumes)
+                if (selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL) {
+                    val unitOptions = if (selectedType == MediaType.BOOK) {
+                        listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
+                    } else {
+                        listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Unit:",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        unitOptions.forEach { (key, label) ->
+                            val sel = selectedProgressUnit == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = if (sel) AccentGold else Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedProgressUnit = key }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (sel) AccentGold else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Progress / Total / Rating
+                val effectiveUnitLabel = when {
+                    selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL -> when (selectedProgressUnit) {
+                        "VOLUMES" -> "Vol"
+                        "CHAPTERS" -> "Ch"
+                        else -> "Pages"
+                    }
+                    else -> selectedType.unitLabel
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -704,7 +767,7 @@ fun CustomEntryEditorSheet(
                     OutlinedTextField(
                         value = currentProgressStr,
                         onValueChange = { currentProgressStr = it },
-                        label = { Text("Progress (${selectedType.unitLabel})") },
+                        label = { Text("Progress ($effectiveUnitLabel)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         colors = fieldColors,
@@ -1009,6 +1072,9 @@ fun CustomEntryEditorSheet(
                         }
                     } else {
                         emptyList()
+                    }
+                    if (selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL) {
+                        onProgressUnitSelected?.invoke(selectedProgressUnit)
                     }
                     when {
                         onSaveFull != null -> onSaveFull(updated, selectedCustomCatIds, finalRoutes)

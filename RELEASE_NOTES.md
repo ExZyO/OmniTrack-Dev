@@ -4,6 +4,16 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Per-Category & Per-Entry Episode/Chapter Layouts (Backed Up & Restored):**
+  - Choose a default episode/chapter layout per media type (Anime, Shows, Manga, Novels, Comics, Movies) in Layout Settings, with a quick **Reset to Default** option.
+  - Changing the layout button inside an entry pins that specific layout to just that entry without overwriting the rest of your library (long-press the layout button to reset back to your category default). Both preferences are included in `.omnibk` backups and restores.
+- **Smoother Details Pull-Down, Instant Sibling Swipes & Refined Reader Chapter Swipes:**
+  - Fixed Details pull-down-to-close gliding all the way down and fading out smoothly instead of cutting off abruptly.
+  - Side-to-side swipes on Details now complete briskly and pre-render the top Back and Options buttons on the incoming entry so controls never pop in late.
+  - Horizontal left/right chapter swipes in the Reader now give a gentle tactile click the moment you pass the switch threshold, glide smoothly forward into a quick fade transition, and land cleanly at the start of the chapter (while vertical pull-up still lands at the bottom of the previous chapter).
+- **Cleaner Progress Unit Switching (Books & Novels):**
+  - Removed the extra Pages / Chapters / Volumes pill rows on Details. Long-press the existing **Pages / Chapters / Volumes** tab (on Books) or the **Chapters / Volumes** heading (on Novels) to switch units cleanly.
+  - Added a matching unit selector directly inside the **Add Manual Entry** and **Edit Entry** forms for Books and Novels.
 - **Zero-Freeze Backup Import Filter, Working In-Book Search & Zero-Flash Art Gallery:**
   - Filtering your local books folder against an imported backup is now instant (eliminated the ~50-second freeze).
   - Fixed in-book search silently failing on large EPUBs — search now indexes and jumps right to the exact matching paragraph.
@@ -30,6 +40,11 @@
 
 ## Technical Details
 
+- **Per-Category & Per-Entry Layouts, Gestures & Progress Unit UX (`PreferenceManager`, `EpisodeLayoutSheet`, `DetailScreen`, `DetailSeriesContent`, `DetailBookTrackingSection`, `DetailComicTrackingSection`, `CustomEntryEditorSheet`, `HomeScreen`, `OmniReaderScreen`):**
+  - Added `CATEGORY_EPISODE_LAYOUT_MODES_JSON`, `PER_ENTRY_EPISODE_LAYOUT_MODES_JSON`, and `PreferenceManager.resolveEpisodeLayoutMode(...)` (auto-included in `.omnibk` DataStore dump/restore), category scope chips in `EpisodeLayoutSheet`, per-entry pinning on layout button tap, and long-press reset to category default.
+  - Replaced abrupt pull-down dismiss with smooth `pullDismissProgress` slide/scale/fade-out (`210ms`), switched horizontal sibling commit animation to `tween(175ms)`, and pre-rendered top Back/More controls inside `SiblingDetailPreview`.
+  - Added threshold haptic tick + forward glide/fade `swipeAlpha` transition for horizontal reader chapter swipes (`scrollToBottom = false`).
+  - Removed redundant unit pill rows and replaced with `combinedClickable` long-press `DropdownMenu` on Books/Novels, plus unit selector inside `CustomEntryEditorSheet` persisted via `setEntryProgressUnit`.
 - **O(1) Backup Filter, Zero-Backtracking HTML Stripper & Zero-Flash Art (`ReaderAnnotationLocator`, `LocalBookPickerScreen`, `EpubBookSession`):**
   - Precompiled `NON_ALNUM_REGEX` in `ReaderBackupLineParsers` and added `buildBackupStemSet` / `matchesBackupSets` for O(1) filtering in `LocalBookPickerScreen`.
   - Replaced backtracking `<script>/<style>` regex with linear O(N) `EpubBookSession.stripHtmlToPlainTextFast` to prevent `StackOverflowError` during indexing.

@@ -2,8 +2,10 @@ package com.omnitrack.app.ui.screens.detail.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +69,7 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComicIssueChecklistSection(
     title: String,
@@ -74,6 +77,7 @@ private fun ComicIssueChecklistSection(
     tot: Int?,
     episodeLayoutMode: EpisodeLayoutMode,
     onCycleLayoutMode: (() -> Unit)?,
+    onResetLayoutMode: (() -> Unit)? = null,
     onSeedIssues: (Int) -> Unit,
     onOpenAddIssue: () -> Unit,
     onToggleIssueRead: (ComicIssueEntity) -> Unit,
@@ -96,9 +100,15 @@ private fun ComicIssueChecklistSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onCycleLayoutMode != null) {
-                IconButton(
-                    onClick = onCycleLayoutMode,
-                    modifier = Modifier.size(30.dp)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onCycleLayoutMode,
+                            onLongClick = onResetLayoutMode
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (episodeLayoutMode == EpisodeLayoutMode.TEXT_ONLY) {
@@ -106,7 +116,7 @@ private fun ComicIssueChecklistSection(
                         } else {
                             Icons.Default.ViewAgenda
                         },
-                        contentDescription = "Toggle Checklist Layout",
+                        contentDescription = "Toggle Checklist Layout (hold to reset)",
                         tint = AccentGold,
                         modifier = Modifier.size(18.dp)
                     )
@@ -313,6 +323,7 @@ fun DetailComicTrackingSection(
     onSeedIssues: (Int) -> Unit,
     episodeLayoutMode: EpisodeLayoutMode = EpisodeLayoutMode.LIST,
     onCycleLayoutMode: (() -> Unit)? = null,
+    onResetLayoutMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -575,6 +586,7 @@ fun DetailComicTrackingSection(
             tot = tot,
             episodeLayoutMode = episodeLayoutMode,
             onCycleLayoutMode = onCycleLayoutMode,
+            onResetLayoutMode = onResetLayoutMode,
             onSeedIssues = onSeedIssues,
             onOpenAddIssue = { showAddIssueDialog = true },
             onToggleIssueRead = onToggleIssueRead,

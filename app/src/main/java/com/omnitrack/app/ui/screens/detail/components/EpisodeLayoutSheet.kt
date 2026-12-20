@@ -1,7 +1,9 @@
 package com.omnitrack.app.ui.screens.detail.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +33,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.preferences.EpisodeLayoutMode
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.components.EpisodeLayoutWireframe
@@ -60,7 +66,10 @@ fun EpisodeLayoutSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
-    val currentMode by preferenceManager.episodeLayoutMode.collectAsState(initial = EpisodeLayoutMode.HORIZONTAL)
+    val globalMode by preferenceManager.episodeLayoutMode.collectAsState(initial = EpisodeLayoutMode.HORIZONTAL)
+    val categoryLayoutModes by preferenceManager.categoryEpisodeLayoutModes.collectAsState(initial = emptyMap())
+    var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
+    val currentMode = selectedCategoryKey?.let { categoryLayoutModes[it] } ?: globalMode
     val currentScale by preferenceManager.episodeLayoutScale.collectAsState(initial = 1.0f)
     val seasonViewMode by preferenceManager.seasonViewMode.collectAsState(initial = "Posters")
 
@@ -121,14 +130,102 @@ fun EpisodeLayoutSheet(
                 }
             }
 
+            // Category scope selector (All Default or per-category override)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "APPLY TO CATEGORY",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                    color = AccentGold
+                )
+                val catOptions = listOf(
+                    null to "All (Default)",
+                    MediaType.ANIME.name to "Anime",
+                    MediaType.SHOW.name to "Shows",
+                    MediaType.MANGA.name to "Manga",
+                    MediaType.NOVEL.name to "Novels",
+                    MediaType.COMIC.name to "Comics",
+                    MediaType.MOVIE.name to "Movies"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    catOptions.forEach { (key, label) ->
+                        val isSelected = selectedCategoryKey == key
+                        val hasCustom = key != null && categoryLayoutModes.containsKey(key)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (isSelected) AccentGold.copy(alpha = 0.2f)
+                                    else Color.White.copy(alpha = 0.06f)
+                                )
+                                .border(
+                                    width = 0.75.dp,
+                                    color = when {
+                                        isSelected -> AccentGold
+                                        hasCustom -> AccentGold.copy(alpha = 0.55f)
+                                        else -> Color.White.copy(alpha = 0.14f)
+                                    },
+                                    shape = RoundedCornerShape(999.dp)
+                                )
+                                .clickable { selectedCategoryKey = key }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) AccentGold else TextPrimary
+                            )
+                            if (hasCustom) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(AccentGold)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Section 1: Episode Layout Mode (2x2 Visual Wireframes)
-            Text(
-                text = "LAYOUT STYLE",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 1.sp,
-                color = AccentGold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LAYOUT STYLE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp,
+                    color = AccentGold
+                )
+                val activeCatKey = selectedCategoryKey
+                if (activeCatKey != null && categoryLayoutModes.containsKey(activeCatKey)) {
+                    Text(
+                        text = "Reset to Default",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                scope.launch { preferenceManager.setCategoryEpisodeLayoutMode(activeCatKey, null) }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
 
             val modeEntries = listOf(
                 Triple(EpisodeLayoutMode.HORIZONTAL, "Horizontal Carousel", "16:9 widescreen cards"),
@@ -151,7 +248,14 @@ fun EpisodeLayoutSheet(
                                 modifier = Modifier.weight(1f),
                                 previewHeight = 64.dp,
                                 onClick = {
-                                    scope.launch { preferenceManager.updateEpisodeLayoutMode(mode) }
+                                    scope.launch {
+                                        val activeCatKey = selectedCategoryKey
+                                        if (activeCatKey == null) {
+                                            preferenceManager.updateEpisodeLayoutMode(mode)
+                                        } else {
+                                            preferenceManager.setCategoryEpisodeLayoutMode(activeCatKey, mode)
+                                        }
+                                    }
                                 }
                             ) {
                                 EpisodeLayoutWireframe(mode = mode)

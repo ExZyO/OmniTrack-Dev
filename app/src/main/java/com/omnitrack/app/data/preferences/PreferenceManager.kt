@@ -984,6 +984,8 @@ class PreferenceManager(private val context: Context) {
         val IMPORTED_BACKUP_BOOK_TITLES_JSON = stringPreferencesKey("imported_backup_book_titles_json")
         val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
         val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
+        val CATEGORY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("category_episode_layout_modes_json")
+        val PER_ENTRY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("per_entry_episode_layout_modes_json")
         val TRACKER_AUTO_BIND_ENABLED = booleanPreferencesKey("tracker_auto_bind_enabled")
         val TRACKER_AUTO_PULL_ENABLED = booleanPreferencesKey("tracker_auto_pull_enabled")
         val TRACKER_AUTO_PUSH_ENABLED = booleanPreferencesKey("tracker_auto_push_enabled")
@@ -3751,6 +3753,54 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    val categoryEpisodeLayoutModes: Flow<Map<String, EpisodeLayoutMode>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.CATEGORY_EPISODE_LAYOUT_MODES_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching {
+                prefJson.decodeFromString<Map<String, String>>(raw)
+                    .mapValues { (_, v) -> EpisodeLayoutMode.fromName(v) }
+            }.getOrDefault(emptyMap())
+        }
+
+    val perEntryEpisodeLayoutModes: Flow<Map<Long, EpisodeLayoutMode>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.PER_ENTRY_EPISODE_LAYOUT_MODES_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching {
+                prefJson.decodeFromString<Map<String, String>>(raw)
+                    .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to EpisodeLayoutMode.fromName(v) } }
+                    .toMap()
+            }.getOrDefault(emptyMap())
+        }
+
+    suspend fun setCategoryEpisodeLayoutMode(mediaTypeKey: String, mode: EpisodeLayoutMode?) {
+        val key = mediaTypeKey.uppercase().trim()
+        if (key.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val existing = prefs[PreferencesKeys.CATEGORY_EPISODE_LAYOUT_MODES_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }.orEmpty().toMutableMap()
+            if (mode == null) existing.remove(key) else existing[key] = mode.name
+            if (existing.isEmpty()) prefs.remove(PreferencesKeys.CATEGORY_EPISODE_LAYOUT_MODES_JSON)
+            else prefs[PreferencesKeys.CATEGORY_EPISODE_LAYOUT_MODES_JSON] = prefJson.encodeToString(existing)
+        }
+    }
+
+    suspend fun setEntryEpisodeLayoutMode(mediaId: Long, mode: EpisodeLayoutMode?) {
+        if (mediaId <= 0L) return
+        context.dataStore.edit { prefs ->
+            val existing = prefs[PreferencesKeys.PER_ENTRY_EPISODE_LAYOUT_MODES_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }.orEmpty().toMutableMap()
+            if (mode == null) existing.remove(mediaId.toString()) else existing[mediaId.toString()] = mode.name
+            if (existing.isEmpty()) prefs.remove(PreferencesKeys.PER_ENTRY_EPISODE_LAYOUT_MODES_JSON)
+            else prefs[PreferencesKeys.PER_ENTRY_EPISODE_LAYOUT_MODES_JSON] = prefJson.encodeToString(existing)
+        }
+    }
+
     val pinnedSubfolderGroups: Flow<Map<Long, Set<String>>> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
@@ -3933,6 +3983,15 @@ class PreferenceManager(private val context: Context) {
             "ANILIST", "MAL", "BANGUMI", "SIMKL", "TRAKT",
             "MDBLIST", "TMDB", "HARDCOVER", "VNDB", "COMICK", "STEAM", "IGDB", "OPENLIBRARY"
         )
+
+        fun resolveEpisodeLayoutMode(
+            mediaId: Long,
+            mediaType: MediaType,
+            perEntryMap: Map<Long, EpisodeLayoutMode>,
+            perCategoryMap: Map<String, EpisodeLayoutMode>,
+            globalDefault: EpisodeLayoutMode
+        ): EpisodeLayoutMode =
+            perEntryMap[mediaId] ?: perCategoryMap[mediaType.name] ?: globalDefault
 
         fun isTrackerUnbound(mediaId: Long, trackerKey: String): Boolean {
             if (mediaId <= 0L) return false

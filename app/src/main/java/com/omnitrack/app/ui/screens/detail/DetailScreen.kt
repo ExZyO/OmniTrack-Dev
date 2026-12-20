@@ -383,7 +383,9 @@ fun DetailScreen(
     val allLibraryGroups by viewModel.allLibraryGroups.collectAsState()
     val allLibraryGroupMemberships by viewModel.allLibraryGroupMemberships.collectAsState()
     val presentationSettings by prefManager.presentationSettings.collectAsState(initial = PreferenceManager.cachedPresentationSettings)
-    val episodeLayoutMode by prefManager.episodeLayoutMode.collectAsState(initial = com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL)
+    val globalEpisodeLayoutMode by prefManager.episodeLayoutMode.collectAsState(initial = com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL)
+    val categoryEpisodeLayoutModes by prefManager.categoryEpisodeLayoutModes.collectAsState(initial = emptyMap())
+    val perEntryEpisodeLayoutModes by prefManager.perEntryEpisodeLayoutModes.collectAsState(initial = emptyMap())
     val episodeLayoutScale by prefManager.episodeLayoutScale.collectAsState(initial = 1.0f)
     val seasonViewMode by prefManager.seasonViewMode.collectAsState(initial = "Posters")
     val customPosterPattern by prefManager.customPosterUrlPattern.collectAsState(initial = "")
@@ -419,6 +421,20 @@ fun DetailScreen(
     val perEntryProgressUnits by prefManager.perEntryProgressUnits.collectAsState(initial = emptyMap())
     val entryProgressUnit = remember(item?.id, perEntryProgressUnits) {
         item?.id?.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
+    }
+    val episodeLayoutMode = remember(item?.id, item?.mediaType, perEntryEpisodeLayoutModes, categoryEpisodeLayoutModes, globalEpisodeLayoutMode) {
+        val activeItem = item
+        if (activeItem != null) {
+            PreferenceManager.resolveEpisodeLayoutMode(
+                mediaId = activeItem.id,
+                mediaType = activeItem.mediaType,
+                perEntryMap = perEntryEpisodeLayoutModes,
+                perCategoryMap = categoryEpisodeLayoutModes,
+                globalDefault = globalEpisodeLayoutMode
+            )
+        } else {
+            globalEpisodeLayoutMode
+        }
     }
     val localEpubFiles by viewModel.localEpubFiles.collectAsState()
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(
@@ -720,6 +736,9 @@ fun DetailScreen(
     // Kinematic horizontal & vertical swipe physics (Poweramp bilateral switching & 2-stage pull-down: Back / Deep-Pull Refresh)
     val animatableOffsetX = remember { Animatable(0f) }
     val pullDownY = remember { Animatable(0f) }
+    var isPullDismissing by remember { mutableStateOf(false) }
+    val pullDismissProgress = remember { Animatable(0f) }
+    var pullDismissStartY by remember { mutableStateOf(0f) }
     val pullDensity = LocalDensity.current
     val pullDeadZonePx = remember(pullDensity) { with(pullDensity) { 8.dp.toPx() } }
     val pullBackRawPx = remember(pullDensity) { with(pullDensity) { 84.dp.toPx() } }
@@ -849,6 +868,7 @@ fun DetailScreen(
     ) {
         val density = LocalDensity.current
         val screenWidthPx = with(density) { maxWidth.toPx() }
+        val screenHeightPx = with(density) { maxHeight.toPx() }
         val maxPullCornerPx = remember(density) { with(density) { 24.dp.toPx() } }
         val activePrevPreview = frozenPrevPreview ?: uiState.previousItem
         val activeNextPreview = frozenNextPreview ?: uiState.nextItem
@@ -966,15 +986,21 @@ fun DetailScreen(
                                         }
                                         latestTriggerDetailsRefresh()
                                     } else if (shouldGoBack) {
+                                        isPullDismissing = true
+                                        pullDismissStartY = pullDownY.value.coerceAtLeast(0f)
                                         coroutineScope.launch {
-                                            pullDownY.animateTo(
-                                                targetValue = pullDismissTargetPx,
+                                            pullDismissProgress.snapTo(0f)
+                                            pullDismissProgress.animateTo(
+                                                targetValue = 1f,
                                                 animationSpec = tween(
-                                                    durationMillis = 140,
+                                                    durationMillis = 210,
                                                     easing = androidx.compose.animation.core.FastOutLinearInEasing
                                                 )
                                             )
                                             latestStepBack()
+                                            pullDownY.snapTo(0f)
+                                            pullDismissProgress.snapTo(0f)
+                                            isPullDismissing = false
                                         }
                                     } else {
                                         coroutineScope.launch {
@@ -1075,11 +1101,10 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = screenWidthPx,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            ),
-                                            initialVelocity = vx
+                                            animationSpec = tween(
+                                                durationMillis = 175,
+                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                            )
                                         )
                                         if (pendingNavDir == -1) {
                                             pendingNavDir = 0
@@ -1099,11 +1124,10 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = -screenWidthPx,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            ),
-                                            initialVelocity = vx
+                                            animationSpec = tween(
+                                                durationMillis = 175,
+                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                            )
                                         )
                                         if (pendingNavDir == 1) {
                                             pendingNavDir = 0
@@ -1122,11 +1146,10 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = screenWidthPx,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            ),
-                                            initialVelocity = vx
+                                            animationSpec = tween(
+                                                durationMillis = 175,
+                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                            )
                                         )
                                         latestStepBack()
                                         animatableOffsetX.snapTo(0f)
@@ -1175,11 +1198,27 @@ fun DetailScreen(
                 }
                 .graphicsLayer {
                     val ox = if (item?.id == gestureBaseItemId) animatableOffsetX.value else 0f
-                    val py = pullDownY.value.coerceAtLeast(0f)
+                    val rawPy = pullDownY.value.coerceAtLeast(0f)
+                    val dismissP = if (isPullDismissing) pullDismissProgress.value.coerceIn(0f, 1f) else 0f
+                    val targetDismissY = screenHeightPx * 0.42f
+                    val py = if (isPullDismissing) {
+                        pullDismissStartY + (targetDismissY - pullDismissStartY) * dismissP
+                    } else {
+                        rawPy
+                    }
                     translationX = ox
                     translationY = py
-                    val dismissScale = (1f - (py / 1400f * 0.06f)).coerceIn(0.94f, 1f)
-                    val dismissAlpha = (1f - (py / 1100f * 0.25f)).coerceIn(0.75f, 1f)
+                    val baseScale = (1f - (rawPy / 1400f * 0.04f)).coerceIn(0.96f, 1f)
+                    val dismissScale = if (isPullDismissing) {
+                        (baseScale - 0.06f * dismissP).coerceIn(0.90f, 1f)
+                    } else {
+                        baseScale
+                    }
+                    val dismissAlpha = if (isPullDismissing) {
+                        (1f - dismissP).coerceIn(0f, 1f)
+                    } else {
+                        (1f - (rawPy / 1200f * 0.16f)).coerceIn(0.84f, 1f)
+                    }
                     scaleX = dismissScale
                     scaleY = dismissScale
                     alpha = dismissAlpha
@@ -2523,8 +2562,22 @@ private fun LazyListScope.detailTrackingSectionItem(
                                 } else {
                                     com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY
                                 }
-                                coroutineScope.launch { prefManager.updateEpisodeLayoutMode(nextMode) }
-                            }
+                                coroutineScope.launch {
+                                    if (item.id > 0L) {
+                                        prefManager.setEntryEpisodeLayoutMode(item.id, nextMode)
+                                    } else {
+                                        prefManager.setCategoryEpisodeLayoutMode(item.mediaType.name, nextMode)
+                                    }
+                                }
+                            },
+                            onResetLayoutMode = if (item.id > 0L) {
+                                {
+                                    coroutineScope.launch {
+                                        prefManager.setEntryEpisodeLayoutMode(item.id, null)
+                                        Toast.makeText(context, "Reset to category default layout", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            } else null
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                     }
@@ -2578,43 +2631,6 @@ private fun LazyListScope.detailTrackingSectionItem(
                 item.mediaType == MediaType.NOVEL ||
                 (item.mediaType == MediaType.MOVIE && allCustomizedSeasons.isNotEmpty())
             ) {
-                if (item.mediaType == MediaType.NOVEL && item.id > 0L) {
-                    item(key = "novel_progress_unit_bar", contentType = "novel_progress_unit_bar") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (unitKey, label) ->
-                                val isSel = (unitKey == "VOLUMES") == isLightNovelVolumeMode
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isSel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = if (isSel) AccentGold else Color.White.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(999.dp)
-                                        )
-                                        .clickable {
-                                            coroutineScope.launch { prefManager.setEntryProgressUnit(item.id, unitKey) }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (isSel) AccentGold else TextSecondary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
                 detailSeriesItems(
                     seriesState = seriesUiState,
                     seasons = visibleSeasons,
@@ -2626,7 +2642,28 @@ private fun LazyListScope.detailTrackingSectionItem(
                     fallbackCoverUrl = fallbackSeriesCover,
                     layoutScale = episodeLayoutScale,
                     onSeasonViewModeChanged = { next -> coroutineScope.launch { prefManager.updateSeasonViewMode(next) } },
-                    onLayoutModeChanged = { next -> coroutineScope.launch { prefManager.updateEpisodeLayoutMode(next) } },
+                    onLayoutModeChanged = { next ->
+                        coroutineScope.launch {
+                            if (item.id > 0L) {
+                                prefManager.setEntryEpisodeLayoutMode(item.id, next)
+                            } else {
+                                prefManager.setCategoryEpisodeLayoutMode(item.mediaType.name, next)
+                            }
+                        }
+                    },
+                    onResetLayoutToCategoryDefault = if (item.id > 0L) {
+                        {
+                            coroutineScope.launch {
+                                prefManager.setEntryEpisodeLayoutMode(item.id, null)
+                                Toast.makeText(context, "Reset to category default layout", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else null,
+                    onSelectProgressUnit = if (item.mediaType == MediaType.NOVEL && item.id > 0L) {
+                        { unitKey ->
+                            coroutineScope.launch { prefManager.setEntryProgressUnit(item.id, unitKey) }
+                        }
+                    } else null,
                     onSelectSeason = { viewModel.selectSeason(it) },
                     onToggleEpisodeWatched = { viewModel.toggleEpisodeWatched(it) },
                     onToggleSeasonWatched = { viewModel.toggleSeasonWatched(it) },
@@ -3942,6 +3979,7 @@ private fun DetailPrimaryModalsHost(
     }
 
     if (modalState.showEditEntrySheet) {
+        val currentUnitForEditor = if (item.id > 0L) perEntryProgressUnits[item.id] else null
         CustomEntryEditorSheet(
             existingItem = item,
             availableCategories = allCategories,
@@ -3949,6 +3987,12 @@ private fun DetailPrimaryModalsHost(
             initialCategoryIds = categoryAssignments[item.id].orEmpty(),
             initialVnRoutes = uiState.vnRoutes,
             vnMeta = uiState.vnDetailMeta,
+            initialProgressUnit = currentUnitForEditor,
+            onProgressUnitSelected = { unit ->
+                if (item.id > 0L) {
+                    coroutineScope.launch { prefManager.setEntryProgressUnit(item.id, unit) }
+                }
+            },
             onCreateCategory = { name, onCreated ->
                 val trimmed = name.trim()
                 if (trimmed.isNotEmpty()) {
@@ -5086,6 +5130,46 @@ private fun SiblingDetailPreview(
                 gameDetailMeta = if (displayItem.mediaType == MediaType.GAME) cachedAux?.gameDetailMeta else null,
                 bookDetailMeta = if (displayItem.mediaType == MediaType.BOOK) cachedAux?.bookDetailMeta else null
             )
+        }
+
+        // Top floating Back & Options controls pre-rendered on incoming sibling so UI never pops in late
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.28f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.28f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }

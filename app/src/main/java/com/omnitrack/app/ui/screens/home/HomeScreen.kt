@@ -2743,6 +2743,7 @@ private fun HomeScreenSecondaryModalsHost(
     }
 
     if (modalState.showCustomEntrySheet) {
+        var pendingProgressUnit by remember { mutableStateOf<String?>(null) }
         CustomEntryEditorSheet(
             existingItem = null,
             initialTitle = modalState.customEntryInitTitle,
@@ -2751,23 +2752,45 @@ private fun HomeScreenSecondaryModalsHost(
             linkableSeries = uiState.allMediaSummaries,
             visibleMediaTypes = visibleMediaTypes,
             initialCategoryIds = libSettings.defaultCategoryId?.let { setOf(it) } ?: emptySet(),
+            onProgressUnitSelected = { unit -> pendingProgressUnit = unit },
             onCreateCategory = { name, onCreated -> viewModel.createCategory(name, onCreated) },
             onSaveFull = { entity, catIds, vnRoutes ->
+                val unitToSave = pendingProgressUnit
+                pendingProgressUnit = null
                 modalState.showCustomEntrySheet = false
                 viewModel.createCustomMediaEntry(entity = entity, categoryIds = catIds, prefManager = prefManager, vnRoutes = vnRoutes) { newId ->
-                    if (newId > 0L) onItemClick(newId)
+                    if (newId > 0L) {
+                        if (unitToSave != null) {
+                            coroutineScope.launch { prefManager.setEntryProgressUnit(newId, unitToSave) }
+                        }
+                        onItemClick(newId)
+                    }
                 }
             },
             onSaveWithCategories = { entity, catIds ->
+                val unitToSave = pendingProgressUnit
+                pendingProgressUnit = null
                 modalState.showCustomEntrySheet = false
                 viewModel.createCustomMediaEntry(entity = entity, categoryIds = catIds, prefManager = prefManager) { newId ->
-                    if (newId > 0L) onItemClick(newId)
+                    if (newId > 0L) {
+                        if (unitToSave != null) {
+                            coroutineScope.launch { prefManager.setEntryProgressUnit(newId, unitToSave) }
+                        }
+                        onItemClick(newId)
+                    }
                 }
             },
             onSave = { entity ->
+                val unitToSave = pendingProgressUnit
+                pendingProgressUnit = null
                 modalState.showCustomEntrySheet = false
                 viewModel.createCustomMediaEntry(entity, prefManager = prefManager) { newId ->
-                    if (newId > 0L) onItemClick(newId)
+                    if (newId > 0L) {
+                        if (unitToSave != null) {
+                            coroutineScope.launch { prefManager.setEntryProgressUnit(newId, unitToSave) }
+                        }
+                        onItemClick(newId)
+                    }
                 }
             },
             onDismiss = { modalState.showCustomEntrySheet = false }

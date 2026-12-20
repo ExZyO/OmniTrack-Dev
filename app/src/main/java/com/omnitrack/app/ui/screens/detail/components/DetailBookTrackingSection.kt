@@ -1,9 +1,11 @@
 package com.omnitrack.app.ui.screens.detail.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -42,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -214,6 +220,7 @@ private fun BookProgressDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DetailBookTrackingSection(
     item: MediaItemEntity,
@@ -257,6 +264,8 @@ fun DetailBookTrackingSection(
     }
     var showProgressDialog by remember { mutableStateOf(false) }
     var showAddEntryDialog by remember { mutableStateOf(false) }
+    var showUnitMenu by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     val totalPages = item.totalProgress?.takeIf { it > 0.0 } ?: bookDetailMeta.pageCount?.toDouble()
     val totalAudioMins = item.bookTotalAudioMinutes ?: bookDetailMeta.audioDurationMinutes
@@ -268,7 +277,7 @@ fun DetailBookTrackingSection(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Mode Switcher (Pages | % | Audiobook)
+        // 1. Mode Switcher (Pages/Chapters/Volumes [Hold to change unit] | % | Audiobook)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -283,54 +292,57 @@ fun DetailBookTrackingSection(
                 } else {
                     mode.label
                 }
-                Column(
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .clickable { onSwitchMode(mode) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = tabLabel,
-                        color = if (selected) Color.White else TextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Box(
+                Box {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(if (selected) AccentGold else Color.Transparent)
-                    )
-                }
-            }
-        }
-
-        if (activeMode == BookTrackingMode.PAGES && onSelectProgressUnit != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (key, label) ->
-                    val sel = activeUnit == key
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (sel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
-                            .border(
-                                width = 0.75.dp,
-                                color = if (sel) AccentGold else Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(999.dp)
-                            )
-                            .clickable { onSelectProgressUnit(key) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .width(IntrinsicSize.Max)
+                            .combinedClickable(
+                                onClick = { onSwitchMode(mode) },
+                                onLongClick = if (mode == BookTrackingMode.PAGES && onSelectProgressUnit != null) {
+                                    {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showUnitMenu = true
+                                    }
+                                } else null
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = label,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) AccentGold else TextSecondary
+                            text = tabLabel,
+                            color = if (selected) Color.White else TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (selected) AccentGold else Color.Transparent)
+                        )
+                    }
+                    if (mode == BookTrackingMode.PAGES && onSelectProgressUnit != null) {
+                        DropdownMenu(
+                            expanded = showUnitMenu,
+                            onDismissRequest = { showUnitMenu = false },
+                            containerColor = Color(0xFF1A1A1E)
+                        ) {
+                            listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (key, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            color = if (activeUnit == key) AccentGold else Color.White,
+                                            fontWeight = if (activeUnit == key) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    onClick = {
+                                        showUnitMenu = false
+                                        onSelectProgressUnit(key)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

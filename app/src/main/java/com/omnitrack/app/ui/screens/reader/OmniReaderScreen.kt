@@ -191,6 +191,7 @@ fun OmniReaderScreen(
     var pinchHudFontSize by remember { mutableStateOf<Int?>(null) }
     val selectionRegistry = remember { ReaderSelectionLayoutRegistry() }
     val swipeOffsetX = remember { Animatable(0f) }
+    val swipeAlpha = remember { Animatable(1f) }
     var isDraggingSelectionHandle by remember { mutableStateOf(false) }
     var isLongPressDraggingSelection by remember { mutableStateOf(false) }
     var longPressDragRootPos by remember { mutableStateOf<Offset?>(null) }
@@ -1070,6 +1071,8 @@ fun OmniReaderScreen(
                             val distThresholdPx = with(densityLocal) { 56.dp.toPx() }
                             val flickMinDistPx = with(densityLocal) { 24.dp.toPx() }
                             val flickVelPx = with(densityLocal) { 320.dp.toPx() }
+                            val exitSlidePx = with(densityLocal) { 160.dp.toPx() }
+                            val enterSlidePx = with(densityLocal) { 64.dp.toPx() }
                             awaitEachGesture {
                                 val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 val gestureBlockedBySelection = latestSelection != null
@@ -1078,6 +1081,7 @@ fun OmniReaderScreen(
                                 var maxPointers = 1
                                 var lockMode = 0 // 0=undecided, 1=horizontal_chapter, 2=vertical_passthrough
                                 var dragX = 0f
+                                var crossedSwipeThreshold = false
                                 velocityTracker.resetTracking()
                                 velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
 
@@ -1124,15 +1128,56 @@ fun OmniReaderScreen(
                                                 val triggerPrev = canGoPrev && (dragX >= distThresholdPx || (dragX >= flickMinDistPx && vx >= flickVelPx))
                                                 if (now - lastChapterSwitchMs > 400L && (triggerNext || triggerPrev)) {
                                                     lastChapterSwitchMs = now
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    if (triggerNext) navigateToChapter(latestChapterIndex + 1, 0)
-                                                    else navigateToChapter(latestChapterIndex - 1, 0, scrollToBottom = true)
-                                                }
-                                                scope.launch {
-                                                    swipeOffsetX.animateTo(
-                                                        0f,
-                                                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-                                                    )
+                                                    if (!crossedSwipeThreshold) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    val targetIdx = if (triggerNext) latestChapterIndex + 1 else latestChapterIndex - 1
+                                                    val outDir = if (triggerNext) -exitSlidePx else exitSlidePx
+                                                    val inStart = if (triggerNext) enterSlidePx else -enterSlidePx
+                                                    scope.launch {
+                                                        launch {
+                                                            swipeOffsetX.animateTo(
+                                                                outDir,
+                                                                androidx.compose.animation.core.tween(
+                                                                    durationMillis = 110,
+                                                                    easing = androidx.compose.animation.core.FastOutLinearInEasing
+                                                                )
+                                                            )
+                                                        }
+                                                        swipeAlpha.animateTo(
+                                                            0f,
+                                                            androidx.compose.animation.core.tween(
+                                                                durationMillis = 110,
+                                                                easing = androidx.compose.animation.core.FastOutLinearInEasing
+                                                            )
+                                                        )
+                                                        // Horizontal left/right swipe always lands at the START (top) of the chapter
+                                                        navigateToChapter(targetIdx, 0, scrollToBottom = false)
+                                                        swipeOffsetX.snapTo(inStart)
+                                                        launch {
+                                                            swipeOffsetX.animateTo(
+                                                                0f,
+                                                                androidx.compose.animation.core.tween(
+                                                                    durationMillis = 165,
+                                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                                )
+                                                            )
+                                                        }
+                                                        swipeAlpha.animateTo(
+                                                            1f,
+                                                            androidx.compose.animation.core.tween(
+                                                                durationMillis = 165,
+                                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    scope.launch {
+                                                        swipeOffsetX.animateTo(
+                                                            0f,
+                                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                                                        )
+                                                    }
                                                 }
                                             }
                                             break
@@ -1153,6 +1198,13 @@ fun OmniReaderScreen(
                                             val hasTarget = (dx < 0f && s != null && latestChapterIndex < s.chapters.lastIndex) ||
                                                 (dx > 0f && latestChapterIndex > 0)
                                             dragX = if (hasTarget) dx * 0.48f else dx * 0.14f
+                                            val nowCrossed = hasTarget && abs(dragX) >= distThresholdPx
+                                            if (nowCrossed && !crossedSwipeThreshold) {
+                                                crossedSwipeThreshold = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (!nowCrossed && crossedSwipeThreshold) {
+                                                crossedSwipeThreshold = false
+                                            }
                                             scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                                 swipeOffsetX.snapTo(dragX)
                                             }
@@ -1178,7 +1230,10 @@ fun OmniReaderScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { translationX = swipeOffsetX.value }
+                                .graphicsLayer {
+                                    translationX = swipeOffsetX.value
+                                    alpha = swipeAlpha.value
+                                }
                                 .statusBarsPadding()
                                 .padding(bottom = if (activeJumpSession != null) 86.dp else 34.dp),
                             contentPadding = PaddingValues(

@@ -545,4 +545,50 @@ class ReaderEngineRulesTest {
             EpubBookSession.normalizeImageStemKey(curly)
         )
     }
+
+    @Test
+    fun preferenceManager_resolveEpisodeLayoutMode_respectsEntryCategoryGlobalPriority() {
+        val global = com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL
+        val byCategory = mapOf(
+            com.omnitrack.app.data.model.MediaType.ANIME.name to com.omnitrack.app.data.preferences.EpisodeLayoutMode.LIST,
+            com.omnitrack.app.data.model.MediaType.NOVEL.name to com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY
+        )
+        val byEntry = mapOf(
+            42L to com.omnitrack.app.data.preferences.EpisodeLayoutMode.POSTER_GRID
+        )
+
+        // Per-entry pin overrides category & global
+        assertEquals(
+            com.omnitrack.app.data.preferences.EpisodeLayoutMode.POSTER_GRID,
+            com.omnitrack.app.data.preferences.PreferenceManager.resolveEpisodeLayoutMode(
+                mediaId = 42L,
+                mediaType = com.omnitrack.app.data.model.MediaType.NOVEL,
+                perEntryMap = byEntry,
+                perCategoryMap = byCategory,
+                globalDefault = global
+            )
+        )
+        // Category overrides global when entry isn't pinned
+        assertEquals(
+            com.omnitrack.app.data.preferences.EpisodeLayoutMode.TEXT_ONLY,
+            com.omnitrack.app.data.preferences.PreferenceManager.resolveEpisodeLayoutMode(
+                mediaId = 99L,
+                mediaType = com.omnitrack.app.data.model.MediaType.NOVEL,
+                perEntryMap = byEntry,
+                perCategoryMap = byCategory,
+                globalDefault = global
+            )
+        )
+        // Falls back to global default
+        assertEquals(
+            com.omnitrack.app.data.preferences.EpisodeLayoutMode.HORIZONTAL,
+            com.omnitrack.app.data.preferences.PreferenceManager.resolveEpisodeLayoutMode(
+                mediaId = 99L,
+                mediaType = com.omnitrack.app.data.model.MediaType.SHOW,
+                perEntryMap = byEntry,
+                perCategoryMap = byCategory,
+                globalDefault = global
+            )
+        )
+    }
 }
