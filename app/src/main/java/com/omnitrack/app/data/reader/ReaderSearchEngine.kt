@@ -16,41 +16,13 @@ data class SearchableChapterBlock(
     val blockIndex: Int,
     val text: String
 ) {
-    @Transient
-    @Volatile
-    private var cachedNormalized: String? = null
+    fun normalized(normalizer: (String) -> String): String = normalizer(text)
 
-    @Transient
-    @Volatile
-    private var cachedNormalizedLower: String? = null
+    fun normalizedLower(normalizer: (String) -> String): String =
+        normalizer(text).lowercase(Locale.ROOT)
 
-    @Transient
-    @Volatile
-    private var cachedProbeNormalizedLower: String? = null
-
-    fun normalized(normalizer: (String) -> String): String {
-        val existing = cachedNormalized
-        if (existing != null) return existing
-        val computed = normalizer(text)
-        cachedNormalized = computed
-        return computed
-    }
-
-    fun normalizedLower(normalizer: (String) -> String): String {
-        val existing = cachedNormalizedLower
-        if (existing != null) return existing
-        val computed = normalized(normalizer).lowercase(Locale.ROOT)
-        cachedNormalizedLower = computed
-        return computed
-    }
-
-    fun probeNormalizedLower(): String {
-        val existing = cachedProbeNormalizedLower
-        if (existing != null) return existing
-        val computed = ReaderAnnotationLocator.normalizeForProbeMatch(text).lowercase(Locale.ROOT)
-        cachedProbeNormalizedLower = computed
-        return computed
-    }
+    fun probeNormalizedLower(): String =
+        ReaderAnnotationLocator.normalizeForProbeMatch(text).lowercase(Locale.ROOT)
 }
 
 data class SearchableChapter(
@@ -88,14 +60,15 @@ object ReaderSearchEngine {
         wholeWord: Boolean = false,
         maxResults: Int = 50_000,
         candidateChapterIndices: Set<Int>? = null,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        totalChaptersOverride: Int = chapters.size
     ): List<ReaderSearchMatch> {
         val cleanQuery = normalizeForSearch(query.trim())
         if (cleanQuery.isEmpty() || chapters.isEmpty() || isCancelled()) return emptyList()
         if (candidateChapterIndices != null && candidateChapterIndices.isEmpty()) return emptyList()
 
         val cleanQueryLower = if (caseSensitive) cleanQuery else cleanQuery.lowercase(Locale.ROOT)
-        val totalChapters = chapters.size.coerceAtLeast(1)
+        val totalChapters = totalChaptersOverride.coerceAtLeast(1)
         val regex = if (wholeWord) {
             val escaped = Regex.escape(cleanQuery)
             val opts = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
@@ -238,7 +211,8 @@ object ReaderSearchEngine {
         wholeWord: Boolean = false,
         maxResults: Int = 50_000,
         candidateChapterIndices: Set<Int>? = null,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        totalChaptersOverride: Int = chapters.size
     ): List<ReaderSearchMatch> {
         val eligibleCount = if (candidateChapterIndices != null) candidateChapterIndices.size else chapters.size
         if (eligibleCount < 60 || direction != ReaderSearchDirection.ALL || isCancelled()) {
@@ -258,14 +232,14 @@ object ReaderSearchEngine {
         val filtered = if (candidateChapterIndices != null) {
             chapters.filter { it.chapterIndex in candidateChapterIndices }
         } else chapters
-        val totalChapters = chapters.size.coerceAtLeast(1)
+        val totalChapters = totalChaptersOverride.coerceAtLeast(1)
         val workers = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
         val chunkSize = (filtered.size + workers - 1) / workers
         val chunks = filtered.chunked(chunkSize)
         return coroutineScope {
             val partials = chunks.map { chunk ->
                 async(Dispatchers.Default) {
-                    val res = search(
+                    search(
                         chapters = chunk,
                         query = query,
                         currentChapterIndex = currentChapterIndex,
@@ -274,13 +248,9 @@ object ReaderSearchEngine {
                         caseSensitive = caseSensitive,
                         wholeWord = wholeWord,
                         maxResults = maxResults,
-                        isCancelled = isCancelled
+                        isCancelled = isCancelled,
+                        totalChaptersOverride = totalChapters
                     )
-                    // Fix progressPercent against full book chapter count (not chunk size)
-                    res.map { m ->
-                        val pct = (((m.chapterIndex + 0.5f) / totalChapters.toFloat()) * 100f).coerceIn(0f, 100f)
-                        if (m.progressPercent == pct) m else m.copy(progressPercent = pct)
-                    }
                 }
             }.awaitAll()
             if (isCancelled()) return@coroutineScope emptyList()
@@ -293,6 +263,336 @@ object ReaderSearchEngine {
             merged
         }
     }
+
+    /**
+     * Zero-heap memory-mapped full-book search returning a compact primitive [SearchHitTable]
+     * (capped at [maxStoredHits] = 100,000 hits / ~2 MB flat, with exact `totalMatchCount` past cap).
+     *
+     * Strategy per chapter:
+     * 1. Pure-ASCII query without `'`/`"` + no replace rules + `isPureAscii == true`:
+     *    direct zero-alloc byte scan on `MappedByteBuffer` (byte offset == UTF-16 `Char` offset).
+     * 2. Pure-ASCII query without `'`/`"` + no replace rules + `isPureAscii == false`:
+     *    zero-alloc UTF-8 self-synchronizing byte pre-scan to skip 80–99% of chapters immediately,
+     *    decoding only matching chapters into a reused thread-local `CharArray` for exact UTF-16 offsets.
+     * 3. Unicode / quote / replace-rule queries:
+     *    single-chapter decode into reused thread-local `CharArray` with mega-chapter cancellation checks.
+     *
+     * Processes ordered batches of 16 chapters across up to 4 workers and merges each batch in
+     * strict chapter order before checking [maxStoredHits], preventing missing early chapters.
+     */
+    suspend fun searchMapped(
+        store: BookTextMmapStore,
+        query: String,
+        currentChapterIndex: Int,
+        direction: ReaderSearchDirection,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
+        candidateChapterIndices: Set<Int>? = null,
+        maxStoredHits: Int = SearchHitTable.MAX_STORED_HITS,
+        isCancelled: () -> Boolean = { false }
+    ): SearchHitTable {
+        val result = SearchHitTable(initialCapacity = 256, maxStoredHits = maxStoredHits)
+        val cleanQuery = normalizeForSearch(query.trim())
+        if (cleanQuery.isEmpty() || store.chapterCount <= 0 || isCancelled()) return result
+        if (candidateChapterIndices != null && candidateChapterIndices.isEmpty()) return result
+
+        val hasReplaceRules = compiledReplaceRules.isNotEmpty()
+        val canBytePreScan = !hasReplaceRules && BookTextMmapStore.canUseAsciiBytePreScan(cleanQuery)
+        val asciiNeedle = if (canBytePreScan) {
+            BookTextMmapStore.toAsciiNeedleBytes(cleanQuery, caseSensitive)
+        } else null
+        val cleanQueryLower = if (caseSensitive) cleanQuery else cleanQuery.lowercase(Locale.ROOT)
+        val needleStr = if (caseSensitive) cleanQuery else cleanQueryLower
+        val wholeWordRegex = if (wholeWord) {
+            val escaped = Regex.escape(cleanQuery)
+            val opts = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+            Regex("""(?<![\p{L}\p{N}_])$escaped(?![\p{L}\p{N}_])""", opts)
+        } else null
+
+        val orderedChapters = buildList(store.chapterCount) {
+            val iter = when (direction) {
+                ReaderSearchDirection.ALL -> 0 until store.chapterCount
+                ReaderSearchDirection.AHEAD -> currentChapterIndex.coerceIn(0, store.chapterCount) until store.chapterCount
+                ReaderSearchDirection.BACKWARDS -> currentChapterIndex.coerceIn(0, store.chapterCount - 1) downTo 0
+            }
+            for (chIdx in iter) {
+                if (candidateChapterIndices != null && chIdx !in candidateChapterIndices) continue
+                add(chIdx)
+            }
+        }
+        if (orderedChapters.isEmpty()) return result
+
+        val workers = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+        val batches = orderedChapters.chunked(16)
+        val workerLocalScratch = object : ThreadLocal<CharArray>() {
+            override fun initialValue(): CharArray = CharArray(32 * 1024)
+        }
+
+        return coroutineScope {
+            for (batch in batches) {
+                if (isCancelled()) return@coroutineScope SearchHitTable(16, maxStoredHits)
+                val partials = if (batch.size < 4 || workers <= 1) {
+                    listOf(
+                        scanChapterBatch(
+                            store = store,
+                            batch = batch,
+                            direction = direction,
+                            currentChapterIndex = currentChapterIndex,
+                            needleStr = needleStr,
+                            asciiNeedle = asciiNeedle,
+                            caseSensitive = caseSensitive,
+                            wholeWordRegex = wholeWordRegex,
+                            compiledReplaceRules = compiledReplaceRules,
+                            maxHitsPerChapter = maxStoredHits,
+                            scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
+                            scratchSaver = { workerLocalScratch.set(it) },
+                            isCancelled = isCancelled
+                        )
+                    )
+                } else {
+                    val subSize = (batch.size + workers - 1) / workers
+                    batch.chunked(subSize).map { sub ->
+                        async(Dispatchers.Default) {
+                            scanChapterBatch(
+                                store = store,
+                                batch = sub,
+                                direction = direction,
+                                currentChapterIndex = currentChapterIndex,
+                                needleStr = needleStr,
+                                asciiNeedle = asciiNeedle,
+                                caseSensitive = caseSensitive,
+                                wholeWordRegex = wholeWordRegex,
+                                compiledReplaceRules = compiledReplaceRules,
+                                maxHitsPerChapter = maxStoredHits,
+                                scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
+                                scratchSaver = { workerLocalScratch.set(it) },
+                                isCancelled = isCancelled
+                            )
+                        }
+                    }.awaitAll()
+                }
+                if (isCancelled()) return@coroutineScope SearchHitTable(16, maxStoredHits)
+                // Strict chapter-order merge before cap check guarantees early chapters are never dropped
+                for (part in partials) {
+                    result.appendFrom(part)
+                }
+            }
+            result
+        }
+    }
+
+    private fun scanChapterBatch(
+        store: BookTextMmapStore,
+        batch: List<Int>,
+        direction: ReaderSearchDirection,
+        currentChapterIndex: Int,
+        needleStr: String,
+        asciiNeedle: ByteArray?,
+        caseSensitive: Boolean,
+        wholeWordRegex: Regex?,
+        compiledReplaceRules: List<CompiledReplaceRule>,
+        maxHitsPerChapter: Int,
+        scratchProvider: () -> CharArray,
+        scratchSaver: (CharArray) -> Unit,
+        isCancelled: () -> Boolean
+    ): SearchHitTable {
+        val local = SearchHitTable(initialCapacity = 64, maxStoredHits = maxHitsPerChapter)
+        var scratch = scratchProvider()
+        val hasRules = compiledReplaceRules.isNotEmpty()
+        for (chIdx in batch) {
+            if (isCancelled()) break
+            if (store.byteLength(chIdx) < needleStr.length) continue
+            val isAhead = chIdx >= currentChapterIndex
+
+            // Fast skip / pure-ASCII direct byte scan
+            if (asciiNeedle != null) {
+                if (store.isPureAscii(chIdx) && wholeWordRegex == null) {
+                    scanPureAsciiBytesInto(
+                        store = store,
+                        chapterIndex = chIdx,
+                        asciiNeedle = asciiNeedle,
+                        caseSensitive = caseSensitive,
+                        isAhead = isAhead,
+                        reverseEmit = direction == ReaderSearchDirection.BACKWARDS,
+                        out = local,
+                        isCancelled = isCancelled
+                    )
+                    continue
+                } else {
+                    // Self-synchronizing UTF-8 byte pre-filter: skips non-matching chapters with 0 decoding!
+                    if (!store.chapterContainsAsciiBytes(chIdx, asciiNeedle, caseSensitive)) {
+                        continue
+                    }
+                }
+            }
+
+            // Decode single chapter into reused thread-local CharArray (exact UTF-16 Char offsets)
+            val byteLen = store.byteLength(chIdx)
+            val (decodedChars, charLen) = store.decodeChapterInto(chIdx, scratch)
+            scratch = decodedChars
+            if (charLen < needleStr.length || isCancelled()) continue
+
+            val rawChapter = String(decodedChars, 0, charLen)
+            val effective = if (hasRules) ReaderTextReplacer.apply(rawChapter, compiledReplaceRules) else rawChapter
+            val normalized = normalizeForSearch(effective)
+            val chapterHits = if (direction == ReaderSearchDirection.BACKWARDS) SearchHitTable(32, maxHitsPerChapter) else local
+            var occ = 0
+            if (wholeWordRegex != null) {
+                // Chunk mega-chapters (> 2 MB) softly with overlap for cancellation responsiveness
+                if (byteLen > MEGA_CHAPTER_BYTES) {
+                    val stepChunk = 512 * 1024
+                    var chunkStart = 0
+                    while (chunkStart < normalized.length && !isCancelled()) {
+                        val chunkEnd = (chunkStart + stepChunk).coerceAtMost(normalized.length)
+                        val sub = normalized.substring(chunkStart, chunkEnd)
+                        for (m in wholeWordRegex.findAll(sub)) {
+                            if (isCancelled()) break
+                            val absS = chunkStart + m.range.first
+                            val absE = chunkStart + m.range.last + 1
+                            chapterHits.addHit(chIdx, absS, absE, occ, isAhead)
+                            occ++
+                        }
+                        chunkStart = chunkEnd
+                    }
+                } else {
+                    for (m in wholeWordRegex.findAll(normalized)) {
+                        if (isCancelled()) break
+                        chapterHits.addHit(chIdx, m.range.first, m.range.last + 1, occ, isAhead)
+                        occ++
+                    }
+                }
+            } else {
+                val haystack = if (caseSensitive) normalized else normalized.lowercase(Locale.ROOT)
+                var fromIdx = 0
+                val step = needleStr.length.coerceAtLeast(1)
+                var iterGuard = 0
+                while (fromIdx <= haystack.length - needleStr.length) {
+                    if ((++iterGuard and 0x3FF) == 0 && isCancelled()) break
+                    val found = haystack.indexOf(needleStr, startIndex = fromIdx)
+                    if (found < 0) break
+                    chapterHits.addHit(chIdx, found, found + needleStr.length, occ, isAhead)
+                    occ++
+                    fromIdx = found + step
+                }
+            }
+            if (direction == ReaderSearchDirection.BACKWARDS && !isCancelled()) {
+                for (k in chapterHits.size - 1 downTo 0) {
+                    local.addHit(
+                        chapterIndex = chapterHits.chapterIndices[k],
+                        charStart = chapterHits.charStarts[k],
+                        charEnd = chapterHits.charEnds[k],
+                        occurrenceInChapter = chapterHits.occurrencesInChapter[k],
+                        isAhead = false
+                    )
+                }
+                val overflow = chapterHits.totalMatchCount - chapterHits.size
+                if (overflow > 0) local.addOverflowCount(overflow)
+            }
+        }
+        scratchSaver(scratch)
+        return local
+    }
+
+    private fun scanPureAsciiBytesInto(
+        store: BookTextMmapStore,
+        chapterIndex: Int,
+        asciiNeedle: ByteArray,
+        caseSensitive: Boolean,
+        isAhead: Boolean,
+        reverseEmit: Boolean,
+        out: SearchHitTable,
+        isCancelled: () -> Boolean
+    ) {
+        val slice = store.duplicateChapterBytes(chapterIndex) ?: return
+        val base = slice.position()
+        val limit = slice.limit()
+        val m = asciiNeedle.size
+        if (m == 0 || limit - base < m) return
+        val first = asciiNeedle[0]
+        val lastStart = limit - m
+        val temp = if (reverseEmit) SearchHitTable(32, out.maxStoredHits) else out
+        var occ = 0
+        var i = base
+        var iterGuard = 0
+        while (i <= lastStart) {
+            if ((++iterGuard and 0x3FFF) == 0 && isCancelled()) break
+            val b = slice.get(i)
+            val fb = if (caseSensitive) b else BookTextMmapStore.foldAsciiLower(b)
+            if (fb == first) {
+                var j = 1
+                var matched = true
+                while (j < m) {
+                    val cb = slice.get(i + j)
+                    val fcb = if (caseSensitive) cb else BookTextMmapStore.foldAsciiLower(cb)
+                    if (fcb != asciiNeedle[j]) {
+                        matched = false
+                        break
+                    }
+                    j++
+                }
+                if (matched) {
+                    val charStart = i - base
+                    temp.addHit(chapterIndex, charStart, charStart + m, occ, isAhead)
+                    occ++
+                    i += m
+                    continue
+                }
+            }
+            i++
+        }
+        if (reverseEmit && !isCancelled()) {
+            for (k in temp.size - 1 downTo 0) {
+                out.addHit(
+                    chapterIndex = temp.chapterIndices[k],
+                    charStart = temp.charStarts[k],
+                    charEnd = temp.charEnds[k],
+                    occurrenceInChapter = temp.occurrencesInChapter[k],
+                    isAhead = false
+                )
+            }
+            val overflow = temp.totalMatchCount - temp.size
+            if (overflow > 0) out.addOverflowCount(overflow)
+        }
+    }
+
+    /** Builds a single [ReaderSearchMatch] snippet lazily from raw chapter text (zero retained list cost). */
+    fun buildMatchFromChapterText(
+        chapterIndex: Int,
+        chapterTitle: String,
+        text: String,
+        charStart: Int,
+        charEnd: Int,
+        totalChapters: Int,
+        isAhead: Boolean,
+        occurrenceInChapter: Int
+    ): ReaderSearchMatch {
+        val safeS = charStart.coerceIn(0, text.length)
+        val safeE = charEnd.coerceIn(safeS, text.length)
+        val ctxStart = (safeS - 48).coerceAtLeast(0)
+        val ctxEnd = (safeE + 72).coerceAtMost(text.length)
+        val prefix = if (ctxStart > 0) "…" else ""
+        val suffix = if (ctxEnd < text.length) "…" else ""
+        val rawSlice = text.substring(ctxStart, ctxEnd).replace('\n', ' ')
+        val snippet = "$prefix$rawSlice$suffix"
+        val hlStart = prefix.length + (safeS - ctxStart)
+        val hlEnd = (hlStart + (safeE - safeS)).coerceAtMost(snippet.length)
+        val pct = (((chapterIndex + 0.5f) / totalChapters.coerceAtLeast(1).toFloat()) * 100f).coerceIn(0f, 100f)
+        return ReaderSearchMatch(
+            chapterIndex = chapterIndex,
+            chapterTitle = chapterTitle,
+            blockIndex = 0,
+            snippet = snippet,
+            matchStartInSnippet = hlStart,
+            matchEndInSnippet = hlEnd,
+            progressPercent = pct,
+            isAhead = isAhead,
+            matchOccurrenceInChapter = occurrenceInChapter,
+            charStartInChapter = safeS
+        )
+    }
+
+    private const val MEGA_CHAPTER_BYTES = 2 * 1024 * 1024
 
     private fun buildMatch(
         chapter: SearchableChapter,

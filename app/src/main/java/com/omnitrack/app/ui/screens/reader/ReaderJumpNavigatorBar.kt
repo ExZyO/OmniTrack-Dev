@@ -36,6 +36,7 @@ import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookSession
 import com.omnitrack.app.data.reader.LocatedAnnotation
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
+import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.repository.MediaRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,8 +76,30 @@ data class ReaderJumpSession(
     val wholeWord: Boolean = false,
     val activeBlockIndex: Int = -1,
     val activeMatchStart: Int = -1,
-    val activeMatchEnd: Int = -1
-)
+    val activeMatchEnd: Int = -1,
+    val searchHitTable: SearchHitTable? = null,
+    val totalChapters: Int = 1,
+    val searchChapterTitles: List<String> = emptyList()
+) {
+    val totalCount: Int
+        get() = searchHitTable?.size ?: targets.size
+
+    fun targetAt(index: Int): ReaderJumpTarget? {
+        val tbl = searchHitTable
+        if (tbl != null) {
+            if (index !in 0 until tbl.size) return null
+            val chIdx = tbl.chapterIndices[index]
+            return ReaderJumpTarget(
+                chapterIndex = chIdx,
+                blockIndex = 0,
+                matchText = "",
+                label = searchChapterTitles.getOrNull(chIdx).orEmpty(),
+                occurrenceInChapter = tbl.occurrencesInChapter[index]
+            )
+        }
+        return targets.getOrNull(index)
+    }
+}
 
 /**
  * Persistent OLED bottom navigator bar docked above the reading footer when jumping from
@@ -92,7 +115,7 @@ fun ReaderJumpNavigatorBar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val total = session.targets.size
+    val total = session.totalCount
     val displayPos = if (total > 0) "${(session.currentIndex + 1).coerceIn(1, total)} / $total" else "0 / 0"
 
     Row(
@@ -226,8 +249,8 @@ fun ReaderJumpBarHost(
 ) {
     fun prefetchAroundJumpIndex(ses: ReaderJumpSession, centerIdx: Int) {
         val adjTargets = listOfNotNull(
-            ses.targets.getOrNull(centerIdx + 1),
-            ses.targets.getOrNull(centerIdx - 1)
+            ses.targetAt(centerIdx + 1),
+            ses.targetAt(centerIdx - 1)
         )
         if (adjTargets.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
@@ -296,7 +319,7 @@ fun ReaderJumpBarHost(
 
     fun stepJumpTo(nextIdx: Int) {
         val curSes = activeJumpSession() ?: return
-        val target = curSes.targets.getOrNull(nextIdx) ?: return
+        val target = curSes.targetAt(nextIdx) ?: return
         if (curSes.mode == ReaderJumpMode.SEARCH && curSes.query.isNotBlank()) {
             activeJumpJob()?.cancel()
             val activeCh = currentChapter()
@@ -444,15 +467,17 @@ fun ReaderJumpBarHost(
         session = jumpSes,
         onPrevious = {
             val live = activeJumpSession() ?: return@ReaderJumpNavigatorBar
-            if (live.targets.isNotEmpty()) {
-                val nextIdx = if (live.currentIndex > 0) live.currentIndex - 1 else live.targets.lastIndex
+            val total = live.totalCount
+            if (total > 0) {
+                val nextIdx = if (live.currentIndex > 0) live.currentIndex - 1 else total - 1
                 stepJumpTo(nextIdx)
             }
         },
         onNext = {
             val live = activeJumpSession() ?: return@ReaderJumpNavigatorBar
-            if (live.targets.isNotEmpty()) {
-                val nextIdx = (live.currentIndex + 1) % live.targets.size
+            val total = live.totalCount
+            if (total > 0) {
+                val nextIdx = (live.currentIndex + 1) % total
                 stepJumpTo(nextIdx)
             }
         },

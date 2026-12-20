@@ -27,6 +27,7 @@ import com.omnitrack.app.data.reader.EpubIllustration
 import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderSearchMatch
+import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.repository.MediaRepository
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +105,7 @@ fun OmniReaderOverlaysHost(
     onNavigateToTocNode: ((EpubTocNode) -> Unit)? = null,
     onJumpToAnnotationAndRepair: (chapterIdx: Int, blockIdx: Int, matchText: String, onRepair: suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
     onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String, caseSensitive: Boolean, wholeWord: Boolean) -> Unit,
+    onJumpToSearchHitTable: ((hitIndex: Int, table: SearchHitTable, query: String, caseSensitive: Boolean, wholeWord: Boolean, totalChapters: Int, titles: List<String>) -> Unit)? = null,
     onJumpToBookmarkWithContext: (bm: ReaderBookmarkEntity, allBookmarks: List<ReaderBookmarkEntity>) -> Unit,
     onJumpToHighlightWithContext: (hl: ReaderHighlightEntity, allItems: List<ReaderHighlightEntity>, isNotesTab: Boolean) -> Unit,
     onBack: () -> Unit,
@@ -481,6 +483,8 @@ fun OmniReaderOverlaysHost(
             onJumpToMatchWithOptions = { match, allMatches, cleanQ, caseSens, whole ->
                 onJumpToSearchMatchWithContext(match, allMatches, cleanQ, caseSens, whole)
             },
+            onJumpToSearchHitTable = onJumpToSearchHitTable,
+            textMmapStore = activeSession.getTextMmapStore(),
             onQueryFtsCandidates = { q -> activeSession.queryFtsCandidateChapters(q) },
             onDismiss = { onShowSearchChange(false) },
             compiledReplaceRules = compiledReplaceRules,

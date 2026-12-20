@@ -1132,4 +1132,138 @@ class ReaderEngineRulesTest {
         assertEquals(5, math.snapCharOffsetSafe(zwText, 3, preferForward = true))
         assertEquals(3, math.snapCharOffsetSafe(zwText, 4, preferForward = false))
     }
+
+    @Test
+    fun mmapSearch_asciiPreScanUnicodeOffsetsDirectionsAndCap() = kotlinx.coroutines.runBlocking {
+        val tmpDir = kotlin.io.path.createTempDirectory("ot_mmap_test").toFile()
+        try {
+            val chapters = listOf(
+                "Pure ASCII chapter with Hero and hero inside.",
+                "Unicode \u2014 chapter \u201CHero\u201D didn\u2019t hesitate \u2605 Hero.",
+                "No match here, just filler text \u2014 nothing.",
+                "CJK \u300C\u82F1\u96C4\u300D and heroic Hero again.",
+                "Repeat " + "Hero ".repeat(50)
+            )
+            assertTrue(BookTextMmapStore.writeChaptersAtomically(tmpDir, chapters.size) { chapters[it] })
+            val store = BookTextMmapStore.openReadOnly(tmpDir, chapters.size)
+            assertNotNull(store)
+            store!!.use { s ->
+                assertTrue(s.isPureAscii(0))
+                assertFalse(s.isPureAscii(1))
+                assertFalse(s.chapterContainsAsciiBytes(2, BookTextMmapStore.toAsciiNeedleBytes("hero", false), false))
+                assertTrue(s.chapterContainsAsciiBytes(1, BookTextMmapStore.toAsciiNeedleBytes("hero", false), false))
+
+                // 1. ALL (case-insensitive) preserves exact UTF-16 Char offsets across ASCII + Unicode
+                val allTable = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "hero",
+                    currentChapterIndex = 1,
+                    direction = ReaderSearchDirection.ALL,
+                    caseSensitive = false,
+                    wholeWord = false
+                )
+                assertTrue(allTable.totalMatchCount >= 55)
+                assertEquals(0, allTable.chapterIndices[0])
+                assertEquals("Hero", chapters[0].substring(allTable.charStarts[0], allTable.charEnds[0]))
+                assertFalse(allTable.isAheadAt(0))
+                // Verify Unicode chapter UTF-16 offset points strictly to "Hero" (not shifted by em-dash/smart quotes!)
+                val uniIdx = (0 until allTable.size).first { allTable.chapterIndices[it] == 1 }
+                assertEquals("Hero", chapters[1].substring(allTable.charStarts[uniIdx], allTable.charEnds[uniIdx]))
+                assertTrue(allTable.isAheadAt(uniIdx))
+
+                // 2. Smart quote query bypasses byte pre-filter cleanly and matches curly apostrophe
+                val quoteTable = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "didn't",
+                    currentChapterIndex = 0,
+                    direction = ReaderSearchDirection.ALL
+                )
+                assertEquals(1, quoteTable.totalMatchCount)
+                assertEquals(1, quoteTable.chapterIndices[0])
+
+                // 3. wholeWord + caseSensitive
+                val wholeCs = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "Hero",
+                    currentChapterIndex = 0,
+                    direction = ReaderSearchDirection.ALL,
+                    caseSensitive = true,
+                    wholeWord = true
+                )
+                assertEquals(54, wholeCs.totalMatchCount) // 1 + 2 + 0 + 1 + 50 (excludes lowercase "hero" & "heroic")
+
+                // 4. AHEAD & BACKWARDS directions
+                val ahead = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "Hero",
+                    currentChapterIndex = 3,
+                    direction = ReaderSearchDirection.AHEAD,
+                    caseSensitive = true,
+                    wholeWord = true
+                )
+                assertEquals(51, ahead.totalMatchCount)
+                assertEquals(3, ahead.chapterIndices[0])
+
+                val back = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "Hero",
+                    currentChapterIndex = 1,
+                    direction = ReaderSearchDirection.BACKWARDS,
+                    caseSensitive = true,
+                    wholeWord = true
+                )
+                assertEquals(3, back.totalMatchCount)
+                assertEquals(1, back.chapterIndices[0])
+                assertEquals(0, back.chapterIndices[back.size - 1])
+
+                // 5. Storage cap keeps exact totalMatchCount past maxStoredHits without dropping early chapters
+                val capped = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "Hero",
+                    currentChapterIndex = 0,
+                    direction = ReaderSearchDirection.ALL,
+                    caseSensitive = true,
+                    wholeWord = true,
+                    maxStoredHits = 10
+                )
+                assertEquals(10, capped.size)
+                assertEquals(54, capped.totalMatchCount)
+                assertTrue(capped.isTruncated)
+                assertEquals(0, capped.chapterIndices[0])
+                assertEquals(1, capped.chapterIndices[1])
+
+                // 6. Replace rules bypass FTS/byte pre-filter and scan post-replace text
+                val rules = ReaderTextReplacer.compile(
+                    listOf(
+                        com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity(
+                            originalText = "Hero",
+                            replacementText = "Champion",
+                            caseSensitive = true
+                        )
+                    )
+                )
+                val replaced = ReaderSearchEngine.searchMapped(
+                    store = s,
+                    query = "Champion",
+                    currentChapterIndex = 0,
+                    direction = ReaderSearchDirection.ALL,
+                    compiledReplaceRules = rules
+                )
+                assertEquals(54, replaced.totalMatchCount)
+            }
+
+            // 7. Empty book (fileLen == 0L) maps safely without crashing
+            val emptyDir = kotlin.io.path.createTempDirectory("ot_mmap_empty").toFile()
+            try {
+                assertTrue(BookTextMmapStore.writeChaptersAtomically(emptyDir, 2) { "" })
+                val emptyStore = BookTextMmapStore.openReadOnly(emptyDir, 2)
+                assertNotNull(emptyStore)
+                emptyStore!!.use { assertEquals("", it.readChapterText(0)) }
+            } finally {
+                emptyDir.deleteRecursively()
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

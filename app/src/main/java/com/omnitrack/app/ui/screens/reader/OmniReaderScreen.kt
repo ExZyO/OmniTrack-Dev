@@ -410,29 +410,38 @@ fun OmniReaderScreen(
                     } else null
                     val candidateChapters = buildList {
                         val idx = bookIndex
+                        val mmap = s.getTextMmapStore()
+                        val totalCh = mmap?.chapterCount ?: idx?.searchChapters?.size ?: 0
                         if (!ftsCandidates.isNullOrEmpty()) {
                             val orderedFts = ftsCandidates.filter { it != base }.sortedBy { abs(it - base) }
-                            if (idx != null && cleanedProbes.isNotEmpty()) {
+                            if (cleanedProbes.isNotEmpty() && (mmap != null || idx != null)) {
                                 orderedFts.forEach { candCh ->
-                                    val ch = idx.searchChapters.getOrNull(candCh)
-                                    val hit = ch?.blocks?.any { blk ->
-                                        val normBlk = blk.probeNormalizedLower()
-                                        cleanedProbes.any { p -> normBlk.contains(p) }
-                                    } ?: true
+                                    val normText = if (mmap != null) {
+                                        com.omnitrack.app.data.reader.ReaderAnnotationLocator.normalizeForProbeMatch(
+                                            mmap.readChapterText(candCh)
+                                        ).lowercase(java.util.Locale.ROOT)
+                                    } else {
+                                        idx?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()?.probeNormalizedLower().orEmpty()
+                                    }
+                                    val hit = normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) }
                                     if (hit && candCh !in this) add(candCh)
                                 }
                             } else {
                                 orderedFts.take(8).forEach { if (it !in this) add(it) }
                             }
                         }
-                        if (idx != null && cleanedProbes.isNotEmpty() && isEmpty()) {
-                            idx.searchChapters.forEach { ch ->
-                                if (ch.chapterIndex != base) {
-                                    val hit = ch.blocks.any { blk ->
-                                        val normBlk = blk.probeNormalizedLower()
-                                        cleanedProbes.any { p -> normBlk.contains(p) }
-                                    }
-                                    if (hit && ch.chapterIndex !in this) add(ch.chapterIndex)
+                        if (cleanedProbes.isNotEmpty() && isEmpty() && totalCh > 0) {
+                            for (candCh in 0 until totalCh) {
+                                if (candCh == base) continue
+                                val normText = if (mmap != null) {
+                                    com.omnitrack.app.data.reader.ReaderAnnotationLocator.normalizeForProbeMatch(
+                                        mmap.readChapterText(candCh)
+                                    ).lowercase(java.util.Locale.ROOT)
+                                } else {
+                                    idx?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()?.probeNormalizedLower().orEmpty()
+                                }
+                                if (normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) } && candCh !in this) {
+                                    add(candCh)
                                 }
                             }
                         }
@@ -1332,6 +1341,67 @@ fun OmniReaderScreen(
                     onNavigateToTocNode = { node -> navigateToTocNode(node) },
                     onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
                         jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
+                    },
+                    onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
+                        val origCh = currentChapterIndex
+                        val origBlk = listState.firstVisibleItemIndex
+                        val origOff = listState.firstVisibleItemScrollOffset
+                        val chIdx = table.chapterIndices.getOrNull(hitIdx) ?: 0
+                        val occIdx = table.occurrencesInChapter.getOrNull(hitIdx) ?: 0
+                        activeJumpSession = ReaderJumpSession(
+                            mode = ReaderJumpMode.SEARCH,
+                            query = cleanQ,
+                            targets = emptyList(),
+                            currentIndex = hitIdx,
+                            originChapterIndex = origCh,
+                            originBlockIndex = origBlk,
+                            originScrollOffsetPx = origOff,
+                            caseSensitive = caseSens,
+                            wholeWord = whole,
+                            searchHitTable = table,
+                            totalChapters = totalCh,
+                            searchChapterTitles = titles
+                        )
+                        recordCurrentPositionInHistory()
+                        activeJumpJob?.cancel()
+                        activeJumpJob = scope.launch {
+                            val (loaded, loc) = withContext(Dispatchers.Default) {
+                                val ch = activeSession.loadChapter(chIdx)
+                                val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+                                    blocks = ch.blocks,
+                                    query = cleanQ,
+                                    targetOccurrenceInChapter = occIdx,
+                                    snippetFallback = "",
+                                    caseSensitive = caseSens,
+                                    wholeWord = whole
+                                )
+                                ch to found
+                            }
+                            val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                            listState.requestScrollToItem(destBlk, 0)
+                            currentChapterIndex = chIdx
+                            currentChapter = loaded
+                            pendingScrollToBottom = false
+                            pendingBlockScrollIndex = -1
+                            pendingBlockScrollOffset = 0
+                            val latest = activeJumpSession
+                            if (latest != null && latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == hitIdx) {
+                                activeJumpSession = latest.copy(
+                                    activeBlockIndex = destBlk,
+                                    activeMatchStart = loc?.startOffset ?: -1,
+                                    activeMatchEnd = loc?.endOffset ?: -1
+                                )
+                            }
+                            launch(Dispatchers.IO) {
+                                activeSession.prefetchAdjacent(chIdx)
+                                activeJumpSession?.targetAt(hitIdx + 1)?.chapterIndex?.let { nextCh ->
+                                    if (nextCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(nextCh) }
+                                }
+                                activeJumpSession?.targetAt(hitIdx - 1)?.chapterIndex?.let { prevCh ->
+                                    if (prevCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(prevCh) }
+                                }
+                            }
+                        }
                     },
                     onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
                         val origCh = currentChapterIndex

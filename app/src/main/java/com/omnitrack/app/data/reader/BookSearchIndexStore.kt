@@ -15,6 +15,29 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
 
     private val lock = Any()
     private var database: SQLiteDatabase? = null
+    @Volatile
+    private var textStore: BookTextMmapStore? = null
+
+    fun getTextStore(): BookTextMmapStore? = textStore
+
+    fun readChapterPlainText(chapterIndex: Int): String {
+        textStore?.let { store ->
+            if (chapterIndex in 0 until store.chapterCount) {
+                return store.readChapterText(chapterIndex)
+            }
+        }
+        return synchronized(lock) {
+            val db = openOrCreateDb() ?: return@synchronized ""
+            runCatching {
+                db.rawQuery(
+                    "SELECT plain_text FROM chapters_data WHERE chapter_index = ?",
+                    arrayOf(chapterIndex.toString())
+                ).use { c ->
+                    if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+                }
+            }.getOrDefault("")
+        }
+    }
 
     private fun openOrCreateDb(): SQLiteDatabase? {
         database?.takeIf { it.isOpen }?.let { return it }
@@ -71,12 +94,14 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
 
             val wordCounts = IntArray(expectedChapterCount)
             val charCounts = IntArray(expectedChapterCount)
-            val searchChapters = ArrayList<SearchableChapter>(expectedChapterCount)
+            val titles = ArrayList<String>(expectedChapterCount)
+            var loadedCount = 0
             var totalWords = 0
             var totalChars = 0
 
+            // Load ONLY lightweight metadata into Java heap — raw chapter text lives in mmap'd book_text_v1.bin!
             db.rawQuery(
-                "SELECT chapter_index, title, word_count, char_count, plain_text FROM chapters_data ORDER BY chapter_index ASC",
+                "SELECT chapter_index, title, word_count, char_count FROM chapters_data ORDER BY chapter_index ASC",
                 null
             ).use { c ->
                 while (c.moveToNext()) {
@@ -85,21 +110,39 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
                     val title = c.getString(1)
                     val wc = c.getInt(2)
                     val cc = c.getInt(3)
-                    val text = c.getString(4)
                     wordCounts[idx] = wc
                     charCounts[idx] = cc
                     totalWords += wc
                     totalChars += cc
-                    searchChapters.add(
-                        SearchableChapter(
-                            chapterIndex = idx,
-                            chapterTitle = title,
-                            blocks = listOf(SearchableChapterBlock(0, text))
-                        )
-                    )
+                    while (titles.size < idx) titles.add("")
+                    if (titles.size == idx) titles.add(title) else titles[idx] = title
+                    loadedCount++
                 }
             }
-            if (searchChapters.size != expectedChapterCount) return@runCatching null
+            if (loadedCount != expectedChapterCount) return@runCatching null
+
+            val parentDir = dbFile.parentFile
+            if (parentDir != null) {
+                var mapped = BookTextMmapStore.openReadOnly(parentDir, expectedChapterCount)
+                if (mapped == null) {
+                    // One-time atomic backfill for books already indexed on older builds (streaming 1 chapter at a time!)
+                    val wrote = BookTextMmapStore.writeChaptersAtomically(parentDir, expectedChapterCount) { idx ->
+                        runCatching {
+                            db.rawQuery(
+                                "SELECT plain_text FROM chapters_data WHERE chapter_index = ?",
+                                arrayOf(idx.toString())
+                            ).use { c ->
+                                if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+                            }
+                        }.getOrDefault("")
+                    }
+                    if (wrote) {
+                        mapped = BookTextMmapStore.openReadOnly(parentDir, expectedChapterCount)
+                    }
+                }
+                textStore?.close()
+                textStore = mapped
+            }
 
             val illustrations = ArrayList<EpubIllustration>()
             db.rawQuery(
@@ -127,8 +170,9 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
                 totalChars = meta["total_chars"]?.toIntOrNull() ?: totalChars,
                 chapterWordCounts = wordCounts,
                 chapterCharCounts = charCounts,
-                searchChapters = searchChapters,
-                illustrations = illustrations
+                searchChapters = emptyList(),
+                illustrations = illustrations,
+                chapterTitles = titles
             )
         }.getOrNull()
     }
@@ -203,6 +247,17 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
                 db.endTransaction()
                 runCatching { db.rawQuery("PRAGMA synchronous = NORMAL", null).use { it.moveToFirst() } }
             }
+            val parentDir = dbFile.parentFile
+            if (parentDir != null) {
+                textStore?.close()
+                textStore = null
+                val wrote = BookTextMmapStore.writeChaptersAtomically(parentDir, index.searchChapters.size) { idx ->
+                    index.searchChapters.getOrNull(idx)?.blocks?.firstOrNull()?.text.orEmpty()
+                }
+                if (wrote) {
+                    textStore = BookTextMmapStore.openReadOnly(parentDir, index.searchChapters.size)
+                }
+            }
             true
         }.getOrDefault(false)
     }
@@ -231,6 +286,8 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
     }
 
     override fun close() = synchronized(lock) {
+        runCatching { textStore?.close() }
+        textStore = null
         runCatching { database?.close() }
         database = null
     }

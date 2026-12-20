@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.util.LruCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.reader.BookTextMmapStore
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
@@ -64,6 +66,7 @@ import com.omnitrack.app.data.reader.ReaderSearchDirection
 import com.omnitrack.app.data.reader.ReaderSearchEngine
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.SearchableChapter
 import com.omnitrack.app.data.reader.SearchableChapterBlock
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +92,8 @@ fun ReaderSearchScreen(
     onDismiss: () -> Unit,
     onJumpToMatchWithContext: ((ReaderSearchMatch, List<ReaderSearchMatch>, String) -> Unit)? = null,
     onJumpToMatchWithOptions: ((ReaderSearchMatch, List<ReaderSearchMatch>, String, Boolean, Boolean) -> Unit)? = null,
+    onJumpToSearchHitTable: ((hitIndex: Int, table: SearchHitTable, query: String, caseSensitive: Boolean, wholeWord: Boolean, totalChapters: Int, titles: List<String>) -> Unit)? = null,
+    textMmapStore: BookTextMmapStore? = null,
     onQueryFtsCandidates: (suspend (String) -> Set<Int>?)? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     currentChapter: ParsedChapterContent? = null,
@@ -100,7 +105,15 @@ fun ReaderSearchScreen(
     var wholeWord by remember { mutableStateOf(false) }
     var showHistoryView by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
-    var matches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
+    var hitTable by remember { mutableStateOf<SearchHitTable?>(null) }
+    var fallbackMatches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
+    val snippetCache = remember { LruCache<Int, ReaderSearchMatch>(96) }
+    val chapterTextCache = remember {
+        object : LruCache<Int, String>(2 * 1024 * 1024) {
+            override fun sizeOf(key: Int, value: String): Int = (value.length * 2).coerceAtLeast(1)
+        }
+    }
+    var snippetCacheVersion by remember { mutableStateOf(0) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val resultsListState = rememberLazyListState()
@@ -112,38 +125,62 @@ fun ReaderSearchScreen(
         runCatching { keyboardController?.show() }
     }
 
-    var searchableChaptersWithRules by remember { mutableStateOf<List<SearchableChapter>?>(null) }
-    LaunchedEffect(bookIndex, compiledReplaceRules) {
-        val idx = bookIndex
-        if (idx == null || compiledReplaceRules.isEmpty()) {
-            searchableChaptersWithRules = null
-            return@LaunchedEffect
-        }
-        searchableChaptersWithRules = withContext(Dispatchers.Default) {
-            idx.searchChapters.map { ch ->
-                ch.copy(
-                    blocks = ch.blocks.map { blk ->
-                        blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
-                    }
-                )
-            }
-        }
-    }
-
-    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapter, currentChapterIndex, searchableChaptersWithRules, compiledReplaceRules) {
+    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, textMmapStore, currentChapter, currentChapterIndex, compiledReplaceRules) {
         val q = query.trim()
         val idx = bookIndex
+        snippetCache.evictAll()
+        snippetCacheVersion++
         if (q.isEmpty()) {
             isSearching = false
-            matches = emptyList()
+            hitTable = null
+            fallbackMatches = emptyList()
             return@LaunchedEffect
         }
         isSearching = true
         try {
             kotlinx.coroutines.delay(if (q.length == 1) 180L else 80L)
-            val baseChapters = if (idx != null && idx.totalChars > 0) {
+            if (textMmapStore != null && idx != null && idx.totalChars > 0) {
+                val foundTable = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val ftsCandidates = if (
+                            wholeWord &&
+                            compiledReplaceRules.isEmpty() &&
+                            onQueryFtsCandidates != null &&
+                            q.length >= 2
+                        ) {
+                            onQueryFtsCandidates(q)
+                        } else null
+                        ReaderSearchEngine.searchMapped(
+                            store = textMmapStore,
+                            query = q,
+                            currentChapterIndex = currentChapterIndex,
+                            direction = direction,
+                            caseSensitive = caseSensitive,
+                            wholeWord = wholeWord,
+                            compiledReplaceRules = compiledReplaceRules,
+                            candidateChapterIndices = ftsCandidates,
+                            maxStoredHits = SearchHitTable.MAX_STORED_HITS,
+                            isCancelled = { !coroutineContext.isActive }
+                        )
+                    }.getOrDefault(SearchHitTable(16))
+                }
+                if (coroutineContext.isActive) {
+                    hitTable = foundTable
+                    fallbackMatches = emptyList()
+                }
+                return@LaunchedEffect
+            }
+
+            // Fallback when mmap store is not yet ready (current chapter or legacy in-memory chapters)
+            val baseChapters = if (idx != null && idx.searchChapters.isNotEmpty()) {
                 if (compiledReplaceRules.isEmpty()) idx.searchChapters
-                else searchableChaptersWithRules ?: idx.searchChapters
+                else idx.searchChapters.map { ch ->
+                    ch.copy(
+                        blocks = ch.blocks.map { blk ->
+                            blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
+                        }
+                    )
+                }
             } else if (currentChapter != null) {
                 val fallbackText = buildString {
                     currentChapter.blocks.forEach { blk ->
@@ -160,7 +197,8 @@ fun ReaderSearchScreen(
                     }
                 }
                 if (fallbackText.isBlank()) {
-                    matches = emptyList()
+                    hitTable = null
+                    fallbackMatches = emptyList()
                     return@LaunchedEffect
                 }
                 listOf(
@@ -171,12 +209,12 @@ fun ReaderSearchScreen(
                     )
                 )
             } else {
-                matches = emptyList()
+                hitTable = null
+                fallbackMatches = emptyList()
                 return@LaunchedEffect
             }
             val found = withContext(Dispatchers.Default) {
                 runCatching {
-                    // Use on-disk SQLite FTS4 to narrow whole-word searches across 1,000+ chapters in ~1–3ms
                     val ftsCandidates = if (
                         wholeWord &&
                         compiledReplaceRules.isEmpty() &&
@@ -202,12 +240,59 @@ fun ReaderSearchScreen(
                 }.getOrDefault(emptyList())
             }
             if (coroutineContext.isActive) {
-                matches = found
+                hitTable = null
+                fallbackMatches = found
             }
         } finally {
             if (coroutineContext.isActive) {
                 isSearching = false
             }
+        }
+    }
+
+    // Lazily load visible snippets on Dispatchers.IO (never inside composition!)
+    val activeHitTable = hitTable
+    val totalStoredRows = activeHitTable?.size ?: fallbackMatches.size
+    val totalDisplayMatches = activeHitTable?.totalMatchCount ?: fallbackMatches.size
+    LaunchedEffect(activeHitTable, resultsListState.firstVisibleItemIndex, resultsListState.layoutInfo.visibleItemsInfo.size, compiledReplaceRules) {
+        val tbl = activeHitTable ?: return@LaunchedEffect
+        val store = textMmapStore ?: return@LaunchedEffect
+        if (tbl.size == 0) return@LaunchedEffect
+        val first = (resultsListState.firstVisibleItemIndex - 6).coerceAtLeast(0)
+        val count = resultsListState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(16)
+        val last = (resultsListState.firstVisibleItemIndex + count + 12).coerceAtMost(tbl.size - 1)
+        val titles = bookIndex?.chapterTitles.orEmpty()
+        val totalCh = store.chapterCount.coerceAtLeast(1)
+        val newlyLoaded = withContext(Dispatchers.IO) {
+            var added = 0
+            for (rowIdx in first..last) {
+                if (!coroutineContext.isActive) break
+                if (snippetCache.get(rowIdx) != null) continue
+                val chIdx = tbl.chapterIndices[rowIdx]
+                var chText = chapterTextCache.get(chIdx)
+                if (chText == null) {
+                    val raw = store.readChapterText(chIdx)
+                    chText = if (compiledReplaceRules.isNotEmpty()) ReaderTextReplacer.apply(raw, compiledReplaceRules) else raw
+                    chapterTextCache.put(chIdx, chText)
+                }
+                val title = titles.getOrNull(chIdx)?.takeIf { it.isNotBlank() } ?: "Chapter ${chIdx + 1}"
+                val match = ReaderSearchEngine.buildMatchFromChapterText(
+                    chapterIndex = chIdx,
+                    chapterTitle = title,
+                    text = chText,
+                    charStart = tbl.charStarts[rowIdx],
+                    charEnd = tbl.charEnds[rowIdx],
+                    totalChapters = totalCh,
+                    isAhead = tbl.isAheadAt(rowIdx),
+                    occurrenceInChapter = tbl.occurrencesInChapter[rowIdx]
+                )
+                snippetCache.put(rowIdx, match)
+                added++
+            }
+            added
+        }
+        if (newlyLoaded > 0 && coroutineContext.isActive) {
+            snippetCacheVersion++
         }
     }
 
@@ -438,7 +523,8 @@ fun ReaderSearchScreen(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
 
                 if (query.isNotBlank()) {
-                    val countFormatted = if (matches.size >= 50_000) "50,000+" else numberFmt.format(matches.size)
+                    val countFormatted = numberFmt.format(totalDisplayMatches)
+                    val isTruncated = activeHitTable?.isTruncated == true
                     val statusLabel = when {
                         isSearching -> if (bookIndex == null && indexProgress.second > 0) {
                             "Searching… (indexing ${indexProgress.first}/${indexProgress.second})"
@@ -446,7 +532,7 @@ fun ReaderSearchScreen(
                             "Searching…"
                         }
                         bookIndex == null -> {
-                            if (matches.isNotEmpty()) {
+                            if (totalStoredRows > 0) {
                                 "$countFormatted matches in current chapter (indexing ${indexProgress.first}/${indexProgress.second}…)"
                             } else if (indexProgress.second > 0) {
                                 "Indexing book (${indexProgress.first}/${indexProgress.second})…"
@@ -454,6 +540,7 @@ fun ReaderSearchScreen(
                                 "Indexing book…"
                             }
                         }
+                        isTruncated -> "$countFormatted matches (first ${numberFmt.format(totalStoredRows)} browsable)"
                         else -> "$countFormatted matches"
                     }
                     Row(
@@ -482,60 +569,125 @@ fun ReaderSearchScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(end = 12.dp, bottom = 24.dp)
                     ) {
-                        items(matches) { match ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val cleanQ = query.trim()
-                                        if (cleanQ.isNotBlank()) onAddSearchHistory(cleanQ)
-                                        if (onJumpToMatchWithOptions != null) {
-                                            onJumpToMatchWithOptions(match, matches, cleanQ, caseSensitive, wholeWord)
-                                        } else if (onJumpToMatchWithContext != null) {
-                                            onJumpToMatchWithContext(match, matches, cleanQ)
-                                        } else {
-                                            onJumpToMatch(match)
+                        if (activeHitTable != null) {
+                            items(count = activeHitTable.size, key = { it }) { rowIdx ->
+                                val _ver = snippetCacheVersion
+                                val cached = snippetCache.get(rowIdx)
+                                val chIdx = activeHitTable.chapterIndices[rowIdx]
+                                val fallbackTitle = bookIndex?.chapterTitles?.getOrNull(chIdx)
+                                    ?.takeIf { it.isNotBlank() } ?: "Chapter ${chIdx + 1}"
+                                val pct = activeHitTable.progressPercentAt(rowIdx, textMmapStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1)).toInt()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val cleanQ = query.trim()
+                                            if (cleanQ.isNotBlank()) onAddSearchHistory(cleanQ)
+                                            if (onJumpToSearchHitTable != null) {
+                                                onJumpToSearchHitTable(
+                                                    rowIdx,
+                                                    activeHitTable,
+                                                    cleanQ,
+                                                    caseSensitive,
+                                                    wholeWord,
+                                                    textMmapStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1),
+                                                    bookIndex?.chapterTitles.orEmpty()
+                                                )
+                                            } else if (cached != null) {
+                                                onJumpToMatch(cached)
+                                            }
+                                            onDismiss()
                                         }
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 18.dp, vertical = 12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(horizontal = 18.dp, vertical = 12.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = cached?.chapterTitle ?: fallbackTitle,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "$pct%",
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = match.chapterTitle,
-                                        color = Color.White,
+                                        text = cached?.snippet ?: "Loading preview…",
+                                        color = Color.White.copy(alpha = if (cached != null) 0.9f else 0.55f),
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "${match.progressPercent.toInt()}%",
-                                        color = Color.White.copy(alpha = 0.8f),
-                                        fontSize = 12.sp
+                                        lineHeight = 19.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = match.snippet,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                             }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        } else {
+                            items(fallbackMatches) { match ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val cleanQ = query.trim()
+                                            if (cleanQ.isNotBlank()) onAddSearchHistory(cleanQ)
+                                            if (onJumpToMatchWithOptions != null) {
+                                                onJumpToMatchWithOptions(match, fallbackMatches, cleanQ, caseSensitive, wholeWord)
+                                            } else if (onJumpToMatchWithContext != null) {
+                                                onJumpToMatchWithContext(match, fallbackMatches, cleanQ)
+                                            } else {
+                                                onJumpToMatch(match)
+                                            }
+                                            onDismiss()
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = match.chapterTitle,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "${match.progressPercent.toInt()}%",
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = match.snippet,
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            }
                         }
                     }
                     ReaderListFastScrollbar(
                         listState = resultsListState,
-                        totalItems = matches.size,
+                        totalItems = totalStoredRows,
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
                 }

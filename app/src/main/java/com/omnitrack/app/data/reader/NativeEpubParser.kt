@@ -175,8 +175,9 @@ data class EpubBookIndex(
     val totalChars: Int,
     val chapterWordCounts: IntArray,
     val chapterCharCounts: IntArray,
-    val searchChapters: List<SearchableChapter>,
-    val illustrations: List<EpubIllustration>
+    val searchChapters: List<SearchableChapter> = emptyList(),
+    val illustrations: List<EpubIllustration>,
+    val chapterTitles: List<String> = searchChapters.map { it.chapterTitle }
 )
 
 data class EpubChapterMeta(

@@ -104,6 +104,18 @@ class EpubBookSession internal constructor(
 
     fun getCachedIndex(): EpubBookIndex? = cachedIndex
 
+    fun getTextMmapStore(): BookTextMmapStore? = searchStore.getTextStore()
+
+    suspend fun readChapterPlainText(chapterIndex: Int): String = withContext(Dispatchers.IO) {
+        searchStore.readChapterPlainText(chapterIndex)
+    }
+
+    fun getChapterTitleForSearch(chapterIndex: Int): String =
+        cachedIndex?.chapterTitles?.getOrNull(chapterIndex)
+            ?.takeIf { it.isNotBlank() }
+            ?: chapters.getOrNull(chapterIndex)?.title
+            ?: "Chapter ${chapterIndex + 1}"
+
     suspend fun queryFtsCandidateChapters(query: String): Set<Int>? = withContext(Dispatchers.IO) {
         searchStore.queryFtsCandidateChapters(query)
     }
@@ -379,18 +391,24 @@ class EpubBookSession internal constructor(
             }
             _illustrationsFlow.value = stableIllustrations
 
-            val index = EpubBookIndex(
+            val fullIndex = EpubBookIndex(
                 totalWords = totalWords,
                 totalChars = totalChars,
                 chapterWordCounts = wordCounts,
                 chapterCharCounts = charCounts,
                 searchChapters = searchList,
-                illustrations = stableIllustrations
+                illustrations = stableIllustrations,
+                chapterTitles = searchList.map { it.chapterTitle }
             )
-            cachedIndex = index
-            // Persist to SQLite FTS4 cache once so every future open & search is near-instant
-            runCatching { searchStore.saveIndex(fileSizeBytes, index) }
-            index
+            // Persist to SQLite FTS4 + flat mmap'd book_text_v1.bin once, then drop raw chapter strings from Java heap!
+            val saved = runCatching { searchStore.saveIndex(fileSizeBytes, fullIndex) }.getOrDefault(false)
+            val lightweightIndex = if (saved && searchStore.getTextStore() != null) {
+                fullIndex.copy(searchChapters = emptyList())
+            } else {
+                fullIndex
+            }
+            cachedIndex = lightweightIndex
+            lightweightIndex
         }
     }
 

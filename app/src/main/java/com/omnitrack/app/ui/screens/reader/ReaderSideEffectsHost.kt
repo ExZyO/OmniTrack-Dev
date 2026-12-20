@@ -284,27 +284,32 @@ fun ReaderSideEffectsHost(
                     .distinct()
                     .take(3)
                 if (cleaned.isEmpty()) return null
-                // Check origCh, origCh + 1, origCh - 1 first for instant off-by-1 repair
-                val nearby = listOf(origCh, origCh + 1, origCh - 1).filter { it in idx.searchChapters.indices }.distinct()
-                for (candCh in nearby) {
-                    val ch = idx.searchChapters.getOrNull(candCh) ?: continue
-                    if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
-                        return candCh
+                val mmap = s.getTextMmapStore()
+                val totalCh = mmap?.chapterCount ?: idx.searchChapters.size
+                if (totalCh <= 0) return null
+
+                fun chapterMatches(candCh: Int): Boolean {
+                    val normText = if (mmap != null) {
+                        ReaderAnnotationLocator.normalizeForProbeMatch(mmap.readChapterText(candCh)).lowercase(Locale.ROOT)
+                    } else {
+                        idx.searchChapters.getOrNull(candCh)?.blocks?.firstOrNull()?.probeNormalizedLower().orEmpty()
                     }
+                    return normText.isNotEmpty() && cleaned.any { p -> normText.contains(p) }
+                }
+
+                // Check origCh, origCh + 1, origCh - 1 first for instant off-by-1 repair
+                val nearby = listOf(origCh, origCh + 1, origCh - 1).filter { it in 0 until totalCh }.distinct()
+                for (candCh in nearby) {
+                    if (chapterMatches(candCh)) return candCh
                 }
                 val ftsHits = s.queryFtsCandidateChapters(cleaned.first())
                 if (!ftsHits.isNullOrEmpty()) {
                     for (candCh in ftsHits.sortedBy { abs(it - origCh) }.take(8)) {
-                        val ch = idx.searchChapters.getOrNull(candCh) ?: continue
-                        if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
-                            return candCh
-                        }
+                        if (chapterMatches(candCh)) return candCh
                     }
                 }
-                for (ch in idx.searchChapters) {
-                    if (ch.blocks.any { blk -> cleaned.any { p -> blk.probeNormalizedLower().contains(p) } }) {
-                        return ch.chapterIndex
-                    }
+                for (candCh in 0 until totalCh) {
+                    if (chapterMatches(candCh)) return candCh
                 }
                 return null
             }
