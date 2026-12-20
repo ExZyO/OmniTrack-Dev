@@ -1266,4 +1266,55 @@ class ReaderEngineRulesTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun ttsBufferPolicy_andDiskCacheLruAndKeys() {
+        val policy = com.omnitrack.app.data.reader.tts.ReaderTtsBufferPolicy
+        // 1. Short lines expand well past 12 chunks to hit >= 4,000 chars ahead (clamped at chapter end)
+        val shortLines = IntArray(40) { 100 }
+        val aheadEnd = policy.computeAheadWindowEnd(playIdx = 2, segmentCharLengths = shortLines)
+        assertTrue(aheadEnd >= 14) // >= 12 chunks AND ~4,000 chars -> index ~39
+        assertEquals(39, policy.computeAheadWindowEnd(playIdx = 38, segmentCharLengths = shortLines))
+
+        // 2. Prev window protects ~2,000 chars back
+        val prevStart = policy.computePrevWindowStart(playIdx = 25, segmentCharLengths = shortLines)
+        assertEquals(5, prevStart)
+
+        // 3. Eviction always drops furthest key outside protected prev..ahead window first
+        val victim = policy.pickEvictionKey(
+            keys = listOf(0, 5, 10, 12, 20, 35, 39),
+            playIdx = 12,
+            protectedStart = 5,
+            protectedEnd = 35
+        )
+        assertEquals(39, victim)
+
+        // 4. Disk cache keys separate voice, speed, and pitch cleanly
+        val k1 = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache.buildCacheKey("en-US-AndrewMultilingualNeural", 10, 10, "Hello world")
+        val k2 = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache.buildCacheKey("en-US-AndrewMultilingualNeural", 15, 10, "Hello world")
+        val k3 = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache.buildCacheKey("en-US-AndrewMultilingualNeural", 10, 12, "Hello world")
+        val k4 = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache.buildCacheKey("en-US-AvaNeural", 10, 10, "Hello world")
+        assertTrue(setOf(k1, k2, k3, k4).size == 4)
+
+        // 5. Disk LRU evicts oldest entry when exceeding maxBytes and preserves word timings
+        val tmpDir = kotlin.io.path.createTempDirectory("ot_tts_cache").toFile()
+        try {
+            val cache = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache(tmpDir, maxBytes = 2_500L)
+            val timings = listOf(com.omnitrack.app.data.reader.tts.TtsWordTiming("Hello", 120L, 250L))
+            val payload = ByteArray(1_000) { it.toByte() }
+            cache.put(k1, payload, timings)
+            cache.put(k2, payload, timings)
+            // Access k1 so k2 becomes the oldest
+            assertNotNull(cache.get(k1))
+            cache.put(k3, payload, timings)
+            assertNull(cache.get(k2)) // evicted
+            val hit1 = cache.get(k1)
+            assertNotNull(hit1)
+            assertEquals(1_000, hit1!!.mp3Bytes.size)
+            assertEquals("Hello", hit1.wordTimings.first().text)
+            assertEquals(120L, hit1.wordTimings.first().offsetMs)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

@@ -253,7 +253,12 @@ fun ReaderTtsOverlayDock(
             val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
             "${mins}m timer"
         }
-        settings.ttsEngine == "EDGE" && ttsState.bufferedAhead > 0 -> "Buffered ${ttsState.bufferedAhead}/6"
+        settings.ttsEngine == "EDGE" && (ttsState.bufferedAhead > 0 || ttsState.bufferedAheadSeconds > 0) -> {
+            val sec = ttsState.bufferedAheadSeconds
+            val timeStr = if (sec >= 60) "${sec / 60}m ${sec % 60}s" else "${sec}s"
+            val target = ttsState.bufferedTarget.coerceAtLeast(ttsState.bufferedAhead)
+            if (target > 0) "Buffered ${ttsState.bufferedAhead}/$target · $timeStr" else "Buffered $timeStr"
+        }
         else -> ""
     }
 

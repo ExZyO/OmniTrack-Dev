@@ -14,6 +14,7 @@ import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.util.AppLogger
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +43,9 @@ data class ReaderTtsUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val bufferedAhead: Int = 0,
+    val bufferedTarget: Int = 0,
+    val bufferedAheadSeconds: Int = 0,
+    val bufferedPagesAhead: Float = 0f,
     val currentSegment: TtsSegment? = null,
     val activeWordStartInBlock: Int = -1,
     val activeWordEndInBlock: Int = -1,
@@ -51,13 +55,85 @@ data class ReaderTtsUiState(
     val isPreviewLoading: Boolean = false
 )
 
+internal data class RawEdgeChunk(
+    val mp3Bytes: ByteArray,
+    val wordTimings: List<TtsWordTiming>,
+    val estDurationSec: Float
+)
+
 private data class DecodedEdgeChunk(
     val pcm: ShortArray,
     val sampleRate: Int,
     val channelCount: Int,
     val wordTimings: List<TtsWordTiming>,
     val leadingTrimmedMs: Long
-)
+) {
+    val byteSize: Long
+        get() = pcm.size.toLong() * 2L
+}
+
+/**
+ * Pure JVM-testable window & byte-budget helper for the 3-tier Edge-TTS buffer.
+ */
+object ReaderTtsBufferPolicy {
+    const val MAX_RAM_MP3_BYTES = 6L * 1024L * 1024L // 6 MB (~16 min @ 48 kbps)
+    const val MAX_RAM_PCM_BYTES = 3L * 1024L * 1024L // 3 MB active PCM window
+    const val MIN_AHEAD_CHUNKS = 12
+    const val MAX_AHEAD_CHUNKS = 48
+    const val MIN_AHEAD_CHARS = 4_000
+    const val PREV_PAGE_CHARS = 2_000
+    const val BYTES_PER_SEC_48KBPS = 6_000f
+
+    fun computeAheadWindowEnd(playIdx: Int, segmentCharLengths: IntArray): Int {
+        if (segmentCharLengths.isEmpty()) return 0
+        val last = segmentCharLengths.lastIndex
+        val safePlay = playIdx.coerceIn(0, last)
+        if (safePlay >= last) return last
+        val minEnd = (safePlay + MIN_AHEAD_CHUNKS).coerceAtMost(last)
+        val maxEnd = (safePlay + MAX_AHEAD_CHUNKS).coerceAtMost(last)
+        var chars = 0
+        var end = minEnd
+        for (i in (safePlay + 1)..maxEnd) {
+            chars += segmentCharLengths[i]
+            end = i
+            if (i >= minEnd && chars >= MIN_AHEAD_CHARS) break
+        }
+        return end
+    }
+
+    fun computePrevWindowStart(playIdx: Int, segmentCharLengths: IntArray): Int {
+        if (segmentCharLengths.isEmpty()) return 0
+        val safePlay = playIdx.coerceIn(0, segmentCharLengths.lastIndex)
+        var chars = 0
+        var start = safePlay
+        for (i in (safePlay - 1) downTo 0) {
+            chars += segmentCharLengths[i]
+            start = i
+            if (chars >= PREV_PAGE_CHARS) break
+        }
+        return start
+    }
+
+    fun <T> pickEvictionKey(
+        keys: Collection<Int>,
+        playIdx: Int,
+        protectedStart: Int,
+        protectedEnd: Int
+    ): Int? {
+        if (keys.isEmpty()) return null
+        val outside = keys.filter { it < protectedStart || it > protectedEnd }
+        val pool = outside.ifEmpty { keys }
+        return pool.maxByOrNull { kotlin.math.abs(it - playIdx) }
+    }
+
+    fun estimateDurationSec(mp3ByteLength: Int, fallbackTextLength: Int = 0): Float {
+        return if (mp3ByteLength > 0) {
+            mp3ByteLength / BYTES_PER_SEC_48KBPS
+        } else {
+            (fallbackTextLength / 15f).coerceAtLeast(0.4f)
+        }
+    }
+}
 
 /**
  * Unified Read Aloud controller orchestrating both Built-in Zero-Delay Edge-TTS
@@ -90,11 +166,16 @@ class ReaderTtsController(
     private var wasPlayingBeforeScrub = false
     private var scrubStartSegIndex = 0
 
-    // Edge-TTS zero-gap pipeline (4-way parallel deduplicated 6-chunk lookahead)
+    // 3-Tier Edge-TTS cache: 6 MB RAM MP3 (~16 min) + 3 MB active PCM window + 50 MB Disk LRU (~2+ hrs)
     private val pcmPlayer = PcmAudioPlayer()
-    private val edgeChunkCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
-    private val inFlightChunks = ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>()
+    private val diskCache = TtsEdgeDiskCache(File(appContext.cacheDir, "tts_edge"))
+    private val edgeMp3Cache = ConcurrentHashMap<Int, RawEdgeChunk>()
+    private val edgePcmCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
+    private val inFlightMp3 = ConcurrentHashMap<Int, Deferred<RawEdgeChunk?>>()
+    private val inFlightDecode = ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>()
     private val prefetchSemaphore = Semaphore(6)
+    private val decodeSemaphore = Semaphore(1)
+    private var prosodyDebounceJob: Job? = null
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var previewJob: Job? = null
@@ -176,6 +257,8 @@ class ReaderTtsController(
             currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
             pausedFlag.set(false)
             beginPlaybackAtCurrentSegment()
+        } else {
+            refreshBufferTelemetry(currentSegIndex)
         }
     }
 
@@ -215,10 +298,26 @@ class ReaderTtsController(
             return
         }
 
-        if (nextSettings.ttsEngine == "EDGE" && (voiceChanged || prosodyChanged)) {
+        if (nextSettings.ttsEngine == "EDGE" && voiceChanged) {
+            prosodyDebounceJob?.cancel()
             clearEdgeBuffers()
             if (_uiState.value.isPlaying) {
                 beginPlaybackAtCurrentSegment()
+            } else {
+                refreshBufferTelemetry(currentSegIndex)
+            }
+        } else if (nextSettings.ttsEngine == "EDGE" && prosodyChanged) {
+            // Debounce speed/pitch slider drags (300ms) so dragging never thrashes RAM cache or sockets.
+            // Disk cache stays completely intact because its SHA-256 key includes speed & pitch.
+            prosodyDebounceJob?.cancel()
+            prosodyDebounceJob = scope.launch {
+                delay(300L)
+                clearEdgeBuffers()
+                if (_uiState.value.isPlaying) {
+                    beginPlaybackAtCurrentSegment()
+                } else {
+                    refreshBufferTelemetry(currentSegIndex)
+                }
             }
         } else if (nextSettings.ttsEngine == "SYSTEM" && prosodyChanged) {
             applySystemTtsProsody()
@@ -415,9 +514,12 @@ class ReaderTtsController(
     }
 
     private fun clearEdgeBuffers() {
-        inFlightChunks.values.forEach { it.cancel() }
-        inFlightChunks.clear()
-        edgeChunkCache.clear()
+        inFlightMp3.values.forEach { it.cancel() }
+        inFlightMp3.clear()
+        inFlightDecode.values.forEach { it.cancel() }
+        inFlightDecode.clear()
+        edgeMp3Cache.clear()
+        edgePcmCache.clear()
     }
 
     fun stopPreview() {
@@ -543,12 +645,16 @@ class ReaderTtsController(
     }
 
     private fun stopActiveEngineOnly() {
+        prosodyDebounceJob?.cancel()
+        prosodyDebounceJob = null
         edgePlaybackJob?.cancel()
         edgePlaybackJob = null
         edgePrefetchJob?.cancel()
         edgePrefetchJob = null
-        inFlightChunks.values.forEach { it.cancel() }
-        inFlightChunks.clear()
+        inFlightMp3.values.forEach { it.cancel() }
+        inFlightMp3.clear()
+        inFlightDecode.values.forEach { it.cancel() }
+        inFlightDecode.clear()
         systemNextJob?.cancel()
         systemNextJob = null
         pcmPlayer.flush()
@@ -581,38 +687,106 @@ class ReaderTtsController(
         }
     }
 
-    private fun computePrefetchWindowEnd(playIdx: Int): Int {
-        if (segments.isEmpty()) return 0
-        val minEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
-        val maxEnd = (playIdx + 18).coerceAtMost(segments.lastIndex)
-        var end = minEnd
-        var chars = 0
-        for (i in (playIdx + 1)..maxEnd) {
-            chars += segments[i].speakText.length
-            if (i >= minEnd && chars >= 1800) {
-                end = i
-                break
-            }
-            end = i
+    private fun segmentLengthsArray(): IntArray =
+        IntArray(segments.size) { segments[it].speakText.length }
+
+    private fun computePrefetchWindowEnd(playIdx: Int): Int =
+        ReaderTtsBufferPolicy.computeAheadWindowEnd(playIdx, segmentLengthsArray())
+
+    private fun computePrevWindowStart(playIdx: Int): Int =
+        ReaderTtsBufferPolicy.computePrevWindowStart(playIdx, segmentLengthsArray())
+
+    private fun refreshBufferTelemetry(playIdx: Int) {
+        if (segments.isEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                bufferedAhead = 0,
+                bufferedTarget = 0,
+                bufferedAheadSeconds = 0,
+                bufferedPagesAhead = 0f
+            )
+            return
         }
-        return end
+        val lens = segmentLengthsArray()
+        val safePlay = playIdx.coerceIn(0, segments.lastIndex)
+        val winEnd = ReaderTtsBufferPolicy.computeAheadWindowEnd(safePlay, lens)
+        val target = (winEnd - safePlay).coerceAtLeast(0)
+        var aheadCount = 0
+        var aheadSec = 0f
+        for (i in (safePlay + 1)..winEnd) {
+            val raw = edgeMp3Cache[i]
+            if (raw != null) {
+                aheadCount++
+                aheadSec += raw.estDurationSec
+            }
+        }
+        _uiState.value = _uiState.value.copy(
+            bufferedAhead = aheadCount,
+            bufferedTarget = target,
+            bufferedAheadSeconds = aheadSec.toInt(),
+            bufferedPagesAhead = aheadSec / 60f
+        )
     }
 
-    private fun getOrStartChunkFetch(
+    private fun trimMp3CacheToBudget(playIdx: Int, prevStart: Int, winEnd: Int) {
+        var total = edgeMp3Cache.values.sumOf { it.mp3Bytes.size.toLong() }
+        while (total > ReaderTtsBufferPolicy.MAX_RAM_MP3_BYTES && edgeMp3Cache.size > 2) {
+            val victim = ReaderTtsBufferPolicy.pickEvictionKey(edgeMp3Cache.keys, playIdx, prevStart, winEnd) ?: break
+            val removed = edgeMp3Cache.remove(victim) ?: break
+            total -= removed.mp3Bytes.size.toLong()
+        }
+    }
+
+    private fun trimPcmCacheToBudget(playIdx: Int) {
+        val protectStart = (playIdx - 1).coerceAtLeast(0)
+        val protectEnd = (playIdx + 2).coerceAtMost((segments.size - 1).coerceAtLeast(0))
+        var total = edgePcmCache.values.sumOf { it.byteSize }
+        while (total > ReaderTtsBufferPolicy.MAX_RAM_PCM_BYTES && edgePcmCache.size > 1) {
+            val victim = ReaderTtsBufferPolicy.pickEvictionKey(edgePcmCache.keys, playIdx, protectStart, protectEnd) ?: break
+            val removed = edgePcmCache.remove(victim) ?: break
+            total -= removed.byteSize
+        }
+    }
+
+    private fun cancelStaleInFlight(prevStart: Int, winEnd: Int) {
+        inFlightMp3.entries.removeIf { (k, job) ->
+            if (k < prevStart || k > winEnd) {
+                job.cancel()
+                true
+            } else false
+        }
+    }
+
+    private fun getOrStartMp3Fetch(
         idx: Int,
         gen: Int,
         targetVoice: String,
         targetSpeed: Int,
         targetPitch: Int
-    ): Deferred<DecodedEdgeChunk?> {
-        edgeChunkCache[idx]?.let { return CompletableDeferred(it) }
-        return inFlightChunks.computeIfAbsent(idx) {
+    ): Deferred<RawEdgeChunk?> {
+        edgeMp3Cache[idx]?.let { return CompletableDeferred(it) }
+        return inFlightMp3.computeIfAbsent(idx) {
             scope.async(Dispatchers.IO) {
                 try {
+                    val seg = segments.getOrNull(idx) ?: return@async null
+                    val cacheKey = TtsEdgeDiskCache.buildCacheKey(targetVoice, targetSpeed, targetPitch, seg.speakText)
+                    // Tier 3: Check 50 MB LRU disk cache BEFORE touching the network!
+                    val diskHit = diskCache.get(cacheKey)
+                    if (diskHit != null) {
+                        if (generation.get() != gen) return@async null
+                        val raw = RawEdgeChunk(
+                            mp3Bytes = diskHit.mp3Bytes,
+                            wordTimings = diskHit.wordTimings,
+                            estDurationSec = ReaderTtsBufferPolicy.estimateDurationSec(diskHit.mp3Bytes.size, seg.speakText.length)
+                        )
+                        edgeMp3Cache[idx] = raw
+                        refreshBufferTelemetry(currentSegIndex)
+                        AppLogger.d("ReaderTTS", "TTS chunk #$idx DISK HIT (${diskHit.mp3Bytes.size}B)")
+                        return@async raw
+                    }
+
                     prefetchSemaphore.withPermit {
                         if (generation.get() != gen) return@withPermit null
-                        edgeChunkCache[idx]?.let { return@withPermit it }
-                        val seg = segments.getOrNull(idx) ?: return@withPermit null
+                        edgeMp3Cache[idx]?.let { return@withPermit it }
                         val t0 = System.currentTimeMillis()
                         val synth = runCatching {
                             EdgeTtsClient.synthesize(
@@ -625,8 +799,49 @@ class ReaderTtsController(
                             AppLogger.w("ReaderTTS", "TTS chunk #$idx synth failed: ${err.message}")
                         }.getOrNull() ?: return@withPermit null
                         val synthMs = System.currentTimeMillis() - t0
+                        if (generation.get() != gen) return@withPermit null
+                        val raw = RawEdgeChunk(
+                            mp3Bytes = synth.mp3Bytes,
+                            wordTimings = synth.wordTimings,
+                            estDurationSec = ReaderTtsBufferPolicy.estimateDurationSec(synth.mp3Bytes.size, seg.speakText.length)
+                        )
+                        edgeMp3Cache[idx] = raw
+                        diskCache.put(cacheKey, synth.mp3Bytes, synth.wordTimings)
+                        refreshBufferTelemetry(currentSegIndex)
+                        AppLogger.d("ReaderTTS", "TTS chunk #$idx synth ready (${synthMs}ms, mp3=${synth.mp3Bytes.size}B, words=${synth.wordTimings.size})")
+                        raw
+                    }
+                } finally {
+                    if (generation.get() == gen) inFlightMp3.remove(idx)
+                }
+            }
+        }
+    }
+
+    /**
+     * Tier 2: Lazily decodes MP3 -> trimmed PCM serialized behind `decodeSemaphore = Semaphore(1)`
+     * using the proven `MediaExtractor`/`MediaCodec` pipeline with full silence-trimming &
+     * word-timing parity.
+     */
+    private fun getOrStartDecode(
+        idx: Int,
+        gen: Int,
+        targetVoice: String,
+        targetSpeed: Int,
+        targetPitch: Int
+    ): Deferred<DecodedEdgeChunk?> {
+        edgePcmCache[idx]?.let { return CompletableDeferred(it) }
+        return inFlightDecode.computeIfAbsent(idx) {
+            scope.async(Dispatchers.IO) {
+                try {
+                    val raw = getOrStartMp3Fetch(idx, gen, targetVoice, targetSpeed, targetPitch).await()
+                        ?: return@async null
+                    if (generation.get() != gen) return@async null
+                    decodeSemaphore.withPermit {
+                        if (generation.get() != gen) return@withPermit null
+                        edgePcmCache[idx]?.let { return@withPermit it }
                         val tDec = System.currentTimeMillis()
-                        val decoded = PcmAudioPipeline.decodeMp3ToPcm(synth.mp3Bytes) ?: return@withPermit null
+                        val decoded = PcmAudioPipeline.decodeMp3ToPcm(raw.mp3Bytes) ?: return@withPermit null
                         val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
                         val decodeMs = System.currentTimeMillis() - tDec
                         if (generation.get() != gen) return@withPermit null
@@ -634,19 +849,16 @@ class ReaderTtsController(
                             pcm = trimmed.samples,
                             sampleRate = decoded.sampleRate,
                             channelCount = decoded.channelCount,
-                            wordTimings = synth.wordTimings,
+                            wordTimings = raw.wordTimings,
                             leadingTrimmedMs = trimmed.leadingTrimmedMs
                         )
-                        edgeChunkCache[idx] = chunk
-                        val playIdx = currentSegIndex
-                        val winEnd = computePrefetchWindowEnd(playIdx)
-                        val aheadCount = ((playIdx + 1)..winEnd).count { edgeChunkCache.containsKey(it) }
-                        _uiState.value = _uiState.value.copy(bufferedAhead = aheadCount)
-                        AppLogger.d("ReaderTTS", "TTS chunk #$idx ready (synth=${synthMs}ms, decode=${decodeMs}ms, pcm=${trimmed.samples.size}, words=${synth.wordTimings.size}, ahead=$aheadCount/${(winEnd - playIdx).coerceAtLeast(1)})")
+                        edgePcmCache[idx] = chunk
+                        trimPcmCacheToBudget(currentSegIndex)
+                        AppLogger.d("ReaderTTS", "TTS chunk #$idx PCM ready (${decodeMs}ms, pcm=${trimmed.samples.size})")
                         chunk
                     }
                 } finally {
-                    if (generation.get() == gen) inFlightChunks.remove(idx)
+                    if (generation.get() == gen) inFlightDecode.remove(idx)
                 }
             }
         }
@@ -657,21 +869,51 @@ class ReaderTtsController(
         val targetSpeed = settings.ttsSpeed
         val targetPitch = settings.ttsPitch
 
-        // Producer: launch up to 6 parallel deduplicated fetches keeping at least 6 chunks / 1,800 chars buffered ahead
+        // Producer: prioritized prefetch into 6 MB RAM MP3 cache + 3 MB active PCM window
         edgePrefetchJob = scope.launch(Dispatchers.IO) {
             while (isActive && generation.get() == gen) {
                 val playIdx = currentSegIndex
-                edgeChunkCache.keys.forEach { k ->
-                    if (k < playIdx - 4) edgeChunkCache.remove(k)
-                }
-                val windowEnd = computePrefetchWindowEnd(playIdx)
-                for (i in playIdx..windowEnd) {
+                val lens = segmentLengthsArray()
+                val winEnd = ReaderTtsBufferPolicy.computeAheadWindowEnd(playIdx, lens)
+                val prevStart = ReaderTtsBufferPolicy.computePrevWindowStart(playIdx, lens)
+                cancelStaleInFlight(prevStart, winEnd)
+                trimMp3CacheToBudget(playIdx, prevStart, winEnd)
+                trimPcmCacheToBudget(playIdx)
+
+                // Priority 1: playIdx -> playIdx + 3 (zero-underrun shield on short dialogue lines)
+                val criticalEnd = (playIdx + 3).coerceAtMost(winEnd)
+                for (i in playIdx..criticalEnd) {
                     if (generation.get() != gen || !isActive) break
-                    if (!edgeChunkCache.containsKey(i) && !inFlightChunks.containsKey(i)) {
-                        getOrStartChunkFetch(i, gen, targetVoice, targetSpeed, targetPitch)
+                    if (!edgeMp3Cache.containsKey(i) && !inFlightMp3.containsKey(i)) {
+                        getOrStartMp3Fetch(i, gen, targetVoice, targetSpeed, targetPitch)
                     }
                 }
-                delay(80L)
+                // Keep Tier 2 active PCM window decoded ahead for [playIdx .. playIdx + 2]
+                val pcmEnd = (playIdx + 2).coerceAtMost(winEnd)
+                for (i in playIdx..pcmEnd) {
+                    if (generation.get() != gen || !isActive) break
+                    if (edgeMp3Cache.containsKey(i) && !edgePcmCache.containsKey(i) && !inFlightDecode.containsKey(i)) {
+                        getOrStartDecode(i, gen, targetVoice, targetSpeed, targetPitch)
+                    }
+                }
+                // Priority 2: remaining ahead window (~12+ chunks / 4,000+ chars)
+                for (i in (criticalEnd + 1)..winEnd) {
+                    if (generation.get() != gen || !isActive) break
+                    if (!edgeMp3Cache.containsKey(i) && !inFlightMp3.containsKey(i)) {
+                        getOrStartMp3Fetch(i, gen, targetVoice, targetSpeed, targetPitch)
+                    }
+                }
+                // Priority 3: backfill missing previous-page chunks only once >= 6 ahead are buffered
+                val aheadReady = ((playIdx + 1)..winEnd).count { edgeMp3Cache.containsKey(it) }
+                if (aheadReady >= 6 || winEnd == playIdx) {
+                    for (i in (playIdx - 1) downTo prevStart) {
+                        if (generation.get() != gen || !isActive) break
+                        if (!edgeMp3Cache.containsKey(i) && !inFlightMp3.containsKey(i)) {
+                            getOrStartMp3Fetch(i, gen, targetVoice, targetSpeed, targetPitch)
+                        }
+                    }
+                }
+                delay(100L)
             }
         }
 
@@ -680,18 +922,18 @@ class ReaderTtsController(
             while (isActive && generation.get() == gen) {
                 val idx = currentSegIndex
                 val seg = segments.getOrNull(idx) ?: break
-                var chunk = edgeChunkCache[idx]
+                var chunk = edgePcmCache[idx]
                 if (chunk != null) {
-                    AppLogger.d("ReaderTTS", "TTS chunk #$idx cache HIT")
+                    AppLogger.d("ReaderTTS", "TTS chunk #$idx PCM cache HIT")
                 } else {
-                    AppLogger.d("ReaderTTS", "TTS chunk #$idx cache WAIT")
+                    AppLogger.d("ReaderTTS", "TTS chunk #$idx PCM cache WAIT")
                     _uiState.value = _uiState.value.copy(
-                        isBuffering = true,
+                        isBuffering = !edgeMp3Cache.containsKey(idx),
                         currentSegment = seg,
                         activeWordStartInBlock = -1,
                         activeWordEndInBlock = -1
                     )
-                    chunk = getOrStartChunkFetch(idx, gen, targetVoice, targetSpeed, targetPitch).await()
+                    chunk = getOrStartDecode(idx, gen, targetVoice, targetSpeed, targetPitch).await()
                     if (generation.get() != gen || !isActive) break
                     if (chunk == null) {
                         AppLogger.w("ReaderTTS", "TTS chunk #$idx unavailable — pausing")
@@ -707,12 +949,10 @@ class ReaderTtsController(
 
                 if (generation.get() != gen || !isActive) break
                 var wordCursor = 0
-                val winEnd = computePrefetchWindowEnd(idx)
-                val aheadCount = ((idx + 1)..winEnd).count { edgeChunkCache.containsKey(it) }
+                refreshBufferTelemetry(idx)
                 _uiState.value = _uiState.value.copy(
                     isBuffering = false,
                     isPlaying = !pausedFlag.get(),
-                    bufferedAhead = aheadCount,
                     currentSegment = seg,
                     activeWordStartInBlock = -1,
                     activeWordEndInBlock = -1,
@@ -741,10 +981,12 @@ class ReaderTtsController(
                 )
 
                 if (!ok || generation.get() != gen || !isActive) break
-                edgeChunkCache.remove(idx)
+                // Keep MP3 retained in Tier 1 (6 MB budget) for instant Prev Page / Prev Sentence replay!
                 if (idx < segments.lastIndex) {
                     currentSegIndex = idx + 1
+                    refreshBufferTelemetry(currentSegIndex)
                 } else {
+                    refreshBufferTelemetry(idx)
                     scope.launch(Dispatchers.Main.immediate) { onChapterFinished() }
                     break
                 }
