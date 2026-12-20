@@ -293,6 +293,103 @@ object NativeEpubParser {
      * Reads OPF `<dc:title>` / `<title>`, `<dc:creator>` / `<creator>`, AND extracts cover image
      * in a single fast zip open (~5ms via seekable FD).
      */
+    private fun readApacheZipEntryText(
+        zip: org.apache.commons.compress.archivers.zip.ZipFile,
+        entriesSnapshot: List<org.apache.commons.compress.archivers.zip.ZipArchiveEntry>,
+        path: String
+    ): String? {
+        val entry = zip.getEntry(path)
+            ?: entriesSnapshot.firstOrNull { it.name.equals(path, ignoreCase = true) }
+            ?: return null
+        return runCatching {
+            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull()
+    }
+
+    private fun extractMetaFromApacheZip(
+        zip: org.apache.commons.compress.archivers.zip.ZipFile,
+        existingCover: String?,
+        coverDir: File,
+        cacheKey: String
+    ): FastOpfMeta {
+        val entriesSnapshot = zip.entries.toList()
+        val containerXml = readApacheZipEntryText(zip, entriesSnapshot, "META-INF/container.xml")
+        val opfPath = containerXml?.let {
+            Jsoup.parse(it, "", Parser.xmlParser())
+                .selectFirst("rootfile[full-path]")?.attr("full-path")?.trim()?.trimStart('/')
+                ?.takeIf { p -> p.isNotBlank() }
+        } ?: entriesSnapshot.firstOrNull { !it.isDirectory && it.name.lowercase().endsWith(".opf") }?.name
+        var title: String? = null
+        var author: String? = null
+        var targetCoverEntry: String? = null
+        if (opfPath != null) {
+            val opfDir = parentDir(opfPath)
+            val opfXml = readApacheZipEntryText(zip, entriesSnapshot, opfPath)
+            if (opfXml != null) {
+                val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
+                title = extractCleanOpfTitle(opfDoc)
+                author = extractCleanOpfAuthor(opfDoc)
+                if (existingCover == null) {
+                    val manifestById = HashMap<String, Pair<String, String>>()
+                    opfDoc.select("manifest > item").forEach { el ->
+                        val id = el.attr("id")
+                        val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                        val mediaType = el.attr("media-type").lowercase()
+                        if (id.isNotBlank() && href.isNotBlank()) manifestById[id] = href to mediaType
+                    }
+                    targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
+                }
+            }
+        }
+        var coverPath = existingCover
+        if (coverPath == null) {
+            val candidates = ArrayList<String>(8)
+            if (targetCoverEntry != null) candidates.add(targetCoverEntry)
+            val otherImages = ArrayList<String>(8)
+            for (e in entriesSnapshot) {
+                if (e.isDirectory) continue
+                val lower = e.name.lowercase()
+                if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+                    if (lower.substringAfterLast('/').contains("cover")) {
+                        if (e.name !in candidates) candidates.add(e.name)
+                    } else if (otherImages.size < 6) {
+                        otherImages.add(e.name)
+                    }
+                }
+            }
+            candidates.addAll(otherImages)
+            for (cand in candidates) {
+                val entry = zip.getEntry(cand)
+                    ?: entriesSnapshot.firstOrNull { it.name.equals(cand, ignoreCase = true) }
+                    ?: continue
+                if (entry.size > 12L * 1024L * 1024L) continue
+                val ext = cand.substringAfterLast('.', "jpg").lowercase()
+                    .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                val outFile = File(coverDir, "$cacheKey.$ext")
+                val copied = runCatching {
+                    zip.getInputStream(entry).use { inp ->
+                        FileOutputStream(outFile).use { out -> inp.copyTo(out, 32 * 1024) }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!copied || !outFile.exists() || outFile.length() < 512L) {
+                    outFile.delete()
+                    continue
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+                if ((bounds.outWidth >= 120 && bounds.outHeight >= 120) ||
+                    (cand == targetCoverEntry && bounds.outWidth > 0 && bounds.outHeight > 0)
+                ) {
+                    coverPath = outFile.absolutePath
+                    break
+                }
+                outFile.delete()
+            }
+        }
+        return FastOpfMeta(title = title, author = author, coverPath = coverPath)
+    }
+
     suspend fun extractOpfMetaAndCoverFast(
         context: Context,
         uriString: String
@@ -304,106 +401,19 @@ object NativeEpubParser {
             File(coverDir, "$cacheKey.$ext").takeIf { it.exists() && it.length() > 512L }?.absolutePath
         }
 
-        fun extractMetaFromApacheZip(zip: org.apache.commons.compress.archivers.zip.ZipFile): FastOpfMeta {
-            val entriesSnapshot = zip.entries.toList()
-            fun readEntry(path: String): String? {
-                val entry = zip.getEntry(path)
-                    ?: entriesSnapshot.firstOrNull { it.name.equals(path, ignoreCase = true) }
-                    ?: return null
-                return runCatching {
-                    zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                }.getOrNull()
-            }
-            val containerXml = readEntry("META-INF/container.xml")
-            val opfPath = containerXml?.let {
-                Jsoup.parse(it, "", Parser.xmlParser())
-                    .selectFirst("rootfile[full-path]")?.attr("full-path")?.trim()?.trimStart('/')
-                    ?.takeIf { p -> p.isNotBlank() }
-            } ?: entriesSnapshot.firstOrNull { !it.isDirectory && it.name.lowercase().endsWith(".opf") }?.name
-            var title: String? = null
-            var author: String? = null
-            var targetCoverEntry: String? = null
-            if (opfPath != null) {
-                val opfDir = parentDir(opfPath)
-                val opfXml = readEntry(opfPath)
-                if (opfXml != null) {
-                    val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
-                    title = extractCleanOpfTitle(opfDoc)
-                    author = extractCleanOpfAuthor(opfDoc)
-                    if (existingCover == null) {
-                        val manifestById = HashMap<String, Pair<String, String>>()
-                        opfDoc.select("manifest > item").forEach { el ->
-                            val id = el.attr("id")
-                            val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
-                            val mediaType = el.attr("media-type").lowercase()
-                            if (id.isNotBlank() && href.isNotBlank()) manifestById[id] = href to mediaType
-                        }
-                        targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
-                    }
-                }
-            }
-            var coverPath = existingCover
-            if (coverPath == null) {
-                val candidates = ArrayList<String>(8)
-                if (targetCoverEntry != null) candidates.add(targetCoverEntry)
-                val otherImages = ArrayList<String>(8)
-                for (e in entriesSnapshot) {
-                    if (e.isDirectory) continue
-                    val lower = e.name.lowercase()
-                    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
-                        if (lower.substringAfterLast('/').contains("cover")) {
-                            if (e.name !in candidates) candidates.add(e.name)
-                        } else if (otherImages.size < 6) {
-                            otherImages.add(e.name)
-                        }
-                    }
-                }
-                candidates.addAll(otherImages)
-                for (cand in candidates) {
-                    val entry = zip.getEntry(cand)
-                        ?: entriesSnapshot.firstOrNull { it.name.equals(cand, ignoreCase = true) }
-                        ?: continue
-                    if (entry.size > 12L * 1024L * 1024L) continue
-                    val ext = cand.substringAfterLast('.', "jpg").lowercase()
-                        .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
-                    val outFile = File(coverDir, "$cacheKey.$ext")
-                    val copied = runCatching {
-                        zip.getInputStream(entry).use { inp ->
-                            FileOutputStream(outFile).use { out -> inp.copyTo(out, 32 * 1024) }
-                        }
-                        true
-                    }.getOrDefault(false)
-                    if (!copied || !outFile.exists() || outFile.length() < 512L) {
-                        outFile.delete()
-                        continue
-                    }
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(outFile.absolutePath, bounds)
-                    if ((bounds.outWidth >= 120 && bounds.outHeight >= 120) ||
-                        (cand == targetCoverEntry && bounds.outWidth > 0 && bounds.outHeight > 0)
-                    ) {
-                        coverPath = outFile.absolutePath
-                        break
-                    }
-                    outFile.delete()
-                }
-            }
-            return FastOpfMeta(title = title, author = author, coverPath = coverPath)
-        }
-
         val fast = runCatching {
             when {
                 uriString.startsWith("/") && File(uriString).exists() ->
                     org.apache.commons.compress.archivers.zip.ZipFile.Builder()
-                        .setFile(File(uriString)).get().use { extractMetaFromApacheZip(it) }
+                        .setFile(File(uriString)).get().use { extractMetaFromApacheZip(it, existingCover, coverDir, cacheKey) }
                 resolvedUri.scheme == "file" && !resolvedUri.path.isNullOrBlank() && File(resolvedUri.path!!).exists() ->
                     org.apache.commons.compress.archivers.zip.ZipFile.Builder()
-                        .setFile(File(resolvedUri.path!!)).get().use { extractMetaFromApacheZip(it) }
+                        .setFile(File(resolvedUri.path!!)).get().use { extractMetaFromApacheZip(it, existingCover, coverDir, cacheKey) }
                 else ->
                     context.contentResolver.openFileDescriptor(resolvedUri, "r")?.use { pfd ->
                         FileInputStream(pfd.fileDescriptor).use { fis ->
                             org.apache.commons.compress.archivers.zip.ZipFile.Builder()
-                                .setSeekableByteChannel(fis.channel).get().use { extractMetaFromApacheZip(it) }
+                                .setSeekableByteChannel(fis.channel).get().use { extractMetaFromApacheZip(it, existingCover, coverDir, cacheKey) }
                         }
                     }
             }

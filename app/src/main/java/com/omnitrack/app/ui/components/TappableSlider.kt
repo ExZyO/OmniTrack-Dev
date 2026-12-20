@@ -25,6 +25,25 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private fun mapSliderXToValue(
+    xPx: Float,
+    widthPx: Float,
+    thumbPadPx: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int
+): Float {
+    val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+    val usable = (widthPx - thumbPadPx * 2f).coerceAtLeast(1f)
+    val rawFrac = ((xPx - thumbPadPx) / usable).coerceIn(0f, 1f)
+    val snappedFrac = if (steps > 0) {
+        val intervals = steps + 1
+        (rawFrac * intervals).roundToInt().toFloat() / intervals.toFloat()
+    } else {
+        rawFrac
+    }
+    return (range.start + snappedFrac * span).coerceIn(range.start, range.endInclusive)
+}
+
 /**
  * Tap-to-seek and drag slider that lets users tap anywhere along the track
  * to jump straight to that value immediately without fighting small thumbs
@@ -53,21 +72,6 @@ fun TappableSlider(
     val thumbPadPx = remember(density) { with(density) { 12.dp.toPx() } }
     var isDragging by remember { mutableStateOf(false) }
 
-    fun mapXToValue(xPx: Float, widthPx: Float): Float {
-        val range = latestRange
-        val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
-        val usable = (widthPx - thumbPadPx * 2f).coerceAtLeast(1f)
-        val rawFrac = ((xPx - thumbPadPx) / usable).coerceIn(0f, 1f)
-        val st = latestSteps
-        val snappedFrac = if (st > 0) {
-            val intervals = st + 1
-            (rawFrac * intervals).roundToInt().toFloat() / intervals.toFloat()
-        } else {
-            rawFrac
-        }
-        return (range.start + snappedFrac * span).coerceIn(range.start, range.endInclusive)
-    }
-
     val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
     val displayFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val alphaMul = if (enabled) 1f else 0.4f
@@ -93,7 +97,7 @@ fun TappableSlider(
 
                         if (change.changedToUpIgnoreConsumed()) {
                             if (!bailedVertical) {
-                                val finalVal = mapXToValue(change.position.x, size.width.toFloat())
+                                val finalVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
                                 latestOnValueChange(finalVal)
                                 latestOnFinished?.invoke(finalVal)
                                 change.consume()
@@ -117,7 +121,7 @@ fun TappableSlider(
                         }
                         if (lockedHorizontal) {
                             change.consume()
-                            val nextVal = mapXToValue(change.position.x, size.width.toFloat())
+                            val nextVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
                             latestOnValueChange(nextVal)
                         }
                     }

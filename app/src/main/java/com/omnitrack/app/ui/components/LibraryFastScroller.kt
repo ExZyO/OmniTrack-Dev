@@ -212,25 +212,26 @@ fun BoxScope.LibraryFastScroller(
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(items.size, headerItemCount, columnsCount, sortMode) {
-                    fun updateFromY(posY: Float) {
+                    val updateFromY: (Float) -> Unit = { posY ->
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val frac = ((posY - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         dragFraction = frac
                         val total = (gridState?.layoutInfo?.totalItemsCount ?: listState?.layoutInfo?.totalItemsCount ?: 0)
                             .takeIf { it > 0 } ?: (headerItemCount + items.size)
-                        if (total <= 0) return
-                        val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                        dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
-                        if (frac >= 0.99f) {
-                            scope.launch {
-                                gridState?.scrollToItem(total - 1, 10_000)
-                                listState?.scrollToItem(total - 1, 10_000)
-                            }
-                        } else {
-                            val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
-                            scope.launch {
-                                gridState?.scrollToItem(snappedRowIdx, 0)
-                                listState?.scrollToItem(rawIdx, 0)
+                        if (total > 0) {
+                            val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                            dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
+                            if (frac >= 0.99f) {
+                                scope.launch {
+                                    gridState?.scrollToItem(total - 1, 10_000)
+                                    listState?.scrollToItem(total - 1, 10_000)
+                                }
+                            } else {
+                                val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
+                                scope.launch {
+                                    gridState?.scrollToItem(snappedRowIdx, 0)
+                                    listState?.scrollToItem(rawIdx, 0)
+                                }
                             }
                         }
                     }
@@ -243,25 +244,26 @@ fun BoxScope.LibraryFastScroller(
                     }
                 }
                 .pointerInput(items.size, headerItemCount, columnsCount, sortMode) {
-                    fun updateFromY(posY: Float) {
+                    val updateFromY: (Float) -> Unit = { posY ->
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val frac = ((posY - (thumbHeightPx / 2f)) / (h - thumbHeightPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         dragFraction = frac
                         val total = (gridState?.layoutInfo?.totalItemsCount ?: listState?.layoutInfo?.totalItemsCount ?: 0)
                             .takeIf { it > 0 } ?: (headerItemCount + items.size)
-                        if (total <= 0) return
-                        val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                        dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
-                        if (frac >= 0.99f) {
-                            scope.launch {
-                                gridState?.scrollToItem(total - 1, 10_000)
-                                listState?.scrollToItem(total - 1, 10_000)
-                            }
-                        } else {
-                            val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
-                            scope.launch {
-                                gridState?.scrollToItem(snappedRowIdx, 0)
-                                listState?.scrollToItem(rawIdx, 0)
+                        if (total > 0) {
+                            val rawIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                            dragIndex = if (items.isEmpty()) 0 else (rawIdx - headerItemCount).coerceIn(0, items.lastIndex)
+                            if (frac >= 0.99f) {
+                                scope.launch {
+                                    gridState?.scrollToItem(total - 1, 10_000)
+                                    listState?.scrollToItem(total - 1, 10_000)
+                                }
+                            } else {
+                                val snappedRowIdx = if (gridState != null) (rawIdx / columnsCount) * columnsCount else rawIdx
+                                scope.launch {
+                                    gridState?.scrollToItem(snappedRowIdx, 0)
+                                    listState?.scrollToItem(rawIdx, 0)
+                                }
                             }
                         }
                     }

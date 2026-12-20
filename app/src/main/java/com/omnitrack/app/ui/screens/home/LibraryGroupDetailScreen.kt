@@ -318,14 +318,19 @@ fun LibraryGroupDetailScreen(
             val childrenByParent = allGroups.groupBy { it.parentGroupId }
             val q = debouncedSearchQuery.trim()
             val filterActive = hasAnyNonSearchFilter || q.isNotBlank()
-            fun collectDescendantMediaIds(gid: Long, seen: MutableSet<Long>, out: MutableList<Long>) {
-                if (!seen.add(gid)) return
-                membersByGid[gid].orEmpty().sortedBy { it.sortOrder }.forEach { out.add(it.mediaId) }
-                childrenByParent[gid].orEmpty().forEach { child -> collectDescendantMediaIds(child.id, seen, out) }
-            }
             val models = childGroups.mapNotNull { cg ->
                 val collectedIds = ArrayList<Long>()
-                collectDescendantMediaIds(cg.id, HashSet(), collectedIds)
+                val seen = HashSet<Long>()
+                val queue = ArrayDeque<Long>()
+                queue.add(cg.id)
+                while (queue.isNotEmpty()) {
+                    val gid = queue.removeFirst()
+                    if (!seen.add(gid)) continue
+                    membersByGid[gid].orEmpty().sortedBy { it.sortOrder }.forEach { collectedIds.add(it.mediaId) }
+                    childrenByParent[gid].orEmpty().forEach { child ->
+                        if (child.id !in seen) queue.add(child.id)
+                    }
+                }
                 val distinctIds = collectedIds.distinct()
                 val allSummaries = distinctIds.mapNotNull { summaryById[it] }
                 val matchingSummaries = if (filterActive) {
@@ -380,12 +385,16 @@ fun LibraryGroupDetailScreen(
         val types = LinkedHashSet<MediaType>()
         memberItems.forEach { types.add(it.mediaType) }
         val seen = HashSet<Long>()
-        fun collectTypes(gid: Long) {
-            if (!seen.add(gid)) return
+        val queue = ArrayDeque<Long>()
+        childGroups.forEach { queue.add(it.id) }
+        while (queue.isNotEmpty()) {
+            val gid = queue.removeFirst()
+            if (!seen.add(gid)) continue
             membersByGid[gid].orEmpty().forEach { m -> summaryById[m.mediaId]?.mediaType?.let { types.add(it) } }
-            childrenByParent[gid].orEmpty().forEach { collectTypes(it.id) }
+            childrenByParent[gid].orEmpty().forEach { child ->
+                if (child.id !in seen) queue.add(child.id)
+            }
         }
-        childGroups.forEach { collectTypes(it.id) }
         types.toList()
     }
 
