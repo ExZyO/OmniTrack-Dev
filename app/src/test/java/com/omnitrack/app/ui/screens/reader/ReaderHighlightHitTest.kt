@@ -3,6 +3,7 @@ package com.omnitrack.app.ui.screens.reader
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,5 +72,41 @@ class ReaderHighlightHitTest {
         )
         assertEquals(1, resolved.size)
         assertTrue(resolved.all { it.entity.id == 1L })
+    }
+
+    @Test
+    fun pillHitTestMissesGapBetweenSameLineHighlightsAndStackedLines() {
+        val leftHl = ResolvedBlockHighlight(hl(1L, 0, 10, "First span"), 0, 10)
+        val rightHl = ResolvedBlockHighlight(hl(2L, 15, 25, "Other span"), 15, 25)
+        val line1 = HighlightPillRect(leftHl, left = 0f, top = 2f, right = 120f, bottom = 38f)
+        val line1Right = HighlightPillRect(rightHl, left = 148f, top = 2f, right = 280f, bottom = 38f)
+        val line2 = HighlightPillRect(leftHl, left = 0f, top = 42f, right = 180f, bottom = 78f)
+
+        // Gap between two highlights on the same line (x=134) -> null (opens reader menu!)
+        assertNull(pickHighlightFromPillRects(listOf(line1, line1Right), tapX = 134f, tapY = 20f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f))
+        // Gap between two stacked highlighted lines (y=40) -> null (opens reader menu!)
+        assertNull(pickHighlightFromPillRects(listOf(line1, line2), tapX = 50f, tapY = 40f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f))
+        // Inside pill -> exact highlight
+        assertEquals(2L, pickHighlightFromPillRects(listOf(line1, line1Right), tapX = 160f, tapY = 20f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f)?.entity?.id)
+    }
+
+    @Test
+    fun tinyHighlightGetsSmallCushionAndNestedInnerBeatsOuter() {
+        val tiny = ResolvedBlockHighlight(hl(5L, 4, 5, "I"), 4, 5)
+        val tinyRect = HighlightPillRect(tiny, left = 100f, top = 10f, right = 114f, bottom = 40f) // width=14 < 60
+        // 6px outside tiny pill (<= 21px cushion) -> hits tiny
+        assertEquals(5L, pickHighlightFromPillRects(listOf(tinyRect), tapX = 94f, tapY = 25f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f)?.entity?.id)
+        // Far outside tiny pill -> null
+        assertNull(pickHighlightFromPillRects(listOf(tinyRect), tapX = 50f, tapY = 25f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f))
+
+        // Nested: inner plain inside outer with note -> inner wins when tapped inside inner; outer wins outside
+        val outer = ResolvedBlockHighlight(hl(1L, 0, 50, "Outer", note = "Outer note"), 0, 50)
+        val inner = ResolvedBlockHighlight(hl(2L, 10, 20, "Inner span"), 10, 20)
+        val rects = listOf(
+            HighlightPillRect(outer, left = 0f, top = 2f, right = 300f, bottom = 38f),
+            HighlightPillRect(inner, left = 80f, top = 2f, right = 160f, bottom = 38f)
+        )
+        assertEquals(2L, pickHighlightFromPillRects(rects, tapX = 120f, tapY = 20f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f)?.entity?.id)
+        assertEquals(1L, pickHighlightFromPillRects(rects, tapX = 40f, tapY = 20f, tinyMaxWidthPx = 60f, tinyCushionPx = 21f)?.entity?.id)
     }
 }

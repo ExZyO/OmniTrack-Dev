@@ -380,6 +380,46 @@ internal fun findExactHighlightAt(
     )
 }
 
+internal data class HighlightPillRect(
+    val highlight: ResolvedBlockHighlight,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+}
+
+/**
+ * Pure JVM-testable tight pill hit-tester:
+ * 1. Exact visible rounded-pill rect match (shortest -> note -> newest id).
+ * 2. Tight cushion (`tinyCushionPx`, e.g. 7dp) ONLY for tiny pills narrower than `tinyMaxWidthPx` (e.g. 20dp).
+ * Normal highlights never expand past their visible pill, so gaps between highlights, stacked lines,
+ * paragraph gaps, and margins always pass through to the reader menu/tap handler.
+ */
+internal fun pickHighlightFromPillRects(
+    rects: List<HighlightPillRect>,
+    tapX: Float,
+    tapY: Float,
+    tinyMaxWidthPx: Float,
+    tinyCushionPx: Float
+): ResolvedBlockHighlight? {
+    if (rects.isEmpty()) return null
+    val exactHits = rects
+        .filter { tapX in it.left..it.right && tapY in it.top..it.bottom }
+        .map { it.highlight }
+    selectBestHighlightCandidate(exactHits)?.let { return it }
+
+    if (tinyCushionPx <= 0f || tinyMaxWidthPx <= 0f) return null
+    val tinyHits = rects
+        .filter { r ->
+            r.width < tinyMaxWidthPx &&
+                distanceToRect(Offset(tapX, tapY), Rect(r.left, r.top, r.right, r.bottom)) <= tinyCushionPx
+        }
+        .map { it.highlight }
+    return selectBestHighlightCandidate(tinyHits)
+}
+
 internal fun findHighlightHitAt(
     highlights: List<ResolvedBlockHighlight>,
     layout: TextLayoutResult,
@@ -388,68 +428,52 @@ internal fun findHighlightHitAt(
     offsetShift: Int,
     highlightHitPadPx: Float,
     pillPadHPx: Float = 0f,
+    pillPadVPx: Float = 0f,
+    tinyMaxWidthPx: Float = 0f,
+    tinyCushionPx: Float = 0f,
     blockIndexForLog: Int = -1
 ): ResolvedBlockHighlight? {
     if (highlights.isEmpty() || annotatedLength <= 0 || layout.lineCount <= 0) return null
-    // 1. Primary: Hit-test directly against rendered per-line pill rounded rects (including padHPx)
-    //    so visual highlight pills and tap targets match 1:1 even on 1-char & trailing-edge spans.
     val tappedLine = layout.getLineForVerticalPosition(tapPos.y.coerceIn(0f, (layout.size.height - 1).coerceAtLeast(0).toFloat()))
         .coerceIn(0, layout.lineCount - 1)
-    val directPillHits = highlights.filter { hl ->
+    val lineTop = layout.getLineTop(tappedLine) + pillPadVPx
+    val lineBottom = layout.getLineBottom(tappedLine) - pillPadVPx
+    if (lineBottom <= lineTop) return null
+
+    val lineRects = ArrayList<HighlightPillRect>(highlights.size)
+    for (hl in highlights) {
         val s = (hl.startOffset + offsetShift).coerceIn(0, annotatedLength - 1)
         val e = (hl.endOffset + offsetShift - 1).coerceIn(s, annotatedLength - 1)
         val sLine = layout.getLineForOffset(s)
         val eLine = layout.getLineForOffset(e)
-        if (tappedLine !in sLine..eLine) return@filter false
+        if (tappedLine !in sLine..eLine) continue
         val lineStart = layout.getLineStart(tappedLine).coerceIn(0, annotatedLength - 1)
         val lineEnd = (layout.getLineEnd(tappedLine, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
         val segStart = if (tappedLine == sLine) s else lineStart
         val segEnd = if (tappedLine == eLine) e else lineEnd
-        val sBox = runCatching { layout.getBoundingBox(segStart) }.getOrNull() ?: return@filter false
-        val eBox = runCatching { layout.getBoundingBox(segEnd) }.getOrNull() ?: return@filter false
+        val sBox = runCatching { layout.getBoundingBox(segStart) }.getOrNull() ?: continue
+        val eBox = runCatching { layout.getBoundingBox(segEnd) }.getOrNull() ?: continue
         val minX = minOf(sBox.left, eBox.left) - pillPadHPx
         val maxX = maxOf(sBox.right, eBox.right) + pillPadHPx
-        val top = layout.getLineTop(tappedLine)
-        val bottom = layout.getLineBottom(tappedLine)
-        tapPos.x in minX..maxX && tapPos.y in top..bottom
-    }
-    selectBestHighlightCandidate(directPillHits)?.let { picked ->
-        if (blockIndexForLog >= 0) {
-            AppLogger.d(
-                "ReaderHighlight",
-                "tap(pill) blk=$blockIndexForLog cands=${directPillHits.joinToString(",") { "${it.entity.id}:${it.endOffset - it.startOffset}" }} picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})"
-            )
-        }
-        return picked
-    }
-
-    // 2. Fallback: exact character offset & proximity padding
-    val charIdx = resolveCharIndexFromTouch(layout, tapPos, annotatedLength)
-        .coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
-    val rawCharIdx = charIdx - offsetShift
-    findExactHighlightAt(highlights, rawCharIdx)?.let { picked ->
-        if (blockIndexForLog >= 0) {
-            AppLogger.d("ReaderHighlight", "tap(char) blk=$blockIndexForLog raw=$rawCharIdx picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})")
-        }
-        return picked
-    }
-    val proxHits = highlights.filter { hl ->
-        val sIdx = (hl.startOffset + offsetShift).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
-        val eIdx = (hl.endOffset + offsetShift - 1).coerceIn(sIdx, (annotatedLength - 1).coerceAtLeast(0))
-        val sBox = runCatching { layout.getBoundingBox(sIdx) }.getOrNull()
-        val eBox = runCatching { layout.getBoundingBox(eIdx) }.getOrNull()
-        val charBox = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
-        val nearStart = sBox != null && distanceToRect(tapPos, sBox) <= highlightHitPadPx
-        val nearEnd = eBox != null && distanceToRect(tapPos, eBox) <= highlightHitPadPx
-        val nearChar = charBox != null && distanceToRect(tapPos, charBox) <= highlightHitPadPx &&
-            rawCharIdx in (hl.startOffset - 2)..(hl.endOffset + 2)
-        nearStart || nearEnd || nearChar
-    }
-    return selectBestHighlightCandidate(proxHits)?.also { picked ->
-        if (blockIndexForLog >= 0) {
-            AppLogger.d("ReaderHighlight", "tap(prox) blk=$blockIndexForLog raw=$rawCharIdx picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})")
+        if (maxX > minX) {
+            lineRects.add(HighlightPillRect(hl, minX, lineTop, maxX, lineBottom))
         }
     }
+    val effectiveTinyCushion = if (tinyCushionPx > 0f) tinyCushionPx else minOf(highlightHitPadPx, 0f)
+    val picked = pickHighlightFromPillRects(
+        rects = lineRects,
+        tapX = tapPos.x,
+        tapY = tapPos.y,
+        tinyMaxWidthPx = tinyMaxWidthPx,
+        tinyCushionPx = effectiveTinyCushion
+    )
+    if (picked != null && blockIndexForLog >= 0) {
+        AppLogger.d(
+            "ReaderHighlight",
+            "tap(pill) blk=$blockIndexForLog cands=${lineRects.joinToString(",") { "${it.highlight.entity.id}:${it.highlight.endOffset - it.highlight.startOffset}" }} picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})"
+        )
+    }
+    return picked
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -664,8 +688,11 @@ fun ReaderChapterBlockItem(
                                         tapPos = tapPos,
                                         annotatedLength = headingAnnotated.length,
                                         offsetShift = 0,
-                                        highlightHitPadPx = highlightHitPadPx,
+                                        highlightHitPadPx = 0f,
                                         pillPadHPx = 1.5.dp.toPx(),
+                                        pillPadVPx = 1.dp.toPx(),
+                                        tinyMaxWidthPx = 20.dp.toPx(),
+                                        tinyCushionPx = 7.dp.toPx(),
                                         blockIndexForLog = blockIndex
                                     )
                                     if (hitHl != null) {
@@ -880,12 +907,14 @@ fun ReaderChapterBlockItem(
                                 val downPos = down.position
                                 var cancelledOrDragged = false
                                 var upEventPos: Offset? = null
+                                var upChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
                                 val longPressResult = withTimeoutOrNull(longPressTimeout) {
                                     while (true) {
                                         val ev = awaitPointerEvent()
                                         val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                         if (change.changedToUpIgnoreConsumed()) {
                                             upEventPos = change.position
+                                            upChange = change
                                             break
                                         }
                                         val dist = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
@@ -900,6 +929,7 @@ fun ReaderChapterBlockItem(
                                     // Finger lifted or moved past slop before long-press timeout -> check tap
                                     val tapPos = upEventPos
                                     if (!cancelledOrDragged && tapPos != null) {
+                                        upChange?.consume()
                                         if (latestSelectionProvider() != null) {
                                             latestOnClearSelection()
                                             return@awaitEachGesture
@@ -930,8 +960,11 @@ fun ReaderChapterBlockItem(
                                                 tapPos = tapPos,
                                                 annotatedLength = ann.length,
                                                 offsetShift = offsetShift,
-                                                highlightHitPadPx = highlightHitPadPx,
+                                                highlightHitPadPx = 0f,
                                                 pillPadHPx = 1.5.dp.toPx(),
+                                                pillPadVPx = 1.dp.toPx(),
+                                                tinyMaxWidthPx = 20.dp.toPx(),
+                                                tinyCushionPx = 7.dp.toPx(),
                                                 blockIndexForLog = blockIndex
                                             )
                                             if (hit != null) {
@@ -2167,12 +2200,14 @@ private fun ReaderStyledBoxBlock(
                         val downPos = down.position
                         var cancelledOrDragged = false
                         var upEventPos: Offset? = null
+                        var upChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
                         val longPressResult = withTimeoutOrNull(longPressTimeout) {
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (change.changedToUpIgnoreConsumed()) {
                                     upEventPos = change.position
+                                    upChange = change
                                     break
                                 }
                                 if (hypot(change.position.x - downPos.x, change.position.y - downPos.y) > touchSlop) {
@@ -2185,6 +2220,7 @@ private fun ReaderStyledBoxBlock(
                         if (longPressResult != null) {
                             val tapPos = upEventPos
                             if (!cancelledOrDragged && tapPos != null) {
+                                upChange?.consume()
                                 if (latestSelectionProvider() != null) {
                                     latestOnClearSelection()
                                     return@awaitEachGesture
@@ -2208,8 +2244,11 @@ private fun ReaderStyledBoxBlock(
                                         tapPos = tapPos,
                                         annotatedLength = ann.length,
                                         offsetShift = 0,
-                                        highlightHitPadPx = highlightHitPadPx,
+                                        highlightHitPadPx = 0f,
                                         pillPadHPx = 1.5.dp.toPx(),
+                                        pillPadVPx = 1.dp.toPx(),
+                                        tinyMaxWidthPx = 20.dp.toPx(),
+                                        tinyCushionPx = 7.dp.toPx(),
                                         blockIndexForLog = blockIndex
                                     )
                                     if (hit != null) {

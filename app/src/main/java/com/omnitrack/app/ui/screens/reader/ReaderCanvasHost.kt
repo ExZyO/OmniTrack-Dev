@@ -512,6 +512,7 @@ fun ReaderCanvasHost(
         }
 
         CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+            val latestBlankToggle by rememberUpdatedState(onToggleOverlayOrStopScroll)
             LazyColumn(
                 state = listState,
                 userScrollEnabled = !ttsState.isActive,
@@ -520,6 +521,41 @@ fun ReaderCanvasHost(
                     .graphicsLayer {
                         translationX = swipeOffsetX.value
                         alpha = swipeAlpha.value
+                    }
+                    // Blank-canvas fallback tap (paragraph gaps, side margins, bottom empty space).
+                    // Runs on PointerEventPass.Main ONLY for unconsumed taps so links, highlights,
+                    // paragraphs, handles, and LazyColumn scrolling keep strict priority with zero
+                    // double-toggling.
+                    .pointerInput(Unit) {
+                        val slop = viewConfiguration.touchSlop
+                        val lpMs = viewConfiguration.longPressTimeoutMillis
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
+                            val downPos = down.position
+                            var dragged = false
+                            var upEv: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                            val finished = withTimeoutOrNull(lpMs) {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (ch.changedToUpIgnoreConsumed()) {
+                                        upEv = ch
+                                        break
+                                    }
+                                    if (kotlin.math.hypot(ch.position.x - downPos.x, ch.position.y - downPos.y) > slop) {
+                                        dragged = true
+                                        break
+                                    }
+                                }
+                            }
+                            if (finished != null && !dragged && upEv != null && !upEv!!.isConsumed) {
+                                if (latestSelection != null) {
+                                    latestOnSelectionChange(null)
+                                } else {
+                                    latestBlankToggle()
+                                }
+                            }
+                        }
                     }
                     .statusBarsPadding()
                     .padding(
