@@ -30,6 +30,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -130,7 +131,9 @@ class ReaderSelectionLayoutRegistry {
         rootPos: Offset,
         fallbackBlockIndex: Int,
         viewportTop: Float = Float.NEGATIVE_INFINITY,
-        viewportBottom: Float = Float.POSITIVE_INFINITY
+        viewportBottom: Float = Float.POSITIVE_INFINITY,
+        isStartHandle: Boolean? = null,
+        snapMarginPx: Float = 0f
     ): Pair<Int, Int>? {
         if (entries.isEmpty()) return null
         val pool = if (viewportTop.isFinite() && viewportBottom.isFinite()) {
@@ -155,9 +158,48 @@ class ReaderSelectionLayoutRegistry {
             y = (rootPos.y - candidate.rootTopLeft.y).coerceIn(0f, (candidate.layout.size.height - 1).coerceAtLeast(0).toFloat())
         )
         val annLen = (candidate.rawText.length + candidate.offsetShift).coerceAtLeast(1)
-        val annIdx = resolveCharIndexFromTouch(candidate.layout, localPos, annLen)
+        val annIdx = resolveCharIndexFromTouch(
+            layout = candidate.layout,
+            pos = localPos,
+            textLength = annLen,
+            isStartHandle = isStartHandle,
+            snapMarginPx = snapMarginPx
+        )
         val rawIdx = (annIdx - candidate.offsetShift).coerceIn(0, candidate.rawText.length)
-        return candidate.blockIndex to rawIdx
+        val safeIdx = ReaderSelectionHandleMath.snapCharOffsetSafe(
+            text = candidate.rawText,
+            offset = rawIdx,
+            preferForward = isStartHandle == false
+        )
+        return candidate.blockIndex to safeIdx
+    }
+
+    /** Returns start/end handle tip coordinates in root space for the active selection. */
+    fun resolveHandleTipsInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
+        val startTip = entries[sel.blockIndex]?.let { snap ->
+            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
+            val charIdx = (sel.startOffset + snap.offsetShift).coerceIn(0, maxIdx)
+            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
+            Offset(snap.rootTopLeft.x + box.left, snap.rootTopLeft.y + box.bottom)
+        }
+        val endTip = entries[sel.endBlockIndex]?.let { snap ->
+            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
+            val charIdx = (sel.endBlockOffset + snap.offsetShift - 1).coerceIn(0, maxIdx)
+            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
+            Offset(snap.rootTopLeft.x + box.right, snap.rootTopLeft.y + box.bottom)
+        }
+        return startTip to endTip
+    }
+
+    /** Returns vertical center of the active character at `(blockIndex, charOffset)` in root space for the magnifier loupe. */
+    fun resolveMagnifierSourceInRoot(blockIndex: Int, charOffset: Int, isEnd: Boolean): Offset? {
+        val snap = entries[blockIndex] ?: return null
+        val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
+        val adj = if (isEnd) charOffset - 1 else charOffset
+        val charIdx = (adj + snap.offsetShift).coerceIn(0, maxIdx)
+        val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return null
+        val x = if (isEnd) box.right else box.left
+        return Offset(snap.rootTopLeft.x + x, snap.rootTopLeft.y + (box.top + box.bottom) * 0.5f)
     }
 
     fun buildSelectionBetween(
@@ -1057,13 +1099,112 @@ fun ReaderChapterBlockItem(
 }
 
 /**
- * Overlay sibling mounted ABOVE LazyColumn so both blue pentagon handles survive scrolling
- * across arbitrary numbers of paragraphs without ever being disposed mid-drag, AND smoothly
- * auto-scrolls the list at 60fps when dragging near the top or bottom edge.
+ * Shared state between the stationary outer-box pointer catcher, the purely visual handle overlay,
+ * and Compose's native `Modifier.magnifier` loupe.
+ */
+@Stable
+class SelectionHandleDragState {
+    var activeHandle by mutableStateOf<Boolean?>(null) // true = start, false = end, null = idle
+    var fixedAnchorBlock by mutableStateOf(0)
+    var fixedAnchorOffset by mutableStateOf(0)
+    var grabDelta by mutableStateOf(Offset.Zero)
+    var lastTargetRootPos by mutableStateOf<Offset?>(null)
+    var magnifierSourceInParent by mutableStateOf<Offset?>(null)
+    var lastHapticKey by mutableStateOf<Pair<Int, Int>?>(null)
+
+    fun reset() {
+        activeHandle = null
+        grabDelta = Offset.Zero
+        lastTargetRootPos = null
+        magnifierSourceInParent = null
+        lastHapticKey = null
+    }
+}
+
+/**
+ * Pure JVM-testable geometry and UTF-16 character-boundary math for selection handles.
+ */
+object ReaderSelectionHandleMath {
+    /**
+     * Tests `touchPos` against asymmetric 72x72 dp handle hit zones in parent coordinates.
+     * Start extends left 48dp / right 24dp / up 8dp / down 64dp; End mirrors horizontally.
+     * When overlapping (e.g. selecting a single `.` or space), chooses the handle closest
+     * to its visual pentagon center with a slight outward tie-breaker.
+     */
+    fun hitTestHandle(
+        touchPos: Offset,
+        startTip: Offset?,
+        endTip: Offset?,
+        density: Float
+    ): Boolean? {
+        val majorX = 48f * density
+        val minorX = 24f * density
+        val topPad = 8f * density
+        val bottomPad = 64f * density
+        val centerYOffset = 14f * density
+
+        val hitStart = startTip != null &&
+            touchPos.x in (startTip.x - majorX)..(startTip.x + minorX) &&
+            touchPos.y in (startTip.y - topPad)..(startTip.y + bottomPad)
+        val hitEnd = endTip != null &&
+            touchPos.x in (endTip.x - minorX)..(endTip.x + majorX) &&
+            touchPos.y in (endTip.y - topPad)..(endTip.y + bottomPad)
+
+        return when {
+            hitStart && !hitEnd -> true
+            hitEnd && !hitStart -> false
+            hitStart && hitEnd -> {
+                val sDist = hypot(touchPos.x - startTip!!.x, touchPos.y - (startTip.y + centerYOffset))
+                val eDist = hypot(touchPos.x - endTip!!.x, touchPos.y - (endTip.y + centerYOffset))
+                if (kotlin.math.abs(sDist - eDist) < 1f * density) {
+                    val midX = (startTip.x + endTip.x) * 0.5f
+                    touchPos.x <= midX
+                } else {
+                    sDist < eDist
+                }
+            }
+            else -> null
+        }
+    }
+
+    fun computeGrabDelta(handleTip: Offset, downPos: Offset): Offset = handleTip - downPos
+
+    fun computeTargetTip(pointerPos: Offset, grabDelta: Offset): Offset = pointerPos + grabDelta
+
+    private fun isZeroWidthOrSoftHyphen(c: Char): Boolean =
+        c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\uFEFF' || c == '\u00AD'
+
+    /**
+     * Prevents selection offsets from splitting a UTF-16 surrogate pair or stalling on
+     * invisible zero-width joiners / soft hyphens.
+     */
+    fun snapCharOffsetSafe(text: String, offset: Int, preferForward: Boolean): Int {
+        var idx = offset.coerceIn(0, text.length)
+        if (idx in 1 until text.length && text[idx].isLowSurrogate() && text[idx - 1].isHighSurrogate()) {
+            idx = if (preferForward) (idx + 1).coerceAtMost(text.length) else (idx - 1).coerceAtLeast(0)
+        }
+        if (preferForward) {
+            while (idx < text.length && isZeroWidthOrSoftHyphen(text[idx])) idx++
+        } else {
+            while (idx > 0 && idx < text.length && isZeroWidthOrSoftHyphen(text[idx])) idx--
+        }
+        if (idx in 1 until text.length && text[idx].isLowSurrogate() && text[idx - 1].isHighSurrogate()) {
+            idx = if (preferForward) (idx + 1).coerceAtMost(text.length) else (idx - 1).coerceAtLeast(0)
+        }
+        return idx.coerceIn(0, text.length)
+    }
+}
+
+/**
+ * Purely visual blue pentagon selection handles mounted inside the stationary parent Box.
+ * Pointer capture is owned by the parent Box's single `PointerEventPass.Initial` catcher so
+ * handles never fight each other, never jitter from offset feedback loops, and never block scrolling.
+ * Also drives smooth 60fps edge auto-scrolling when dragging near the top or bottom edge.
  */
 @Composable
 fun ReaderSelectionHandlesOverlay(
     activeSelection: ActiveInPlaceSelection?,
+    dragState: SelectionHandleDragState,
     selectionRegistry: ReaderSelectionLayoutRegistry,
     listState: LazyListState,
     allBlocks: List<EpubBlock>,
@@ -1073,33 +1214,30 @@ fun ReaderSelectionHandlesOverlay(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val touchBoxPx = with(density) { 48.dp.toPx() }
     val edgeZonePx = with(density) { 110.dp.toPx() }
+    val snapMarginPx = with(density) { 12.dp.toPx() }
     val minScrollStepPx = with(density) { 2.5.dp.toPx() }
     val maxScrollStepPx = with(density) { 14.dp.toPx() }
+    val handleHalfWPx = with(density) { 12.dp.toPx() }
 
     var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
     var overlayHeightPx by remember { mutableStateOf(0f) }
-    var activeDragHandle by remember { mutableStateOf<Boolean?>(null) } // true=start, false=end
-    var activeDragRootPos by remember { mutableStateOf<Offset?>(null) }
-    var fixedAnchorBlock by remember { mutableStateOf(0) }
-    var fixedAnchorOffset by remember { mutableStateOf(0) }
 
     val latestSelection by rememberUpdatedState(activeSelection)
-    val latestDragRootPos by rememberUpdatedState(activeDragRootPos)
     val latestAllBlocks by rememberUpdatedState(allBlocks)
     val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
     val latestOnUpdate by rememberUpdatedState(onUpdateSelection)
     val latestOnDraggingChange by rememberUpdatedState(onDraggingChange)
 
-    LaunchedEffect(activeDragHandle) {
-        val dragging = activeDragHandle != null
+    LaunchedEffect(dragState.activeHandle) {
+        val dragging = dragState.activeHandle != null
         latestOnDraggingChange(dragging)
         if (!dragging) return@LaunchedEffect
-        while (activeDragHandle != null) {
-            val finger = latestDragRootPos
+        while (dragState.activeHandle != null) {
+            val finger = dragState.lastTargetRootPos
             val topY = overlayRootPos.y
             val botY = overlayRootPos.y + overlayHeightPx
+            val isStart = dragState.activeHandle == true
             if (finger != null && overlayHeightPx > 200f) {
                 val distFromTop = finger.y - topY
                 val distFromBot = botY - finger.y
@@ -1118,12 +1256,19 @@ fun ReaderSelectionHandlesOverlay(
                     listState.scrollBy(delta)
                     val curSel = latestSelection
                     if (curSel != null) {
-                        val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
+                        val hit = selectionRegistry.resolveCharAtRootPos(
+                            rootPos = finger,
+                            fallbackBlockIndex = if (isStart) curSel.blockIndex else curSel.endBlockIndex,
+                            viewportTop = topY,
+                            viewportBottom = botY,
+                            isStartHandle = isStart,
+                            snapMarginPx = snapMarginPx
+                        )
                         if (hit != null) {
                             latestOnUpdate(
                                 selectionRegistry.buildSelectionBetween(
-                                    anchorBlock = fixedAnchorBlock,
-                                    anchorOffset = fixedAnchorOffset,
+                                    anchorBlock = dragState.fixedAnchorBlock,
+                                    anchorOffset = dragState.fixedAnchorOffset,
                                     focusBlock = hit.first,
                                     focusOffset = hit.second,
                                     base = curSel,
@@ -1131,6 +1276,10 @@ fun ReaderSelectionHandlesOverlay(
                                     compiledReplaceRules = latestReplaceRules
                                 )
                             )
+                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = !isStart)
+                            if (magRoot != null) {
+                                dragState.magnifierSourceInParent = magRoot - overlayRootPos
+                            }
                         }
                     }
                 }
@@ -1147,159 +1296,23 @@ fun ReaderSelectionHandlesOverlay(
             }
     ) {
         val sel = activeSelection ?: return@Box
-        val startSnap = selectionRegistry.snapshot(sel.blockIndex)
-        val endSnap = selectionRegistry.snapshot(sel.endBlockIndex)
+        val (startTipRoot, endTipRoot) = selectionRegistry.resolveHandleTipsInRoot(sel)
 
-        val startHandleOffset = startSnap?.let { snap ->
-            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-            val charIdx = (sel.startOffset + snap.offsetShift).coerceIn(0, maxIdx)
-            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
-            IntOffset(
-                ((snap.rootTopLeft.x + box.left - overlayRootPos.x) - touchBoxPx / 2f).roundToInt(),
-                ((snap.rootTopLeft.y + box.bottom - overlayRootPos.y) - 2f).roundToInt()
+        if (startTipRoot != null) {
+            val offsetPx = IntOffset(
+                ((startTipRoot.x - overlayRootPos.x) - handleHalfWPx).roundToInt(),
+                ((startTipRoot.y - overlayRootPos.y) - 2f).roundToInt()
             )
+            SelectionPentagonHandle(modifier = Modifier.offset { offsetPx })
         }
-        val endHandleOffset = endSnap?.let { snap ->
-            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-            val charIdx = (sel.endBlockOffset + snap.offsetShift - 1).coerceIn(0, maxIdx)
-            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
-            IntOffset(
-                ((snap.rootTopLeft.x + box.right - overlayRootPos.x) - touchBoxPx / 2f).roundToInt(),
-                ((snap.rootTopLeft.y + box.bottom - overlayRootPos.y) - 2f).roundToInt()
+
+        if (endTipRoot != null) {
+            val offsetPx = IntOffset(
+                ((endTipRoot.x - overlayRootPos.x) - handleHalfWPx).roundToInt(),
+                ((endTipRoot.y - overlayRootPos.y) - 2f).roundToInt()
             )
+            SelectionPentagonHandle(modifier = Modifier.offset { offsetPx })
         }
-
-        if (startHandleOffset != null || activeDragHandle == true) {
-            key("start_handle") {
-                val safeOffset = startHandleOffset ?: IntOffset(-200, -200)
-                OverlaySelectionHandle(
-                    isStartHandle = true,
-                    offsetPx = safeOffset,
-                    overlayRootPos = overlayRootPos,
-                    onDragStart = { rootPos ->
-                        val cur = latestSelection ?: return@OverlaySelectionHandle
-                        fixedAnchorBlock = cur.endBlockIndex
-                        fixedAnchorOffset = cur.endBlockOffset
-                        activeDragRootPos = rootPos
-                        activeDragHandle = true
-                    },
-                    onDragMove = { rootPos ->
-                        activeDragRootPos = rootPos
-                        val cur = latestSelection ?: return@OverlaySelectionHandle
-                        val hit = selectionRegistry.resolveCharAtRootPos(
-                            rootPos,
-                            cur.blockIndex,
-                            overlayRootPos.y,
-                            overlayRootPos.y + overlayHeightPx
-                        ) ?: return@OverlaySelectionHandle
-                        latestOnUpdate(
-                            selectionRegistry.buildSelectionBetween(
-                                anchorBlock = fixedAnchorBlock,
-                                anchorOffset = fixedAnchorOffset,
-                                focusBlock = hit.first,
-                                focusOffset = hit.second,
-                                base = cur,
-                                allBlocks = latestAllBlocks,
-                                compiledReplaceRules = latestReplaceRules
-                            )
-                        )
-                    },
-                    onDragEnd = {
-                        activeDragHandle = null
-                        activeDragRootPos = null
-                    }
-                )
-            }
-        }
-
-        if (endHandleOffset != null || activeDragHandle == false) {
-            key("end_handle") {
-                val safeOffset = endHandleOffset ?: IntOffset(-200, -200)
-                OverlaySelectionHandle(
-                    isStartHandle = false,
-                    offsetPx = safeOffset,
-                    overlayRootPos = overlayRootPos,
-                    onDragStart = { rootPos ->
-                        val cur = latestSelection ?: return@OverlaySelectionHandle
-                        fixedAnchorBlock = cur.blockIndex
-                        fixedAnchorOffset = cur.startOffset
-                        activeDragRootPos = rootPos
-                        activeDragHandle = false
-                    },
-                    onDragMove = { rootPos ->
-                        activeDragRootPos = rootPos
-                        val cur = latestSelection ?: return@OverlaySelectionHandle
-                        val hit = selectionRegistry.resolveCharAtRootPos(
-                            rootPos,
-                            cur.endBlockIndex,
-                            overlayRootPos.y,
-                            overlayRootPos.y + overlayHeightPx
-                        ) ?: return@OverlaySelectionHandle
-                        latestOnUpdate(
-                            selectionRegistry.buildSelectionBetween(
-                                anchorBlock = fixedAnchorBlock,
-                                anchorOffset = fixedAnchorOffset,
-                                focusBlock = hit.first,
-                                focusOffset = hit.second,
-                                base = cur,
-                                allBlocks = latestAllBlocks,
-                                compiledReplaceRules = latestReplaceRules
-                            )
-                        )
-                    },
-                    onDragEnd = {
-                        activeDragHandle = null
-                        activeDragRootPos = null
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverlaySelectionHandle(
-    isStartHandle: Boolean,
-    offsetPx: IntOffset,
-    overlayRootPos: Offset,
-    onDragStart: (Offset) -> Unit,
-    onDragMove: (Offset) -> Unit,
-    onDragEnd: () -> Unit
-) {
-    val latestOverlayRoot by rememberUpdatedState(overlayRootPos)
-    val latestOffsetPx by rememberUpdatedState(offsetPx)
-    val latestOnStart by rememberUpdatedState(onDragStart)
-    val latestOnMove by rememberUpdatedState(onDragMove)
-    val latestOnEnd by rememberUpdatedState(onDragEnd)
-
-    Box(
-        modifier = Modifier
-            .offset { offsetPx }
-            .size(48.dp)
-            .pointerInput(isStartHandle) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    down.consume()
-                    val grabOffset = Offset(0f, 24f)
-                    val startRoot = latestOverlayRoot + Offset(latestOffsetPx.x.toFloat(), latestOffsetPx.y.toFloat()) + down.position - grabOffset
-                    latestOnStart(startRoot)
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            change.consume()
-                            val curRoot = latestOverlayRoot + Offset(latestOffsetPx.x.toFloat(), latestOffsetPx.y.toFloat()) + change.position - grabOffset
-                            latestOnMove(curRoot)
-                        }
-                    } finally {
-                        latestOnEnd()
-                    }
-                }
-            },
-        contentAlignment = Alignment.TopCenter
-    ) {
-        SelectionPentagonHandle()
     }
 }
 
@@ -1323,20 +1336,42 @@ private fun SelectionPentagonHandle(modifier: Modifier = Modifier) {
 private fun resolveCharIndexFromTouch(
     layout: TextLayoutResult,
     pos: Offset,
-    textLength: Int
+    textLength: Int,
+    isStartHandle: Boolean? = null,
+    snapMarginPx: Float = 0f
 ): Int {
     if (textLength <= 0 || layout.lineCount <= 0) return 0
     val maxH = (layout.size.height - 1).coerceAtLeast(0).toFloat()
     val clampedY = pos.y.coerceIn(0f, maxH)
     val line = layout.getLineForVerticalPosition(clampedY).coerceIn(0, layout.lineCount - 1)
-    if (pos.x >= layout.getLineRight(line) - 2f) {
-        return layout.getLineEnd(line, visibleEnd = true).coerceIn(0, textLength)
-    }
-    if (pos.x <= layout.getLineLeft(line) + 2f) {
-        return layout.getLineStart(line).coerceIn(0, textLength)
+    val lineLeft = layout.getLineLeft(line)
+    val lineRight = layout.getLineRight(line)
+    if (snapMarginPx > 0f) {
+        if (pos.x >= lineRight + snapMarginPx) {
+            return layout.getLineEnd(line, visibleEnd = false).coerceIn(0, textLength)
+        }
+        if (pos.x <= lineLeft - snapMarginPx) {
+            return layout.getLineStart(line).coerceIn(0, textLength)
+        }
     }
     val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
-    return layout.getOffsetForPosition(Offset(pos.x, midY)).coerceIn(0, textLength)
+    val rawOffset = layout.getOffsetForPosition(Offset(pos.x, midY)).coerceIn(0, textLength)
+    if (isStartHandle == null) return rawOffset
+    val lineEnd = layout.getLineEnd(line, visibleEnd = false).coerceIn(0, textLength)
+    val lineStart = layout.getLineStart(line).coerceIn(0, lineEnd)
+    val probeIdx = rawOffset.coerceIn(lineStart, (lineEnd - 1).coerceAtLeast(lineStart))
+    val box = runCatching { layout.getBoundingBox(probeIdx) }.getOrNull() ?: return rawOffset
+    val midX = (box.left + box.right) * 0.5f
+    return if (isStartHandle) {
+        // Start handle maps strictly to left boundary of the targeted glyph (selects `.` / `' '` accurately)
+        if (pos.x > midX && probeIdx + 1 <= lineEnd) probeIdx + 1 else probeIdx
+    } else {
+        // End handle maps using right boundary (`endOffset - 1` box.right) so narrow punctuation is included cleanly
+        when {
+            pos.x >= box.left + (box.right - box.left) * 0.35f -> (probeIdx + 1).coerceAtMost(lineEnd)
+            else -> probeIdx
+        }
+    }.coerceIn(0, textLength)
 }
 
 /**

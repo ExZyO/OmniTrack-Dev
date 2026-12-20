@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
@@ -189,6 +192,30 @@ fun ReaderCanvasHost(
     var localCanvasHeightPx by remember { mutableFloatStateOf(0f) }
     val latestCanvasRootPos by rememberUpdatedState(canvasRootPos)
     val latestLocalCanvasHeight by rememberUpdatedState(localCanvasHeightPx)
+    val handleDragState = remember { SelectionHandleDragState() }
+    val latestAllBlocks by rememberUpdatedState(blocks)
+    val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
+    val latestOnSelectionChange by rememberUpdatedState(onActiveSelectionChange)
+    val magnifierLiftPx = with(densityLocal) { 64.dp.toPx() }
+    val magnifierMinYPx = with(densityLocal) { 40.dp.toPx() }
+    val snapMarginPx = with(densityLocal) { 12.dp.toPx() }
+
+    val magnifierModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Modifier.magnifier(
+            sourceCenter = { handleDragState.magnifierSourceInParent ?: Offset.Unspecified },
+            magnifierCenter = {
+                val src = handleDragState.magnifierSourceInParent
+                if (src == null) Offset.Unspecified
+                else Offset(src.x, (src.y - magnifierLiftPx).coerceAtLeast(magnifierMinYPx))
+            },
+            zoom = 2.0f,
+            size = DpSize(124.dp, 54.dp),
+            cornerRadius = 12.dp,
+            elevation = 6.dp
+        )
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -199,6 +226,78 @@ fun ReaderCanvasHost(
                 canvasRootPos = pos
                 localCanvasHeightPx = h
                 onCanvasBoundsChanged(pos.y, h)
+            }
+            .then(magnifierModifier)
+            // Single unified parent PointerEventPass.Initial catcher for both selection handles:
+            // consumes ONLY touches inside the asymmetric 72x72dp handle hit zones so scrolling
+            // passes through untouched, with zero feedback jitter and zero handle stealing.
+            .pointerInput(Unit) {
+                val d = densityLocal.density
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val curSel = latestSelection ?: return@awaitEachGesture
+                    val (startTipRoot, endTipRoot) = selectionRegistry.resolveHandleTipsInRoot(curSel)
+                    val parentRoot = latestCanvasRootPos
+                    val startTipLocal = startTipRoot?.minus(parentRoot)
+                    val endTipLocal = endTipRoot?.minus(parentRoot)
+                    val hitStart = ReaderSelectionHandleMath.hitTestHandle(down.position, startTipLocal, endTipLocal, d)
+                        ?: return@awaitEachGesture
+                    val grabbedTip = (if (hitStart) startTipLocal else endTipLocal) ?: return@awaitEachGesture
+                    down.consume()
+                    val grabDelta = ReaderSelectionHandleMath.computeGrabDelta(grabbedTip, down.position)
+                    handleDragState.activeHandle = hitStart
+                    handleDragState.fixedAnchorBlock = if (hitStart) curSel.endBlockIndex else curSel.blockIndex
+                    handleDragState.fixedAnchorOffset = if (hitStart) curSel.endBlockOffset else curSel.startOffset
+                    handleDragState.grabDelta = grabDelta
+                    handleDragState.lastTargetRootPos = parentRoot + ReaderSelectionHandleMath.computeTargetTip(down.position, grabDelta)
+                    handleDragState.lastHapticKey = null
+                    val startMag = selectionRegistry.resolveMagnifierSourceInRoot(
+                        blockIndex = if (hitStart) curSel.blockIndex else curSel.endBlockIndex,
+                        charOffset = if (hitStart) curSel.startOffset else curSel.endBlockOffset,
+                        isEnd = !hitStart
+                    )
+                    handleDragState.magnifierSourceInParent = startMag?.minus(parentRoot)
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            val activeCur = latestSelection ?: break
+                            val curParentRoot = latestCanvasRootPos
+                            val targetTipLocal = ReaderSelectionHandleMath.computeTargetTip(change.position, grabDelta)
+                            val targetRoot = curParentRoot + targetTipLocal
+                            handleDragState.lastTargetRootPos = targetRoot
+                            val hit = selectionRegistry.resolveCharAtRootPos(
+                                rootPos = targetRoot,
+                                fallbackBlockIndex = if (hitStart) activeCur.blockIndex else activeCur.endBlockIndex,
+                                viewportTop = curParentRoot.y,
+                                viewportBottom = curParentRoot.y + latestLocalCanvasHeight,
+                                isStartHandle = hitStart,
+                                snapMarginPx = snapMarginPx
+                            ) ?: continue
+                            if (hit != handleDragState.lastHapticKey) {
+                                handleDragState.lastHapticKey = hit
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            latestOnSelectionChange(
+                                selectionRegistry.buildSelectionBetween(
+                                    anchorBlock = handleDragState.fixedAnchorBlock,
+                                    anchorOffset = handleDragState.fixedAnchorOffset,
+                                    focusBlock = hit.first,
+                                    focusOffset = hit.second,
+                                    base = activeCur,
+                                    allBlocks = latestAllBlocks,
+                                    compiledReplaceRules = latestReplaceRules
+                                )
+                            )
+                            val magRoot = selectionRegistry.resolveMagnifierSourceInRoot(hit.first, hit.second, isEnd = !hitStart)
+                            handleDragState.magnifierSourceInParent = magRoot?.minus(curParentRoot) ?: targetTipLocal
+                        }
+                    } finally {
+                        handleDragState.reset()
+                    }
+                }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -508,9 +607,10 @@ fun ReaderCanvasHost(
             }
         }
 
-        // Hoisted Blue Pentagon Selection Handles Overlay (survives scrolling across paragraphs + 60fps edge auto-scroll)
+        // Purely visual Blue Pentagon Selection Handles Overlay (pointer capture lives on outer Box)
         ReaderSelectionHandlesOverlay(
             activeSelection = activeSelection,
+            dragState = handleDragState,
             selectionRegistry = selectionRegistry,
             listState = listState,
             allBlocks = blocks,

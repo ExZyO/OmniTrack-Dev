@@ -1094,4 +1094,42 @@ class ReaderEngineRulesTest {
         assertEquals(42L, com.omnitrack.app.ui.screens.reader.findExactHighlightAt(listOf(outerNote, innerPlain), 2)?.entity?.id)
         assertEquals(100L, com.omnitrack.app.ui.screens.reader.findExactHighlightAt(listOf(outerNote, innerPlain, sameSpanNote), 15)?.entity?.id)
     }
+
+    @Test
+    fun selectionHandles_asymmetricHitTestZeroJumpAndSurrogateSafety() {
+        val math = com.omnitrack.app.ui.screens.reader.ReaderSelectionHandleMath
+        val density = 3.0f
+
+        // 1. Overlapping 72x72dp hit zones on a 1-char selection (e.g. a single period `.`)
+        val startTip = androidx.compose.ui.geometry.Offset(300f, 500f)
+        val endTip = androidx.compose.ui.geometry.Offset(312f, 500f)
+        assertEquals(true, math.hitTestHandle(androidx.compose.ui.geometry.Offset(280f, 540f), startTip, endTip, density))
+        assertEquals(false, math.hitTestHandle(androidx.compose.ui.geometry.Offset(332f, 540f), startTip, endTip, density))
+        // Touch well outside both zones passes through to LazyColumn scrolling
+        assertNull(math.hitTestHandle(androidx.compose.ui.geometry.Offset(100f, 500f), startTip, endTip, density))
+        assertNull(math.hitTestHandle(androidx.compose.ui.geometry.Offset(306f, 200f), startTip, endTip, density))
+
+        // 2. Asymmetric bottom/outward reach (thumb resting 55dp below and 40dp outside tip)
+        assertEquals(true, math.hitTestHandle(androidx.compose.ui.geometry.Offset(300f - 40f * density, 500f + 55f * density), startTip, endTip, density))
+        assertEquals(false, math.hitTestHandle(androidx.compose.ui.geometry.Offset(312f + 40f * density, 500f + 55f * density), startTip, endTip, density))
+
+        // 3. Zero touch-down cursor jump via grabDelta
+        val cornerDown = androidx.compose.ui.geometry.Offset(312f + 38f * density, 500f + 52f * density)
+        val delta = math.computeGrabDelta(endTip, cornerDown)
+        val targetOnDown = math.computeTargetTip(cornerDown, delta)
+        assertEquals(endTip.x, targetOnDown.x, 0.001f)
+        assertEquals(endTip.y, targetOnDown.y, 0.001f)
+        val moved = cornerDown + androidx.compose.ui.geometry.Offset(15f, -3f)
+        val targetAfterMove = math.computeTargetTip(moved, delta)
+        assertEquals(endTip.x + 15f, targetAfterMove.x, 0.001f)
+        assertEquals(endTip.y - 3f, targetAfterMove.y, 0.001f)
+
+        // 4. UTF-16 surrogate pair & zero-width / soft-hyphen guards
+        val emojiText = "A\uD83D\uDE00B" // A + 😀 (indices 1,2) + B (index 3)
+        assertEquals(3, math.snapCharOffsetSafe(emojiText, 2, preferForward = true))
+        assertEquals(1, math.snapCharOffsetSafe(emojiText, 2, preferForward = false))
+        val zwText = "foo\u200B\u00ADbar"
+        assertEquals(5, math.snapCharOffsetSafe(zwText, 3, preferForward = true))
+        assertEquals(3, math.snapCharOffsetSafe(zwText, 4, preferForward = false))
+    }
 }
