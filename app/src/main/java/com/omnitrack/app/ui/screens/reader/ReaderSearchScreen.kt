@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,11 +52,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.reader.CompiledReplaceRule
+import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
+import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderSearchDirection
 import com.omnitrack.app.data.reader.ReaderSearchEngine
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.data.reader.SearchableChapter
+import com.omnitrack.app.data.reader.SearchableChapterBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -76,7 +81,8 @@ fun ReaderSearchScreen(
     onClearSearchHistory: () -> Unit,
     onJumpToMatch: (ReaderSearchMatch) -> Unit,
     onDismiss: () -> Unit,
-    compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
+    currentChapter: ParsedChapterContent? = null
 ) {
     var query by remember { mutableStateOf("") }
     var direction by remember { mutableStateOf(ReaderSearchDirection.ALL) }
@@ -85,35 +91,69 @@ fun ReaderSearchScreen(
     var showHistoryView by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
 
-    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapterIndex, compiledReplaceRules) {
+    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapter, currentChapterIndex, compiledReplaceRules) {
         val q = query.trim()
         val idx = bookIndex
-        if (q.isEmpty() || idx == null) {
+        if (q.isEmpty()) {
+            matches = emptyList()
+            return@LaunchedEffect
+        }
+        val baseChapters = if (idx != null) {
+            idx.searchChapters
+        } else if (currentChapter != null) {
+            val fallbackText = buildString {
+                currentChapter.blocks.forEach { blk ->
+                    val piece = when (blk) {
+                        is EpubBlock.Paragraph -> blk.text
+                        is EpubBlock.Heading -> blk.text
+                        is EpubBlock.StyledBox -> blk.lines.joinToString("\n") { it.text }
+                        else -> ""
+                    }
+                    if (piece.isNotBlank()) {
+                        if (isNotEmpty()) append('\n')
+                        append(piece)
+                    }
+                }
+            }
+            if (fallbackText.isBlank()) {
+                matches = emptyList()
+                return@LaunchedEffect
+            }
+            listOf(
+                SearchableChapter(
+                    chapterIndex = currentChapter.chapterIndex,
+                    chapterTitle = currentChapter.title,
+                    blocks = listOf(SearchableChapterBlock(0, fallbackText))
+                )
+            )
+        } else {
             matches = emptyList()
             return@LaunchedEffect
         }
         matches = withContext(Dispatchers.Default) {
-            val searchable = if (compiledReplaceRules.isEmpty()) {
-                idx.searchChapters
-            } else {
-                idx.searchChapters.map { ch ->
-                    ch.copy(
-                        blocks = ch.blocks.map { blk ->
-                            blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
-                        }
-                    )
+            runCatching {
+                val searchable = if (compiledReplaceRules.isEmpty()) {
+                    baseChapters
+                } else {
+                    baseChapters.map { ch ->
+                        ch.copy(
+                            blocks = ch.blocks.map { blk ->
+                                blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
+                            }
+                        )
+                    }
                 }
-            }
-            ReaderSearchEngine.search(
-                chapters = searchable,
-                query = q,
-                currentChapterIndex = currentChapterIndex,
-                currentBlockIndex = 0,
-                direction = direction,
-                caseSensitive = caseSensitive,
-                wholeWord = wholeWord,
-                maxResults = 300
-            )
+                ReaderSearchEngine.search(
+                    chapters = searchable,
+                    query = q,
+                    currentChapterIndex = currentChapterIndex,
+                    currentBlockIndex = 0,
+                    direction = direction,
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord,
+                    maxResults = 300
+                )
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -123,6 +163,7 @@ fun ReaderSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             // Top bar with Back + Search Field + History Clock button
             Row(
@@ -343,7 +384,9 @@ fun ReaderSearchScreen(
 
                 if (query.isNotBlank()) {
                     val statusLabel = if (bookIndex == null) {
-                        if (indexProgress.second > 0) {
+                        if (matches.isNotEmpty()) {
+                            "${matches.size} matches in current chapter (indexing ${indexProgress.first}/${indexProgress.second}…)"
+                        } else if (indexProgress.second > 0) {
                             "Indexing book (${indexProgress.first}/${indexProgress.second})…"
                         } else {
                             "Indexing book…"

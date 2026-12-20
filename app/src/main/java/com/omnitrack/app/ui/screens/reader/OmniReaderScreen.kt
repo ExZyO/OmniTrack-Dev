@@ -244,6 +244,8 @@ fun OmniReaderScreen(
     LaunchedEffect(epubUri) {
         isLoading = true
         loadError = null
+        bookIndex = null
+        indexProgress = 0 to 0
         runCatching {
             val opened = EpubSessionOpener.openSession(context, epubUri)
             runCatching { repository.claimPendingReaderDataForBook(epubUri, opened.displayFileName) }
@@ -280,16 +282,38 @@ fun OmniReaderScreen(
                 }
             }
 
-            // Pass 1: Fast text search index (~1s), then Pass 2: Parallel full illustration extraction
+            // Pass 1: Fast text search index in parallel with prefetch (never blocked behind adjacent image I/O)
             launch(Dispatchers.IO) {
-                opened.prefetchAdjacent(savedChapter)
-                val idx = opened.buildSearchAndStatsIndex { done, total -> indexProgress = done to total }
-                bookIndex = idx
-                opened.extractAllIllustrationsInBackground()
+                runCatching { opened.prefetchAdjacent(savedChapter) }
+            }
+            launch(Dispatchers.IO) {
+                runCatching {
+                    val idx = opened.buildSearchAndStatsIndex { done, total ->
+                        launch(Dispatchers.Main) { indexProgress = done to total }
+                    }
+                    withContext(Dispatchers.Main) { bookIndex = idx }
+                    opened.extractAllIllustrationsInBackground()
+                }
             }
         }.onFailure { err ->
             loadError = err.message ?: "Failed to open EPUB"
             isLoading = false
+        }
+    }
+
+    LaunchedEffect(showSearch, session, bookIndex) {
+        if (showSearch && bookIndex == null) {
+            val s = session ?: return@LaunchedEffect
+            val idx = withContext(Dispatchers.IO) {
+                runCatching {
+                    s.buildSearchAndStatsIndex { done, total ->
+                        scope.launch(Dispatchers.Main) { indexProgress = done to total }
+                    }
+                }.getOrNull()
+            }
+            if (idx != null) {
+                bookIndex = idx
+            }
         }
     }
 
@@ -1385,6 +1409,7 @@ fun OmniReaderScreen(
                         coverModel = activeSession.coverPath,
                         bookIndex = bookIndex,
                         indexProgress = indexProgress,
+                        currentChapter = currentChapter,
                         currentChapterIndex = currentChapterIndex,
                         searchHistory = searchHistory,
                         onAddSearchHistory = { q -> scope.launch { prefManager.addReaderSearchQuery(q) } },

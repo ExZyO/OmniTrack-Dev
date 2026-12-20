@@ -346,4 +346,38 @@ class ReaderEngineRulesTest {
         assertNotNull(note)
         assertTrue(note!!.contains("Concealed place names in St Petersburg."))
     }
+
+    @Test
+    fun searchIndexAndEngine_handlesInlineTagsEntitiesAndSmartQuotes() {
+        val html = "<p><span class=\"drop\">K</span>iyotaka didn&rsquo;t hesitate.</p><p>Next line</p>"
+        val plain = EpubBookSession.stripHtmlToPlainTextFast(html)
+        assertEquals("Kiyotaka didn\u2019t hesitate. Next line", plain)
+
+        val chapters = listOf(
+            SearchableChapter(
+                chapterIndex = 0,
+                chapterTitle = "Chapter 1",
+                blocks = listOf(SearchableChapterBlock(0, plain))
+            )
+        )
+        val wordMatches = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "Kiyotaka",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL
+        )
+        assertEquals(1, wordMatches.size)
+        assertTrue(wordMatches[0].snippet.contains("Kiyotaka"))
+
+        val quoteMatches = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "didn't",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL
+        )
+        assertEquals(1, quoteMatches.size)
+        assertTrue(quoteMatches[0].snippet.contains("didn\u2019t"))
+    }
 }

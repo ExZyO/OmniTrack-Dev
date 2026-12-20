@@ -44,7 +44,7 @@ object ReaderSearchEngine {
         wholeWord: Boolean = false,
         maxResults: Int = 250
     ): List<ReaderSearchMatch> {
-        val cleanQuery = query.trim()
+        val cleanQuery = normalizeForSearch(query.trim())
         if (cleanQuery.isEmpty() || chapters.isEmpty()) return emptyList()
 
         val totalChapters = chapters.size.coerceAtLeast(1)
@@ -60,16 +60,17 @@ object ReaderSearchEngine {
             if (matches.size >= maxResults) return
             val text = blk.text
             if (text.length < cleanQuery.length) return
+            val normalizedText = normalizeForSearch(text)
 
             if (regex != null) {
-                for (m in regex.findAll(text)) {
+                for (m in regex.findAll(normalizedText)) {
                     if (matches.size >= maxResults) break
                     matches.add(buildMatch(ch, blk, m.range.first, m.range.last + 1, totalChapters, isAhead))
                 }
             } else {
                 var fromIdx = 0
-                while (fromIdx <= text.length - cleanQuery.length && matches.size < maxResults) {
-                    val found = text.indexOf(cleanQuery, startIndex = fromIdx, ignoreCase = !caseSensitive)
+                while (fromIdx <= normalizedText.length - cleanQuery.length && matches.size < maxResults) {
+                    val found = normalizedText.indexOf(cleanQuery, startIndex = fromIdx, ignoreCase = !caseSensitive)
                     if (found < 0) break
                     matches.add(buildMatch(ch, blk, found, found + cleanQuery.length, totalChapters, isAhead))
                     fromIdx = found + cleanQuery.length.coerceAtLeast(1)
@@ -144,5 +145,33 @@ object ReaderSearchEngine {
             progressPercent = pct,
             isAhead = isAhead
         )
+    }
+
+    private fun normalizeForSearch(input: String): String {
+        var needsCopy = false
+        for (i in input.indices) {
+            val c = input[i]
+            if (c == '\u2019' || c == '\u2018' || c == '\u02BC' || c == '\u201B' || c == '\u2032' ||
+                c == '\u201C' || c == '\u201D' || c == '\u201E' || c == '\u201F' || c == '\u2033' ||
+                c == '\u00A0' || c == '\u2009' || c == '\u202F' || c == '\u3000'
+            ) {
+                needsCopy = true
+                break
+            }
+        }
+        if (!needsCopy) return input
+        val sb = StringBuilder(input.length)
+        for (i in input.indices) {
+            val c = input[i]
+            sb.append(
+                when (c) {
+                    '\u2019', '\u2018', '\u02BC', '\u201B', '\u2032' -> '\''
+                    '\u201C', '\u201D', '\u201E', '\u201F', '\u2033' -> '"'
+                    '\u00A0', '\u2009', '\u202F', '\u3000' -> ' '
+                    else -> c
+                }
+            )
+        }
+        return sb.toString()
     }
 }

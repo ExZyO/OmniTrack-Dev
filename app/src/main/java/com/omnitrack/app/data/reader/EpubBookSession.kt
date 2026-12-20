@@ -227,7 +227,7 @@ class EpubBookSession internal constructor(
 
             for (idx in chapters.indices) {
                 val meta = chapters[idx]
-                val html = readEntryText(meta.href).orEmpty()
+                val html = runCatching { readEntryText(meta.href) }.getOrNull().orEmpty()
                 val chapterDir = NativeEpubParser.parentDir(meta.href)
 
                 // Zero-backtracking O(N) plain text extraction (immune to JVM Regex StackOverflowError)
@@ -251,35 +251,37 @@ class EpubBookSession internal constructor(
                 )
 
                 // Fast lightweight illustration discovery in exact reading order (ZERO image I/O here!)
-                val chapterUniqueKeys = HashSet<String>()
-                imgTagRegex.findAll(bodySlice).forEach { m ->
-                    val attrs = m.groupValues[1]
-                    val alt = altAttrRegex.find(attrs)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
-                    if (alt in DECORATIVE_ALT_NAMES) return@forEach
-                    val rawSrc = srcAttrRegex.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-                    if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return@forEach
-                    val unescapedSrc = rawSrc
-                        .replace("&amp;", "&")
-                        .replace("&#39;", "'")
-                        .replace("&apos;", "'")
-                        .replace("&quot;", "\"")
-                    val cleanSrc = runCatching { Uri.decode(unescapedSrc.substringBefore('#').substringBefore('?')) }
-                        .getOrDefault(unescapedSrc.substringBefore('#').substringBefore('?'))
-                    val resolved = NativeEpubParser.resolveZipPath(chapterDir, cleanSrc)
-                    val normKey = resolved.lowercase()
-                    if (isDuplicateOfCover(resolved)) return@forEach
-                    if (chapterUniqueKeys.add(normKey)) {
-                        hrefChapterOccurrences[normKey] = (hrefChapterOccurrences[normKey] ?: 0) + 1
-                    }
-                    if (seenRefKeys.add(normKey)) {
-                        imageRefs.add(
-                            DiscoveredImageRef(
-                                chapterIndex = idx,
-                                chapterTitle = meta.title,
-                                resolvedZipHref = resolved,
-                                fileName = resolved.substringAfterLast('/')
+                runCatching {
+                    val chapterUniqueKeys = HashSet<String>()
+                    imgTagRegex.findAll(bodySlice).forEach { m ->
+                        val attrs = m.groupValues[1]
+                        val alt = altAttrRegex.find(attrs)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
+                        if (alt in DECORATIVE_ALT_NAMES) return@forEach
+                        val rawSrc = srcAttrRegex.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                        if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return@forEach
+                        val unescapedSrc = rawSrc
+                            .replace("&amp;", "&")
+                            .replace("&#39;", "'")
+                            .replace("&apos;", "'")
+                            .replace("&quot;", "\"")
+                        val cleanSrc = runCatching { Uri.decode(unescapedSrc.substringBefore('#').substringBefore('?')) }
+                            .getOrDefault(unescapedSrc.substringBefore('#').substringBefore('?'))
+                        val resolved = NativeEpubParser.resolveZipPath(chapterDir, cleanSrc)
+                        val normKey = resolved.lowercase()
+                        if (isDuplicateOfCover(resolved)) return@forEach
+                        if (chapterUniqueKeys.add(normKey)) {
+                            hrefChapterOccurrences[normKey] = (hrefChapterOccurrences[normKey] ?: 0) + 1
+                        }
+                        if (seenRefKeys.add(normKey)) {
+                            imageRefs.add(
+                                DiscoveredImageRef(
+                                    chapterIndex = idx,
+                                    chapterTitle = meta.title,
+                                    resolvedZipHref = resolved,
+                                    fileName = resolved.substringAfterLast('/')
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
@@ -632,6 +634,13 @@ class EpubBookSession internal constructor(
     companion object {
         private val DECORATIVE_ALT_NAMES = setOf("icon", "divider", "ornament", "spacer", "separator")
 
+        private val BLOCK_TAG_NAMES = setOf(
+            "p", "div", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+            "li", "tr", "td", "th", "blockquote", "pre", "section", "article",
+            "header", "footer", "nav", "aside", "figure", "figcaption",
+            "dt", "dd", "table", "ul", "ol", "body", "title", "script", "style"
+        )
+
         /**
          * Linear O(N), zero-backtracking HTML-to-plain-text stripper safe for arbitrarily large
          * EPUB chapters (avoids JVM Regex StackOverflowError on `<script>/<style>` blocks).
@@ -674,20 +683,40 @@ class EpubBookSession internal constructor(
                             }
                         }
                     }
+                    var nameStart = i + 1
+                    if (nameStart < n && html[nameStart] == '/') nameStart++
+                    var nameEnd = nameStart
+                    while (nameEnd < n) {
+                        val tc = html[nameEnd]
+                        if (tc == '>' || tc == '/' || tc.isWhitespace()) break
+                        nameEnd++
+                    }
+                    val tagName = if (nameEnd > nameStart) {
+                        html.substring(nameStart, nameEnd).lowercase()
+                    } else ""
                     val gt = html.indexOf('>', startIndex = i + 1)
                     i = if (gt >= 0) gt + 1 else n
-                    appendSpace()
+                    if (tagName in BLOCK_TAG_NAMES) {
+                        appendSpace()
+                    }
                 } else if (c == '&') {
                     val semi = html.indexOf(';', startIndex = i + 1)
                     if (semi in (i + 2)..(i + 10)) {
                         val ent = html.substring(i + 1, semi)
                         val decoded: Char? = when (ent.lowercase()) {
-                            "nbsp" -> ' '
+                            "nbsp", "ensp", "emsp", "thinsp" -> ' '
                             "amp" -> '&'
                             "lt" -> '<'
                             "gt" -> '>'
                             "quot" -> '"'
                             "apos", "#39" -> '\''
+                            "rsquo" -> '\u2019'
+                            "lsquo" -> '\u2018'
+                            "rdquo" -> '\u201D'
+                            "ldquo" -> '\u201C'
+                            "mdash" -> '\u2014'
+                            "ndash" -> '\u2013'
+                            "hellip" -> '\u2026'
                             else -> if (ent.startsWith("#x", ignoreCase = true)) {
                                 ent.substring(2).toIntOrNull(16)?.toChar()
                             } else if (ent.startsWith("#")) {

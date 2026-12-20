@@ -104,30 +104,26 @@ private sealed interface PickerListRow {
 
     data class FolderHeader(
         val folder: ScannedBookFolder,
-        val metaSummary: String
-    ) : PickerListRow {
-        override val stableKey: String = "hdr:${folder.title}"
-    }
+        val metaSummary: String,
+        override val stableKey: String
+    ) : PickerListRow
 
     data class SubGroupHeader(
         val folderTitle: String,
-        val subGroup: String
-    ) : PickerListRow {
-        override val stableKey: String = "grp:$folderTitle|$subGroup"
-    }
+        val subGroup: String,
+        override val stableKey: String
+    ) : PickerListRow
 
     data class FileRow(
         val file: ScannedBookFile,
-        val sizeLabel: String
-    ) : PickerListRow {
-        override val stableKey: String = "file:${file.uri}"
-    }
+        val sizeLabel: String,
+        override val stableKey: String
+    ) : PickerListRow
 
     data class FolderDivider(
-        val folderTitle: String
-    ) : PickerListRow {
-        override val stableKey: String = "div:$folderTitle"
-    }
+        val folderTitle: String,
+        override val stableKey: String
+    ) : PickerListRow
 }
 
 @Composable
@@ -264,7 +260,12 @@ fun LocalBookPickerScreen(
             if (matchingFiles.isEmpty()) null
             else {
                 val sortedMatching = when (sortMode) {
-                    LocalBookSortMode.FILENAME -> matchingFiles.sortedBy { it.fileName.lowercase() }
+                    LocalBookSortMode.FILENAME -> matchingFiles.sortedWith(
+                        compareBy<ScannedBookFile>(
+                            { it.subfolderGroup.orEmpty().lowercase() },
+                            { it.fileName.lowercase() }
+                        )
+                    )
                     LocalBookSortMode.TIME -> matchingFiles.sortedByDescending { it.lastModifiedMs }
                     LocalBookSortMode.LOCATION -> matchingFiles.sortedBy { it.relativePath.lowercase() }
                 }
@@ -300,7 +301,14 @@ fun LocalBookPickerScreen(
     val flattenedRows = remember(filteredFolders, sortMode) {
         val dateFmt = SimpleDateFormat("MMM d", Locale.US)
         val rows = ArrayList<PickerListRow>(filteredFolders.size * 4)
+        val seenKeys = HashMap<String, Int>(filteredFolders.size * 4)
+        fun uniqueKey(base: String): String {
+            val count = (seenKeys[base] ?: 0) + 1
+            seenKeys[base] = count
+            return if (count == 1) base else "$base#$count"
+        }
         filteredFolders.forEach { folder ->
+            val folderKey = folder.relativePath.ifBlank { folder.title }
             val dateLabel = if (folder.latestModifiedMs > 0L) dateFmt.format(Date(folder.latestModifiedMs)) else ""
             val subGroupCount = folder.files.mapNotNull { it.subfolderGroup }.distinct().size
             val metaParts = buildList {
@@ -308,12 +316,12 @@ fun LocalBookPickerScreen(
                 if (subGroupCount > 0) add("$subGroupCount subfolder group${if (subGroupCount == 1) "" else "s"}")
                 if (dateLabel.isNotBlank()) add(dateLabel)
             }
-            rows.add(PickerListRow.FolderHeader(folder, metaParts.joinToString(" · ")))
+            rows.add(PickerListRow.FolderHeader(folder, metaParts.joinToString(" · "), uniqueKey("hdr:$folderKey")))
             var lastSubGroup: String? = null
             folder.files.forEach { file ->
                 val sg = file.subfolderGroup
                 if (sortMode != LocalBookSortMode.TIME && !sg.isNullOrBlank() && sg != lastSubGroup) {
-                    rows.add(PickerListRow.SubGroupHeader(folder.title, sg))
+                    rows.add(PickerListRow.SubGroupHeader(folder.title, sg, uniqueKey("grp:$folderKey|$sg")))
                 }
                 lastSubGroup = sg
                 val fSize = formatPickerFileSize(file.sizeBytes)
@@ -322,9 +330,9 @@ fun LocalBookPickerScreen(
                 } else {
                     fSize
                 }
-                rows.add(PickerListRow.FileRow(file, fMeta))
+                rows.add(PickerListRow.FileRow(file, fMeta, uniqueKey("file:${file.uri}")))
             }
-            rows.add(PickerListRow.FolderDivider(folder.title))
+            rows.add(PickerListRow.FolderDivider(folder.title, uniqueKey("div:$folderKey")))
         }
         rows
     }
