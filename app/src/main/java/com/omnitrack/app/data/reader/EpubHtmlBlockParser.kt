@@ -288,7 +288,8 @@ object EpubHtmlBlockParser {
                 val vertVal = CSS_VERT_ALIGN_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
                 val isSup = vertVal == "super" || vertVal == "top"
                 val isSub = vertVal == "sub"
-                val isSmallCaps = CSS_FONT_VARIANT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase() == "small-caps"
+                val fontVariantVal = CSS_FONT_VARIANT_REGEX.find(body)?.groupValues?.get(1)?.trim()?.lowercase()
+                val isSmallCaps = fontVariantVal == "small-caps"
                 val colorArgb = CSS_COLOR_REGEX.find(body)?.groupValues?.get(1)?.let { parseCssAccentColorArgb(it) }
                 val bgColorArgb = if (hasBg && bgVal != null) parseCssAnyColorArgb(bgVal) else null
                 val rawBorderColor = CSS_BORDER_COLOR_REGEX.find(body)?.groupValues?.get(1)
@@ -460,9 +461,11 @@ object EpubHtmlBlockParser {
             val resolved = onResolveImage(rawSrc, altCaption) ?: return
             val lowerAlt = altCaption.trim().lowercase()
             val lowerStyle = styleAttr.lowercase()
+            val smallCssMatch = Regex("""(?:width|height)\s*:\s*(\d{1,3})\s*px""").find(lowerStyle)
+            val smallCssPixelsText = smallCssMatch?.groupValues?.getOrNull(1)
+            val smallCssPixels = smallCssPixelsText?.toIntOrNull() ?: 0
             val isExplicitSmallCss = !lowerStyle.contains("height:100%") && !lowerStyle.contains("height: 100%") &&
-                Regex("""(?:width|height)\s*:\s*(\d{1,3})\s*px""").find(lowerStyle)
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it <= 140 } == true
+                smallCssPixels in 1..140
             val wNum = widthAttr.trim().removeSuffix("px").toIntOrNull() ?: 0
             val hNum = heightAttr.trim().removeSuffix("px").toIntOrNull() ?: 0
             val isExplicitSmallAttr = (wNum in 1..140 && hNum in 1..140)
