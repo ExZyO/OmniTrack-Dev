@@ -307,25 +307,46 @@ object EpubHtmlBlockParser {
 
                 for (key in targetKeys) {
                     val prev = map[key]
-                    val mergedAlign = alignVal ?: prev?.textAlign
-                    map[key] = CssClassStyleInfo(
-                        fontFamily = ff ?: prev?.fontFamily,
-                        hasBorder = hasBorder || (prev?.hasBorder == true),
-                        hasBoxBackground = hasBg || (prev?.hasBoxBackground == true),
-                        isCentered = mergedAlign == "center" || (prev?.isCentered == true),
-                        textAlign = mergedAlign,
-                        isItalic = isItalic || (prev?.isItalic == true),
-                        isBold = isBold || (prev?.isBold == true),
-                        isUnderline = isUnderline || (prev?.isUnderline == true),
-                        isStrikethrough = isStrikethrough || (prev?.isStrikethrough == true),
-                        isSuperscript = isSup || (prev?.isSuperscript == true),
-                        isSubscript = isSub || (prev?.isSubscript == true),
-                        isSmallCaps = isSmallCaps || (prev?.isSmallCaps == true),
-                        textColorArgb = colorArgb ?: prev?.textColorArgb,
-                        backgroundColorArgb = bgColorArgb ?: prev?.backgroundColorArgb,
-                        borderColorArgb = borderColorArgb ?: prev?.borderColorArgb,
-                        fontSizeScale = sizeScale ?: prev?.fontSizeScale
-                    )
+                    map[key] = if (prev == null) {
+                        CssClassStyleInfo(
+                            fontFamily = ff,
+                            hasBorder = hasBorder,
+                            hasBoxBackground = hasBg,
+                            isCentered = alignVal == "center",
+                            textAlign = alignVal,
+                            isItalic = isItalic,
+                            isBold = isBold,
+                            isUnderline = isUnderline,
+                            isStrikethrough = isStrikethrough,
+                            isSuperscript = isSup,
+                            isSubscript = isSub,
+                            isSmallCaps = isSmallCaps,
+                            textColorArgb = colorArgb,
+                            backgroundColorArgb = bgColorArgb,
+                            borderColorArgb = borderColorArgb,
+                            fontSizeScale = sizeScale
+                        )
+                    } else {
+                        val mergedAlign = alignVal ?: prev.textAlign
+                        CssClassStyleInfo(
+                            fontFamily = ff ?: prev.fontFamily,
+                            hasBorder = hasBorder || prev.hasBorder,
+                            hasBoxBackground = hasBg || prev.hasBoxBackground,
+                            isCentered = mergedAlign == "center" || prev.isCentered,
+                            textAlign = mergedAlign,
+                            isItalic = isItalic || prev.isItalic,
+                            isBold = isBold || prev.isBold,
+                            isUnderline = isUnderline || prev.isUnderline,
+                            isStrikethrough = isStrikethrough || prev.isStrikethrough,
+                            isSuperscript = isSup || prev.isSuperscript,
+                            isSubscript = isSub || prev.isSubscript,
+                            isSmallCaps = isSmallCaps || prev.isSmallCaps,
+                            textColorArgb = colorArgb ?: prev.textColorArgb,
+                            backgroundColorArgb = bgColorArgb ?: prev.backgroundColorArgb,
+                            borderColorArgb = borderColorArgb ?: prev.borderColorArgb,
+                            fontSizeScale = sizeScale ?: prev.fontSizeScale
+                        )
+                    }
                 }
             }
         }
