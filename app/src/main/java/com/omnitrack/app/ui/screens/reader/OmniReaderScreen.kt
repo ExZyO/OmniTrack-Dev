@@ -629,16 +629,6 @@ fun OmniReaderScreen(
         }
     }
 
-    ttsOnChapterFinishedRef.set {
-        val s = session
-        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
-            pendingTtsAutoContinue = true
-            navigateToChapter(currentChapterIndex + 1, 0)
-        } else {
-            ttsController.stop()
-        }
-    }
-
     fun navigateToTocNode(node: EpubTocNode) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
@@ -895,6 +885,15 @@ fun OmniReaderScreen(
     val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
     val ttsController = remember(epubUri) {
         ReaderTtsController(context) { ttsOnChapterFinishedRef.get().invoke() }
+    }
+    ttsOnChapterFinishedRef.set {
+        val s = session
+        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+            pendingTtsAutoContinue = true
+            navigateToChapter(currentChapterIndex + 1, 0)
+        } else {
+            ttsController.stop()
+        }
     }
     DisposableEffect(ttsController) {
         onDispose { ttsController.release() }
