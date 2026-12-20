@@ -70,6 +70,7 @@ fun OmniReaderOverlaysHost(
     onEditingNoteHighlightChange: (ReaderHighlightEntity?) -> Unit,
     activeNotePopup: Pair<ReaderHighlightEntity, Offset?>?,
     onActiveNotePopupChange: (Pair<ReaderHighlightEntity, Offset?>?) -> Unit,
+    onSelectNoteHighlight: (ReaderHighlightEntity, Offset?) -> Unit = { _, _ -> },
     activeFootnotePopup: FootnotePopupState?,
     onActiveFootnotePopupChange: (FootnotePopupState?) -> Unit,
     showPositionHistoryPopup: Boolean,
@@ -136,7 +137,7 @@ fun OmniReaderOverlaysHost(
                     chapterIndex = currentChapterIndex,
                     blockIndex = curSel.blockIndex,
                     startOffset = curSel.startOffset,
-                    endOffset = curSel.endOffset,
+                    endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else curSel.endOffset,
                     selectedText = curSel.selectedText,
                     noteText = existingHl?.noteText,
                     imagePath = existingHl?.imagePath,
@@ -186,7 +187,7 @@ fun OmniReaderOverlaysHost(
                             chapterIndex = currentChapterIndex,
                             blockIndex = curSel.blockIndex,
                             startOffset = if (curSel.isMultiParagraph) curSel.startOffset else startOff,
-                            endOffset = if (curSel.isMultiParagraph) curSel.endOffset else endOff,
+                            endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else endOff,
                             selectedText = savedSlice,
                             noteText = existingHl?.noteText,
                             imagePath = existingHl?.imagePath,
@@ -219,7 +220,7 @@ fun OmniReaderOverlaysHost(
                             chapterIndex = currentChapterIndex,
                             blockIndex = curSel.blockIndex,
                             startOffset = if (curSel.isMultiParagraph) curSel.startOffset else startOff,
-                            endOffset = if (curSel.isMultiParagraph) curSel.endOffset else endOff,
+                            endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else endOff,
                             selectedText = savedSlice,
                             noteText = noteText.takeIf { it.isNotBlank() },
                             imagePath = imagePath,
@@ -305,6 +306,10 @@ fun OmniReaderOverlaysHost(
             onEdit = {
                 onActiveNotePopupChange(null)
                 onEditingNoteHighlightChange(noteHl)
+            },
+            onSelectHighlight = {
+                onActiveNotePopupChange(null)
+                onSelectNoteHighlight(noteHl, noteAnchor)
             },
             onDelete = { scope.launch { repository.deleteReaderHighlight(noteHl.id) } },
             onOpenImage = { imgPath ->

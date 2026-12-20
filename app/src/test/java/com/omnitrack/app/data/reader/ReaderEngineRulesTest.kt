@@ -5,6 +5,7 @@ import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -917,5 +918,70 @@ class ReaderEngineRulesTest {
         )
         assertNotNull(wordRange)
         assertEquals("arrived", fullStop[0].displayText.substring(wordRange!!.first, wordRange.last + 1))
+    }
+
+    @Test
+    fun resolveHighlightSpan_and_buildChapterHighlightIndex_recoverExactSingleAndMultiParagraphSpans() {
+        val blocks = listOf(
+            EpubBlock.Heading(chapterIndex = 0, level = 2, text = "Prologue: The Beginning"),
+            EpubBlock.Paragraph(chapterIndex = 0, text = "First sentence here. The hidden phrase lives inside this paragraph."),
+            EpubBlock.Illustration(chapterIndex = 0, illustrationIndex = 0, filePath = "images/art1.png", caption = ""),
+            EpubBlock.Paragraph(chapterIndex = 0, text = "Second paragraph continues the quoted thought smoothly.")
+        )
+
+        // Drifted single-paragraph highlight recovers exact offsets
+        val singleHl = com.omnitrack.app.data.db.entity.ReaderHighlightEntity(
+            id = 10L,
+            epubUri = "content://book.epub",
+            chapterIndex = 0,
+            blockIndex = 1,
+            startOffset = 0,
+            endOffset = 5,
+            selectedText = "The hidden phrase"
+        )
+        val singleSpan = ReaderAnnotationLocator.resolveHighlightSpan(blocks, singleHl)
+        assertNotNull(singleSpan)
+        assertEquals(1, singleSpan!!.startBlockIndex)
+        assertEquals(1, singleSpan.endBlockIndex)
+        assertEquals("The hidden phrase", singleSpan.fullText)
+        assertEquals(21, singleSpan.startOffset)
+        assertEquals(38, singleSpan.endOffset)
+
+        // Multi-paragraph highlight skips intervening illustration cleanly
+        val multiHl = com.omnitrack.app.data.db.entity.ReaderHighlightEntity(
+            id = 20L,
+            epubUri = "content://book.epub",
+            chapterIndex = 0,
+            blockIndex = 1,
+            startOffset = 21,
+            endOffset = 24,
+            selectedText = "The hidden phrase lives inside this paragraph.\n\nSecond paragraph continues"
+        )
+        val multiSpan = ReaderAnnotationLocator.resolveHighlightSpan(blocks, multiHl)
+        assertNotNull(multiSpan)
+        assertEquals(1, multiSpan!!.startBlockIndex)
+        assertEquals(3, multiSpan.endBlockIndex)
+        assertEquals(2, multiSpan.perBlockRanges.size)
+        assertTrue(multiSpan.perBlockRanges.containsKey(1))
+        assertTrue(multiSpan.perBlockRanges.containsKey(3))
+        assertEquals(0, multiSpan.perBlockRanges[3]!!.first)
+        assertEquals("Second paragraph continues".length - 1, multiSpan.perBlockRanges[3]!!.last)
+
+        // Heading highlight & chapter index O(1) lookups
+        val headingHl = com.omnitrack.app.data.db.entity.ReaderHighlightEntity(
+            id = 30L,
+            epubUri = "content://book.epub",
+            chapterIndex = 0,
+            blockIndex = 0,
+            startOffset = 10,
+            endOffset = 23,
+            selectedText = "The Beginning"
+        )
+        val index = ReaderAnnotationLocator.buildChapterHighlightIndex(blocks, listOf(singleHl, multiHl, headingHl))
+        assertEquals(3, index.spanById.size)
+        assertEquals(1, index.projectedByBlock[0]?.size)
+        assertEquals(2, index.projectedByBlock[1]?.size)
+        assertNull(index.projectedByBlock[2])
+        assertEquals(1, index.projectedByBlock[3]?.size)
     }
 }

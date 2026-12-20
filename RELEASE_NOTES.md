@@ -4,6 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Exact Full-Span Highlight & Note Selection:**
+  - Tapping or holding any highlight now always selects the **entire** highlighted passage — including multi-paragraph highlights that cross over illustrations and headings — instead of randomly grabbing a single word or drifting off by a few letters.
+  - Holding a note selects its entire noted passage right away, and tapping a note popup now includes a quick **Select** button alongside **Edit** and **Delete** so you can adjust its color, style, copy, or share the exact passage in one tap.
+  - Headings now support tapping, holding, wavy underlines, and full highlight/note styling just like regular paragraphs and styled boxes.
+- **Smoother, Faster Reading Engine:**
+  - Streamlined the main reading screen so Android can optimize it cleanly during scrolling and live Read Aloud word highlighting, eliminating repeated background slowdowns.
+  - Highlights and notes are now indexed once per chapter instead of being re-scanned on every scroll frame and spoken word, keeping long chapters silky smooth.
 - **Working Built-in Voice Preview:**
   - Tapping the play button next to any built-in Edge-TTS voice now plays the full voice sample cleanly from start to finish. While loading it shows a small spinner, while playing it turns into a stop button you can tap again to cancel, and leaving the voice list stops the preview automatically.
   - If a preview ever fails to connect, you now see a quick message instead of silence, and previews automatically pause ongoing reading so two voices never talk over each other.
@@ -46,6 +53,12 @@
 
 ## Technical Details
 
+- **Exact Highlight/Note Span Resolution & Reader JIT Optimization (`ReaderAnnotationLocator`, `ReaderCanvasBlocks`, `ReaderCanvasHost`, `ReaderSelectionHighlightMenu`, `OmniReaderOverlaysHost`, `OmniReaderScreen`, `ReaderEngineRulesTest`):**
+  - Added `ResolvedHighlightSpan`, `ChapterHighlightIndex`, `blockPlainText()`, `resolveHighlightSpan()`, and `buildChapterHighlightIndex()` in `ReaderAnnotationLocator` to resolve drifted single-paragraph and multi-paragraph highlights (skipping intervening non-text blocks like illustrations) once per chapter/highlight update with O(1) per-block maps.
+  - Unified highlight resolution and hit-testing across `EpubBlock.Heading`, `EpubBlock.Paragraph`, and `ReaderStyledBoxBlock` via shared `resolveBlockHighlightsForText()`, `findExactHighlightAt()`, and `findHighlightHitAt()` helpers; fixed multi-paragraph `WAVY` selection drawing to use per-block start/end bounds; updated tap and long-press handlers to select the exact full span of highlights/notes (only expanding on drag past `touchSlop`).
+  - Added `onSelectHighlight` (`"Select"` action) to `ReaderNotePopupCard` and wired `onSelectNoteHighlight` through `OmniReaderOverlaysHost` -> `OmniReaderScreen.buildSelectionForExistingHighlight`, plus consistent multi-paragraph `endOffset` persistence in `onStyleColorChange`.
+  - Extracted the main reading canvas into `ReaderCanvasHost.kt` to drop `OmniReaderScreen` well below ART's 16,384 DEX instruction JIT ceiling (was 19,276) and replaced per-item `flatMap`/`filter` highlight scans inside `LazyColumn` with O(1) `ChapterHighlightIndex` lookups.
+  - Added JVM unit test `resolveHighlightSpan_and_buildChapterHighlightIndex_recoverExactSingleAndMultiParagraphSpans`.
 - **Read Aloud Voice Preview Drain, Scroll-Scrub Repositioning, Tap-to-Resume & Icon Unlock (`PcmAudioPipeline`, `ReaderTtsController`, `ReaderTtsScreens`, `ReaderTtsOverlayDock`, `OmniReaderOverlaysHost`, `OmniReaderScreen`):**
   - Added `waitForDrain: Boolean = false` to `PcmAudioPlayer.writeChunkAndTrackWords` so voice previews wait for `AudioTrack.playbackHeadPosition` to finish playing before releasing the track, leaving gapless chapter playback untouched.
   - Added `previewVoiceShortName`, `isPreviewLoading`, `previewGeneration`, and `stopPreview()` in `ReaderTtsController`, pausing active playback during previews, enforcing audible fallback volume, surfacing error Toasts on non-cancel failures, and adding spinner/stop states plus `DisposableEffect` cleanup in `ReaderTtsVoicePickerScreen` (and `40.dp` hit target on `VoiceRowItem`).

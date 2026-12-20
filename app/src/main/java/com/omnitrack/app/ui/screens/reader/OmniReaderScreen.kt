@@ -1226,462 +1226,201 @@ fun OmniReaderScreen(
                 val activeSession = session!!
                 val activeChapter = currentChapter!!
                 val blocks = activeChapter.blocks
-                val textAlign = if (liveReaderSettings.textJustified) TextAlign.Justify else TextAlign.Start
-                val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
-                val indentPrefix = if (liveReaderSettings.paragraphIndent) "\u2003\u2003" else ""
-
-                // Main Reading Canvas: single-owner vertical pull (via nestedScroll) + pinch-to-zoom + horizontal swipe
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            canvasRootTopY = coords.positionInRoot().y
-                            canvasHeightPx = coords.size.height.toFloat()
-                        }
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                gestureStartedAtBottom = !listState.canScrollForward
-                                gestureStartedAtTop = !listState.canScrollBackward
-                                boundaryPullRef.value = 0f
-                                boundaryPullRef.didHaptic = false
-                            }
-                        }
-                        .nestedScroll(chapterSwitchNestedScroll)
-                        .pointerInput(Unit) {
-                            val touchSlop = viewConfiguration.touchSlop
-                            val velocityTracker = VelocityTracker()
-                            val distThresholdPx = with(densityLocal) { 56.dp.toPx() }
-                            val flickMinDistPx = with(densityLocal) { 24.dp.toPx() }
-                            val flickVelPx = with(densityLocal) { 320.dp.toPx() }
-                            val exitSlidePx = with(densityLocal) { 160.dp.toPx() }
-                            val enterSlidePx = with(densityLocal) { 64.dp.toPx() }
-                            awaitEachGesture {
-                                val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                val gestureBlockedBySelection = latestSelection != null
-                                var zoomAccum = 1f
-                                var didPinch = false
-                                var maxPointers = 1
-                                var lockMode = 0 // 0=undecided, 1=horizontal_chapter, 2=vertical_passthrough
-                                var dragX = 0f
-                                var crossedSwipeThreshold = false
-                                velocityTracker.resetTracking()
-                                velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
-
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (latestTtsLocked) {
-                                        if (event.changes.none { it.pressed }) break
-                                        continue
-                                    }
-                                    val pressed = event.changes.filter { it.pressed }
-                                    if (pressed.size > maxPointers) maxPointers = pressed.size
-
-                                    if (pressed.size >= 2) {
-                                        val z = event.calculateZoom()
-                                        if (z != 1f && !z.isNaN()) {
-                                            didPinch = true
-                                            lockMode = 2
-                                            zoomAccum *= z
-                                            var curSize = latestSettings.fontSizeSp.roundToInt()
-                                            var changed = false
-                                            while (zoomAccum >= 1.06f) {
-                                                zoomAccum /= 1.06f
-                                                val next = (curSize + 1).coerceIn(12, 42)
-                                                if (next != curSize) { curSize = next; changed = true }
-                                            }
-                                            while (zoomAccum <= 0.94f) {
-                                                zoomAccum /= 0.94f
-                                                val next = (curSize - 1).coerceIn(12, 42)
-                                                if (next != curSize) { curSize = next; changed = true }
-                                            }
-                                            pinchHudFontSize = curSize
-                                            if (changed) {
-                                                liveReaderSettings = latestSettings.copy(fontSizeSp = curSize.toFloat())
-                                            }
-                                            event.changes.forEach { it.consume() }
-                                        }
-                                    } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && !latestTtsActive && latestSettings.chapterSwipeToSwitch) {
-                                        val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
-                                        if (change.changedToUpIgnoreConsumed()) {
-                                            if (lockMode == 1) {
-                                                change.consume()
-                                                val vx = velocityTracker.calculateVelocity().x
-                                                val s = latestSession
-                                                val now = System.currentTimeMillis()
-                                                val canGoNext = s != null && latestChapterIndex < s.chapters.lastIndex
-                                                val canGoPrev = s != null && latestChapterIndex > 0
-                                                val triggerNext = canGoNext && (dragX <= -distThresholdPx || (dragX <= -flickMinDistPx && vx <= -flickVelPx))
-                                                val triggerPrev = canGoPrev && (dragX >= distThresholdPx || (dragX >= flickMinDistPx && vx >= flickVelPx))
-                                                if (now - lastChapterSwitchMs > 400L && (triggerNext || triggerPrev)) {
-                                                    lastChapterSwitchMs = now
-                                                    if (!crossedSwipeThreshold) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
-                                                    val targetIdx = if (triggerNext) latestChapterIndex + 1 else latestChapterIndex - 1
-                                                    val outDir = if (triggerNext) -exitSlidePx else exitSlidePx
-                                                    val inStart = if (triggerNext) enterSlidePx else -enterSlidePx
-                                                    scope.launch {
-                                                        launch {
-                                                            swipeOffsetX.animateTo(
-                                                                outDir,
-                                                                androidx.compose.animation.core.tween(
-                                                                    durationMillis = 110,
-                                                                    easing = androidx.compose.animation.core.FastOutLinearInEasing
-                                                                )
-                                                            )
-                                                        }
-                                                        swipeAlpha.animateTo(
-                                                            0f,
-                                                            androidx.compose.animation.core.tween(
-                                                                durationMillis = 110,
-                                                                easing = androidx.compose.animation.core.FastOutLinearInEasing
-                                                            )
-                                                        )
-                                                        // Horizontal left/right swipe always lands at the START (top) of the chapter
-                                                        navigateToChapter(targetIdx, 0, scrollToBottom = false)
-                                                        swipeOffsetX.snapTo(inStart)
-                                                        launch {
-                                                            swipeOffsetX.animateTo(
-                                                                0f,
-                                                                androidx.compose.animation.core.tween(
-                                                                    durationMillis = 165,
-                                                                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                                                )
-                                                            )
-                                                        }
-                                                        swipeAlpha.animateTo(
-                                                            1f,
-                                                            androidx.compose.animation.core.tween(
-                                                                durationMillis = 165,
-                                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                                            )
-                                                        )
-                                                    }
-                                                } else {
-                                                    scope.launch {
-                                                        swipeOffsetX.animateTo(
-                                                            0f,
-                                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            break
-                                        }
-                                        val dx = change.position.x - firstDown.position.x
-                                        val dy = change.position.y - firstDown.position.y
-                                        if (lockMode == 0) {
-                                            if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f) {
-                                                lockMode = 1
-                                            } else if (abs(dy) > touchSlop * 1.2f) {
-                                                lockMode = 2
-                                            }
-                                        }
-                                        if (lockMode == 1) {
-                                            change.consume()
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            val s = latestSession
-                                            val hasTarget = (dx < 0f && s != null && latestChapterIndex < s.chapters.lastIndex) ||
-                                                (dx > 0f && latestChapterIndex > 0)
-                                            dragX = if (hasTarget) dx * 0.48f else dx * 0.14f
-                                            val nowCrossed = hasTarget && abs(dragX) >= distThresholdPx
-                                            if (nowCrossed && !crossedSwipeThreshold) {
-                                                crossedSwipeThreshold = true
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            } else if (!nowCrossed && crossedSwipeThreshold) {
-                                                crossedSwipeThreshold = false
-                                            }
-                                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                                swipeOffsetX.snapTo(dragX)
-                                            }
-                                        }
-                                    }
-                                    if (event.changes.none { it.pressed }) break
-                                }
-
-                                if (didPinch) {
-                                    val toCommit = latestSettings
-                                    scope.launch {
-                                        prefManager.setReaderThemeSettings(toCommit)
-                                        delay(650L)
-                                        pinchHudFontSize = null
-                                    }
-                                }
-                            }
-                        }
-                ) {
-                    val activeSearchSession = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }
-                    val activeSearchQuery = activeSearchSession?.query
-                    val activeSearchCaseSens = activeSearchSession?.caseSensitive ?: false
-                    val activeSearchWholeWord = activeSearchSession?.wholeWord ?: false
-                    val activeSearchBlockIdx = activeSearchSession?.activeBlockIndex ?: -1
-                    val activeSearchPrimary = activeSearchSession?.let { s ->
-                        if (s.activeMatchStart >= 0 && s.activeMatchEnd > s.activeMatchStart) {
-                            s.activeMatchStart until s.activeMatchEnd
-                        } else null
-                    }
-                    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                        LazyColumn(
-                            state = listState,
-                            userScrollEnabled = !isTtsScreenLocked,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    translationX = swipeOffsetX.value
-                                    alpha = swipeAlpha.value
-                                }
-                                .statusBarsPadding()
-                                .padding(
-                                    bottom = when {
-                                        ttsState.isActive && showTtsControls && !isTtsScreenLocked -> 216.dp
-                                        activeJumpSession != null -> 86.dp
-                                        else -> 34.dp
-                                    }
-                                ),
-                            contentPadding = PaddingValues(
-                                start = liveReaderSettings.horizontalMarginDp.dp,
-                                end = liveReaderSettings.horizontalMarginDp.dp,
-                                top = 18.dp,
-                                bottom = 36.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(0.dp)
-                        ) {
-                            itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
-                                val isImg = block is EpubBlock.Illustration
-                                val prevIsImg = idx > 0 && blocks[idx - 1] is EpubBlock.Illustration
-                                val nextIsImg = idx < blocks.lastIndex && blocks[idx + 1] is EpubBlock.Illustration
-                                val gapAfter = if (isImg && nextIsImg) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
-                                val projectedHighlights = remember(currentChapterHighlights, idx, blocks) {
-                                    currentChapterHighlights.flatMap { hl ->
-                                        ReaderAnnotationLocator.projectHighlightForBlock(blocks, idx, hl)
-                                            .map { range -> hl to range }
-                                    }
-                                }
-                                Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfter)) {
-                                    ReaderChapterBlockItem(
-                                        block = block,
-                                        blockIndex = idx,
-                                        settings = liveReaderSettings,
-                                        canvasTextColor = canvasTextColor,
-                                        bodyFontFamily = bodyFontFamily,
-                                        baseFontStyle = baseFontStyle,
-                                        textAlign = textAlign,
-                                        indentPrefix = indentPrefix,
-                                        compiledReplaceRules = compiledReplaceRules,
-                                        blockHighlights = currentChapterHighlights.filter { it.blockIndex == idx },
-                                        projectedBlockHighlights = projectedHighlights,
-                                        bookWideHighlights = bookWideHighlights,
-                                        activeSelection = activeSelection,
-                                        selectionRegistry = selectionRegistry,
-                                        activeSearchHighlightQuery = activeSearchQuery,
-                                        activeSearchCaseSensitive = activeSearchCaseSens,
-                                        activeSearchWholeWord = activeSearchWholeWord,
-                                        activeSearchPrimaryRange = if (activeSearchBlockIdx == idx) activeSearchPrimary else null,
-                                        activeTtsSentenceRange = ttsState.currentSegment
-                                            ?.takeIf { ttsState.isActive && it.blockIndex == idx }
-                                            ?.let { it.startOffsetInBlock until it.endOffsetInBlock },
-                                        activeTtsWordRange = ttsState.currentSegment
-                                            ?.takeIf {
-                                                ttsState.isActive &&
-                                                    it.blockIndex == idx &&
-                                                    ttsState.activeWordStartInBlock >= 0 &&
-                                                    ttsState.activeWordEndInBlock > ttsState.activeWordStartInBlock
-                                            }
-                                            ?.let { ttsState.activeWordStartInBlock until ttsState.activeWordEndInBlock },
-                                        ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
-                                        allBlocks = blocks,
-                                        isJumpFlashTarget = activeSearchSession == null &&
-                                            flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
-                                        onLongPressDragStateChange = { dragging, rootPos ->
-                                            isLongPressDraggingSelection = dragging
-                                            longPressDragRootPos = rootPos
-                                        },
-                                        compactPrevImage = isImg && prevIsImg,
-                                        compactNextImage = isImg && nextIsImg,
-                                        onToggleOverlayOrStopScroll = {
-                                            when {
-                                                isTtsScreenLocked -> Unit
-                                                ttsState.isActive -> {
-                                                    if (!showTtsControls) {
-                                                        if (ttsState.isPlaying) ttsController.pause()
-                                                        showTtsControls = true
-                                                    } else {
-                                                        showTtsControls = false
-                                                        if (!ttsState.isPlaying) ttsController.playOrPause()
-                                                    }
-                                                }
-                                                isAutoScrolling -> isAutoScrolling = false
-                                                else -> showOverlay = !showOverlay
-                                            }
-                                        },
-                                        onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
-                                        onTapHighlight = { hl, paraText, anchor ->
-                                            if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
-                                                activeNotePopup = hl to anchor
-                                            } else {
-                                                activeSelection = ActiveInPlaceSelection(
-                                                    blockIndex = idx,
-                                                    paragraphText = paraText,
-                                                    startOffset = hl.startOffset.coerceIn(0, paraText.length),
-                                                    endOffset = hl.endOffset.coerceIn(0, paraText.length),
-                                                    style = hl.style,
-                                                    colorArgb = hl.colorArgb,
-                                                    existingHighlight = hl,
-                                                    anchorOffset = anchor
-                                                )
-                                            }
-                                        },
-                                        onStartSelection = { sel ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            showOverlay = false
-                                            activeSelection = sel.copy(
-                                                colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
-                                            )
-                                        },
-                                        onUpdateSelection = { sel -> activeSelection = sel },
-                                        onClearSelection = { activeSelection = null },
-                                        onOpenIllustration = { path -> viewerIllustrationPath = path }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Hoisted Blue Pentagon Selection Handles Overlay (survives scrolling across paragraphs + 60fps edge auto-scroll!)
-                    ReaderSelectionHandlesOverlay(
-                        activeSelection = activeSelection,
-                        selectionRegistry = selectionRegistry,
-                        listState = listState,
-                        allBlocks = blocks,
-                        compiledReplaceRules = compiledReplaceRules,
-                        onUpdateSelection = { sel -> activeSelection = sel },
-                        onDraggingChange = { dragging -> isDraggingSelectionHandle = dragging },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    if (isAutoScrolling && rollingBlindFraction > 0f) {
-                        ReaderRollingBlindOverlay(progressFraction = rollingBlindFraction)
-                    }
-
-                    // Pinch-to-zoom live font-size HUD at the bottom
-                    AnimatedVisibility(
-                        visible = pinchHudFontSize != null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 48.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xDD1A1A1A))
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "Font Size ${pinchHudFontSize ?: liveReaderSettings.fontSizeSp.roundToInt()}",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    // Top-right corner quick-bookmark tap zone
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .size(56.dp)
-                            .clickable { toggleBookmarkAtCurrentPosition() },
-                        contentAlignment = Alignment.TopEnd
-                    ) {
-                        if (isCurrentPositionBookmarked) {
-                            Icon(
-                                imageVector = Icons.Filled.Bookmark,
-                                contentDescription = "Bookmarked",
-                                tint = Color.White,
-                                modifier = Modifier.padding(top = 6.dp, end = 10.dp).size(22.dp)
-                            )
-                        }
-                    }
-
-                    // Persistent Bottom Jump Navigator Bar (extracted to keep OmniReaderScreen under ART's 16k DEX limit)
-                    val jumpSes = activeJumpSession
-                    if (jumpSes != null) {
-                        ReaderJumpBarHost(
-                            jumpSes = jumpSes,
-                            activeJumpSession = { activeJumpSession },
-                            onActiveJumpSessionChange = { activeJumpSession = it },
-                            activeJumpJob = { activeJumpJob },
-                            onActiveJumpJobChange = { activeJumpJob = it },
-                            activeSession = activeSession,
-                            currentChapter = { currentChapter },
-                            currentChapterIndex = { currentChapterIndex },
-                            onLoadedChapter = { chIdx, loaded, destBlk ->
-                                currentChapterIndex = chIdx
-                                currentChapter = loaded
-                                pendingScrollToBottom = false
-                                pendingBlockScrollIndex = destBlk
-                                pendingBlockScrollOffset = 0
-                                scrollTriggerNonce++
-                            },
-                            chapterSearchHitsCache = chapterSearchHitsCache,
-                            listState = listState,
-                            scope = scope,
-                            repository = repository,
-                            bookmarks = bookmarks,
-                            highlights = highlights,
-                            onFlashJumpBlock = { flashJumpBlock = it },
-                            onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, onRepair ->
-                                jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
-                            },
-                            onReturnToList = { ses ->
-                                when (ses.mode) {
-                                    ReaderJumpMode.SEARCH -> {
-                                        searchInitialQuery = ses.query
-                                        showSearch = true
-                                    }
-                                    ReaderJumpMode.BOOKMARKS -> navOverlayInitialTab = 1
-                                    ReaderJumpMode.HIGHLIGHTS -> navOverlayInitialTab = 2
-                                    ReaderJumpMode.NOTES -> navOverlayInitialTab = 3
-                                }
-                            },
-                            onReturnToOrigin = { ses ->
-                                navigateToChapter(ses.originChapterIndex, ses.originBlockIndex, ses.originScrollOffsetPx)
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 36.dp)
-                        )
-                    }
-
-                    // Compact 2-tier OLED bottom status footer
-                    val totalWords = bookIndex?.totalWords ?: max(1, activeChapter.wordCount * activeSession.chapters.size)
-                    val totalPages = max(1, (totalWords / 250.0).roundToInt())
-                    val currentPage = (totalPages * overallProgressFraction).roundToInt().coerceIn(1, totalPages)
-                    val chPages = max(1, (activeChapter.wordCount / 250.0).roundToInt())
-                    val chFrac = if (blocks.isNotEmpty()) listState.firstVisibleItemIndex.toFloat() / blocks.size.toFloat() else 0f
-                    val curChPage = (chPages * chFrac).roundToInt().coerceIn(1, chPages)
-                    val chMinsLeft = max(1, ((activeChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
-                    val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
-
-                    if (!(ttsState.isActive && showTtsControls) && !isTtsScreenLocked) {
-                        ReaderBottomStatusFooter(
-                            chapterTitle = activeChapter.title,
-                            chMinsLeft = chMinsLeft,
-                            bookMinsLeft = bookMinsLeft,
-                            curChPage = curChPage,
-                            chPages = chPages,
-                            currentPage = currentPage,
-                            totalPages = totalPages,
-                            backgroundColor = effectiveCanvasBg,
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
-                    }
+                val chapterHighlightIndex = remember(blocks, currentChapterHighlights, compiledReplaceRules) {
+                    ReaderAnnotationLocator.buildChapterHighlightIndex(blocks, currentChapterHighlights, compiledReplaceRules)
                 }
+
+                fun buildSelectionForExistingHighlight(
+                    hl: ReaderHighlightEntity,
+                    hitBlockIdx: Int,
+                    hitStart: Int,
+                    hitEnd: Int,
+                    hitBlockText: String,
+                    anchor: Offset
+                ): ActiveInPlaceSelection {
+                    if (hl.applyToEntireBook) {
+                        val safeS = hitStart.coerceIn(0, hitBlockText.length)
+                        val safeE = hitEnd.coerceIn(safeS, hitBlockText.length)
+                        return ActiveInPlaceSelection(
+                            blockIndex = hitBlockIdx,
+                            paragraphText = hitBlockText,
+                            startOffset = safeS,
+                            endOffset = safeE,
+                            endBlockIndex = hitBlockIdx,
+                            endBlockOffset = safeE,
+                            multiParagraphText = null,
+                            style = hl.style,
+                            colorArgb = hl.colorArgb,
+                            existingHighlight = hl,
+                            anchorOffset = anchor
+                        )
+                    }
+                    val span = chapterHighlightIndex.spanById[hl.id]
+                    if (span != null) {
+                        val startText = blocks.getOrNull(span.startBlockIndex)
+                            ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
+                            ?: hitBlockText
+                        val isMulti = span.endBlockIndex > span.startBlockIndex
+                        return ActiveInPlaceSelection(
+                            blockIndex = span.startBlockIndex,
+                            paragraphText = startText,
+                            startOffset = span.startOffset.coerceIn(0, startText.length),
+                            endOffset = if (isMulti) startText.length else span.endOffset.coerceIn(span.startOffset.coerceIn(0, startText.length), startText.length),
+                            endBlockIndex = span.endBlockIndex,
+                            endBlockOffset = span.endOffset,
+                            multiParagraphText = if (isMulti) span.fullText else null,
+                            style = hl.style,
+                            colorArgb = hl.colorArgb,
+                            existingHighlight = hl,
+                            anchorOffset = anchor
+                        )
+                    }
+                    val safeS = hitStart.coerceIn(0, hitBlockText.length)
+                    val safeE = hitEnd.coerceIn(safeS, hitBlockText.length)
+                    return ActiveInPlaceSelection(
+                        blockIndex = hitBlockIdx,
+                        paragraphText = hitBlockText,
+                        startOffset = safeS,
+                        endOffset = safeE,
+                        endBlockIndex = hitBlockIdx,
+                        endBlockOffset = safeE,
+                        multiParagraphText = null,
+                        style = hl.style,
+                        colorArgb = hl.colorArgb,
+                        existingHighlight = hl,
+                        anchorOffset = anchor
+                    )
+                }
+
+                // Extracted Reading Canvas Host (keeps OmniReaderScreen comfortably under ART's 16,384 DEX JIT ceiling)
+                ReaderCanvasHost(
+                    activeSession = activeSession,
+                    activeChapter = activeChapter,
+                    currentChapterIndex = currentChapterIndex,
+                    currentChapterProvider = { currentChapter },
+                    currentChapterIndexProvider = { currentChapterIndex },
+                    bookIndex = bookIndex,
+                    overallProgressFraction = overallProgressFraction,
+                    liveReaderSettings = liveReaderSettings,
+                    onUpdateLiveSettings = { liveReaderSettings = it },
+                    canvasTextColor = canvasTextColor,
+                    effectiveCanvasBg = effectiveCanvasBg,
+                    bodyFontFamily = bodyFontFamily,
+                    compiledReplaceRules = compiledReplaceRules,
+                    chapterHighlightIndex = chapterHighlightIndex,
+                    bookWideHighlights = bookWideHighlights,
+                    bookmarks = bookmarks,
+                    highlights = highlights,
+                    isCurrentPositionBookmarked = isCurrentPositionBookmarked,
+                    listState = listState,
+                    selectionRegistry = selectionRegistry,
+                    activeSelection = activeSelection,
+                    onActiveSelectionChange = { activeSelection = it },
+                    onLongPressDragStateChange = { dragging, rootPos ->
+                        isLongPressDraggingSelection = dragging
+                        longPressDragRootPos = rootPos
+                    },
+                    onDraggingSelectionHandleChange = { dragging -> isDraggingSelectionHandle = dragging },
+                    activeJumpSession = activeJumpSession,
+                    activeJumpSessionProvider = { activeJumpSession },
+                    onActiveJumpSessionChange = { activeJumpSession = it },
+                    activeJumpJobProvider = { activeJumpJob },
+                    onActiveJumpJobChange = { activeJumpJob = it },
+                    chapterSearchHitsCache = chapterSearchHitsCache,
+                    flashJumpBlock = flashJumpBlock,
+                    onFlashJumpBlock = { flashJumpBlock = it },
+                    ttsState = ttsState,
+                    showTtsControls = showTtsControls,
+                    isTtsScreenLocked = isTtsScreenLocked,
+                    isAutoScrolling = isAutoScrolling,
+                    rollingBlindFraction = rollingBlindFraction,
+                    pinchHudFontSize = pinchHudFontSize,
+                    onPinchHudFontSizeChange = { pinchHudFontSize = it },
+                    swipeOffsetX = swipeOffsetX,
+                    swipeAlpha = swipeAlpha,
+                    chapterSwitchNestedScroll = chapterSwitchNestedScroll,
+                    onCanvasBoundsChanged = { topY, hPx ->
+                        canvasRootTopY = topY
+                        canvasHeightPx = hPx
+                    },
+                    onGestureStartedAtEdges = { atTop, atBottom ->
+                        gestureStartedAtTop = atTop
+                        gestureStartedAtBottom = atBottom
+                        boundaryPullRef.value = 0f
+                        boundaryPullRef.didHaptic = false
+                    },
+                    lastChapterSwitchMsProvider = { lastChapterSwitchMs },
+                    onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
+                    onLoadedChapter = { chIdx, loaded, destBlk ->
+                        currentChapterIndex = chIdx
+                        currentChapter = loaded
+                        pendingScrollToBottom = false
+                        pendingBlockScrollIndex = destBlk
+                        pendingBlockScrollOffset = 0
+                        scrollTriggerNonce++
+                    },
+                    onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
+                        navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
+                    },
+                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, onRepair ->
+                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
+                    },
+                    onReturnToList = { ses ->
+                        when (ses.mode) {
+                            ReaderJumpMode.SEARCH -> {
+                                searchInitialQuery = ses.query
+                                showSearch = true
+                            }
+                            ReaderJumpMode.BOOKMARKS -> navOverlayInitialTab = 1
+                            ReaderJumpMode.HIGHLIGHTS -> navOverlayInitialTab = 2
+                            ReaderJumpMode.NOTES -> navOverlayInitialTab = 3
+                        }
+                    },
+                    onToggleOverlayOrStopScroll = {
+                        when {
+                            isTtsScreenLocked -> Unit
+                            ttsState.isActive -> {
+                                if (!showTtsControls) {
+                                    if (ttsState.isPlaying) ttsController.pause()
+                                    showTtsControls = true
+                                } else {
+                                    showTtsControls = false
+                                    if (!ttsState.isPlaying) ttsController.playOrPause()
+                                }
+                            }
+                            isAutoScrolling -> isAutoScrolling = false
+                            else -> showOverlay = !showOverlay
+                        }
+                    },
+                    onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
+                    onTapHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
+                        if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                            activeNotePopup = hl to anchor
+                        } else {
+                            activeSelection = buildSelectionForExistingHighlight(hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor)
+                        }
+                    },
+                    onSelectExistingHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showOverlay = false
+                        activeNotePopup = null
+                        activeSelection = buildSelectionForExistingHighlight(hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor)
+                    },
+                    onStartSelection = { sel ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showOverlay = false
+                        activeSelection = sel.copy(
+                            colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
+                        )
+                    },
+                    onToggleBookmark = { toggleBookmarkAtCurrentPosition() },
+                    onOpenIllustration = { path -> viewerIllustrationPath = path },
+                    prefManager = prefManager,
+                    repository = repository,
+                    scope = scope,
+                    haptic = haptic,
+                    densityLocal = densityLocal
+                )
 
                 // Top Header Bar (never shown while Read Aloud is active)
                 ReaderTopBarOverlay(
@@ -1834,6 +1573,27 @@ fun OmniReaderScreen(
                     onEditingNoteHighlightChange = { editingNoteHighlight = it },
                     activeNotePopup = activeNotePopup,
                     onActiveNotePopupChange = { activeNotePopup = it },
+                    onSelectNoteHighlight = { hl, anchor ->
+                        val resolvedSpan = chapterHighlightIndex.spanById[hl.id]
+                        val targetBlk = resolvedSpan?.startBlockIndex ?: hl.blockIndex
+                        val targetStart = resolvedSpan?.startOffset ?: hl.startOffset
+                        val targetEnd = if (resolvedSpan != null && resolvedSpan.endBlockIndex == resolvedSpan.startBlockIndex) {
+                            resolvedSpan.endOffset
+                        } else {
+                            hl.endOffset
+                        }
+                        val fallbackText = blocks.getOrNull(targetBlk)
+                            ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
+                            ?: hl.selectedText
+                        activeSelection = buildSelectionForExistingHighlight(
+                            hl = hl,
+                            hitBlockIdx = targetBlk,
+                            hitStart = targetStart,
+                            hitEnd = targetEnd,
+                            hitBlockText = fallbackText,
+                            anchor = anchor ?: Offset.Zero
+                        )
+                    },
                     activeFootnotePopup = activeFootnotePopup,
                     onActiveFootnotePopupChange = { activeFootnotePopup = it },
                     showPositionHistoryPopup = showPositionHistoryPopup,

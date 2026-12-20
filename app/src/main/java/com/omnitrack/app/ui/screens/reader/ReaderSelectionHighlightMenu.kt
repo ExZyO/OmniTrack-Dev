@@ -813,6 +813,7 @@ fun ReaderNotePopupCard(
     highlight: ReaderHighlightEntity,
     anchorOffset: Offset? = null,
     onEdit: () -> Unit,
+    onSelectHighlight: (() -> Unit)? = null,
     onDelete: () -> Unit,
     onOpenImage: (String) -> Unit = {},
     onDismiss: () -> Unit,
@@ -952,6 +953,17 @@ fun ReaderNotePopupCard(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (onSelectHighlight != null) {
+                            Text(
+                                text = "Select",
+                                color = noteInk.copy(alpha = 0.78f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable { onSelectHighlight() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                         Text(
                             text = "Edit",
                             color = noteInk.copy(alpha = 0.78f),

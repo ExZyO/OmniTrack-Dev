@@ -1,9 +1,27 @@
 package com.omnitrack.app.data.reader
 
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+
 data class LocatedAnnotation(
     val blockIndex: Int,
     val startOffset: Int,
     val endOffset: Int
+)
+
+data class ResolvedHighlightSpan(
+    val highlight: ReaderHighlightEntity,
+    val startBlockIndex: Int,
+    val startOffset: Int,
+    val endBlockIndex: Int,
+    val endOffset: Int,
+    val fullText: String,
+    val perBlockRanges: Map<Int, IntRange>
+)
+
+data class ChapterHighlightIndex(
+    val spanById: Map<Long, ResolvedHighlightSpan>,
+    val projectedByBlock: Map<Int, List<Pair<ReaderHighlightEntity, IntRange>>>,
+    val blockHighlightsByBlock: Map<Int, List<ReaderHighlightEntity>>
 )
 
 /**
@@ -346,6 +364,175 @@ object ReaderAnnotationLocator {
             endOffset = highlight.endOffset,
             selectedText = highlight.selectedText
         )
+    }
+
+    fun blockPlainText(
+        block: EpubBlock,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    ): String? = when (block) {
+        is EpubBlock.Paragraph -> ReaderTextReplacer.applyToParagraph(block, compiledReplaceRules).text
+        is EpubBlock.Heading -> ReaderTextReplacer.apply(block.text, compiledReplaceRules)
+        is EpubBlock.StyledBox -> block.combinedPlainText(compiledReplaceRules)
+        else -> null
+    }
+
+    private fun findRangeInBlockText(rawText: String, needle: String, startHint: Int = 0): IntRange? {
+        val cleanNeedle = needle.trim()
+        if (cleanNeedle.isEmpty() || rawText.isEmpty()) return null
+        val safeHint = startHint.coerceIn(0, rawText.length)
+        if (safeHint > 0) {
+            val fromHint = rawText.indexOf(cleanNeedle, startIndex = safeHint, ignoreCase = true)
+            if (fromHint >= 0) {
+                return fromHint until (fromHint + cleanNeedle.length).coerceAtMost(rawText.length)
+            }
+        }
+        val direct = rawText.indexOf(cleanNeedle, ignoreCase = true)
+        if (direct >= 0) {
+            return direct until (direct + cleanNeedle.length).coerceAtMost(rawText.length)
+        }
+        val normNeedle = normalizeWhitespace(cleanNeedle).lowercase()
+        val normText = normalizeWhitespace(rawText)
+        if (normNeedle.length >= 2) {
+            val normIdx = normText.lowercase().indexOf(normNeedle)
+            if (normIdx >= 0) {
+                val mapped = mapNormalizedRangeToRaw(rawText, normIdx, normIdx + normNeedle.length)
+                if (mapped.second > mapped.first) return mapped.first until mapped.second
+            }
+            val smartNeedle = normalizeForProbeMatch(cleanNeedle).lowercase()
+            if (smartNeedle.length >= 3) {
+                val smartText = normalizeForProbeMatch(rawText).lowercase()
+                val smartIdx = smartText.indexOf(smartNeedle)
+                if (smartIdx >= 0) {
+                    val mapped = mapNormalizedRangeToRaw(rawText, smartIdx, smartIdx + smartNeedle.length)
+                    if (mapped.second > mapped.first) return mapped.first until mapped.second
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolves a single- or multi-paragraph highlight/note to exact block and character bounds.
+     * Skips intervening non-text blocks (illustrations, dividers, tables) for multi-paragraph highlights
+     * so selecting a highlight or note always captures the exact full span.
+     */
+    fun resolveHighlightSpan(
+        blocks: List<EpubBlock>,
+        highlight: ReaderHighlightEntity,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    ): ResolvedHighlightSpan? {
+        if (blocks.isEmpty()) return null
+        val startBlkHint = highlight.blockIndex.coerceIn(0, blocks.lastIndex)
+        if (!highlight.selectedText.contains('\n')) {
+            val blk = blocks.getOrNull(startBlkHint) ?: return null
+            val blockText = blockPlainText(blk, compiledReplaceRules) ?: return null
+            if (blockText.isEmpty()) return null
+            val needle = highlight.selectedText.trim()
+            val sRaw = highlight.startOffset.coerceIn(0, blockText.length)
+            val eRaw = highlight.endOffset.coerceIn(sRaw, blockText.length)
+            val rawSlice = if (eRaw > sRaw) blockText.substring(sRaw, eRaw) else ""
+            val rawMatches = eRaw > sRaw && (
+                needle.isEmpty() ||
+                    rawSlice.equals(needle, ignoreCase = true) ||
+                    normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
+                )
+            val resolvedRange = when {
+                rawMatches -> sRaw until eRaw
+                needle.isNotEmpty() -> findRangeInBlockText(blockText, needle, sRaw)
+                    ?: if (eRaw > sRaw) sRaw until eRaw else null
+                eRaw > sRaw -> sRaw until eRaw
+                else -> null
+            } ?: return null
+            val s = resolvedRange.first.coerceIn(0, blockText.length)
+            val e = (resolvedRange.last + 1).coerceIn(s, blockText.length)
+            if (e <= s) return null
+            return ResolvedHighlightSpan(
+                highlight = highlight,
+                startBlockIndex = startBlkHint,
+                startOffset = s,
+                endBlockIndex = startBlkHint,
+                endOffset = e,
+                fullText = blockText.substring(s, e),
+                perBlockRanges = mapOf(startBlkHint to (s until e))
+            )
+        }
+
+        val segments = highlight.selectedText.split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return null
+
+        val perBlock = LinkedHashMap<Int, IntRange>(segments.size)
+        val joinedParts = ArrayList<String>(segments.size)
+        var cursorBlk = startBlkHint
+        var matchedSegs = 0
+        while (cursorBlk <= blocks.lastIndex && matchedSegs < segments.size) {
+            val blockText = blockPlainText(blocks[cursorBlk], compiledReplaceRules)
+            if (blockText.isNullOrBlank()) {
+                cursorBlk++
+                continue
+            }
+            val seg = segments[matchedSegs]
+            val range = when (matchedSegs) {
+                0 -> {
+                    val clampedStart = highlight.startOffset.coerceIn(0, blockText.length)
+                    findRangeInBlockText(blockText, seg, clampedStart)
+                        ?: if (blockText.length > clampedStart) clampedStart until blockText.length
+                        else 0 until blockText.length
+                }
+                segments.lastIndex -> {
+                    findRangeInBlockText(blockText, seg, 0)
+                        ?: (0 until seg.length.coerceIn(1, blockText.length))
+                }
+                else -> 0 until blockText.length
+            }
+            val s = range.first.coerceIn(0, blockText.length)
+            val e = (range.last + 1).coerceIn(s, blockText.length)
+            if (e > s) {
+                perBlock[cursorBlk] = s until e
+                joinedParts.add(blockText.substring(s, e))
+            }
+            matchedSegs++
+            cursorBlk++
+        }
+        if (perBlock.isEmpty()) return null
+        val firstEntry = perBlock.entries.first()
+        val lastEntry = perBlock.entries.last()
+        return ResolvedHighlightSpan(
+            highlight = highlight,
+            startBlockIndex = firstEntry.key,
+            startOffset = firstEntry.value.first,
+            endBlockIndex = lastEntry.key,
+            endOffset = (lastEntry.value.last + 1),
+            fullText = joinedParts.joinToString("\n\n"),
+            perBlockRanges = perBlock
+        )
+    }
+
+    /**
+     * Precomputes exact resolved spans and O(1) per-block lookup maps once per chapter/highlight update
+     * so `LazyColumn` items avoid scanning and filtering all chapter highlights on every scroll/TTS tick.
+     */
+    fun buildChapterHighlightIndex(
+        blocks: List<EpubBlock>,
+        chapterHighlights: List<ReaderHighlightEntity>,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    ): ChapterHighlightIndex {
+        if (blocks.isEmpty() || chapterHighlights.isEmpty()) {
+            return ChapterHighlightIndex(emptyMap(), emptyMap(), emptyMap())
+        }
+        val spanById = HashMap<Long, ResolvedHighlightSpan>(chapterHighlights.size)
+        val projected = HashMap<Int, MutableList<Pair<ReaderHighlightEntity, IntRange>>>()
+        val byBlock = HashMap<Int, MutableList<ReaderHighlightEntity>>()
+        for (hl in chapterHighlights) {
+            byBlock.getOrPut(hl.blockIndex) { ArrayList(2) }.add(hl)
+            val span = resolveHighlightSpan(blocks, hl, compiledReplaceRules) ?: continue
+            if (hl.id > 0L) spanById[hl.id] = span
+            for ((blkIdx, range) in span.perBlockRanges) {
+                projected.getOrPut(blkIdx) { ArrayList(2) }.add(hl to range)
+            }
+        }
+        return ChapterHighlightIndex(spanById, projected, byBlock)
     }
 
     private fun normalizeWhitespace(raw: String): String {
