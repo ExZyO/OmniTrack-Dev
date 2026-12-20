@@ -865,6 +865,7 @@ class ReaderEngineRulesTest {
     fun readerTtsSegmenter_respectsDivideModesAbbreviationsAndTtsCharFilters() {
         val blocks = listOf(
             EpubBlock.Paragraph(
+                chapterIndex = 0,
                 text = "Dr. Kim arrived early. Wait, I think he smiled! Yes."
             )
         )
