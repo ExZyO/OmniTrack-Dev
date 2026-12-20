@@ -192,7 +192,6 @@ fun resolveSelectionHighlightSave(
     )
     return ResolvedHighlightSave(entity = entity, isUpdatingExisting = updateExisting)
 }
-}
 
 /**
  * Compact 3-tier floating selection toolbar anchored directly above/below the selected text
