@@ -12,6 +12,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -19,6 +20,9 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -42,19 +46,65 @@ data class EdgeTtsSynthesisResult(
 )
 
 /**
+ * Pure JVM-testable adaptive concurrency guard (circuit breaker) for Edge-TTS.
+ * Keeps up to 2 workers running normally, dropping to 1 with a short cooldown after
+ * consecutive network/throttle drops, and recovering cleanly on the next success.
+ */
+class EdgeTtsCircuitBreaker(
+    private val normalWorkers: Int = 2,
+    private val failThreshold: Int = 3,
+    private val cooldownMs: Long = 1_500L
+) {
+    private val consecutiveFailures = AtomicInteger(0)
+    private val cooldownUntilMs = AtomicLong(0L)
+
+    fun recordSuccess() {
+        consecutiveFailures.set(0)
+        cooldownUntilMs.set(0L)
+    }
+
+    fun recordFailure(nowMs: Long = System.currentTimeMillis()) {
+        val count = consecutiveFailures.incrementAndGet()
+        if (count >= failThreshold) {
+            cooldownUntilMs.set(nowMs + cooldownMs)
+        }
+    }
+
+    fun maxAllowedWorkers(nowMs: Long = System.currentTimeMillis()): Int {
+        return if (consecutiveFailures.get() >= failThreshold || nowMs < cooldownUntilMs.get()) 1 else normalWorkers
+    }
+
+    fun remainingCooldownMs(nowMs: Long = System.currentTimeMillis()): Long {
+        return (cooldownUntilMs.get() - nowMs).coerceAtLeast(0L)
+    }
+
+    fun reset() {
+        consecutiveFailures.set(0)
+        cooldownUntilMs.set(0L)
+    }
+}
+
+/**
  * Lightweight OkHttp WebSocket client for Edge-TTS neural voices with v2 `Sec-MS-GEC` auth,
- * 403 HTTP Date clock-skew adjustment, exponential-backoff retries, `WordBoundary` parsing,
+ * 403 HTTP Date clock-skew adjustment, jittered exponential-backoff retries, `WordBoundary` parsing,
  * and 7-day cached voice list loading with offline fallback.
  */
 object EdgeTtsClient {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
+    }
+
+    private fun describeError(err: Throwable): String {
+        val cause = err.cause
+        val causePart = if (cause != null) " | cause=${cause.javaClass.simpleName}: ${cause.message}" else ""
+        return "${err.javaClass.name}: ${err.message}$causePart"
     }
 
     val FALLBACK_VOICES: List<EdgeVoice> = listOf(
@@ -159,16 +209,17 @@ object EdgeTtsClient {
         text: String,
         voiceShortName: String,
         speedInt: Int,
-        pitchInt: Int
+        pitchInt: Int,
+        isPriority: Boolean = false
     ): EdgeTtsSynthesisResult {
         val cleanText = text.trim()
         require(cleanText.isNotEmpty()) { "Empty text for synthesis" }
         val isMultilingual = voiceShortName.contains("Multilingual", ignoreCase = true)
         val timeoutMs = if (isMultilingual) 26_000L else 12_000L
-        val backoffs = if (isMultilingual) {
-            longArrayOf(150L, 300L, 500L, 800L)
-        } else {
-            longArrayOf(250L, 600L)
+        val backoffs = when {
+            isMultilingual -> longArrayOf(300L, 700L, 1_400L, 2_400L)
+            isPriority -> longArrayOf(400L, 1_000L, 2_200L)
+            else -> longArrayOf(500L, 1_400L)
         }
         var lastError: Throwable? = null
         for (attempt in 0..backoffs.size) {
@@ -180,9 +231,13 @@ object EdgeTtsClient {
                 throw ce
             } catch (err: Throwable) {
                 lastError = err
-                AppLogger.w("ReaderTTS", "Edge synth attempt #$attempt failed ($voiceShortName, ${cleanText.length} chars): ${err.message}")
+                AppLogger.w(
+                    "ReaderTTS",
+                    "Edge synth attempt #$attempt failed (prio=$isPriority, $voiceShortName, ${cleanText.length} chars): ${describeError(err)}"
+                )
                 if (attempt < backoffs.size) {
-                    delay(backoffs[attempt])
+                    val jitterMs = ThreadLocalRandom.current().nextLong(0L, 250L)
+                    delay(backoffs[attempt] + jitterMs)
                 }
             }
         }
@@ -308,7 +363,10 @@ object EdgeTtsClient {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    AppLogger.w("ReaderTTS", "Edge WS failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${t.message}")
+                    AppLogger.w(
+                        "ReaderTTS",
+                        "Edge WS failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${describeError(t)}"
+                    )
                     if (response?.code == 403) {
                         EdgeTtsDrm.adjustClockSkewFromHttpDate(response.header("Date"))
                     }
