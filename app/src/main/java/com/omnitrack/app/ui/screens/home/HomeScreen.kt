@@ -3315,43 +3315,68 @@ private fun computeLibraryTabItems(
         }
         if (!tabMatches) return@filter false
 
-        if (pageMediaType != null) {
-            val subtypeOk = (pageMediaType != MediaType.MANGA || selectedMangaSubtype == "ALL" || inferMangaSubtype(item.originCountry, item.nativeTitle) == selectedMangaSubtype) &&
-                (pageMediaType != MediaType.NOVEL || tab.novelSubtypeFilter != null || selectedNovelSubtype == "ALL" || inferNovelSubtype(item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title, item.fanficSourceSite) == selectedNovelSubtype) &&
-                (pageMediaType != MediaType.VISUAL_NOVEL || selectedVnOriginSubtype == "ALL" || com.omnitrack.app.data.model.inferVnOriginGroup(item.originCountry, item.nativeTitle) == selectedVnOriginSubtype) &&
-                (pageMediaType != MediaType.VISUAL_NOVEL || selectedVnLengthSubtype == "ALL" || com.omnitrack.app.data.model.inferVnLengthGroup(item.runtimeMinutes) == selectedVnLengthSubtype) &&
-                (pageMediaType != MediaType.GAME || selectedGamePlatform == "ALL" || selectedGamePlatform in com.omnitrack.app.data.model.normalizeGamePlatformGroup(item.platforms, item.platform)) &&
-                (pageMediaType != MediaType.GAME || selectedGameCompletion == "ALL" || when (selectedGameCompletion) {
-                    "MAIN" -> item.gameCompletionTier.equals("MAIN", true) || item.gameCompletionTier.equals("MAIN_PLUS", true)
-                    "COMP" -> item.gameCompletionTier.equals("COMPLETIONIST", true) || item.gameCompletionTier.equals("PLATINUM", true)
-                    "BEATEN" -> item.status == TrackingStatus.COMPLETED
-                    "BACKLOG" -> item.status == TrackingStatus.PLAN_TO_TRACK
-                    else -> true
-                }) &&
-                (pageMediaType != MediaType.BOOK || selectedBookFormat == "ALL" || com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) == selectedBookFormat) &&
-                (pageMediaType != MediaType.BOOK || selectedBookCategory == "ALL" || when (selectedBookCategory) {
-                    "BOOK", "LIGHT_NOVEL", "WEB_NOVEL" -> {
-                        val sub = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.classifyBookSubcategoryFromSummary(
-                            mediaType = item.mediaType,
-                            platform = item.platform,
-                            originCountry = item.originCountry,
-                            fanficSourceSite = item.fanficSourceSite
-                        )
-                        sub.name == selectedBookCategory
+        when (pageMediaType) {
+            MediaType.MANGA -> {
+                if (selectedMangaSubtype != "ALL" && inferMangaSubtype(item.originCountry, item.nativeTitle) != selectedMangaSubtype) return@filter false
+            }
+            MediaType.NOVEL -> {
+                if (tab.novelSubtypeFilter == null && selectedNovelSubtype != "ALL" &&
+                    inferNovelSubtype(item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title, item.fanficSourceSite) != selectedNovelSubtype
+                ) return@filter false
+            }
+            MediaType.VISUAL_NOVEL -> {
+                if (selectedVnOriginSubtype != "ALL" && com.omnitrack.app.data.model.inferVnOriginGroup(item.originCountry, item.nativeTitle) != selectedVnOriginSubtype) return@filter false
+                if (selectedVnLengthSubtype != "ALL" && com.omnitrack.app.data.model.inferVnLengthGroup(item.runtimeMinutes) != selectedVnLengthSubtype) return@filter false
+            }
+            MediaType.GAME -> {
+                if (selectedGamePlatform != "ALL" && selectedGamePlatform !in com.omnitrack.app.data.model.normalizeGamePlatformGroup(item.platforms, item.platform)) return@filter false
+                if (selectedGameCompletion != "ALL") {
+                    val compOk = when (selectedGameCompletion) {
+                        "MAIN" -> item.gameCompletionTier.equals("MAIN", true) || item.gameCompletionTier.equals("MAIN_PLUS", true)
+                        "COMP" -> item.gameCompletionTier.equals("COMPLETIONIST", true) || item.gameCompletionTier.equals("PLATINUM", true)
+                        "BEATEN" -> item.status == TrackingStatus.COMPLETED
+                        "BACKLOG" -> item.status == TrackingStatus.PLAN_TO_TRACK
+                        else -> true
                     }
-                    else -> com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) == selectedBookCategory
-                }) &&
-                (pageMediaType != MediaType.COMIC || selectedComicPublisher == "ALL" || com.omnitrack.app.data.model.normalizeComicPublisherGroup(item.comicPublisher, item.platform) == selectedComicPublisher) &&
-                (pageMediaType != MediaType.COMIC || selectedComicFormat == "ALL" || com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat) == selectedComicFormat) &&
-                (pageMediaType != MediaType.FANFICTION || selectedFanficSites.isEmpty() || selectedFanficSites.any { site -> item.fanficSourceSite.equals(site, ignoreCase = true) }) &&
-                (pageMediaType != MediaType.FANFICTION || selectedFanficRating == "ALL" || com.omnitrack.app.data.model.FanficRating.fromRaw(item.fanficRating).code == selectedFanficRating) &&
-                (pageMediaType != MediaType.FANFICTION || selectedFanficStatus == "ALL" || com.omnitrack.app.data.model.FanficWorkStatus.fromRaw(item.fanficWorkStatus).name == selectedFanficStatus) &&
-                (pageMediaType != MediaType.FANFICTION || selectedFanficMinWords <= 0 || (item.fanficWordCount ?: 0) >= selectedFanficMinWords) &&
-                (pageMediaType != MediaType.FANFICTION || !fanficCrossoverOnly || item.fanficIsCrossover) &&
-                (pageMediaType != MediaType.FANFICTION || fanficTagFilter.isBlank() ||
-                    item.fanficPrimaryFandom?.contains(fanficTagFilter, ignoreCase = true) == true ||
-                    item.fanficTagsSearch?.contains(fanficTagFilter, ignoreCase = true) == true)
-            if (!subtypeOk) return@filter false
+                    if (!compOk) return@filter false
+                }
+            }
+            MediaType.BOOK -> {
+                if (selectedBookFormat != "ALL" && com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) != selectedBookFormat) return@filter false
+                if (selectedBookCategory != "ALL") {
+                    val catOk = when (selectedBookCategory) {
+                        "BOOK", "LIGHT_NOVEL", "WEB_NOVEL" -> {
+                            val sub = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.classifyBookSubcategoryFromSummary(
+                                mediaType = item.mediaType,
+                                platform = item.platform,
+                                originCountry = item.originCountry,
+                                fanficSourceSite = item.fanficSourceSite,
+                                title = item.title
+                            )
+                            sub.name == selectedBookCategory
+                        }
+                        else -> com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) == selectedBookCategory
+                    }
+                    if (!catOk) return@filter false
+                }
+            }
+            MediaType.COMIC -> {
+                if (selectedComicPublisher != "ALL" && com.omnitrack.app.data.model.normalizeComicPublisherGroup(item.comicPublisher, item.platform) != selectedComicPublisher) return@filter false
+                if (selectedComicFormat != "ALL" && com.omnitrack.app.data.model.normalizeComicFormatGroup(item.comicFormat) != selectedComicFormat) return@filter false
+            }
+            MediaType.FANFICTION -> {
+                if (selectedFanficSites.isNotEmpty() && selectedFanficSites.none { site -> item.fanficSourceSite.equals(site, ignoreCase = true) }) return@filter false
+                if (selectedFanficRating != "ALL" && com.omnitrack.app.data.model.FanficRating.fromRaw(item.fanficRating).code != selectedFanficRating) return@filter false
+                if (selectedFanficStatus != "ALL" && com.omnitrack.app.data.model.FanficWorkStatus.fromRaw(item.fanficWorkStatus).name != selectedFanficStatus) return@filter false
+                if (selectedFanficMinWords > 0 && (item.fanficWordCount ?: 0) < selectedFanficMinWords) return@filter false
+                if (fanficCrossoverOnly && !item.fanficIsCrossover) return@filter false
+                if (fanficTagFilter.isNotBlank()) {
+                    val primaryHit = item.fanficPrimaryFandom != null && item.fanficPrimaryFandom.contains(fanficTagFilter, ignoreCase = true)
+                    val tagsHit = item.fanficTagsSearch != null && item.fanficTagsSearch.contains(fanficTagFilter, ignoreCase = true)
+                    if (!primaryHit && !tagsHit) return@filter false
+                }
+            }
+            else -> Unit
         }
 
         if (libSettings.filterMediaTypes.isNotEmpty() && item.mediaType.name !in libSettings.filterMediaTypes) {
@@ -3429,15 +3454,25 @@ private fun computeLibraryTabItems(
         }
 
         if (searchQuery.isNotBlank()) {
-            val matched = item.title.contains(searchQuery, ignoreCase = true) ||
-                item.nativeTitle?.contains(searchQuery, ignoreCase = true) == true ||
-                item.searchAliases?.contains(searchQuery, ignoreCase = true) == true ||
-                item.bookAuthor?.contains(searchQuery, ignoreCase = true) == true ||
-                item.studioOrNetwork?.contains(searchQuery, ignoreCase = true) == true ||
-                item.comicPublisher?.contains(searchQuery, ignoreCase = true) == true ||
-                item.fanficPrimaryFandom?.contains(searchQuery, ignoreCase = true) == true ||
-                item.fanficTagsSearch?.contains(searchQuery, ignoreCase = true) == true ||
-                item.fanficSourceSite?.contains(searchQuery, ignoreCase = true) == true
+            var matched = item.title.contains(searchQuery, ignoreCase = true)
+            if (!matched) {
+                val searchFields = arrayOf(
+                    item.nativeTitle,
+                    item.searchAliases,
+                    item.bookAuthor,
+                    item.studioOrNetwork,
+                    item.comicPublisher,
+                    item.fanficPrimaryFandom,
+                    item.fanficTagsSearch,
+                    item.fanficSourceSite
+                )
+                for (f in searchFields) {
+                    if (f != null && f.contains(searchQuery, ignoreCase = true)) {
+                        matched = true
+                        break
+                    }
+                }
+            }
             if (!matched) return@filter false
         }
         true

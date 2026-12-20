@@ -7059,19 +7059,20 @@ class DetailViewModel(
     fun onManualTrackerBound(updated: MediaItemEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val prev = if (updated.id > 0L) (repository.getMediaByIdOnce(updated.id) ?: uiState.value.item) else uiState.value.item
-            val trackerNewlyBound = prev != null && (
-                (updated.hardcoverId != null && updated.hardcoverId != prev.hardcoverId) ||
-                    (updated.anilistId != null && updated.anilistId != prev.anilistId) ||
-                    (updated.malId != null && updated.malId != prev.malId) ||
-                    (updated.openLibraryId != null && updated.openLibraryId != prev.openLibraryId) ||
-                    (updated.bangumiId != null && updated.bangumiId != prev.bangumiId) ||
-                    (updated.tmdbId != null && updated.tmdbId != prev.tmdbId) ||
-                    (updated.imdbId != null && updated.imdbId != prev.imdbId) ||
-                    (updated.vndbId != null && updated.vndbId != prev.vndbId) ||
-                    (updated.igdbId != null && updated.igdbId != prev.igdbId) ||
-                    (updated.steamAppId != null && updated.steamAppId != prev.steamAppId) ||
-                    (updated.comicVineId != null && updated.comicVineId != prev.comicVineId)
-                )
+            val trackerNewlyBound = if (prev == null) false else when {
+                updated.hardcoverId != null && updated.hardcoverId != prev.hardcoverId -> true
+                updated.anilistId != null && updated.anilistId != prev.anilistId -> true
+                updated.malId != null && updated.malId != prev.malId -> true
+                updated.openLibraryId != null && updated.openLibraryId != prev.openLibraryId -> true
+                updated.bangumiId != null && updated.bangumiId != prev.bangumiId -> true
+                updated.tmdbId != null && updated.tmdbId != prev.tmdbId -> true
+                updated.imdbId != null && updated.imdbId != prev.imdbId -> true
+                updated.vndbId != null && updated.vndbId != prev.vndbId -> true
+                updated.igdbId != null && updated.igdbId != prev.igdbId -> true
+                updated.steamAppId != null && updated.steamAppId != prev.steamAppId -> true
+                updated.comicVineId != null && updated.comicVineId != prev.comicVineId -> true
+                else -> false
+            }
 
             val saved = updated.copy(
                 title = prev?.title?.takeIf { it.isNotBlank() } ?: updated.title,

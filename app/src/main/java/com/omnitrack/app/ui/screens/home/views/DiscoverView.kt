@@ -1374,25 +1374,27 @@ private fun DiscoverSearchResultsSection(
                         } else null
 
                         val existingInLibrary = allMedia.firstOrNull { summary ->
-                            summary.mediaType == item.mediaType && (
-                                (item.fanficWorkId != null && summary.fanficWorkId == item.fanficWorkId) ||
-                                    (item.fanficSourceUrl != null && summary.fanficSourceUrl.equals(item.fanficSourceUrl, ignoreCase = true)) ||
-                                    (item.anilistId != null && summary.anilistId == item.anilistId) ||
-                                    (item.malId != null && summary.malId == item.malId) ||
-                                    (item.tmdbId != null && summary.tmdbId == item.tmdbId) ||
-                                    (item.vndbId != null && summary.vndbId?.equals(item.vndbId, ignoreCase = true) == true) ||
-                                    (item.steamAppId != null && summary.steamAppId == item.steamAppId) ||
-                                    (item.comicVineId != null && summary.comicVineId == item.comicVineId) ||
-                                    (item.metronId != null && summary.metronId == item.metronId) ||
-                                    (item.openLibraryId != null && summary.openLibraryId == item.openLibraryId) ||
-                                    summary.title.equals(item.title, ignoreCase = true) ||
-                                    (item.nativeTitle != null && summary.nativeTitle.equals(item.nativeTitle, ignoreCase = true))
-                                ) && (
-                                itemNovelSub == null ||
-                                    com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                                        summary.platform, summary.originCountry, summary.anilistId, summary.malId, summary.totalProgress, summary.title
-                                    ) == itemNovelSub
-                                )
+                            if (summary.mediaType != item.mediaType) return@firstOrNull false
+                            val matchesIdOrTitle = when {
+                                item.fanficWorkId != null && summary.fanficWorkId == item.fanficWorkId -> true
+                                item.fanficSourceUrl != null && summary.fanficSourceUrl.equals(item.fanficSourceUrl, ignoreCase = true) -> true
+                                item.anilistId != null && summary.anilistId == item.anilistId -> true
+                                item.malId != null && summary.malId == item.malId -> true
+                                item.tmdbId != null && summary.tmdbId == item.tmdbId -> true
+                                item.vndbId != null && summary.vndbId.equals(item.vndbId, ignoreCase = true) -> true
+                                item.steamAppId != null && summary.steamAppId == item.steamAppId -> true
+                                item.comicVineId != null && summary.comicVineId == item.comicVineId -> true
+                                item.metronId != null && summary.metronId == item.metronId -> true
+                                item.openLibraryId != null && summary.openLibraryId == item.openLibraryId -> true
+                                summary.title.equals(item.title, ignoreCase = true) -> true
+                                item.nativeTitle != null && summary.nativeTitle.equals(item.nativeTitle, ignoreCase = true) -> true
+                                else -> false
+                            }
+                            if (!matchesIdOrTitle) return@firstOrNull false
+                            if (itemNovelSub == null) return@firstOrNull true
+                            com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                                summary.platform, summary.originCountry, summary.anilistId, summary.malId, summary.totalProgress, summary.title
+                            ) == itemNovelSub
                         }
 
                         val summary = existingInLibrary ?: MediaCardSummary(
