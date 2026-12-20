@@ -4,6 +4,13 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Much Faster, Buffer-Free Read Aloud:**
+  - Switched the default built-in voice to **Guy (US)** (and migrated existing installs automatically from the slow Multilingual default — your own manual voice choice is always kept afterward). Standard neural voices respond roughly 7× faster than real-time instead of stalling for 10+ seconds per sentence.
+  - Added a subtle `"Slower server"` note next to Multilingual voices in the picker so you know why those voices take longer to buffer.
+  - Upgraded lookahead buffering so up to 3 sentences download in parallel and 6 sentences stay buffered ahead without duplicate requests, keeping playback flowing smoothly even on rapid sentences.
+  - Enlarged the continuous audio buffer and stopped emptying it between sentences so transitions have zero pauses or stutters.
+  - Smoother live word highlighting while reading aloud by streamlining the main reader screen so Android can optimize it cleanly.
+  - Built-in Read Aloud diagnostic traces are now automatically included in OmniTrack's regular Debug Log Export so any future audio or voice issue shows exact timings right away.
 - **Built-in Read Aloud (Zero-Delay Voices + System Voices):**
   - Tap **Speak** in the bottom reader bar to start listening right from where you are reading.
   - Switch anytime between **Built-in Edge-TTS** (natural voices with background buffering ahead so playback flows smoothly from sentence to sentence without awkward pauses) and **Android System TTS** (such as Google Speech Services or any voice pack installed on your phone).
@@ -27,6 +34,12 @@
 
 ## Technical Details
 
+- **Read Aloud Buffering, Underrun & JIT Fixes (`PreferenceManager`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsController`, `ReaderTtsScreens`, `ReaderTtsOverlayDock`, `ReaderJumpNavigatorBar`, `OmniReaderScreen`):**
+  - Changed default Edge-TTS voice from `en-US-AndrewMultilingualNeural` (~9.7s first audio / ~20s total, occasional 0-byte drops on short text) to `en-US-GuyNeural` (~1.0–1.4s total) with a one-time `ttsVoiceMigratedV2` migration in `PreferenceManager.readerThemeSettings` and `" · Slower server"` labels on Multilingual rows in `ReaderTtsScreens`.
+  - Replaced sequential prefetch + duplicate consumer fetch in `ReaderTtsController.beginEdgePlayback` with deduplicated `inFlightChunks: ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>`, `Semaphore(3)` true 3-way parallel fetching, and a 6-chunk lookahead window (`Buffered x/6`).
+  - Added `withTimeout(12_000L)` and tighter retry backoffs (`250ms`, `600ms`) in `EdgeTtsClient.synthesize`, plus full `AppLogger` (`ReaderTTS` tag) timing/error traces across `EdgeTtsClient`, `PcmAudioPipeline`, and `ReaderTtsController`.
+  - Increased `PcmAudioPlayer` ring buffer to `maxOf(minBuf * 3, (sampleRate * channels * 2) / 3)` and removed the trailing `playbackHeadPosition >= totalFrames` drain loop so `AudioTrack` stays continuously fed with zero `restartIfDisabled` underruns.
+  - Extracted `ReaderJumpBarHost` (into `ReaderJumpNavigatorBar.kt`) and `ReaderTtsDockHost` (into `ReaderTtsOverlayDock.kt`) to drop `OmniReaderScreen` well below ART's 16,384 DEX instruction JIT ceiling (was 19,586).
 - **Built-in Read Aloud / Dual-Engine TTS (`EdgeTtsDrm`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsSegmenter`, `ReaderTtsController`, `ReaderTtsOverlayDock`, `ReaderTtsScreens`, `PreferenceManager`, `AndroidManifest.xml`, `ReaderCanvasBlocks`, `OmniReaderOverlaysHost`, `OmniReaderScreen`, `ReaderSettingsScreen`):**
   - Implemented pure JVM-testable `EdgeTtsDrm` (`Sec-MS-GEC` v2 CS64 + SHA-256 token generation, HTTP `Date` clock-skew correction, MUID, SSML builder), `EdgeTtsClient` (OkHttp WebSocket synthesis with `WordBoundary` timings and 7-day cached voice list + fallback voices), `PcmAudioPipeline` (leading/trailing dead-air PCM trimming with fade margins, in-memory `MediaExtractor` + `MediaCodec` MP3→PCM decoding, and persistent single `AudioTrack` output for 0ms chunk transitions and live volume updates).
   - Implemented `ReaderTtsSegmenter` (`PARAGRAPH`, `COMMA`, `FULL_STOP`, `PAGE` modes, abbreviation handling, 1:1 `displayText` offsets with `speakText`-only pronunciation filters) and `ReaderTtsController` (rolling 4-chunk RAM lookahead buffer with `Semaphore(2)`, Android System `TextToSpeech` with `UtteranceProgressListener`, AudioFocus toggle, `PARTIAL_WAKE_LOCK`, Sleep Timer, swipe-to-pause/resume via `interactionSource.collectIsDraggedAsState()`, voice preview, and auto chapter advance).

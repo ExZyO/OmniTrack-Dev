@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.reader.tts
 
 import android.content.Context
+import com.omnitrack.app.util.AppLogger
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -56,22 +58,25 @@ object EdgeTtsClient {
     }
 
     val FALLBACK_VOICES: List<EdgeVoice> = listOf(
+        EdgeVoice("en-US-GuyNeural", "Guy", "en-US", "Male", "Guy (US)"),
+        EdgeVoice("en-US-AvaNeural", "Ava", "en-US", "Female", "Ava (US)"),
+        EdgeVoice("en-US-JennyNeural", "Jenny", "en-US", "Female", "Jenny (US)"),
+        EdgeVoice("en-GB-RyanNeural", "Ryan", "en-GB", "Male", "Ryan (UK)"),
+        EdgeVoice("en-US-AriaNeural", "Aria", "en-US", "Female", "Aria (US)"),
+        EdgeVoice("en-US-AndrewNeural", "Andrew", "en-US", "Male", "Andrew (US)"),
+        EdgeVoice("en-US-BrianNeural", "Brian", "en-US", "Male", "Brian (US)"),
+        EdgeVoice("en-US-ChristopherNeural", "Christopher", "en-US", "Male", "Christopher (US)"),
+        EdgeVoice("en-GB-SoniaNeural", "Sonia", "en-GB", "Female", "Sonia (UK)"),
+        EdgeVoice("en-GB-LibbyNeural", "Libby", "en-GB", "Female", "Libby (UK)"),
+        EdgeVoice("en-AU-NatashaNeural", "Natasha", "en-AU", "Female", "Natasha (AU)"),
+        EdgeVoice("en-AU-WilliamNeural", "William", "en-AU", "Male", "William (AU)"),
+        EdgeVoice("en-CA-ClaraNeural", "Clara", "en-CA", "Female", "Clara (CA)"),
+        EdgeVoice("en-IE-EmilyNeural", "Emily", "en-IE", "Female", "Emily (IE)"),
+        EdgeVoice("ja-JP-NanamiNeural", "Nanami", "ja-JP", "Female", "Nanami (JP)"),
         EdgeVoice("en-US-AndrewMultilingualNeural", "Andrew Multilingual", "en-US", "Male", "Andrew Multilingual (US)"),
         EdgeVoice("en-US-AvaMultilingualNeural", "Ava Multilingual", "en-US", "Female", "Ava Multilingual (US)"),
         EdgeVoice("en-US-BrianMultilingualNeural", "Brian Multilingual", "en-US", "Male", "Brian Multilingual (US)"),
-        EdgeVoice("en-US-EmmaMultilingualNeural", "Emma Multilingual", "en-US", "Female", "Emma Multilingual (US)"),
-        EdgeVoice("en-US-AriaNeural", "Aria", "en-US", "Female", "Aria Neural (US)"),
-        EdgeVoice("en-US-GuyNeural", "Guy", "en-US", "Male", "Guy Neural (US)"),
-        EdgeVoice("en-US-JennyNeural", "Jenny", "en-US", "Female", "Jenny Neural (US)"),
-        EdgeVoice("en-US-ChristopherNeural", "Christopher", "en-US", "Male", "Christopher Neural (US)"),
-        EdgeVoice("en-GB-SoniaNeural", "Sonia", "en-GB", "Female", "Sonia Neural (UK)"),
-        EdgeVoice("en-GB-RyanNeural", "Ryan", "en-GB", "Male", "Ryan Neural (UK)"),
-        EdgeVoice("en-GB-LibbyNeural", "Libby", "en-GB", "Female", "Libby Neural (UK)"),
-        EdgeVoice("en-AU-NatashaNeural", "Natasha", "en-AU", "Female", "Natasha Neural (AU)"),
-        EdgeVoice("en-AU-WilliamNeural", "William", "en-AU", "Male", "William Neural (AU)"),
-        EdgeVoice("en-CA-ClaraNeural", "Clara", "en-CA", "Female", "Clara Neural (CA)"),
-        EdgeVoice("en-IE-EmilyNeural", "Emily", "en-IE", "Female", "Emily Neural (IE)"),
-        EdgeVoice("ja-JP-NanamiNeural", "Nanami", "ja-JP", "Female", "Nanami Neural (JP)")
+        EdgeVoice("en-US-EmmaMultilingualNeural", "Emma Multilingual", "en-US", "Female", "Emma Multilingual (US)")
     )
 
     suspend fun fetchVoices(context: Context): List<EdgeVoice> = withContext(Dispatchers.IO) {
@@ -83,6 +88,7 @@ object EdgeTtsClient {
                 ?.let { return@withContext it }
         }
         val fetched = runCatching {
+            val t0 = System.currentTimeMillis()
             val reqBuilder = Request.Builder()
                 .url(EdgeTtsDrm.VOICE_LIST_URL)
                 .get()
@@ -90,13 +96,18 @@ object EdgeTtsClient {
             reqBuilder.addHeader("Cookie", "muid=${EdgeTtsDrm.generateMuid()};")
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    AppLogger.w("ReaderTTS", "fetchVoices HTTP ${resp.code} in ${System.currentTimeMillis() - t0}ms")
                     if (resp.code == 403) {
                         EdgeTtsDrm.adjustClockSkewFromHttpDate(resp.header("Date"))
                     }
                     return@use null
                 }
-                resp.body?.string()
+                val body = resp.body?.string()
+                AppLogger.d("ReaderTTS", "fetchVoices HTTP 200 (${body?.length ?: 0} chars) in ${System.currentTimeMillis() - t0}ms")
+                body
             }
+        }.onFailure { err ->
+            AppLogger.w("ReaderTTS", "fetchVoices failed: ${err.message}")
         }.getOrNull()
 
         val parsed = parseVoicesJson(fetched)
@@ -152,15 +163,18 @@ object EdgeTtsClient {
     ): EdgeTtsSynthesisResult {
         val cleanText = text.trim()
         require(cleanText.isNotEmpty()) { "Empty text for synthesis" }
-        val backoffs = longArrayOf(400L, 900L, 1800L)
+        val backoffs = longArrayOf(250L, 600L)
         var lastError: Throwable? = null
         for (attempt in 0..backoffs.size) {
             try {
-                return synthesizeOnce(cleanText, voiceShortName, speedInt, pitchInt)
+                return withTimeout(12_000L) {
+                    synthesizeOnce(cleanText, voiceShortName, speedInt, pitchInt, attempt)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
                 lastError = err
+                AppLogger.w("ReaderTTS", "Edge synth attempt #$attempt failed ($voiceShortName, ${cleanText.length} chars): ${err.message}")
                 if (attempt < backoffs.size) {
                     delay(backoffs[attempt])
                 }
@@ -173,8 +187,12 @@ object EdgeTtsClient {
         text: String,
         voiceShortName: String,
         speedInt: Int,
-        pitchInt: Int
+        pitchInt: Int,
+        attempt: Int
     ): EdgeTtsSynthesisResult = suspendCancellableCoroutine { cont ->
+        val startMs = System.currentTimeMillis()
+        var wsOpenMs = -1L
+        var firstAudioMs = -1L
         val connId = EdgeTtsDrm.connectId()
         val gec = EdgeTtsDrm.generateSecMsGecV2()
         val url = "${EdgeTtsDrm.WSS_URL}&ConnectionId=$connId&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=${EdgeTtsDrm.SEC_MS_GEC_VERSION}"
@@ -190,9 +208,12 @@ object EdgeTtsClient {
         fun completeOk() {
             if (finished.compareAndSet(false, true) && cont.isActive) {
                 val bytes = audioBuffer.toByteArray()
+                val totalMs = System.currentTimeMillis() - startMs
                 if (bytes.isEmpty()) {
+                    AppLogger.w("ReaderTTS", "Edge empty audio ($voiceShortName, attempt=$attempt, total=${totalMs}ms, chars=${text.length})")
                     cont.resumeWithException(IllegalStateException("Edge-TTS returned empty audio"))
                 } else {
+                    AppLogger.d("ReaderTTS", "Edge OK ($voiceShortName, attempt=$attempt, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, total=${totalMs}ms, bytes=${bytes.size}, words=${wordTimings.size})")
                     cont.resume(EdgeTtsSynthesisResult(bytes, wordTimings.toList()))
                 }
             }
@@ -208,6 +229,7 @@ object EdgeTtsClient {
             reqBuilder.build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    wsOpenMs = System.currentTimeMillis() - startMs
                     val configMsg = "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
                         "Content-Type:application/json; charset=utf-8\r\n" +
                         "Path:speech.config\r\n\r\n" +
@@ -269,6 +291,7 @@ object EdgeTtsClient {
                     if (payloadStart > raw.size) return
                     val headerStr = String(raw, 2, headerLen, Charsets.UTF_8)
                     if (headerStr.contains("Path:audio") && payloadStart < raw.size) {
+                        if (firstAudioMs < 0L) firstAudioMs = System.currentTimeMillis() - startMs
                         audioBuffer.write(raw, payloadStart, raw.size - payloadStart)
                     }
                 }
@@ -279,6 +302,7 @@ object EdgeTtsClient {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    AppLogger.w("ReaderTTS", "Edge WS failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${t.message}")
                     if (response?.code == 403) {
                         EdgeTtsDrm.adjustClockSkewFromHttpDate(response.header("Date"))
                     }

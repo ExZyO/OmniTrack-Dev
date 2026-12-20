@@ -436,8 +436,9 @@ private fun VoiceRowItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val slowerTag = if (voice.shortName.contains("Multilingual", ignoreCase = true)) " · Slower server" else ""
             Text(
-                text = "${voice.gender} · ${voice.locale}",
+                text = "${voice.gender} · ${voice.locale}$slowerTag",
                 color = Color.White.copy(alpha = 0.70f),
                 fontSize = 11.5.sp
             )

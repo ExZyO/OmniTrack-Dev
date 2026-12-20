@@ -859,9 +859,15 @@ data class ReaderThemeSettings(
     val keepScreenAwake: Boolean = true,
     val customHighlightColorArgb: Int = 0xFFA65C9C.toInt(),
     val ttsEngine: String = "EDGE",
-    val ttsEdgeVoiceName: String = "en-US-AndrewMultilingualNeural",
-    val ttsEdgeVoiceDisplay: String = "Andrew Multilingual (US)",
-    val ttsFavoriteVoices: List<String> = listOf("en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"),
+    val ttsEdgeVoiceName: String = "en-US-GuyNeural",
+    val ttsEdgeVoiceDisplay: String = "Guy (US)",
+    val ttsFavoriteVoices: List<String> = listOf(
+        "en-US-GuyNeural",
+        "en-US-AvaNeural",
+        "en-US-JennyNeural",
+        "en-GB-RyanNeural"
+    ),
+    val ttsVoiceMigratedV2: Boolean = false,
     val ttsVolume: Int = 10,
     val ttsPitch: Int = 10,
     val ttsSpeed: Int = 15,
@@ -3600,11 +3606,28 @@ class PreferenceManager(private val context: Context) {
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
             val raw = prefs[PreferencesKeys.READER_THEME_SETTINGS_JSON]
-            val parsed = if (raw.isNullOrBlank()) {
+            val rawParsed = if (raw.isNullOrBlank()) {
                 ReaderThemeSettings()
             } else {
                 runCatching { prefJson.decodeFromString<ReaderThemeSettings>(raw) }
                     .getOrDefault(ReaderThemeSettings())
+            }
+            val parsed = if (!rawParsed.ttsVoiceMigratedV2 &&
+                rawParsed.ttsEdgeVoiceName == "en-US-AndrewMultilingualNeural"
+            ) {
+                rawParsed.copy(
+                    ttsEdgeVoiceName = "en-US-GuyNeural",
+                    ttsEdgeVoiceDisplay = "Guy (US)",
+                    ttsFavoriteVoices = listOf(
+                        "en-US-GuyNeural",
+                        "en-US-AvaNeural",
+                        "en-US-JennyNeural",
+                        "en-GB-RyanNeural"
+                    ),
+                    ttsVoiceMigratedV2 = true
+                )
+            } else {
+                rawParsed
             }
             cachedReaderThemeSettings = parsed
             parsed
@@ -3624,7 +3647,7 @@ class PreferenceManager(private val context: Context) {
     }
 
     suspend fun setReaderThemeSettings(next: ReaderThemeSettings) {
-        updateReaderThemeSettings { next }
+        updateReaderThemeSettings { next.copy(ttsVoiceMigratedV2 = true) }
     }
 
     val combineBooksAndNovels: Flow<Boolean> = context.dataStore.data

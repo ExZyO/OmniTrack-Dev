@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,7 +39,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.tts.ReaderTtsController
+import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.ui.components.TappableSlider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,8 +62,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.omnitrack.app.data.preferences.ReaderThemeSettings
-import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import kotlin.math.roundToInt
 
 private val TTS_SLIDER_BLUE = Color(0xFF3EA6FF)
@@ -60,6 +73,99 @@ fun openAndroidTtsSettings(context: Context) {
     if (!launched) {
         val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(fallback) }
+    }
+}
+
+/**
+ * Hosts Read Aloud side-effects (auto-scroll, drag-to-pause/resume, debounced slider persistence)
+ * outside `OmniReaderScreen` so the main reader stays well below ART's 16,384 DEX instruction limit.
+ */
+@Composable
+fun ReaderTtsDockHost(
+    ttsController: ReaderTtsController,
+    ttsState: ReaderTtsUiState,
+    listState: LazyListState,
+    liveReaderSettings: ReaderThemeSettings,
+    showOverlay: Boolean,
+    prefManager: PreferenceManager,
+    scope: CoroutineScope,
+    onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
+    onOpenVoicePicker: () -> Unit,
+    onOpenOptions: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var ttsSettingsSaveJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(liveReaderSettings) {
+        ttsController.updateSettings(liveReaderSettings)
+    }
+
+    LaunchedEffect(ttsState.isActive, ttsState.currentSegment?.blockIndex, ttsState.currentSegment?.index) {
+        if (!ttsState.isActive) return@LaunchedEffect
+        val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val viewportH = listState.layoutInfo.viewportSize.height
+        val targetInfo = visible.firstOrNull { it.index == blkIdx }
+        val comfortablyVisible = targetInfo != null &&
+            targetInfo.offset >= 0 &&
+            (targetInfo.offset + minOf(targetInfo.size, viewportH / 3)) < (viewportH - 220).coerceAtLeast(180)
+        if (!comfortablyVisible) {
+            runCatching { listState.animateScrollToItem(blkIdx, 0) }
+        }
+    }
+
+    val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isUserDraggingList) {
+        if (ttsState.isActive && liveReaderSettings.ttsSwipePauseResume) {
+            if (isUserDraggingList) {
+                ttsController.pauseForSwipe()
+            } else {
+                ttsController.resumeAfterSwipe(listState.firstVisibleItemIndex)
+            }
+        }
+    }
+
+    if (ttsState.isActive && !showOverlay) {
+        ReaderTtsOverlayDock(
+            ttsState = ttsState,
+            settings = liveReaderSettings,
+            onVolumeChange = { v ->
+                val next = liveReaderSettings.copy(ttsVolume = v)
+                onUpdateLiveSettings(next)
+                ttsController.updateSettings(next)
+                ttsSettingsSaveJob?.cancel()
+                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+            },
+            onPitchChange = { p ->
+                val next = liveReaderSettings.copy(ttsPitch = p)
+                onUpdateLiveSettings(next)
+                ttsController.updateSettings(next)
+                ttsSettingsSaveJob?.cancel()
+                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+            },
+            onSpeedChange = { sp ->
+                val next = liveReaderSettings.copy(ttsSpeed = sp)
+                onUpdateLiveSettings(next)
+                ttsController.updateSettings(next)
+                ttsSettingsSaveJob?.cancel()
+                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+            },
+            onStop = { ttsController.stop() },
+            onPrevPage = { ttsController.prevPage(listState.firstVisibleItemIndex) },
+            onPrevSentence = { ttsController.prevSentence() },
+            onPlayOrPause = { ttsController.playOrPause() },
+            onNextSentence = { ttsController.nextSentence() },
+            onNextPage = {
+                val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                    ?: listState.firstVisibleItemIndex
+                ttsController.nextPage(lastVis)
+            },
+            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+            onOpenVoicePicker = onOpenVoicePicker,
+            onOpenOptions = onOpenOptions,
+            modifier = modifier
+        )
     }
 }
 
@@ -90,7 +196,7 @@ fun ReaderTtsOverlayDock(
     val engineLabel = if (settings.ttsEngine == "SYSTEM") {
         "Android System TTS"
     } else {
-        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
+        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Guy (US)" }}"
     }
     val statusBadge = when {
         !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote
@@ -99,7 +205,7 @@ fun ReaderTtsOverlayDock(
             val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
             "${mins}m timer"
         }
-        settings.ttsEngine == "EDGE" && ttsState.bufferedAhead > 0 -> "Buffered ${ttsState.bufferedAhead}/5"
+        settings.ttsEngine == "EDGE" && ttsState.bufferedAhead > 0 -> "Buffered ${ttsState.bufferedAhead}/6"
         else -> ""
     }
 

@@ -12,14 +12,18 @@ import android.speech.tts.UtteranceProgressListener
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.util.AppLogger
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,10 +82,11 @@ class ReaderTtsController(
     private var pausedBySwipe = false
     private var wasPlayingBeforeSwipe = false
 
-    // Edge-TTS zero-gap pipeline
+    // Edge-TTS zero-gap pipeline (3-way parallel deduplicated 6-chunk lookahead)
     private val pcmPlayer = PcmAudioPlayer()
     private val edgeChunkCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
-    private val prefetchSemaphore = Semaphore(2)
+    private val inFlightChunks = ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>()
+    private val prefetchSemaphore = Semaphore(3)
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var previewJob: Job? = null
@@ -139,6 +144,7 @@ class ReaderTtsController(
         pcmPlayer.setVolume(settings.ttsVolume / 15f)
         pausedFlag.set(false)
         pausedBySwipe = false
+        AppLogger.d("ReaderTTS", "startFromBlock engine=${settings.ttsEngine} voice=${settings.ttsEdgeVoiceName} block=$startBlockIndex seg=$currentSegIndex/${segments.size}")
         startSleepTimerIfConfigured()
         beginPlaybackAtCurrentSegment()
     }
@@ -156,7 +162,7 @@ class ReaderTtsController(
         val mode = TtsDivideMode.fromKey(settings.ttsDivideBy)
         val built = ReaderTtsSegmenter.buildSegments(blocks, mode, replaceRules, ttsFilters)
         segments = built
-        edgeChunkCache.clear()
+        clearEdgeBuffers()
         if (autoContinueIfActive && _uiState.value.isActive && built.isNotEmpty()) {
             currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
             pausedFlag.set(false)
@@ -188,20 +194,20 @@ class ReaderTtsController(
                 currentTtsFilters
             )
             currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, anchorBlock)
-            edgeChunkCache.clear()
+            clearEdgeBuffers()
             if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment()
             return
         }
 
         if (engineChanged) {
             stopActiveEngineOnly()
-            edgeChunkCache.clear()
+            clearEdgeBuffers()
             if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment()
             return
         }
 
         if (nextSettings.ttsEngine == "EDGE" && (voiceChanged || prosodyChanged)) {
-            edgeChunkCache.clear()
+            clearEdgeBuffers()
             if (_uiState.value.isPlaying) {
                 beginPlaybackAtCurrentSegment()
             }
@@ -213,8 +219,10 @@ class ReaderTtsController(
     fun playOrPause() {
         if (!_uiState.value.isActive) return
         if (_uiState.value.isPlaying) {
+            AppLogger.d("ReaderTTS", "pause at seg=$currentSegIndex")
             pauseInternal(releaseFocus = true)
         } else {
+            AppLogger.d("ReaderTTS", "resume at seg=$currentSegIndex")
             resumeInternal()
         }
     }
@@ -244,6 +252,7 @@ class ReaderTtsController(
 
     fun nextSentence() {
         if (!_uiState.value.isActive || segments.isEmpty()) return
+        AppLogger.d("ReaderTTS", "nextSentence from seg=$currentSegIndex")
         if (currentSegIndex < segments.lastIndex) {
             currentSegIndex++
             pausedFlag.set(false)
@@ -256,6 +265,7 @@ class ReaderTtsController(
     fun prevSentence() {
         if (!_uiState.value.isActive || segments.isEmpty()) return
         currentSegIndex = (currentSegIndex - 1).coerceAtLeast(0)
+        AppLogger.d("ReaderTTS", "prevSentence to seg=$currentSegIndex")
         pausedFlag.set(false)
         beginPlaybackAtCurrentSegment()
     }
@@ -263,6 +273,7 @@ class ReaderTtsController(
     fun nextPage(lastVisibleBlockIndex: Int) {
         if (!_uiState.value.isActive || segments.isEmpty()) return
         val target = ReaderTtsSegmenter.findNextPageSegmentIndex(segments, lastVisibleBlockIndex, currentSegIndex)
+        AppLogger.d("ReaderTTS", "nextPage to seg=$target (lastVisBlk=$lastVisibleBlockIndex)")
         currentSegIndex = target
         pausedFlag.set(false)
         beginPlaybackAtCurrentSegment()
@@ -271,6 +282,7 @@ class ReaderTtsController(
     fun prevPage(firstVisibleBlockIndex: Int) {
         if (!_uiState.value.isActive || segments.isEmpty()) return
         val target = ReaderTtsSegmenter.findPrevPageSegmentIndex(segments, firstVisibleBlockIndex, currentSegIndex)
+        AppLogger.d("ReaderTTS", "prevPage to seg=$target (firstVisBlk=$firstVisibleBlockIndex)")
         currentSegIndex = target
         pausedFlag.set(false)
         beginPlaybackAtCurrentSegment()
@@ -284,16 +296,23 @@ class ReaderTtsController(
     }
 
     fun stop() {
+        AppLogger.d("ReaderTTS", "stop at seg=$currentSegIndex")
         generation.incrementAndGet()
         stopActiveEngineOnly()
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         releaseAudioFocus()
         releaseWakeLock()
-        edgeChunkCache.clear()
+        clearEdgeBuffers()
         pausedFlag.set(false)
         pausedBySwipe = false
         _uiState.value = ReaderTtsUiState(isActive = false)
+    }
+
+    private fun clearEdgeBuffers() {
+        inFlightChunks.values.forEach { it.cancel() }
+        inFlightChunks.clear()
+        edgeChunkCache.clear()
     }
 
     fun previewEdgeVoice(voiceShortName: String) {
@@ -373,6 +392,8 @@ class ReaderTtsController(
         edgePlaybackJob = null
         edgePrefetchJob?.cancel()
         edgePrefetchJob = null
+        inFlightChunks.values.forEach { it.cancel() }
+        inFlightChunks.clear()
         systemNextJob?.cancel()
         systemNextJob = null
         pcmPlayer.flush()
@@ -405,28 +426,22 @@ class ReaderTtsController(
         }
     }
 
-    private fun beginEdgePlayback(gen: Int) {
-        val targetVoice = settings.ttsEdgeVoiceName
-        val targetSpeed = settings.ttsSpeed
-        val targetPitch = settings.ttsPitch
-
-        // Producer: keep 4 chunks ahead buffered in RAM as decoded, silence-trimmed PCM
-        edgePrefetchJob = scope.launch(Dispatchers.IO) {
-            while (isActive && generation.get() == gen) {
-                val playIdx = currentSegIndex
-                // Prune old chunks behind playback cursor
-                edgeChunkCache.keys.forEach { k ->
-                    if (k < playIdx - 1) edgeChunkCache.remove(k)
-                }
-                val windowEnd = (playIdx + 4).coerceAtMost(segments.lastIndex)
-                var launchedAny = false
-                for (i in playIdx..windowEnd) {
-                    if (generation.get() != gen || !isActive) break
-                    if (edgeChunkCache.containsKey(i)) continue
-                    val seg = segments.getOrNull(i) ?: continue
-                    launchedAny = true
+    private fun getOrStartChunkFetch(
+        idx: Int,
+        gen: Int,
+        targetVoice: String,
+        targetSpeed: Int,
+        targetPitch: Int
+    ): Deferred<DecodedEdgeChunk?> {
+        edgeChunkCache[idx]?.let { return CompletableDeferred(it) }
+        return inFlightChunks.computeIfAbsent(idx) {
+            scope.async(Dispatchers.IO) {
+                try {
                     prefetchSemaphore.withPermit {
-                        if (generation.get() != gen || edgeChunkCache.containsKey(i)) return@withPermit
+                        if (generation.get() != gen) return@withPermit null
+                        edgeChunkCache[idx]?.let { return@withPermit it }
+                        val seg = segments.getOrNull(idx) ?: return@withPermit null
+                        val t0 = System.currentTimeMillis()
                         val synth = runCatching {
                             EdgeTtsClient.synthesize(
                                 text = seg.speakText,
@@ -434,23 +449,57 @@ class ReaderTtsController(
                                 speedInt = targetSpeed,
                                 pitchInt = targetPitch
                             )
-                        }.getOrNull() ?: return@withPermit
-                        val decoded = PcmAudioPipeline.decodeMp3ToPcm(synth.mp3Bytes) ?: return@withPermit
+                        }.onFailure { err ->
+                            AppLogger.w("ReaderTTS", "TTS chunk #$idx synth failed: ${err.message}")
+                        }.getOrNull() ?: return@withPermit null
+                        val synthMs = System.currentTimeMillis() - t0
+                        val tDec = System.currentTimeMillis()
+                        val decoded = PcmAudioPipeline.decodeMp3ToPcm(synth.mp3Bytes) ?: return@withPermit null
                         val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
-                        if (generation.get() == gen) {
-                            edgeChunkCache[i] = DecodedEdgeChunk(
-                                pcm = trimmed.samples,
-                                sampleRate = decoded.sampleRate,
-                                channelCount = decoded.channelCount,
-                                wordTimings = synth.wordTimings,
-                                leadingTrimmedMs = trimmed.leadingTrimmedMs
-                            )
-                            val countAhead = ((playIdx + 1)..windowEnd).count { edgeChunkCache.containsKey(it) }
-                            _uiState.value = _uiState.value.copy(bufferedAhead = countAhead)
-                        }
+                        val decodeMs = System.currentTimeMillis() - tDec
+                        if (generation.get() != gen) return@withPermit null
+                        val chunk = DecodedEdgeChunk(
+                            pcm = trimmed.samples,
+                            sampleRate = decoded.sampleRate,
+                            channelCount = decoded.channelCount,
+                            wordTimings = synth.wordTimings,
+                            leadingTrimmedMs = trimmed.leadingTrimmedMs
+                        )
+                        edgeChunkCache[idx] = chunk
+                        val playIdx = currentSegIndex
+                        val winEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
+                        val aheadCount = ((playIdx + 1)..winEnd).count { edgeChunkCache.containsKey(it) }
+                        _uiState.value = _uiState.value.copy(bufferedAhead = aheadCount)
+                        AppLogger.d("ReaderTTS", "TTS chunk #$idx ready (synth=${synthMs}ms, decode=${decodeMs}ms, pcm=${trimmed.samples.size}, words=${synth.wordTimings.size}, ahead=$aheadCount/6)")
+                        chunk
+                    }
+                } finally {
+                    if (generation.get() == gen) inFlightChunks.remove(idx)
+                }
+            }
+        }
+    }
+
+    private fun beginEdgePlayback(gen: Int) {
+        val targetVoice = settings.ttsEdgeVoiceName
+        val targetSpeed = settings.ttsSpeed
+        val targetPitch = settings.ttsPitch
+
+        // Producer: launch up to 3 parallel deduplicated fetches keeping 6 chunks buffered ahead
+        edgePrefetchJob = scope.launch(Dispatchers.IO) {
+            while (isActive && generation.get() == gen) {
+                val playIdx = currentSegIndex
+                edgeChunkCache.keys.forEach { k ->
+                    if (k < playIdx - 1) edgeChunkCache.remove(k)
+                }
+                val windowEnd = (playIdx + 6).coerceAtMost(segments.lastIndex)
+                for (i in playIdx..windowEnd) {
+                    if (generation.get() != gen || !isActive) break
+                    if (!edgeChunkCache.containsKey(i) && !inFlightChunks.containsKey(i)) {
+                        getOrStartChunkFetch(i, gen, targetVoice, targetSpeed, targetPitch)
                     }
                 }
-                if (!launchedAny) delay(120L)
+                delay(120L)
             }
         }
 
@@ -460,24 +509,20 @@ class ReaderTtsController(
                 val idx = currentSegIndex
                 val seg = segments.getOrNull(idx) ?: break
                 var chunk = edgeChunkCache[idx]
-                if (chunk == null) {
+                if (chunk != null) {
+                    AppLogger.d("ReaderTTS", "TTS chunk #$idx cache HIT")
+                } else {
+                    AppLogger.d("ReaderTTS", "TTS chunk #$idx cache WAIT")
                     _uiState.value = _uiState.value.copy(
                         isBuffering = true,
                         currentSegment = seg,
                         activeWordStartInBlock = -1,
                         activeWordEndInBlock = -1
                     )
-                    // Wait for prefetch worker or synthesize directly if it's the immediate chunk
-                    val waited = runCatching {
-                        EdgeTtsClient.synthesize(
-                            text = seg.speakText,
-                            voiceShortName = targetVoice,
-                            speedInt = targetSpeed,
-                            pitchInt = targetPitch
-                        )
-                    }.getOrNull()
+                    chunk = getOrStartChunkFetch(idx, gen, targetVoice, targetSpeed, targetPitch).await()
                     if (generation.get() != gen || !isActive) break
-                    if (waited == null) {
+                    if (chunk == null) {
+                        AppLogger.w("ReaderTTS", "TTS chunk #$idx unavailable — pausing")
                         _uiState.value = _uiState.value.copy(
                             isBuffering = false,
                             isPlaying = false,
@@ -486,27 +531,11 @@ class ReaderTtsController(
                         releaseWakeLock()
                         break
                     }
-                    val decoded = PcmAudioPipeline.decodeMp3ToPcm(waited.mp3Bytes)
-                    if (decoded == null) {
-                        if (idx < segments.lastIndex) {
-                            currentSegIndex = idx + 1
-                            continue
-                        } else break
-                    }
-                    val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
-                    chunk = DecodedEdgeChunk(
-                        pcm = trimmed.samples,
-                        sampleRate = decoded.sampleRate,
-                        channelCount = decoded.channelCount,
-                        wordTimings = waited.wordTimings,
-                        leadingTrimmedMs = trimmed.leadingTrimmedMs
-                    )
-                    edgeChunkCache[idx] = chunk
                 }
 
                 if (generation.get() != gen || !isActive) break
                 var wordCursor = 0
-                val aheadCount = ((idx + 1)..(idx + 4).coerceAtMost(segments.lastIndex)).count { edgeChunkCache.containsKey(it) }
+                val aheadCount = ((idx + 1)..(idx + 6).coerceAtMost(segments.lastIndex)).count { edgeChunkCache.containsKey(it) }
                 _uiState.value = _uiState.value.copy(
                     isBuffering = false,
                     isPlaying = !pausedFlag.get(),
@@ -648,6 +677,7 @@ class ReaderTtsController(
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (settings.ttsVolume / 15f).coerceIn(0f, 1f))
         }
+        AppLogger.d("ReaderTTS", "System TTS speak seg=${seg.index} (${seg.speakText.length} chars)")
         tts.speak(seg.speakText, TextToSpeech.QUEUE_FLUSH, params, "seg:$gen:${seg.index}")
     }
 

@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import com.omnitrack.app.util.AppLogger
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -171,7 +172,8 @@ object PcmAudioPipeline {
             val shorts = ShortArray(sampleCount)
             ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
             DecodedPcmAudio(shorts, sampleRate, channels.coerceAtLeast(1))
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            AppLogger.w("ReaderTTS", "MP3 decode failed (${mp3Bytes.size} bytes): ${err.message}")
             null
         } finally {
             runCatching { codec?.stop() }
@@ -208,6 +210,7 @@ class PcmAudioPlayer {
         val channelMask = if (channels > 1) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
             .coerceAtLeast(sampleRate / 4)
+        val bufferSizeBytes = maxOf(minBuf * 3, (sampleRate * channelCountBytes(channels)) / 3)
         val built = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -222,14 +225,16 @@ class PcmAudioPlayer {
                     .setChannelMask(channelMask)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(bufferSizeBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         if (built.state != AudioTrack.STATE_INITIALIZED) {
+            AppLogger.w("ReaderTTS", "AudioTrack init failed (sr=$sampleRate, ch=$channels, buf=$bufferSizeBytes)")
             runCatching { built.release() }
             track = null
             return@synchronized null
         }
+        AppLogger.d("ReaderTTS", "AudioTrack ready (sr=$sampleRate, ch=$channels, buf=$bufferSizeBytes)")
         built.setVolume(currentVolume)
         built.play()
         track = built
@@ -237,6 +242,8 @@ class PcmAudioPlayer {
         currentChannels = channels
         built
     }
+
+    private fun channelCountBytes(channels: Int): Int = channels.coerceAtLeast(1) * 2
 
     fun setVolume(gain: Float) = synchronized(lock) {
         currentVolume = gain.coerceIn(0f, 1f)
@@ -354,27 +361,9 @@ class PcmAudioPlayer {
             }
         }
 
-        // Briefly drain word callbacks for the trailing words of this chunk
-        val totalFrames = (pcm.size / channelCount).toLong()
-        while (!isCancelled() && wordCursor < wordTimings.size) {
-            if (isPaused()) {
-                pause()
-                try {
-                    Thread.sleep(25L)
-                } catch (_: InterruptedException) {
-                    return false
-                }
-                continue
-            }
-            emitDueWords()
-            val nowFrame = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-            if (nowFrame - startFrame >= totalFrames) break
-            try {
-                Thread.sleep(20L)
-            } catch (_: InterruptedException) {
-                return false
-            }
-        }
+        // Return immediately after PCM + silence are queued into the ring buffer so the next
+        // chunk feeds seamlessly while ~150-300ms of audio is still playing (zero hardware underrun).
+        emitDueWords()
         return !isCancelled()
     }
 }
