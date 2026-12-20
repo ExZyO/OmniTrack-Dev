@@ -19,6 +19,12 @@ interface ReaderSessionDao {
     @Query("SELECT * FROM reader_sessions")
     suspend fun getAllOnce(): List<ReaderSessionEntity>
 
+    @Query("SELECT COUNT(*) FROM reader_sessions")
+    suspend fun countAll(): Int
+
+    @Query("SELECT * FROM reader_sessions WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    suspend fun getPageAfterId(afterId: Long, limit: Int): List<ReaderSessionEntity>
+
     @Query("SELECT * FROM reader_sessions WHERE epubUri = :epubUri AND dateEpochDay = :dateEpochDay LIMIT 1")
     suspend fun getForEpubAndDay(epubUri: String, dateEpochDay: Long): ReaderSessionEntity?
 

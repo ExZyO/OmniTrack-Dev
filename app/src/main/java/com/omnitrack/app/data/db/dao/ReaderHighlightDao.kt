@@ -19,6 +19,12 @@ interface ReaderHighlightDao {
     @Query("SELECT * FROM reader_highlights")
     suspend fun getAllOnce(): List<ReaderHighlightEntity>
 
+    @Query("SELECT COUNT(*) FROM reader_highlights")
+    suspend fun countAll(): Int
+
+    @Query("SELECT * FROM reader_highlights WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    suspend fun getPageAfterId(afterId: Long, limit: Int): List<ReaderHighlightEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(highlight: ReaderHighlightEntity): Long
 

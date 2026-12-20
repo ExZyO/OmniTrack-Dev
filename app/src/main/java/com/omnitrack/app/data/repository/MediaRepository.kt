@@ -114,17 +114,30 @@ class MediaRepository(
             uniqueBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
         }
         if (highlights.isNotEmpty()) {
-            val existingHlKeys = readerHighlightDao?.getAllOnce()
-                ?.mapTo(HashSet()) {
-                    "${it.epubUri}|${it.chapterIndex}|${it.selectedText.trim().lowercase()}|${it.noteText.orEmpty().trim().lowercase()}|${it.imagePath.orEmpty()}"
+            val existingHlKeys = HashSet<String>()
+            val hlDao = readerHighlightDao
+            if (hlDao != null) {
+                var afterId = Long.MIN_VALUE
+                val pageSize = 500
+                while (true) {
+                    val page = hlDao.getPageAfterId(afterId, pageSize)
+                    if (page.isEmpty()) break
+                    for (it in page) {
+                        existingHlKeys.add(
+                            "${it.epubUri}|${it.chapterIndex}|${it.selectedText.trim().lowercase()}|${it.noteText.orEmpty().trim().lowercase()}|${it.imagePath.orEmpty()}"
+                        )
+                    }
+                    val lastId = page.last().id
+                    if (page.size < pageSize || lastId <= afterId) break
+                    afterId = lastId
                 }
-                ?: HashSet()
+            }
             val uniqueHighlights = highlights.filter { hl ->
                 existingHlKeys.add(
                     "${hl.epubUri}|${hl.chapterIndex}|${hl.selectedText.trim().lowercase()}|${hl.noteText.orEmpty().trim().lowercase()}|${hl.imagePath.orEmpty()}"
                 )
             }
-            uniqueHighlights.chunked(250).forEach { readerHighlightDao?.upsertAll(it) }
+            uniqueHighlights.chunked(250).forEach { hlDao?.upsertAll(it) }
         }
         if (sessions.isNotEmpty()) {
             sessions.chunked(250).forEach { readerSessionDao?.upsertAll(it) }

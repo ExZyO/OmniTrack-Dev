@@ -22,17 +22,40 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.omnitrack.app.data.db.entity.BookEntryEntity
+import com.omnitrack.app.data.db.entity.BookQuoteEntity
+import com.omnitrack.app.data.db.entity.CategoryEntity
+import com.omnitrack.app.data.db.entity.ComicIssueEntity
+import com.omnitrack.app.data.db.entity.EpisodeProgressEntity
+import com.omnitrack.app.data.db.entity.FanficChapterEntity
+import com.omnitrack.app.data.db.entity.GameEntryEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
+import com.omnitrack.app.data.db.entity.MediaItemEntity
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity
+import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
+import com.omnitrack.app.data.db.entity.ReaderSessionEntity
+import com.omnitrack.app.data.db.entity.SeasonMetaEntity
+import com.omnitrack.app.data.db.entity.SyncQueueEntity
+import com.omnitrack.app.data.db.entity.VnRouteEntity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,6 +105,7 @@ object OmniBackupManager {
         options: BackupModuleOptions = BackupModuleOptions(),
         credentialsPassword: String? = null
     ): BackupResult = withContext(Dispatchers.IO) {
+        var tempDumpFile: File? = null
         try {
             val timestamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date())
             val backupsDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
@@ -111,15 +135,6 @@ object OmniBackupManager {
             val localEpubFiles = if (options.includeLibrary || options.includeSubEntries) {
                 database.localEpubDao().getAllOnce()
             } else emptyList()
-            val readerBookmarks = if (options.includeLibrary || options.includeSubEntries) {
-                database.readerBookmarkDao().getAllOnce()
-            } else emptyList()
-            val readerHighlights = if (options.includeLibrary || options.includeSubEntries) {
-                database.readerHighlightDao().getAllOnce()
-            } else emptyList()
-            val readerSessions = if (options.includeLibrary || options.includeSubEntries) {
-                database.readerSessionDao().getAllOnce()
-            } else emptyList()
             val readerReplaceRules = if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
                 database.readerReplaceRuleDao().getAllOnce()
             } else emptyList()
@@ -128,32 +143,67 @@ object OmniBackupManager {
             } else emptyList()
 
             val includeDbDump = options.includeLibrary || options.includeSubEntries || readerReplaceRules.isNotEmpty()
-            val dbDumpJson = if (includeDbDump) {
-                json.encodeToString(
-                    OmniDatabaseDump(
-                        mediaItems = mediaItems,
-                        categories = categories,
-                        syncQueue = syncQueue,
-                        vnRoutes = vnRoutes,
-                        gameEntries = gameEntries,
-                        bookEntries = bookEntries,
-                        bookQuotes = bookQuotes,
-                        episodeProgress = episodeProgress,
-                        comicIssues = comicIssues,
-                        fanficChapters = fanficChapters,
-                        seasonMeta = seasonMeta,
-                        libraryGroups = libraryGroups,
-                        libraryGroupItems = libraryGroupItems,
-                        localEpubFiles = localEpubFiles,
-                        readerBookmarks = readerBookmarks,
-                        readerHighlights = readerHighlights,
-                        readerSessions = readerSessions,
-                        readerReplaceRules = readerReplaceRules,
-                        readerPendingPositions = readerPendingPositions
-                    )
+            var checksum = ""
+            if (includeDbDump) {
+                val dumpFile = File(context.cacheDir, "omnitrack_backup_dump_${UUID.randomUUID()}.json")
+                tempDumpFile = dumpFile
+                val streamResult = FileOutputStream(dumpFile).use { fos ->
+                    OmniDatabaseJsonStreamWriter(fos, json).use { writer ->
+                        writer.writeArray("mediaItems", MediaItemEntity.serializer(), mediaItems)
+                        writer.writeArray("categories", CategoryEntity.serializer(), categories)
+                        writer.writeArray("syncQueue", SyncQueueEntity.serializer(), syncQueue)
+                        writer.writeArray("vnRoutes", VnRouteEntity.serializer(), vnRoutes)
+                        writer.writeArray("gameEntries", GameEntryEntity.serializer(), gameEntries)
+                        writer.writeArray("bookEntries", BookEntryEntity.serializer(), bookEntries)
+                        writer.writeArray("bookQuotes", BookQuoteEntity.serializer(), bookQuotes)
+                        writer.writeArray("episodeProgress", EpisodeProgressEntity.serializer(), episodeProgress)
+                        writer.writeArray("comicIssues", ComicIssueEntity.serializer(), comicIssues)
+                        writer.writeArray("fanficChapters", FanficChapterEntity.serializer(), fanficChapters)
+                        writer.writeArray("seasonMeta", SeasonMetaEntity.serializer(), seasonMeta)
+                        writer.writeArray("libraryGroups", LibraryGroupEntity.serializer(), libraryGroups)
+                        writer.writeArray("libraryGroupItems", LibraryGroupItemEntity.serializer(), libraryGroupItems)
+                        writer.writeArray("localEpubFiles", LocalEpubFileEntity.serializer(), localEpubFiles)
+                        if (options.includeLibrary || options.includeSubEntries) {
+                            writer.writePagedArray(
+                                fieldName = "readerBookmarks",
+                                serializer = ReaderBookmarkEntity.serializer(),
+                                pageSize = 500,
+                                idOf = { it.id },
+                                fetchPage = { afterId, limit -> database.readerBookmarkDao().getPageAfterId(afterId, limit) }
+                            )
+                            writer.writePagedArray(
+                                fieldName = "readerHighlights",
+                                serializer = ReaderHighlightEntity.serializer(),
+                                pageSize = 500,
+                                idOf = { it.id },
+                                fetchPage = { afterId, limit -> database.readerHighlightDao().getPageAfterId(afterId, limit) }
+                            )
+                            writer.writePagedArray(
+                                fieldName = "readerSessions",
+                                serializer = ReaderSessionEntity.serializer(),
+                                pageSize = 500,
+                                idOf = { it.id },
+                                fetchPage = { afterId, limit -> database.readerSessionDao().getPageAfterId(afterId, limit) }
+                            )
+                        } else {
+                            writer.writeArray("readerBookmarks", ReaderBookmarkEntity.serializer(), emptyList())
+                            writer.writeArray("readerHighlights", ReaderHighlightEntity.serializer(), emptyList())
+                            writer.writeArray("readerSessions", ReaderSessionEntity.serializer(), emptyList())
+                        }
+                        writer.writeArray("readerReplaceRules", ReaderReplaceRuleEntity.serializer(), readerReplaceRules)
+                        writer.writeArray("readerPendingPositions", ReaderPendingPositionEntity.serializer(), readerPendingPositions)
+                        writer.finish()
+                    }
+                }
+                checksum = streamResult.sha256Hex
+                val statsSummary = streamResult.tableStats
+                    .filter { it.rowCount > 0 }
+                    .joinToString(" ") { it.toLogToken() }
+                AppLogger.i(
+                    "BackupManager",
+                    "dump streamed totalBytes=${streamResult.totalBytes} tables=[$statsSummary]"
                 )
-            } else null
-            val checksum = dbDumpJson?.let { sha256(it) }.orEmpty()
+            }
 
             val rawPrefs = if (options.includeSettings || options.includeCredentials) {
                 context.dataStore.data.first().asMap()
@@ -269,8 +319,10 @@ object OmniBackupManager {
 
                 writeZipEntry(zipOut, "manifest.json", manifestJson.toByteArray(StandardCharsets.UTF_8))
 
-                if (dbDumpJson != null) {
-                    writeZipEntry(zipOut, "database_dump.json", dbDumpJson.toByteArray(StandardCharsets.UTF_8))
+                if (tempDumpFile != null && tempDumpFile.exists()) {
+                    zipOut.putNextEntry(ZipEntry("database_dump.json"))
+                    FileInputStream(tempDumpFile).use { it.copyTo(zipOut, 32 * 1024) }
+                    zipOut.closeEntry()
                 }
                 if (prefsDumpJson != null) {
                     writeZipEntry(zipOut, "preferences.json", prefsDumpJson.toByteArray(StandardCharsets.UTF_8))
@@ -327,6 +379,8 @@ object OmniBackupManager {
                 success = false,
                 errorMessage = e.message ?: "Failed to generate .omnibk archive"
             )
+        } finally {
+            runCatching { tempDumpFile?.delete() }
         }
     }
 
@@ -337,7 +391,7 @@ object OmniBackupManager {
     ): BackupInspectionResult = withContext(Dispatchers.IO) {
         try {
             var manifestBytes: ByteArray? = null
-            var dbDumpBytes: ByteArray? = null
+            var hasDbEntry = false
             var prefsBytes: ByteArray? = null
             var tokensBytes: ByteArray? = null
             var customCount = 0
@@ -345,7 +399,7 @@ object OmniBackupManager {
             var entryCount = 0
             var isApk = false
             val sampleEntries = mutableListOf<String>()
-            var skippedArtworkScan = false
+            var fastManifestExit = false
 
             ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
                 var entry: ZipEntry? = zipIn.nextEntry
@@ -358,16 +412,17 @@ object OmniBackupManager {
                     if (name == "AndroidManifest.xml" || name == "classes.dex") {
                         isApk = true
                     }
-                    if (name.startsWith("artwork/") && manifestBytes != null) {
-                        skippedArtworkScan = true
-                        zipIn.closeEntry()
-                        break
-                    }
                     when {
-                        name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) ->
+                        name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) -> {
                             manifestBytes = zipIn.readBytes()
-                        name == "database_dump.json" || (dbDumpBytes == null && name.endsWith("/database_dump.json")) ->
-                            dbDumpBytes = zipIn.readBytes()
+                            zipIn.closeEntry()
+                            // `createBackup` writes manifest.json first — exit immediately so huge
+                            // `database_dump.json` entries are never decompressed during inspection.
+                            fastManifestExit = true
+                            break
+                        }
+                        name == "database_dump.json" || name.endsWith("/database_dump.json") ->
+                            hasDbEntry = true
                         name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
                             prefsBytes = zipIn.readBytes()
                         name == "tracker_tokens.json" || (tokensBytes == null && name.endsWith("/tracker_tokens.json")) ->
@@ -397,12 +452,6 @@ object OmniBackupManager {
             }
 
             val manifest = json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
-            val dump = if (dbDumpBytes != null) {
-                runCatching {
-                    json.decodeFromString<OmniDatabaseDump>(String(dbDumpBytes!!, StandardCharsets.UTF_8))
-                }.getOrNull()
-            } else null
-
             val prefsDump = if (prefsBytes != null) {
                 runCatching {
                     json.decodeFromString<OmniPreferencesDump>(String(prefsBytes!!, StandardCharsets.UTF_8))
@@ -415,14 +464,20 @@ object OmniBackupManager {
                 }.getOrNull()
             } else null
 
-            val mediaCount = dump?.mediaItems?.size ?: manifest.mediaCount
-            val categoryCount = dump?.categories?.size ?: manifest.categoryCount
-            val libraryGroupCount = dump?.libraryGroups?.size ?: manifest.libraryGroupCount
-            val episodeCount = dump?.episodeProgress?.size ?: manifest.episodeProgressCount
-            val comicCount = dump?.comicIssues?.size ?: manifest.comicIssueCount
-            val subCount = dump?.let {
-                it.vnRoutes.size + it.gameEntries.size + it.bookEntries.size + it.bookQuotes.size + it.fanficChapters.size + it.localEpubFiles.size
-            } ?: manifest.subEntriesCount
+            val inc = manifest.includedModules
+            val mediaCount = manifest.mediaCount
+            val categoryCount = manifest.categoryCount
+            val libraryGroupCount = manifest.libraryGroupCount
+            val episodeCount = manifest.episodeProgressCount
+            val comicCount = manifest.comicIssueCount
+            val subCount = manifest.subEntriesCount
+            val hasDatabase = hasDbEntry ||
+                (inc?.let { it.includeLibrary || it.includeSubEntries } == true) ||
+                mediaCount > 0 || categoryCount > 0 || episodeCount > 0 || comicCount > 0 || subCount > 0
+            val hasSettings = prefsBytes != null ||
+                (fastManifestExit && (inc?.includeSettings == true || manifest.settingsCount > 0))
+            val hasCredentials = tokensBytes != null ||
+                (fastManifestExit && (inc?.includeCredentials == true || manifest.credentialsCount > 0))
 
             val nonSensitivePrefCount = prefsDump?.let { p ->
                 val fromTyped = p.typedEntries.count { !isSensitiveCredentialKey(it.key) }
@@ -436,20 +491,12 @@ object OmniBackupManager {
             val requiresPw = tokensDump?.formatVersion == 2 && !tokensDump.encryptedPayload.isNullOrBlank()
             val totalCredCount = (tokensDump?.encryptedTokens?.size ?: 0) + legacyCredCount
 
-            val resolvedCustomCount = if (skippedArtworkScan) {
-                manifest.customArtworkCount
-            } else {
-                maxOf(customCount, manifest.customArtworkCount.takeIf { customCount > 0 } ?: 0)
-            }
-            val resolvedCachedCount = if (skippedArtworkScan) {
-                manifest.cachedArtworkCount
-            } else {
-                maxOf(cachedCount, manifest.cachedArtworkCount.takeIf { cachedCount > 0 } ?: 0)
-            }
+            val resolvedCustomCount = if (fastManifestExit) manifest.customArtworkCount else maxOf(customCount, manifest.customArtworkCount)
+            val resolvedCachedCount = if (fastManifestExit) manifest.cachedArtworkCount else maxOf(cachedCount, manifest.cachedArtworkCount)
 
             AppLogger.i(
                 "BackupManager",
-                "inspectBackup valid: file=$sourceName v=${manifest.version} app=${manifest.appVersion} items=$mediaCount fastScan=$skippedArtworkScan"
+                "inspectBackup valid: file=$sourceName v=${manifest.version} app=${manifest.appVersion} items=$mediaCount fastExit=$fastManifestExit"
             )
 
             BackupInspectionResult(
@@ -464,11 +511,11 @@ object OmniBackupManager {
                 episodeProgressCount = episodeCount,
                 comicIssueCount = comicCount,
                 subEntriesCount = subCount,
-                hasDatabase = dbDumpBytes != null,
-                hasSettings = prefsBytes != null,
+                hasDatabase = hasDatabase,
+                hasSettings = hasSettings,
                 settingsCount = nonSensitivePrefCount,
-                hasCredentials = tokensBytes != null || legacyCredCount > 0,
-                credentialsCount = if (requiresPw) manifest.credentialsCount.coerceAtLeast(1) else maxOf(totalCredCount, manifest.credentialsCount.takeIf { tokensBytes != null } ?: 0),
+                hasCredentials = hasCredentials,
+                credentialsCount = if (requiresPw) manifest.credentialsCount.coerceAtLeast(1) else maxOf(totalCredCount, manifest.credentialsCount),
                 credentialsRequirePassword = requiresPw,
                 customArtworkCount = resolvedCustomCount,
                 cachedArtworkCount = resolvedCachedCount
@@ -491,13 +538,14 @@ object OmniBackupManager {
         options: BackupModuleOptions = BackupModuleOptions(),
         credentialsPassword: String? = null
     ): RestoreResult = withContext(Dispatchers.IO) {
+        var tempRestoreDbFile: File? = null
+        var restoreDbSha256: String? = null
         try {
             AppLogger.i(
                 "BackupManager",
                 "restoreBackup start: lib=${options.includeLibrary}, sub=${options.includeSubEntries}, settings=${options.includeSettings}, creds=${options.includeCredentials}, customArt=${options.includeCustomArtwork}, cachedArt=${options.includeCachedCovers}"
             )
             var manifestBytes: ByteArray? = null
-            var dbDumpBytes: ByteArray? = null
             var prefsBytes: ByteArray? = null
             var tokensBytes: ByteArray? = null
             var restoredArtworkCount = 0
@@ -533,9 +581,20 @@ object OmniBackupManager {
                     when {
                         name == "manifest.json" || (manifestBytes == null && name.endsWith("/manifest.json")) ->
                             manifestBytes = zipIn.readBytes()
-                        name == "database_dump.json" || (dbDumpBytes == null && name.endsWith("/database_dump.json")) ->
+                        name == "database_dump.json" || (tempRestoreDbFile == null && name.endsWith("/database_dump.json")) ->
                             if (options.includeLibrary || options.includeSubEntries) {
-                                dbDumpBytes = zipIn.readBytes()
+                                val dbFile = File(context.cacheDir, "omnitrack_restore_dump_${UUID.randomUUID()}.json")
+                                tempRestoreDbFile = dbFile
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                DigestOutputStream(BufferedOutputStream(FileOutputStream(dbFile), 32 * 1024), digest).use { dos ->
+                                    while (true) {
+                                        val r = zipIn.read(copyBuf)
+                                        if (r <= 0) break
+                                        dos.write(copyBuf, 0, r)
+                                    }
+                                    dos.flush()
+                                }
+                                restoreDbSha256 = digest.digest().joinToString("") { "%02x".format(it) }
                             }
                         name == "preferences.json" || (prefsBytes == null && name.endsWith("/preferences.json")) ->
                             if (options.includeSettings || options.includeCredentials) {
@@ -606,27 +665,26 @@ object OmniBackupManager {
             val manifest = json.decodeFromString<OmniBackupManifest>(String(manifestBytes!!, StandardCharsets.UTF_8))
             manifestBytes = null
 
-            var dump: OmniDatabaseDump? = null
-            if (dbDumpBytes != null && (options.includeLibrary || options.includeSubEntries)) {
-                val rawDbBytes = dbDumpBytes!!
-                dbDumpBytes = null
-                val calculatedChecksum = sha256Bytes(rawDbBytes)
+            val dbFileToRestore = tempRestoreDbFile
+            if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+                val calculatedChecksum = restoreDbSha256.orEmpty()
                 if (manifest.databaseChecksumSha256.isNotBlank() && manifest.databaseChecksumSha256 != calculatedChecksum) {
                     return@withContext RestoreResult(
                         success = false,
                         errorMessage = "Integrity check failed: database checksum does not match manifest"
                     )
                 }
-                dump = json.decodeFromString<OmniDatabaseDump>(String(rawDbBytes, StandardCharsets.UTF_8))
             }
-            dbDumpBytes = null
 
             var restoredMediaCount = 0
             var restoredCategoryCount = 0
             var restoredEpisodeCount = 0
             var restoredComicCount = 0
+            var hasRestoredDb = false
 
-            if (dump != null && (options.includeLibrary || options.includeSubEntries)) {
+            if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+                hasRestoredDb = true
+                val batchSize = 500
                 database.withTransaction {
                     if (options.includeLibrary) {
                         database.libraryGroupDao().deleteAllMemberships()
@@ -634,26 +692,12 @@ object OmniBackupManager {
                         database.mediaDao().deleteAllMedia()
                         database.categoryDao().deleteAllCategories()
                         database.syncQueueDao().clearQueue()
-
-                        if (dump.categories.isNotEmpty()) {
-                            database.categoryDao().insertAll(dump.categories)
-                            restoredCategoryCount = dump.categories.size
-                        }
-                        if (dump.libraryGroups.isNotEmpty()) {
-                            database.libraryGroupDao().insertAllGroups(dump.libraryGroups)
-                        }
-                        if (dump.mediaItems.isNotEmpty()) {
-                            database.mediaDao().insertAll(dump.mediaItems)
-                            restoredMediaCount = dump.mediaItems.size
-                        }
-                        if (dump.libraryGroupItems.isNotEmpty()) {
-                            database.libraryGroupDao().upsertMemberships(dump.libraryGroupItems)
-                        }
-                        for (task in dump.syncQueue) {
-                            database.syncQueueDao().enqueue(task)
-                        }
+                        database.localEpubDao().deleteAll()
+                        database.readerBookmarkDao().deleteAll()
+                        database.readerHighlightDao().deleteAll()
+                        database.readerSessionDao().deleteAll()
+                        database.readerPendingPositionDao().deleteAll()
                     }
-
                     if (options.includeSubEntries) {
                         database.episodeProgressDao().deleteAllProgress()
                         database.comicIssueDao().deleteAllIssues()
@@ -663,77 +707,172 @@ object OmniBackupManager {
                         database.bookEntryDao().deleteAllEntries()
                         database.bookQuoteDao().deleteAllQuotes()
                         database.seasonMetaDao().deleteAll()
-
-                        if (dump.episodeProgress.isNotEmpty()) {
-                            database.episodeProgressDao().insertOrUpdateAll(dump.episodeProgress)
-                            restoredEpisodeCount = dump.episodeProgress.size
-                        }
-                        if (dump.comicIssues.isNotEmpty()) {
-                            database.comicIssueDao().insertIssues(dump.comicIssues)
-                            restoredComicCount = dump.comicIssues.size
-                        }
-                        if (dump.fanficChapters.isNotEmpty()) {
-                            database.fanficChapterDao().insertChapters(dump.fanficChapters)
-                        }
-                        if (dump.vnRoutes.isNotEmpty()) {
-                            database.vnRouteDao().insertRoutes(dump.vnRoutes)
-                        }
-                        if (dump.gameEntries.isNotEmpty()) {
-                            database.gameEntryDao().insertEntries(dump.gameEntries)
-                        }
-                        if (dump.bookEntries.isNotEmpty()) {
-                            database.bookEntryDao().insertEntries(dump.bookEntries)
-                        }
-                        if (dump.bookQuotes.isNotEmpty()) {
-                            database.bookQuoteDao().insertQuotes(dump.bookQuotes)
-                        }
-                        if (dump.seasonMeta.isNotEmpty()) {
-                            database.seasonMetaDao().upsertAll(dump.seasonMeta)
-                        }
                     }
 
-                    if (options.includeLibrary || options.includeSubEntries) {
-                        if (dump.localEpubFiles.isNotEmpty() || options.includeLibrary) {
-                            database.localEpubDao().deleteAll()
-                            if (dump.localEpubFiles.isNotEmpty()) {
-                                database.localEpubDao().upsertAll(dump.localEpubFiles)
-                            }
+                    val mediaBuf = ArrayList<MediaItemEntity>(batchSize)
+                    val categoryBuf = ArrayList<CategoryEntity>(batchSize)
+                    val groupBuf = ArrayList<LibraryGroupEntity>(batchSize)
+                    val groupItemBuf = ArrayList<LibraryGroupItemEntity>(batchSize)
+                    val epProgressBuf = ArrayList<EpisodeProgressEntity>(batchSize)
+                    val comicBuf = ArrayList<ComicIssueEntity>(batchSize)
+                    val fanficBuf = ArrayList<FanficChapterEntity>(batchSize)
+                    val vnBuf = ArrayList<VnRouteEntity>(batchSize)
+                    val gameBuf = ArrayList<GameEntryEntity>(batchSize)
+                    val bookBuf = ArrayList<BookEntryEntity>(batchSize)
+                    val quoteBuf = ArrayList<BookQuoteEntity>(batchSize)
+                    val seasonBuf = ArrayList<SeasonMetaEntity>(batchSize)
+                    val epubBuf = ArrayList<LocalEpubFileEntity>(batchSize)
+                    val bookmarkBuf = ArrayList<ReaderBookmarkEntity>(batchSize)
+                    val highlightBuf = ArrayList<ReaderHighlightEntity>(batchSize)
+                    val sessionBuf = ArrayList<ReaderSessionEntity>(batchSize)
+                    val pendingPosBuf = ArrayList<ReaderPendingPositionEntity>(batchSize)
+                    val replaceRuleBuf = ArrayList<ReaderReplaceRuleEntity>(batchSize)
+                    var clearedLocalEpubsForSubOnly = options.includeLibrary
+                    var clearedBookmarksForSubOnly = options.includeLibrary
+                    var clearedHighlightsForSubOnly = options.includeLibrary
+                    var clearedSessionsForSubOnly = options.includeLibrary
+                    var clearedPendingPosForSubOnly = options.includeLibrary
+                    var clearedReplaceRules = false
+
+                    suspend fun <T> flushIfFull(buf: ArrayList<T>, force: Boolean = false, writer: suspend (List<T>) -> Unit) {
+                        if (buf.isNotEmpty() && (force || buf.size >= batchSize)) {
+                            writer(buf.toList())
+                            buf.clear()
                         }
-                        if (dump.readerBookmarks.isNotEmpty() || options.includeLibrary) {
-                            database.readerBookmarkDao().deleteAll()
-                            if (dump.readerBookmarks.isNotEmpty()) {
-                                database.readerBookmarkDao().upsertAll(dump.readerBookmarks)
-                            }
-                        }
-                        if (dump.readerHighlights.isNotEmpty() || options.includeLibrary) {
-                            database.readerHighlightDao().deleteAll()
-                            if (dump.readerHighlights.isNotEmpty()) {
-                                database.readerHighlightDao().upsertAll(dump.readerHighlights)
-                            }
-                        }
-                        if (dump.readerSessions.isNotEmpty() || options.includeLibrary) {
-                            database.readerSessionDao().deleteAll()
-                            if (dump.readerSessions.isNotEmpty()) {
-                                database.readerSessionDao().upsertAll(dump.readerSessions)
-                            }
-                        }
-                        if (dump.readerPendingPositions.isNotEmpty() || options.includeLibrary) {
-                            database.readerPendingPositionDao().deleteAll()
-                            if (dump.readerPendingPositions.isNotEmpty()) {
-                                database.readerPendingPositionDao().upsertAll(dump.readerPendingPositions)
+                    }
+
+                    BufferedReader(InputStreamReader(FileInputStream(dbFileToRestore), StandardCharsets.UTF_8), 32 * 1024).use { reader ->
+                        OmniDatabaseJsonStreamReader.streamObjectOfArrays(reader) { field, rawElem ->
+                            when (field) {
+                                "categories" -> if (options.includeLibrary) {
+                                    categoryBuf.add(json.decodeFromString(CategoryEntity.serializer(), rawElem))
+                                    restoredCategoryCount++
+                                    flushIfFull(categoryBuf) { database.categoryDao().insertAll(it) }
+                                }
+                                "libraryGroups" -> if (options.includeLibrary) {
+                                    groupBuf.add(json.decodeFromString(LibraryGroupEntity.serializer(), rawElem))
+                                    flushIfFull(groupBuf) { database.libraryGroupDao().insertAllGroups(it) }
+                                }
+                                "mediaItems" -> if (options.includeLibrary) {
+                                    mediaBuf.add(json.decodeFromString(MediaItemEntity.serializer(), rawElem))
+                                    restoredMediaCount++
+                                    flushIfFull(mediaBuf) { database.mediaDao().insertAll(it) }
+                                }
+                                "libraryGroupItems" -> if (options.includeLibrary) {
+                                    groupItemBuf.add(json.decodeFromString(LibraryGroupItemEntity.serializer(), rawElem))
+                                    flushIfFull(groupItemBuf) { database.libraryGroupDao().upsertMemberships(it) }
+                                }
+                                "syncQueue" -> if (options.includeLibrary) {
+                                    database.syncQueueDao().enqueue(json.decodeFromString(SyncQueueEntity.serializer(), rawElem))
+                                }
+                                "episodeProgress" -> if (options.includeSubEntries) {
+                                    epProgressBuf.add(json.decodeFromString(EpisodeProgressEntity.serializer(), rawElem))
+                                    restoredEpisodeCount++
+                                    flushIfFull(epProgressBuf) { database.episodeProgressDao().insertOrUpdateAll(it) }
+                                }
+                                "comicIssues" -> if (options.includeSubEntries) {
+                                    comicBuf.add(json.decodeFromString(ComicIssueEntity.serializer(), rawElem))
+                                    restoredComicCount++
+                                    flushIfFull(comicBuf) { database.comicIssueDao().insertIssues(it) }
+                                }
+                                "fanficChapters" -> if (options.includeSubEntries) {
+                                    fanficBuf.add(json.decodeFromString(FanficChapterEntity.serializer(), rawElem))
+                                    flushIfFull(fanficBuf) { database.fanficChapterDao().insertChapters(it) }
+                                }
+                                "vnRoutes" -> if (options.includeSubEntries) {
+                                    vnBuf.add(json.decodeFromString(VnRouteEntity.serializer(), rawElem))
+                                    flushIfFull(vnBuf) { database.vnRouteDao().insertRoutes(it) }
+                                }
+                                "gameEntries" -> if (options.includeSubEntries) {
+                                    gameBuf.add(json.decodeFromString(GameEntryEntity.serializer(), rawElem))
+                                    flushIfFull(gameBuf) { database.gameEntryDao().insertEntries(it) }
+                                }
+                                "bookEntries" -> if (options.includeSubEntries) {
+                                    bookBuf.add(json.decodeFromString(BookEntryEntity.serializer(), rawElem))
+                                    flushIfFull(bookBuf) { database.bookEntryDao().insertEntries(it) }
+                                }
+                                "bookQuotes" -> if (options.includeSubEntries) {
+                                    quoteBuf.add(json.decodeFromString(BookQuoteEntity.serializer(), rawElem))
+                                    flushIfFull(quoteBuf) { database.bookQuoteDao().insertQuotes(it) }
+                                }
+                                "seasonMeta" -> if (options.includeSubEntries) {
+                                    seasonBuf.add(json.decodeFromString(SeasonMetaEntity.serializer(), rawElem))
+                                    flushIfFull(seasonBuf) { database.seasonMetaDao().upsertAll(it) }
+                                }
+                                "localEpubFiles" -> {
+                                    if (!clearedLocalEpubsForSubOnly) {
+                                        database.localEpubDao().deleteAll()
+                                        clearedLocalEpubsForSubOnly = true
+                                    }
+                                    epubBuf.add(json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem))
+                                    flushIfFull(epubBuf) { database.localEpubDao().upsertAll(it) }
+                                }
+                                "readerBookmarks" -> {
+                                    if (!clearedBookmarksForSubOnly) {
+                                        database.readerBookmarkDao().deleteAll()
+                                        clearedBookmarksForSubOnly = true
+                                    }
+                                    bookmarkBuf.add(json.decodeFromString(ReaderBookmarkEntity.serializer(), rawElem))
+                                    flushIfFull(bookmarkBuf) { database.readerBookmarkDao().upsertAll(it) }
+                                }
+                                "readerHighlights" -> {
+                                    if (!clearedHighlightsForSubOnly) {
+                                        database.readerHighlightDao().deleteAll()
+                                        clearedHighlightsForSubOnly = true
+                                    }
+                                    highlightBuf.add(json.decodeFromString(ReaderHighlightEntity.serializer(), rawElem))
+                                    flushIfFull(highlightBuf) { database.readerHighlightDao().upsertAll(it) }
+                                }
+                                "readerSessions" -> {
+                                    if (!clearedSessionsForSubOnly) {
+                                        database.readerSessionDao().deleteAll()
+                                        clearedSessionsForSubOnly = true
+                                    }
+                                    sessionBuf.add(json.decodeFromString(ReaderSessionEntity.serializer(), rawElem))
+                                    flushIfFull(sessionBuf) { database.readerSessionDao().upsertAll(it) }
+                                }
+                                "readerPendingPositions" -> {
+                                    if (!clearedPendingPosForSubOnly) {
+                                        database.readerPendingPositionDao().deleteAll()
+                                        clearedPendingPosForSubOnly = true
+                                    }
+                                    pendingPosBuf.add(json.decodeFromString(ReaderPendingPositionEntity.serializer(), rawElem))
+                                    flushIfFull(pendingPosBuf) { database.readerPendingPositionDao().upsertAll(it) }
+                                }
+                                "readerReplaceRules" -> if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
+                                    if (!clearedReplaceRules) {
+                                        database.readerReplaceRuleDao().deleteAll()
+                                        clearedReplaceRules = true
+                                    }
+                                    replaceRuleBuf.add(json.decodeFromString(ReaderReplaceRuleEntity.serializer(), rawElem))
+                                    flushIfFull(replaceRuleBuf) { database.readerReplaceRuleDao().upsertAll(it) }
+                                }
                             }
                         }
                     }
-                    if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
-                        if (dump.readerReplaceRules.isNotEmpty()) {
-                            database.readerReplaceRuleDao().deleteAll()
-                            database.readerReplaceRuleDao().upsertAll(dump.readerReplaceRules)
-                        }
-                    }
+
+                    flushIfFull(categoryBuf, force = true) { database.categoryDao().insertAll(it) }
+                    flushIfFull(groupBuf, force = true) { database.libraryGroupDao().insertAllGroups(it) }
+                    flushIfFull(mediaBuf, force = true) { database.mediaDao().insertAll(it) }
+                    flushIfFull(groupItemBuf, force = true) { database.libraryGroupDao().upsertMemberships(it) }
+                    flushIfFull(epProgressBuf, force = true) { database.episodeProgressDao().insertOrUpdateAll(it) }
+                    flushIfFull(comicBuf, force = true) { database.comicIssueDao().insertIssues(it) }
+                    flushIfFull(fanficBuf, force = true) { database.fanficChapterDao().insertChapters(it) }
+                    flushIfFull(vnBuf, force = true) { database.vnRouteDao().insertRoutes(it) }
+                    flushIfFull(gameBuf, force = true) { database.gameEntryDao().insertEntries(it) }
+                    flushIfFull(bookBuf, force = true) { database.bookEntryDao().insertEntries(it) }
+                    flushIfFull(quoteBuf, force = true) { database.bookQuoteDao().insertQuotes(it) }
+                    flushIfFull(seasonBuf, force = true) { database.seasonMetaDao().upsertAll(it) }
+                    flushIfFull(epubBuf, force = true) { database.localEpubDao().upsertAll(it) }
+                    flushIfFull(bookmarkBuf, force = true) { database.readerBookmarkDao().upsertAll(it) }
+                    flushIfFull(highlightBuf, force = true) { database.readerHighlightDao().upsertAll(it) }
+                    flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
+                    flushIfFull(pendingPosBuf, force = true) { database.readerPendingPositionDao().upsertAll(it) }
+                    flushIfFull(replaceRuleBuf, force = true) { database.readerReplaceRuleDao().upsertAll(it) }
                 }
             }
 
-            if (options.includeLibrary && dump != null) {
+            if (options.includeLibrary && hasRestoredDb) {
                 fun remapOrClearLocalArt(rawPath: String?): String? {
                     val raw = rawPath?.trim()?.takeIf { it.isNotBlank() } ?: return rawPath
                     if (raw == "NONE" ||
@@ -977,6 +1116,8 @@ object OmniBackupManager {
                 success = false,
                 errorMessage = e.message ?: "Failed to restore .omnibk backup"
             )
+        } finally {
+            runCatching { tempRestoreDbFile?.delete() }
         }
     }
 

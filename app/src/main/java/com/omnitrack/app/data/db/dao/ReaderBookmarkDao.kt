@@ -18,6 +18,12 @@ interface ReaderBookmarkDao {
     @Query("SELECT * FROM reader_bookmarks")
     suspend fun getAllOnce(): List<ReaderBookmarkEntity>
 
+    @Query("SELECT COUNT(*) FROM reader_bookmarks")
+    suspend fun countAll(): Int
+
+    @Query("SELECT * FROM reader_bookmarks WHERE id > :afterId ORDER BY id ASC LIMIT :limit")
+    suspend fun getPageAfterId(afterId: Long, limit: Int): List<ReaderBookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(bookmark: ReaderBookmarkEntity): Long
 
