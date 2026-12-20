@@ -859,13 +859,13 @@ data class ReaderThemeSettings(
     val keepScreenAwake: Boolean = true,
     val customHighlightColorArgb: Int = 0xFFA65C9C.toInt(),
     val ttsEngine: String = "EDGE",
-    val ttsEdgeVoiceName: String = "en-US-GuyNeural",
-    val ttsEdgeVoiceDisplay: String = "Guy (US)",
+    val ttsEdgeVoiceName: String = "en-US-AndrewNeural",
+    val ttsEdgeVoiceDisplay: String = "Andrew (US)",
     val ttsFavoriteVoices: List<String> = listOf(
-        "en-US-GuyNeural",
+        "en-US-AndrewNeural",
+        "en-US-AndrewMultilingualNeural",
         "en-US-AvaNeural",
-        "en-US-JennyNeural",
-        "en-GB-RyanNeural"
+        "en-US-GuyNeural"
     ),
     val ttsVoiceMigratedV2: Boolean = false,
     val ttsVolume: Int = 10,
@@ -3616,13 +3616,13 @@ class PreferenceManager(private val context: Context) {
                 rawParsed.ttsEdgeVoiceName == "en-US-AndrewMultilingualNeural"
             ) {
                 rawParsed.copy(
-                    ttsEdgeVoiceName = "en-US-GuyNeural",
-                    ttsEdgeVoiceDisplay = "Guy (US)",
+                    ttsEdgeVoiceName = "en-US-AndrewNeural",
+                    ttsEdgeVoiceDisplay = "Andrew (US)",
                     ttsFavoriteVoices = listOf(
-                        "en-US-GuyNeural",
+                        "en-US-AndrewNeural",
+                        "en-US-AndrewMultilingualNeural",
                         "en-US-AvaNeural",
-                        "en-US-JennyNeural",
-                        "en-GB-RyanNeural"
+                        "en-US-GuyNeural"
                     ),
                     ttsVoiceMigratedV2 = true
                 )

@@ -58,12 +58,12 @@ object EdgeTtsClient {
     }
 
     val FALLBACK_VOICES: List<EdgeVoice> = listOf(
+        EdgeVoice("en-US-AndrewNeural", "Andrew", "en-US", "Male", "Andrew (US)"),
         EdgeVoice("en-US-GuyNeural", "Guy", "en-US", "Male", "Guy (US)"),
         EdgeVoice("en-US-AvaNeural", "Ava", "en-US", "Female", "Ava (US)"),
         EdgeVoice("en-US-JennyNeural", "Jenny", "en-US", "Female", "Jenny (US)"),
         EdgeVoice("en-GB-RyanNeural", "Ryan", "en-GB", "Male", "Ryan (UK)"),
         EdgeVoice("en-US-AriaNeural", "Aria", "en-US", "Female", "Aria (US)"),
-        EdgeVoice("en-US-AndrewNeural", "Andrew", "en-US", "Male", "Andrew (US)"),
         EdgeVoice("en-US-BrianNeural", "Brian", "en-US", "Male", "Brian (US)"),
         EdgeVoice("en-US-ChristopherNeural", "Christopher", "en-US", "Male", "Christopher (US)"),
         EdgeVoice("en-GB-SoniaNeural", "Sonia", "en-GB", "Female", "Sonia (UK)"),
@@ -163,11 +163,17 @@ object EdgeTtsClient {
     ): EdgeTtsSynthesisResult {
         val cleanText = text.trim()
         require(cleanText.isNotEmpty()) { "Empty text for synthesis" }
-        val backoffs = longArrayOf(250L, 600L)
+        val isMultilingual = voiceShortName.contains("Multilingual", ignoreCase = true)
+        val timeoutMs = if (isMultilingual) 26_000L else 12_000L
+        val backoffs = if (isMultilingual) {
+            longArrayOf(150L, 300L, 500L, 800L)
+        } else {
+            longArrayOf(250L, 600L)
+        }
         var lastError: Throwable? = null
         for (attempt in 0..backoffs.size) {
             try {
-                return withTimeout(12_000L) {
+                return withTimeout(timeoutMs) {
                     synthesizeOnce(cleanText, voiceShortName, speedInt, pitchInt, attempt)
                 }
             } catch (ce: CancellationException) {
@@ -246,7 +252,7 @@ object EdgeTtsClient {
                     )
                     val ssmlMsg = "X-RequestId:${EdgeTtsDrm.connectId()}\r\n" +
                         "Content-Type:application/ssml+xml\r\n" +
-                        "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}Z\r\n" +
+                        "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
                         "Path:ssml\r\n\r\n" +
                         ssml
                     webSocket.send(ssmlMsg)

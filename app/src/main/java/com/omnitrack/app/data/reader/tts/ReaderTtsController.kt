@@ -82,11 +82,11 @@ class ReaderTtsController(
     private var pausedBySwipe = false
     private var wasPlayingBeforeSwipe = false
 
-    // Edge-TTS zero-gap pipeline (3-way parallel deduplicated 6-chunk lookahead)
+    // Edge-TTS zero-gap pipeline (4-way parallel deduplicated 6-chunk lookahead)
     private val pcmPlayer = PcmAudioPlayer()
     private val edgeChunkCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
     private val inFlightChunks = ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>()
-    private val prefetchSemaphore = Semaphore(3)
+    private val prefetchSemaphore = Semaphore(4)
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
     private var previewJob: Job? = null

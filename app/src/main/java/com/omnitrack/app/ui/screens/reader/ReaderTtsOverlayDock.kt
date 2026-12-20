@@ -196,7 +196,7 @@ fun ReaderTtsOverlayDock(
     val engineLabel = if (settings.ttsEngine == "SYSTEM") {
         "Android System TTS"
     } else {
-        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Guy (US)" }}"
+        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
     }
     val statusBadge = when {
         !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote

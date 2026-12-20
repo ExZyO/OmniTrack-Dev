@@ -629,7 +629,7 @@ fun OmniReaderOverlaysHost(
                 val engineName = if (liveReaderSettings.ttsEngine == "SYSTEM") {
                     "Android System TTS"
                 } else {
-                    "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Guy (US)" }})"
+                    "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
                 }
                 Text("Begin reading aloud from here using $engineName?", color = Color.White.copy(alpha = 0.85f))
             },

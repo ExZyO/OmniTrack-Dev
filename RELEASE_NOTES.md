@@ -5,9 +5,9 @@
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
 - **Much Faster, Buffer-Free Read Aloud:**
-  - Switched the default built-in voice to **Guy (US)** (and migrated existing installs automatically from the slow Multilingual default — your own manual voice choice is always kept afterward). Standard neural voices respond roughly 7× faster than real-time instead of stalling for 10+ seconds per sentence.
-  - Added a subtle `"Slower server"` note next to Multilingual voices in the picker so you know why those voices take longer to buffer.
-  - Upgraded lookahead buffering so up to 3 sentences download in parallel and 6 sentences stay buffered ahead without duplicate requests, keeping playback flowing smoothly even on rapid sentences.
+  - Switched the default built-in voice to **Andrew (US)** (the exact same Andrew voice on the fast standard server, responding in ~1 second instead of dropping/stalling on the Multilingual server) and kept **Andrew Multilingual** pinned right in your Favorites for 1-tap switching. Existing installs automatically migrate once — any voice you pick manually afterward is always kept.
+  - Added dedicated fast retries and a longer timeout for Multilingual voices (plus 4-way parallel lookahead buffering) so **Andrew Multilingual** stays as smooth and reliable as the server allows, with a subtle `"Slower server"` note next to Multilingual voices in the picker.
+  - Upgraded lookahead buffering so up to 4 sentences download in parallel and 6 sentences stay buffered ahead without duplicate requests, keeping playback flowing smoothly even on rapid sentences.
   - Enlarged the continuous audio buffer and stopped emptying it between sentences so transitions have zero pauses or stutters.
   - Smoother live word highlighting while reading aloud by streamlining the main reader screen so Android can optimize it cleanly.
   - Built-in Read Aloud diagnostic traces are now automatically included in OmniTrack's regular Debug Log Export so any future audio or voice issue shows exact timings right away.
@@ -35,9 +35,9 @@
 ## Technical Details
 
 - **Read Aloud Buffering, Underrun & JIT Fixes (`PreferenceManager`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsController`, `ReaderTtsScreens`, `ReaderTtsOverlayDock`, `ReaderJumpNavigatorBar`, `OmniReaderScreen`):**
-  - Changed default Edge-TTS voice from `en-US-AndrewMultilingualNeural` (~9.7s first audio / ~20s total, occasional 0-byte drops on short text) to `en-US-GuyNeural` (~1.0–1.4s total) with a one-time `ttsVoiceMigratedV2` migration in `PreferenceManager.readerThemeSettings` and `" · Slower server"` labels on Multilingual rows in `ReaderTtsScreens`.
-  - Replaced sequential prefetch + duplicate consumer fetch in `ReaderTtsController.beginEdgePlayback` with deduplicated `inFlightChunks: ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>`, `Semaphore(3)` true 3-way parallel fetching, and a 6-chunk lookahead window (`Buffered x/6`).
-  - Added `withTimeout(12_000L)` and tighter retry backoffs (`250ms`, `600ms`) in `EdgeTtsClient.synthesize`, plus full `AppLogger` (`ReaderTTS` tag) timing/error traces across `EdgeTtsClient`, `PcmAudioPipeline`, and `ReaderTtsController`.
+  - Changed default Edge-TTS voice from `en-US-AndrewMultilingualNeural` to `en-US-AndrewNeural` (`Andrew (US)`, ~1.0s reliable response) with a one-time `ttsVoiceMigratedV2` migration in `PreferenceManager.readerThemeSettings`, keeping `en-US-AndrewMultilingualNeural` pinned in `ttsFavoriteVoices` and labeled `" · Slower server"` in `ReaderTtsScreens`.
+  - Replaced sequential prefetch + duplicate consumer fetch in `ReaderTtsController.beginEdgePlayback` with deduplicated `inFlightChunks: ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>`, `Semaphore(4)` true 4-way parallel fetching, and a 6-chunk lookahead window (`Buffered x/6`).
+  - Removed stray trailing `Z` on `X-Timestamp` in `EdgeTtsClient.synthesizeOnce`, added Multilingual-specific timeouts/retries (`26_000L` + `[150, 300, 500, 800]ms` vs `12_000L` + `[250, 600]ms`), and added full `AppLogger` (`ReaderTTS` tag) timing/error traces across `EdgeTtsClient`, `PcmAudioPipeline`, and `ReaderTtsController`.
   - Increased `PcmAudioPlayer` ring buffer to `maxOf(minBuf * 3, (sampleRate * channels * 2) / 3)` and removed the trailing `playbackHeadPosition >= totalFrames` drain loop so `AudioTrack` stays continuously fed with zero `restartIfDisabled` underruns.
   - Extracted `ReaderJumpBarHost` (into `ReaderJumpNavigatorBar.kt`) and `ReaderTtsDockHost` (into `ReaderTtsOverlayDock.kt`) to drop `OmniReaderScreen` well below ART's 16,384 DEX instruction JIT ceiling (was 19,586).
 - **Built-in Read Aloud / Dual-Engine TTS (`EdgeTtsDrm`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsSegmenter`, `ReaderTtsController`, `ReaderTtsOverlayDock`, `ReaderTtsScreens`, `PreferenceManager`, `AndroidManifest.xml`, `ReaderCanvasBlocks`, `OmniReaderOverlaysHost`, `OmniReaderScreen`, `ReaderSettingsScreen`):**
