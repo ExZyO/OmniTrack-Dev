@@ -222,70 +222,22 @@ fun LibraryGroupDetailScreen(
         val fRated = TriStateFilter.fromName(effectiveSettings.filterRated)
         val fFavorite = TriStateFilter.fromName(effectiveSettings.filterFavorite)
         val q = debouncedSearchQuery.trim()
+        val mediaTypes = effectiveSettings.filterMediaTypes
+        val trackers = effectiveSettings.filterTrackers
         { item: MediaCardSummary, includeSearch: Boolean ->
-            var ok = true
-            if (statusFilter != TrackingStatus.ALL && item.status != statusFilter) ok = false
-            if (ok && effectiveSettings.filterMediaTypes.isNotEmpty() && item.mediaType.name !in effectiveSettings.filterMediaTypes) {
-                ok = false
-            }
-            if (ok && effectiveSettings.filterTrackers.isNotEmpty() &&
-                effectiveSettings.filterTrackers.none { itemMatchesTrackerKey(item, it) }
-            ) {
-                ok = false
-            }
-            if (ok) {
-                val isStarted = item.currentProgress > 0.0 || item.playtimeHours > 0.0 || item.status == TrackingStatus.IN_PROGRESS
-                when (fStarted) {
-                    TriStateFilter.INCLUDE -> if (!isStarted) ok = false
-                    TriStateFilter.EXCLUDE -> if (isStarted) ok = false
-                    TriStateFilter.OFF -> Unit
-                }
-            }
-            if (ok) {
-                val isCompleted = item.status == TrackingStatus.COMPLETED
-                when (fCompleted) {
-                    TriStateFilter.INCLUDE -> if (!isCompleted) ok = false
-                    TriStateFilter.EXCLUDE -> if (isCompleted) ok = false
-                    TriStateFilter.OFF -> Unit
-                }
-            }
-            if (ok) {
-                val hasUnreadLeft = (item.totalProgress != null && item.totalProgress > item.currentProgress) ||
-                    (item.status != TrackingStatus.COMPLETED && item.currentProgress == 0.0)
-                when (fUnread) {
-                    TriStateFilter.INCLUDE -> if (!hasUnreadLeft) ok = false
-                    TriStateFilter.EXCLUDE -> if (hasUnreadLeft) ok = false
-                    TriStateFilter.OFF -> Unit
-                }
-            }
-            if (ok) {
-                val isRated = (item.userRating ?: 0f) > 0f
-                when (fRated) {
-                    TriStateFilter.INCLUDE -> if (!isRated) ok = false
-                    TriStateFilter.EXCLUDE -> if (isRated) ok = false
-                    TriStateFilter.OFF -> Unit
-                }
-            }
-            if (ok) {
-                when (fFavorite) {
-                    TriStateFilter.INCLUDE -> if (!item.isFavorite) ok = false
-                    TriStateFilter.EXCLUDE -> if (item.isFavorite) ok = false
-                    TriStateFilter.OFF -> Unit
-                }
-            }
-            if (ok && includeSearch && q.isNotBlank()) {
-                val matched = item.title.contains(q, ignoreCase = true) ||
-                    item.nativeTitle?.contains(q, ignoreCase = true) == true ||
-                    item.searchAliases?.contains(q, ignoreCase = true) == true ||
-                    item.bookAuthor?.contains(q, ignoreCase = true) == true ||
-                    item.studioOrNetwork?.contains(q, ignoreCase = true) == true ||
-                    item.comicPublisher?.contains(q, ignoreCase = true) == true ||
-                    item.fanficPrimaryFandom?.contains(q, ignoreCase = true) == true ||
-                    item.fanficTagsSearch?.contains(q, ignoreCase = true) == true ||
-                    item.fanficSourceSite?.contains(q, ignoreCase = true) == true
-                if (!matched) ok = false
-            }
-            ok
+            evaluateGroupMemberFilter(
+                item = item,
+                includeSearch = includeSearch,
+                q = q,
+                statusFilter = statusFilter,
+                filterMediaTypes = mediaTypes,
+                filterTrackers = trackers,
+                fStarted = fStarted,
+                fCompleted = fCompleted,
+                fUnread = fUnread,
+                fRated = fRated,
+                fFavorite = fFavorite
+            )
         }
     }
 
@@ -2076,4 +2028,57 @@ private fun GroupMemberThumbnail(
             modifier = modifier.fillMaxSize()
         )
     }
+}
+
+private fun itemMatchesGroupSearch(item: MediaCardSummary, q: String): Boolean {
+    if (item.title.contains(q, ignoreCase = true)) return true
+    val fields = arrayOf(
+        item.nativeTitle,
+        item.searchAliases,
+        item.bookAuthor,
+        item.studioOrNetwork,
+        item.comicPublisher,
+        item.fanficPrimaryFandom,
+        item.fanficTagsSearch,
+        item.fanficSourceSite
+    )
+    for (f in fields) {
+        if (f != null && f.contains(q, ignoreCase = true)) return true
+    }
+    return false
+}
+
+private fun evaluateGroupMemberFilter(
+    item: MediaCardSummary,
+    includeSearch: Boolean,
+    q: String,
+    statusFilter: TrackingStatus,
+    filterMediaTypes: Set<String>,
+    filterTrackers: Set<String>,
+    fStarted: TriStateFilter,
+    fCompleted: TriStateFilter,
+    fUnread: TriStateFilter,
+    fRated: TriStateFilter,
+    fFavorite: TriStateFilter
+): Boolean {
+    if (statusFilter != TrackingStatus.ALL && item.status != statusFilter) return false
+    if (filterMediaTypes.isNotEmpty() && item.mediaType.name !in filterMediaTypes) return false
+    if (filterTrackers.isNotEmpty() && filterTrackers.none { itemMatchesTrackerKey(item, it) }) return false
+    val isStarted = item.currentProgress > 0.0 || item.playtimeHours > 0.0 || item.status == TrackingStatus.IN_PROGRESS
+    if (fStarted == TriStateFilter.INCLUDE && !isStarted) return false
+    if (fStarted == TriStateFilter.EXCLUDE && isStarted) return false
+    val isCompleted = item.status == TrackingStatus.COMPLETED
+    if (fCompleted == TriStateFilter.INCLUDE && !isCompleted) return false
+    if (fCompleted == TriStateFilter.EXCLUDE && isCompleted) return false
+    val hasUnreadLeft = (item.totalProgress != null && item.totalProgress > item.currentProgress) ||
+        (item.status != TrackingStatus.COMPLETED && item.currentProgress == 0.0)
+    if (fUnread == TriStateFilter.INCLUDE && !hasUnreadLeft) return false
+    if (fUnread == TriStateFilter.EXCLUDE && hasUnreadLeft) return false
+    val isRated = (item.userRating ?: 0f) > 0f
+    if (fRated == TriStateFilter.INCLUDE && !isRated) return false
+    if (fRated == TriStateFilter.EXCLUDE && isRated) return false
+    if (fFavorite == TriStateFilter.INCLUDE && !item.isFavorite) return false
+    if (fFavorite == TriStateFilter.EXCLUDE && item.isFavorite) return false
+    if (includeSearch && q.isNotBlank() && !itemMatchesGroupSearch(item, q)) return false
+    return true
 }
