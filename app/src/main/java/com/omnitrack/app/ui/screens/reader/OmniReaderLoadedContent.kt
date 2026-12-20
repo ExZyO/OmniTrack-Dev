@@ -17,7 +17,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
-import com.omnitrack.app.data.db.entity.MediaItem
+import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
@@ -297,7 +297,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     scope: CoroutineScope,
     epubUri: String,
     mediaId: Long,
-    mediaItem: MediaItem?,
+    mediaItem: MediaItemEntity?,
     bookRuleKey: String,
     activeSession: EpubBookSession,
     activeChapter: ParsedChapterContent,
