@@ -149,131 +149,102 @@ fun CustomEntryEditorSheet(
     val coverCache = remember {
         (context.applicationContext as? OmniTrackApplication)?.coverCache ?: CoverCache(context)
     }
-    val artSaveKey = remember(existingItem?.id) {
-        existingItem?.id?.takeIf { it > 0L } ?: System.currentTimeMillis()
+    val existingItemId = existingItem?.id
+    val artSaveKey = remember(existingItemId) {
+        if (existingItemId != null && existingItemId > 0L) existingItemId else System.currentTimeMillis()
+    }
+    val initFields = remember(existingItemId, visibleMediaTypes, initialMediaType, initialTitle) {
+        buildCustomEntryInitialFields(
+            existingItem = existingItem,
+            initialTitle = initialTitle,
+            initialMediaType = initialMediaType,
+            visibleMediaTypes = visibleMediaTypes
+        )
     }
 
-    val selectableTypes = remember(visibleMediaTypes, existingItem?.mediaType) {
-        val base = visibleMediaTypes.filter { it != MediaType.ALL }.ifEmpty { DEFAULT_MEDIA_TYPE_ORDER }
-        val existingType = existingItem?.mediaType?.takeIf { it != MediaType.ALL }
-        if (existingType != null && existingType !in base) base + existingType else base
-    }
+    val selectableTypes = initFields.selectableTypes
 
-    var selectedType by remember(existingItem?.id, initialMediaType, selectableTypes) {
-        val preferred = existingItem?.mediaType?.takeIf { it != MediaType.ALL }
-            ?: initialMediaType.takeIf { it != MediaType.ALL && it in selectableTypes }
-            ?: selectableTypes.firstOrNull()
-            ?: MediaType.NOVEL
-        mutableStateOf(preferred)
+    var selectedType by remember(existingItemId, initialMediaType, selectableTypes) {
+        mutableStateOf(initFields.selectedType)
     }
-    var title by remember(existingItem?.id, initialTitle) {
-        mutableStateOf(existingItem?.title ?: initialTitle)
+    var title by remember(existingItemId, initialTitle) {
+        mutableStateOf(initFields.title)
     }
-    var nativeTitle by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.nativeTitle.orEmpty())
+    var nativeTitle by remember(existingItemId) {
+        mutableStateOf(initFields.nativeTitle)
     }
-    var originCountryCode by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.originCountry?.trim()?.uppercase().orEmpty())
+    var originCountryCode by remember(existingItemId) {
+        mutableStateOf(initFields.originCountryCode)
     }
-    var primaryCreator by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.bookAuthor.orEmpty())
+    var primaryCreator by remember(existingItemId) {
+        mutableStateOf(initFields.primaryCreator)
     }
-    var secondaryCreator by remember(existingItem?.id) {
-        mutableStateOf(
-            existingItem?.comicPublisher?.takeIf { it.isNotBlank() }
-                ?: existingItem?.fanficPrimaryFandom?.takeIf { it.isNotBlank() }
-                ?: existingItem?.studioOrNetwork.orEmpty()
-        )
+    var secondaryCreator by remember(existingItemId) {
+        mutableStateOf(initFields.secondaryCreator)
     }
-    var releaseYear by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.releaseYear.orEmpty())
+    var releaseYear by remember(existingItemId) {
+        mutableStateOf(initFields.releaseYear)
     }
-    var formatSubtype by remember(existingItem?.id) {
-        mutableStateOf(
-            when (
-                val raw = existingItem?.bookFormat?.takeIf { it.isNotBlank() }
-                    ?: existingItem?.comicFormat?.takeIf { it.isNotBlank() }
-                    ?: existingItem?.platform.orEmpty()
-            ) {
-                "WEB_NOVEL" -> "Webnovel"
-                "LIGHT_NOVEL" -> "Light Novel"
-                else -> raw
-            }
-        )
+    var formatSubtype by remember(existingItemId) {
+        mutableStateOf(initFields.formatSubtype)
     }
-    var selectedStatus by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.status ?: TrackingStatus.IN_PROGRESS)
+    var selectedStatus by remember(existingItemId) {
+        mutableStateOf(initFields.selectedStatus)
     }
-    var currentProgressStr by remember(existingItem?.id) {
-        mutableStateOf(
-            existingItem?.currentProgress?.let {
-                if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()
-            } ?: "0"
-        )
+    var currentProgressStr by remember(existingItemId) {
+        mutableStateOf(initFields.currentProgressStr)
     }
-    var totalProgressStr by remember(existingItem?.id) {
-        mutableStateOf(
-            existingItem?.totalProgress?.let {
-                if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()
-            }.orEmpty()
-        )
+    var totalProgressStr by remember(existingItemId) {
+        mutableStateOf(initFields.totalProgressStr)
     }
-    var userRatingStr by remember(existingItem?.id) {
-        mutableStateOf(
-            existingItem?.userRating?.let {
-                if (it % 1.0f == 0f) it.toInt().toString() else it.toString()
-            }.orEmpty()
-        )
+    var userRatingStr by remember(existingItemId) {
+        mutableStateOf(initFields.userRatingStr)
     }
-    var categoryNames by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.categoryNames.orEmpty())
+    var categoryNames by remember(existingItemId) {
+        mutableStateOf(initFields.categoryNames)
     }
-    var selectedCustomCatIds by remember(existingItem?.id, initialCategoryIds) {
+    var selectedCustomCatIds by remember(existingItemId, initialCategoryIds) {
         mutableStateOf(initialCategoryIds)
     }
     var showNewCatInline by remember { mutableStateOf(false) }
     var newCatNameDraft by remember { mutableStateOf("") }
 
-    var synopsis by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.synopsis.orEmpty())
+    var synopsis by remember(existingItemId) {
+        mutableStateOf(initFields.synopsis)
     }
-    val initialCoverUrl = remember(existingItem?.id) {
-        existingItem?.coverUrl.orEmpty().trim()
+    val initialCoverUrl = initFields.initialCoverUrl
+    var coverUrlInput by remember(existingItemId) {
+        mutableStateOf(initFields.coverUrlInput)
     }
-    var coverUrlInput by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.coverUrl.orEmpty())
+    var customCoverPath by remember(existingItemId) {
+        mutableStateOf(initFields.customCoverPath)
     }
-    var customCoverPath by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.customCoverPath)
-    }
-    var pickedLocalCover by remember(existingItem?.id) {
+    var pickedLocalCover by remember(existingItemId) {
         mutableStateOf(false)
     }
-    val initialBannerUrl = remember(existingItem?.id) {
-        existingItem?.bannerUrl.orEmpty().trim()
+    val initialBannerUrl = initFields.initialBannerUrl
+    var bannerUrlInput by remember(existingItemId) {
+        mutableStateOf(initFields.bannerUrlInput)
     }
-    var bannerUrlInput by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.bannerUrl.orEmpty())
+    var customBannerPath by remember(existingItemId) {
+        mutableStateOf(initFields.customBannerPath)
     }
-    var customBannerPath by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.customBannerPath?.takeIf { it != "NONE" })
-    }
-    var pickedLocalBanner by remember(existingItem?.id) {
+    var pickedLocalBanner by remember(existingItemId) {
         mutableStateOf(false)
     }
-    var manualProtected by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.isCustomEntry ?: true)
+    var manualProtected by remember(existingItemId) {
+        mutableStateOf(initFields.manualProtected)
     }
-    var linkedParentMediaId by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.linkedParentMediaId)
+    var linkedParentMediaId by remember(existingItemId) {
+        mutableStateOf(initFields.linkedParentMediaId)
     }
-    var linkedSeasonNumberStr by remember(existingItem?.id) {
-        mutableStateOf(existingItem?.linkedSeasonNumber?.toString().orEmpty())
+    var linkedSeasonNumberStr by remember(existingItemId) {
+        mutableStateOf(initFields.linkedSeasonNumberStr)
     }
     var showParentPickerDialog by remember { mutableStateOf(false) }
     var parentPickerQuery by remember { mutableStateOf("") }
 
-    var vnRouteDrafts by remember(existingItem?.id, initialVnRoutes) {
+    var vnRouteDrafts by remember(existingItemId, initialVnRoutes) {
         mutableStateOf(
             initialVnRoutes.map { r ->
                 CustomVnRouteDraft(
@@ -834,8 +805,8 @@ fun CustomEntryEditorSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                val candidateParents = remember(linkableSeries, existingItem?.id) {
-                    linkableSeries.filter { it.id > 0L && it.id != existingItem?.id }
+                val candidateParents = remember(linkableSeries, existingItemId) {
+                    linkableSeries.filter { it.id > 0L && it.id != existingItemId }
                 }
                 if (candidateParents.isNotEmpty() || linkedParentMediaId != null) {
                     val linkedParentSummary = remember(candidateParents, linkedParentMediaId) {
@@ -1091,7 +1062,7 @@ fun CustomEntryEditorSheet(
     if (showParentPickerDialog) {
         CustomEntryParentPickerDialog(
             linkableSeries = linkableSeries,
-            existingItemId = existingItem?.id,
+            existingItemId = existingItemId,
             parentPickerQuery = parentPickerQuery,
             onQueryChange = { parentPickerQuery = it },
             linkedParentMediaId = linkedParentMediaId,
@@ -1760,5 +1731,136 @@ private fun CustomEntryParentPickerDialog(
                 Text("Close", color = AccentGold)
             }
         }
+    )
+}
+
+private data class CustomEntryInitialFields(
+    val selectableTypes: List<MediaType>,
+    val selectedType: MediaType,
+    val title: String,
+    val nativeTitle: String,
+    val originCountryCode: String,
+    val primaryCreator: String,
+    val secondaryCreator: String,
+    val releaseYear: String,
+    val formatSubtype: String,
+    val selectedStatus: TrackingStatus,
+    val currentProgressStr: String,
+    val totalProgressStr: String,
+    val userRatingStr: String,
+    val categoryNames: String,
+    val synopsis: String,
+    val initialCoverUrl: String,
+    val coverUrlInput: String,
+    val customCoverPath: String?,
+    val initialBannerUrl: String,
+    val bannerUrlInput: String,
+    val customBannerPath: String?,
+    val manualProtected: Boolean,
+    val linkedParentMediaId: Long?,
+    val linkedSeasonNumberStr: String
+)
+
+private fun buildCustomEntryInitialFields(
+    existingItem: MediaItemEntity?,
+    initialTitle: String,
+    initialMediaType: MediaType,
+    visibleMediaTypes: List<MediaType>
+): CustomEntryInitialFields {
+    val base = visibleMediaTypes.filter { it != MediaType.ALL }.ifEmpty { DEFAULT_MEDIA_TYPE_ORDER }
+    val existingType = if (existingItem != null && existingItem.mediaType != MediaType.ALL) {
+        existingItem.mediaType
+    } else {
+        null
+    }
+    val selectableTypes = if (existingType != null && existingType !in base) base + existingType else base
+    val selectedType = existingType
+        ?: initialMediaType.takeIf { it != MediaType.ALL && it in selectableTypes }
+        ?: selectableTypes.firstOrNull()
+        ?: MediaType.NOVEL
+
+    if (existingItem == null) {
+        return CustomEntryInitialFields(
+            selectableTypes = selectableTypes,
+            selectedType = selectedType,
+            title = initialTitle,
+            nativeTitle = "",
+            originCountryCode = "",
+            primaryCreator = "",
+            secondaryCreator = "",
+            releaseYear = "",
+            formatSubtype = "",
+            selectedStatus = TrackingStatus.IN_PROGRESS,
+            currentProgressStr = "0",
+            totalProgressStr = "",
+            userRatingStr = "",
+            categoryNames = "",
+            synopsis = "",
+            initialCoverUrl = "",
+            coverUrlInput = "",
+            customCoverPath = null,
+            initialBannerUrl = "",
+            bannerUrlInput = "",
+            customBannerPath = null,
+            manualProtected = true,
+            linkedParentMediaId = null,
+            linkedSeasonNumberStr = ""
+        )
+    }
+
+    val comicPub = existingItem.comicPublisher
+    val ficFandom = existingItem.fanficPrimaryFandom
+    val secondaryCreator = when {
+        !comicPub.isNullOrBlank() -> comicPub
+        !ficFandom.isNullOrBlank() -> ficFandom
+        else -> existingItem.studioOrNetwork.orEmpty()
+    }
+    val bFmt = existingItem.bookFormat
+    val cFmt = existingItem.comicFormat
+    val rawFormat = when {
+        !bFmt.isNullOrBlank() -> bFmt
+        !cFmt.isNullOrBlank() -> cFmt
+        else -> existingItem.platform.orEmpty()
+    }
+    val formatSubtype = when (rawFormat) {
+        "WEB_NOVEL" -> "Webnovel"
+        "LIGHT_NOVEL" -> "Light Novel"
+        else -> rawFormat
+    }
+    val curProg = existingItem.currentProgress
+    val totProg = existingItem.totalProgress
+    val uRating = existingItem.userRating
+    val bannerUrl = existingItem.bannerUrl.orEmpty()
+    val rawCustomBanner = existingItem.customBannerPath
+
+    return CustomEntryInitialFields(
+        selectableTypes = selectableTypes,
+        selectedType = selectedType,
+        title = existingItem.title,
+        nativeTitle = existingItem.nativeTitle.orEmpty(),
+        originCountryCode = existingItem.originCountry.orEmpty().trim().uppercase(),
+        primaryCreator = existingItem.bookAuthor.orEmpty(),
+        secondaryCreator = secondaryCreator,
+        releaseYear = existingItem.releaseYear.orEmpty(),
+        formatSubtype = formatSubtype,
+        selectedStatus = existingItem.status,
+        currentProgressStr = if (curProg % 1.0 == 0.0) curProg.toInt().toString() else curProg.toString(),
+        totalProgressStr = if (totProg != null) {
+            if (totProg % 1.0 == 0.0) totProg.toInt().toString() else totProg.toString()
+        } else "",
+        userRatingStr = if (uRating != null) {
+            if (uRating % 1.0f == 0f) uRating.toInt().toString() else uRating.toString()
+        } else "",
+        categoryNames = existingItem.categoryNames,
+        synopsis = existingItem.synopsis.orEmpty(),
+        initialCoverUrl = existingItem.coverUrl.trim(),
+        coverUrlInput = existingItem.coverUrl,
+        customCoverPath = existingItem.customCoverPath,
+        initialBannerUrl = bannerUrl.trim(),
+        bannerUrlInput = bannerUrl,
+        customBannerPath = if (rawCustomBanner != null && rawCustomBanner != "NONE") rawCustomBanner else null,
+        manualProtected = existingItem.isCustomEntry,
+        linkedParentMediaId = existingItem.linkedParentMediaId,
+        linkedSeasonNumberStr = existingItem.linkedSeasonNumber?.toString().orEmpty()
     )
 }
