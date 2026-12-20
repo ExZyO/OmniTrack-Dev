@@ -920,83 +920,20 @@ fun OmniReaderScreen(
             }
 
             session != null && currentChapter != null -> {
-                val activeSession = session!!
-                val activeChapter = currentChapter!!
-                val blocks = activeChapter.blocks
-                val chapterHighlightIndex = remember(blocks, currentChapterHighlights, compiledReplaceRules) {
-                    ReaderAnnotationLocator.buildChapterHighlightIndex(blocks, currentChapterHighlights, compiledReplaceRules)
-                }
-
-                fun buildSelectionForExistingHighlight(
-                    hl: ReaderHighlightEntity,
-                    hitBlockIdx: Int,
-                    hitStart: Int,
-                    hitEnd: Int,
-                    hitBlockText: String,
-                    anchor: Offset
-                ): ActiveInPlaceSelection {
-                    if (hl.applyToEntireBook) {
-                        val safeS = hitStart.coerceIn(0, hitBlockText.length)
-                        val safeE = hitEnd.coerceIn(safeS, hitBlockText.length)
-                        return ActiveInPlaceSelection(
-                            blockIndex = hitBlockIdx,
-                            paragraphText = hitBlockText,
-                            startOffset = safeS,
-                            endOffset = safeE,
-                            endBlockIndex = hitBlockIdx,
-                            endBlockOffset = safeE,
-                            multiParagraphText = null,
-                            style = hl.style,
-                            colorArgb = hl.colorArgb,
-                            existingHighlight = hl,
-                            anchorOffset = anchor
-                        )
-                    }
-                    val span = chapterHighlightIndex.spanById[hl.id]
-                    if (span != null) {
-                        val startText = blocks.getOrNull(span.startBlockIndex)
-                            ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
-                            ?: hitBlockText
-                        val isMulti = span.endBlockIndex > span.startBlockIndex
-                        return ActiveInPlaceSelection(
-                            blockIndex = span.startBlockIndex,
-                            paragraphText = startText,
-                            startOffset = span.startOffset.coerceIn(0, startText.length),
-                            endOffset = if (isMulti) startText.length else span.endOffset.coerceIn(span.startOffset.coerceIn(0, startText.length), startText.length),
-                            endBlockIndex = span.endBlockIndex,
-                            endBlockOffset = span.endOffset,
-                            multiParagraphText = if (isMulti) span.fullText else null,
-                            style = hl.style,
-                            colorArgb = hl.colorArgb,
-                            existingHighlight = hl,
-                            anchorOffset = anchor
-                        )
-                    }
-                    val safeS = hitStart.coerceIn(0, hitBlockText.length)
-                    val safeE = hitEnd.coerceIn(safeS, hitBlockText.length)
-                    return ActiveInPlaceSelection(
-                        blockIndex = hitBlockIdx,
-                        paragraphText = hitBlockText,
-                        startOffset = safeS,
-                        endOffset = safeE,
-                        endBlockIndex = hitBlockIdx,
-                        endBlockOffset = safeE,
-                        multiParagraphText = null,
-                        style = hl.style,
-                        colorArgb = hl.colorArgb,
-                        existingHighlight = hl,
-                        anchorOffset = anchor
-                    )
-                }
-
-                // Extracted Reading Canvas Host (keeps OmniReaderScreen comfortably under ART's 16,384 DEX JIT ceiling)
-                ReaderCanvasHost(
-                    activeSession = activeSession,
-                    activeChapter = activeChapter,
+                OmniReaderLoadedContent(
+                    context = context,
+                    scope = scope,
+                    epubUri = epubUri,
+                    mediaId = mediaId,
+                    mediaItem = mediaItem,
+                    bookRuleKey = bookRuleKey,
+                    activeSession = session!!,
+                    activeChapter = currentChapter!!,
                     currentChapterIndex = currentChapterIndex,
                     currentChapterProvider = { currentChapter },
                     currentChapterIndexProvider = { currentChapterIndex },
                     bookIndex = bookIndex,
+                    indexProgress = indexProgress,
                     overallProgressFraction = overallProgressFraction,
                     liveReaderSettings = liveReaderSettings,
                     onUpdateLiveSettings = { liveReaderSettings = it },
@@ -1004,20 +941,63 @@ fun OmniReaderScreen(
                     effectiveCanvasBg = effectiveCanvasBg,
                     bodyFontFamily = bodyFontFamily,
                     compiledReplaceRules = compiledReplaceRules,
-                    chapterHighlightIndex = chapterHighlightIndex,
+                    compiledTtsFilters = compiledTtsFilters,
+                    ttsFilterRules = ttsFilterRules,
+                    currentChapterHighlights = currentChapterHighlights,
                     bookWideHighlights = bookWideHighlights,
                     bookmarks = bookmarks,
                     highlights = highlights,
+                    sessions = sessions,
+                    totalWordsReadAllBooks = totalWordsReadAllBooks,
+                    illustrations = illustrations,
+                    positionHistory = positionHistory,
+                    searchHistory = searchHistory,
                     isCurrentPositionBookmarked = isCurrentPositionBookmarked,
                     listState = listState,
                     selectionRegistry = selectionRegistry,
                     activeSelection = activeSelection,
                     onActiveSelectionChange = { activeSelection = it },
+                    hideSelectionToolbar = isDraggingSelectionHandle || isLongPressDraggingSelection,
                     onLongPressDragStateChange = { dragging, rootPos ->
                         isLongPressDraggingSelection = dragging
                         longPressDragRootPos = rootPos
                     },
-                    onDraggingSelectionHandleChange = { dragging -> isDraggingSelectionHandle = dragging },
+                    onDraggingSelectionHandleChange = { isDraggingSelectionHandle = it },
+                    activeNotePopup = activeNotePopup,
+                    onActiveNotePopupChange = { activeNotePopup = it },
+                    editingNoteHighlight = editingNoteHighlight,
+                    onEditingNoteHighlightChange = { editingNoteHighlight = it },
+                    activeFootnotePopup = activeFootnotePopup,
+                    onActiveFootnotePopupChange = { activeFootnotePopup = it },
+                    showPositionHistoryPopup = showPositionHistoryPopup,
+                    onShowPositionHistoryPopupChange = { showPositionHistoryPopup = it },
+                    showOverlay = showOverlay,
+                    onShowOverlayChange = { showOverlay = it },
+                    showTopOverflowMenu = showTopOverflowMenu,
+                    onShowTopOverflowMenuChange = { showTopOverflowMenu = it },
+                    showBookInfo = showBookInfo,
+                    onShowBookInfoChange = { showBookInfo = it },
+                    navOverlayInitialTab = navOverlayInitialTab,
+                    onNavOverlayInitialTabChange = { navOverlayInitialTab = it },
+                    showSearch = showSearch,
+                    onShowSearchChange = { showSearch = it },
+                    searchInitialQuery = searchInitialQuery,
+                    onSearchInitialQueryChange = { searchInitialQuery = it },
+                    showNameReplacement = showNameReplacement,
+                    onShowNameReplacementChange = { showNameReplacement = it },
+                    showTypographySheet = showTypographySheet,
+                    onShowTypographySheetChange = { showTypographySheet = it },
+                    showAutoScrollSheet = showAutoScrollSheet,
+                    onShowAutoScrollSheetChange = { showAutoScrollSheet = it },
+                    isAutoScrolling = isAutoScrolling,
+                    onIsAutoScrollingChange = { isAutoScrolling = it },
+                    showRsvpOverlay = showRsvpOverlay,
+                    onShowRsvpOverlayChange = { showRsvpOverlay = it },
+                    rollingBlindFraction = rollingBlindFraction,
+                    viewerIllustrationPath = viewerIllustrationPath,
+                    onViewerIllustrationPathChange = { viewerIllustrationPath = it },
+                    viewerNoteImagePath = viewerNoteImagePath,
+                    onViewerNoteImagePathChange = { viewerNoteImagePath = it },
                     activeJumpSession = activeJumpSession,
                     activeJumpSessionProvider = { activeJumpSession },
                     onActiveJumpSessionChange = { activeJumpSession = it },
@@ -1026,11 +1006,6 @@ fun OmniReaderScreen(
                     chapterSearchHitsCache = chapterSearchHitsCache,
                     flashJumpBlock = flashJumpBlock,
                     onFlashJumpBlock = { flashJumpBlock = it },
-                    ttsState = ttsState,
-                    showTtsControls = showTtsControls,
-                    isTtsScreenLocked = isTtsScreenLocked,
-                    isAutoScrolling = isAutoScrolling,
-                    rollingBlindFraction = rollingBlindFraction,
                     pinchHudFontSize = pinchHudFontSize,
                     onPinchHudFontSizeChange = { pinchHudFontSize = it },
                     swipeOffsetX = swipeOffsetX,
@@ -1057,496 +1032,37 @@ fun OmniReaderScreen(
                         pendingBlockScrollIndex = -1
                         pendingBlockScrollOffset = 0
                     },
-                    onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
-                        navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
+                    onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
+                        currentChapterIndex = targetCh
+                        currentChapter = loaded
+                        pendingScrollToBottom = false
+                        pendingBlockScrollIndex = targetBlk
+                        pendingBlockScrollOffset = 0
+                        scrollTriggerNonce++
                     },
-                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
-                    },
-                    onReturnToList = { ses ->
-                        when (ses.mode) {
-                            ReaderJumpMode.SEARCH -> {
-                                searchInitialQuery = ses.query
-                                showSearch = true
-                            }
-                            ReaderJumpMode.BOOKMARKS -> navOverlayInitialTab = 1
-                            ReaderJumpMode.HIGHLIGHTS -> navOverlayInitialTab = 2
-                            ReaderJumpMode.NOTES -> navOverlayInitialTab = 3
-                        }
-                    },
-                    onToggleOverlayOrStopScroll = {
-                        when {
-                            isTtsScreenLocked -> Unit
-                            ttsState.isActive -> {
-                                if (!showTtsControls) {
-                                    if (ttsState.isPlaying) ttsController.pause()
-                                    showTtsControls = true
-                                } else {
-                                    showTtsControls = false
-                                    if (!ttsState.isPlaying) ttsController.playOrPause()
-                                }
-                            }
-                            isAutoScrolling -> isAutoScrolling = false
-                            else -> showOverlay = !showOverlay
-                        }
-                    },
-                    onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
-                    onTapHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
-                        if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
-                            activeNotePopup = hl to anchor
-                        } else {
-                            activeSelection = buildSelectionForExistingHighlight(hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor)
-                        }
-                    },
-                    onSelectExistingHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        showOverlay = false
-                        activeNotePopup = null
-                        activeSelection = buildSelectionForExistingHighlight(hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor)
-                    },
-                    onStartSelection = { sel ->
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        showOverlay = false
-                        activeSelection = sel.copy(
-                            colorArgb = sel.existingHighlight?.colorArgb ?: liveReaderSettings.customHighlightColorArgb
-                        )
-                    },
-                    onBeginTtsFingerScrub = {
-                        isTtsFingerScrubbing = true
-                        ttsController.beginScrollScrub()
-                    },
-                    onMoveTtsFingerScrub = { blkIdx, charOff ->
-                        ttsController.updateScrubTargetAtChar(blkIdx, charOff)
-                    },
-                    onCommitTtsFingerScrub = {
-                        isTtsFingerScrubbing = false
-                        ttsScrubEdgeRootPos = null
-                        ttsController.commitScrollScrub()
-                    },
-                    onTtsScrubEdgePosChange = { pos -> ttsScrubEdgeRootPos = pos },
-                    onToggleBookmark = { toggleBookmarkAtCurrentPosition() },
-                    onOpenIllustration = { path -> viewerIllustrationPath = path },
-                    prefManager = prefManager,
-                    repository = repository,
-                    scope = scope,
-                    haptic = haptic,
-                    densityLocal = densityLocal
-                )
-
-                // Top Header Bar (never shown while Read Aloud is active)
-                ReaderTopBarOverlay(
-                    visible = showOverlay && !ttsState.isActive,
-                    bookTitle = activeSession.title,
-                    keepScreenAwake = liveReaderSettings.keepScreenAwake,
-                    showOverflowMenu = showTopOverflowMenu,
-                    onToggleOverflowMenu = { showTopOverflowMenu = it },
-                    onBack = onBack,
-                    onOpenBookInfo = { showOverlay = false; showBookInfo = true },
-                    onToggleKeepScreenAwake = {
-                        val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
-                        liveReaderSettings = updated
-                        scope.launch { prefManager.setReaderThemeSettings(updated) }
-                    },
-                    onOpenReaderSettings = {
-                        showOverlay = false
-                        onOpenReaderSettings()
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
-
-                // Edge-to-Edge Bottom Controls (never shown while Read Aloud is active)
-                ReaderBottomControlsOverlay(
-                    visible = showOverlay && !ttsState.isActive,
-                    overallProgressFraction = overallProgressFraction,
-                    chapters = activeSession.chapters,
-                    currentChapterIndex = currentChapterIndex,
-                    isCurrentPositionBookmarked = isCurrentPositionBookmarked,
-                    onPrevChapter = { if (currentChapterIndex > 0) navigateToChapter(currentChapterIndex - 1, 0) },
-                    onNextChapter = { if (currentChapterIndex < activeSession.chapters.lastIndex) navigateToChapter(currentChapterIndex + 1, 0) },
-                    onCommitScrubFraction = { frac ->
-                        recordCurrentPositionInHistory()
-                        val totalCh = activeSession.chapters.size.coerceAtLeast(1)
-                        val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
-                        val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
-                        val innerFrac = exactPos - targetCh
-                        if (targetCh != currentChapterIndex) {
-                            scope.launch {
-                                val loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(targetCh) }
-                                val targetBlk = if (loaded.blocks.isNotEmpty()) {
-                                    (innerFrac * loaded.blocks.size).toInt().coerceIn(0, loaded.blocks.lastIndex)
-                                } else 0
-                                currentChapterIndex = targetCh
-                                currentChapter = loaded
-                                pendingScrollToBottom = false
-                                pendingBlockScrollIndex = targetBlk
-                                pendingBlockScrollOffset = 0
-                                scrollTriggerNonce++
-                                launch(Dispatchers.IO) { activeSession.prefetchAdjacent(targetCh) }
-                            }
-                        } else if (blocks.isNotEmpty()) {
-                            val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
-                            scope.launch { listState.scrollToItem(targetBlk) }
-                        }
-                    },
-                    onOpenMore = { showOverlay = false; onOpenReaderSettings() },
-                    onOpenNameReplacement = { showOverlay = false; showNameReplacement = true },
-                    onOpenArt = { showOverlay = false; navOverlayInitialTab = 4 },
-                    onOpenFont = { showOverlay = false; showTypographySheet = true },
-                    onOpenSearch = { showOverlay = false; searchInitialQuery = ""; showSearch = true },
-                    onSpeak = {
-                        showOverlay = false
-                        showTtsControls = false
-                        isTtsScreenLocked = false
-                        isAutoScrolling = false
-                        if (liveReaderSettings.ttsConfirmBeforeSpeak) {
-                            showTtsConfirmDialog = true
-                        } else {
-                            ttsController.startFromBlock(
-                                blocks = blocks,
-                                startBlockIndex = listState.firstVisibleItemIndex,
-                                initialSettings = liveReaderSettings,
-                                replaceRules = compiledReplaceRules,
-                                ttsFilters = compiledTtsFilters
-                            )
-                        }
-                    },
-                    onCycleTheme = {
-                        val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
-                            "#000000" -> "#121212"
-                            "#121212" -> "#1A1612"
-                            else -> "#000000"
-                        }
-                        val updated = liveReaderSettings.copy(bgColorHex = nextBg)
-                        liveReaderSettings = updated
-                        scope.launch { prefManager.setReaderThemeSettings(updated) }
-                    },
-                    onOpenAutoScroll = { showOverlay = false; showAutoScrollSheet = true },
-                    onOpenBookmarks = { showOverlay = false; navOverlayInitialTab = 1 },
-                    onOpenContents = { showOverlay = false; navOverlayInitialTab = 0 },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-
-                // Docked Read Aloud Host & Screen Lock Overlay (outside canvas gesture box so sliders never trigger swipe-step, and lock absorbs all touches!)
-                ReaderTtsDockHost(
-                    ttsController = ttsController,
-                    ttsState = ttsState,
-                    listState = listState,
-                    liveReaderSettings = liveReaderSettings,
-                    showTtsControls = showTtsControls,
-                    isScreenLocked = isTtsScreenLocked,
-                    isTtsFingerScrubbing = isTtsFingerScrubbing,
-                    prefManager = prefManager,
-                    scope = scope,
-                    onUpdateLiveSettings = { liveReaderSettings = it },
-                    onOpenVoicePicker = { showTtsVoicePicker = true },
-                    onOpenOptions = { showTtsOptions = true },
-                    onLockScreen = {
-                        isTtsScreenLocked = true
-                        showTtsControls = false
-                    },
-                    onUnlockScreen = { isTtsScreenLocked = false },
-                    onStopCleanup = {
-                        showTtsControls = false
-                        isTtsScreenLocked = false
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Extracted Overlays Host (keeps OmniReaderScreen well below ART's 16,384 DEX instruction limit!)
-                OmniReaderOverlaysHost(
-                    context = context,
-                    scope = scope,
-                    epubUri = epubUri,
-                    mediaId = mediaId,
-                    mediaItem = mediaItem,
-                    bookRuleKey = bookRuleKey,
-                    activeSession = activeSession,
-                    activeChapter = activeChapter,
-                    currentChapterIndex = currentChapterIndex,
-                    overallProgressFraction = overallProgressFraction,
-                    liveReaderSettings = liveReaderSettings,
-                    onUpdateLiveSettings = { liveReaderSettings = it },
-                    repository = repository,
-                    prefManager = prefManager,
-                    bookIndex = bookIndex,
-                    indexProgress = indexProgress,
-                    searchHistory = searchHistory,
-                    compiledReplaceRules = compiledReplaceRules,
-                    bookmarks = bookmarks,
-                    highlights = highlights,
-                    sessions = sessions,
-                    totalWordsReadAllBooks = totalWordsReadAllBooks,
-                    illustrations = illustrations,
-                    positionHistory = positionHistory,
-                    activeSelection = activeSelection,
-                    hideSelectionToolbar = isDraggingSelectionHandle || isLongPressDraggingSelection,
-                    onActiveSelectionChange = { activeSelection = it },
-                    editingNoteHighlight = editingNoteHighlight,
-                    onEditingNoteHighlightChange = { editingNoteHighlight = it },
-                    activeNotePopup = activeNotePopup,
-                    onActiveNotePopupChange = { activeNotePopup = it },
-                    onSelectNoteHighlight = { hl, anchor ->
-                        val resolvedSpan = chapterHighlightIndex.spanById[hl.id]
-                        val targetBlk = resolvedSpan?.startBlockIndex ?: hl.blockIndex
-                        val targetStart = resolvedSpan?.startOffset ?: hl.startOffset
-                        val targetEnd = if (resolvedSpan != null && resolvedSpan.endBlockIndex == resolvedSpan.startBlockIndex) {
-                            resolvedSpan.endOffset
-                        } else {
-                            hl.endOffset
-                        }
-                        val fallbackText = blocks.getOrNull(targetBlk)
-                            ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
-                            ?: hl.selectedText
-                        activeSelection = buildSelectionForExistingHighlight(
-                            hl = hl,
-                            hitBlockIdx = targetBlk,
-                            hitStart = targetStart,
-                            hitEnd = targetEnd,
-                            hitBlockText = fallbackText,
-                            anchor = anchor ?: Offset.Zero
-                        )
-                    },
-                    activeFootnotePopup = activeFootnotePopup,
-                    onActiveFootnotePopupChange = { activeFootnotePopup = it },
-                    showPositionHistoryPopup = showPositionHistoryPopup,
-                    onShowPositionHistoryPopupChange = { showPositionHistoryPopup = it },
-                    showBookInfo = showBookInfo,
-                    onShowBookInfoChange = { showBookInfo = it },
-                    navOverlayInitialTab = navOverlayInitialTab,
-                    onNavOverlayInitialTabChange = { navOverlayInitialTab = it },
-                    showSearch = showSearch,
-                    onShowSearchChange = { showSearch = it },
-                    searchInitialQuery = searchInitialQuery,
-                    onSearchInitialQueryChange = { searchInitialQuery = it },
-                    showNameReplacement = showNameReplacement,
-                    onShowNameReplacementChange = { showNameReplacement = it },
-                    showTypographySheet = showTypographySheet,
-                    onShowTypographySheetChange = { showTypographySheet = it },
-                    showAutoScrollSheet = showAutoScrollSheet,
-                    onShowAutoScrollSheetChange = { showAutoScrollSheet = it },
-                    isAutoScrolling = isAutoScrolling,
-                    onToggleAutoScrolling = { isAutoScrolling = !isAutoScrolling },
-                    showRsvpOverlay = showRsvpOverlay,
-                    onShowRsvpOverlayChange = { showRsvpOverlay = it },
-                    viewerIllustrationPath = viewerIllustrationPath,
-                    onViewerIllustrationPathChange = { viewerIllustrationPath = it },
-                    viewerNoteImagePath = viewerNoteImagePath,
-                    onViewerNoteImagePathChange = { viewerNoteImagePath = it },
-                    onOpenDetails = onOpenDetails,
-                    onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
-                    onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
                     onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
                         navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
                     },
                     onNavigateToTocNode = { node -> navigateToTocNode(node) },
-                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
+                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, onRepair ->
+                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
                     },
-                    onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
-                        val origCh = currentChapterIndex
-                        val origBlk = listState.firstVisibleItemIndex
-                        val origOff = listState.firstVisibleItemScrollOffset
-                        val chIdx = table.chapterIndices.getOrNull(hitIdx) ?: 0
-                        val occIdx = table.occurrencesInChapter.getOrNull(hitIdx) ?: 0
-                        activeJumpSession = ReaderJumpSession(
-                            mode = ReaderJumpMode.SEARCH,
-                            query = cleanQ,
-                            targets = emptyList(),
-                            currentIndex = hitIdx,
-                            originChapterIndex = origCh,
-                            originBlockIndex = origBlk,
-                            originScrollOffsetPx = origOff,
-                            caseSensitive = caseSens,
-                            wholeWord = whole,
-                            searchHitTable = table,
-                            totalChapters = totalCh,
-                            searchChapterTitles = titles
-                        )
-                        recordCurrentPositionInHistory()
-                        activeJumpJob?.cancel()
-                        activeJumpJob = scope.launch {
-                            val (loaded, loc) = withContext(Dispatchers.Default) {
-                                val ch = activeSession.loadChapter(chIdx)
-                                val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
-                                    blocks = ch.blocks,
-                                    query = cleanQ,
-                                    targetOccurrenceInChapter = occIdx,
-                                    snippetFallback = "",
-                                    caseSensitive = caseSens,
-                                    wholeWord = whole
-                                )
-                                ch to found
-                            }
-                            val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                            listState.requestScrollToItem(destBlk, 0)
-                            currentChapterIndex = chIdx
-                            currentChapter = loaded
-                            pendingScrollToBottom = false
-                            pendingBlockScrollIndex = -1
-                            pendingBlockScrollOffset = 0
-                            val latest = activeJumpSession
-                            if (latest != null && latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == hitIdx) {
-                                activeJumpSession = latest.copy(
-                                    activeBlockIndex = destBlk,
-                                    activeMatchStart = loc?.startOffset ?: -1,
-                                    activeMatchEnd = loc?.endOffset ?: -1
-                                )
-                            }
-                            launch(Dispatchers.IO) {
-                                activeSession.prefetchAdjacent(chIdx)
-                                activeJumpSession?.targetAt(hitIdx + 1)?.chapterIndex?.let { nextCh ->
-                                    if (nextCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(nextCh) }
-                                }
-                                activeJumpSession?.targetAt(hitIdx - 1)?.chapterIndex?.let { prevCh ->
-                                    if (prevCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(prevCh) }
-                                }
-                            }
-                        }
-                    },
-                    onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
-                        val origCh = currentChapterIndex
-                        val origBlk = listState.firstVisibleItemIndex
-                        val origOff = listState.firstVisibleItemScrollOffset
-                        val targets = allMatches.map { m ->
-                            ReaderJumpTarget(
-                                chapterIndex = m.chapterIndex,
-                                blockIndex = 0,
-                                matchText = m.snippet,
-                                label = m.chapterTitle,
-                                occurrenceInChapter = m.matchOccurrenceInChapter
-                            )
-                        }
-                        val idx = allMatches.indexOfFirst {
-                            it.chapterIndex == match.chapterIndex &&
-                                it.matchOccurrenceInChapter == match.matchOccurrenceInChapter
-                        }.coerceAtLeast(0)
-                        activeJumpSession = ReaderJumpSession(
-                            mode = ReaderJumpMode.SEARCH,
-                            query = cleanQ,
-                            targets = targets,
-                            currentIndex = idx,
-                            originChapterIndex = origCh,
-                            originBlockIndex = origBlk,
-                            originScrollOffsetPx = origOff,
-                            caseSensitive = caseSens,
-                            wholeWord = whole
-                        )
-                        recordCurrentPositionInHistory()
-                        activeJumpJob?.cancel()
-                        activeJumpJob = scope.launch {
-                            val (loaded, loc) = withContext(Dispatchers.Default) {
-                                val ch = activeSession.loadChapter(match.chapterIndex)
-                                val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
-                                    blocks = ch.blocks,
-                                    query = cleanQ,
-                                    targetOccurrenceInChapter = match.matchOccurrenceInChapter,
-                                    snippetFallback = match.snippet,
-                                    caseSensitive = caseSens,
-                                    wholeWord = whole
-                                )
-                                ch to found
-                            }
-                            val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                            listState.requestScrollToItem(destBlk, 0)
-                            currentChapterIndex = match.chapterIndex
-                            currentChapter = loaded
-                            pendingScrollToBottom = false
-                            pendingBlockScrollIndex = -1
-                            pendingBlockScrollOffset = 0
-                            val latest = activeJumpSession
-                            if (latest != null && latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == idx) {
-                                activeJumpSession = latest.copy(
-                                    activeBlockIndex = destBlk,
-                                    activeMatchStart = loc?.startOffset ?: -1,
-                                    activeMatchEnd = loc?.endOffset ?: -1
-                                )
-                            }
-                            launch(Dispatchers.IO) {
-                                activeSession.prefetchAdjacent(match.chapterIndex)
-                                targets.getOrNull(idx + 1)?.chapterIndex?.let { nextCh ->
-                                    if (nextCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(nextCh) }
-                                }
-                                targets.getOrNull(idx - 1)?.chapterIndex?.let { prevCh ->
-                                    if (prevCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(prevCh) }
-                                }
-                            }
-                        }
-                    },
-                    onJumpToBookmarkWithContext = { bm, allBm ->
-                        val origCh = currentChapterIndex
-                        val origBlk = listState.firstVisibleItemIndex
-                        val origOff = listState.firstVisibleItemScrollOffset
-                        val targets = allBm.map { b ->
-                            ReaderJumpTarget(
-                                chapterIndex = b.chapterIndex,
-                                blockIndex = b.blockIndex,
-                                scrollOffsetPx = b.scrollOffsetPx,
-                                matchText = b.snippet,
-                                label = b.chapterTitle,
-                                bookmarkId = b.id
-                            )
-                        }
-                        val idx = allBm.indexOfFirst { it.id == bm.id }.coerceAtLeast(0)
-                        activeJumpSession = ReaderJumpSession(
-                            mode = ReaderJumpMode.BOOKMARKS,
-                            query = "",
-                            targets = targets,
-                            currentIndex = idx,
-                            originChapterIndex = origCh,
-                            originBlockIndex = origBlk,
-                            originScrollOffsetPx = origOff
-                        )
-                        jumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx) { chIdx, blkIdx, _, _, title ->
-                            val cur = activeJumpSession
-                            if (cur != null && cur.mode == ReaderJumpMode.BOOKMARKS && idx in cur.targets.indices) {
-                                val updated = cur.targets.toMutableList()
-                                updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx)
-                                activeJumpSession = cur.copy(targets = updated)
-                            }
-                            repository.insertReaderBookmark(bm.copy(chapterIndex = chIdx, blockIndex = blkIdx, chapterTitle = title))
-                        }
-                    },
-                    onJumpToHighlightWithContext = { hl, allItems, isNotes ->
-                        val origCh = currentChapterIndex
-                        val origBlk = listState.firstVisibleItemIndex
-                        val origOff = listState.firstVisibleItemScrollOffset
-                        val targets = allItems.map { h ->
-                            ReaderJumpTarget(
-                                chapterIndex = h.chapterIndex,
-                                blockIndex = h.blockIndex,
-                                scrollOffsetPx = 0,
-                                matchText = h.selectedText,
-                                label = h.chapterTitle,
-                                highlightId = h.id,
-                                startOffset = h.startOffset,
-                                endOffset = h.endOffset
-                            )
-                        }
-                        val idx = allItems.indexOfFirst { it.id == hl.id }.coerceAtLeast(0)
-                        val mode = if (isNotes) ReaderJumpMode.NOTES else ReaderJumpMode.HIGHLIGHTS
-                        activeJumpSession = ReaderJumpSession(
-                            mode = mode,
-                            query = "",
-                            targets = targets,
-                            currentIndex = idx,
-                            originChapterIndex = origCh,
-                            originBlockIndex = origBlk,
-                            originScrollOffsetPx = origOff
-                        )
-                        jumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0) { chIdx, blkIdx, sOff, eOff, title ->
-                            val cur = activeJumpSession
-                            if (cur != null && cur.mode == mode && idx in cur.targets.indices) {
-                                val updated = cur.targets.toMutableList()
-                                updated[idx] = updated[idx].copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff)
-                                activeJumpSession = cur.copy(targets = updated)
-                            }
-                            repository.upsertReaderHighlight(
-                                hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
-                            )
-                        }
-                    },
+                    onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
+                    onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
+                    onToggleBookmark = { toggleBookmarkAtCurrentPosition() },
+                    onOpenDetails = onOpenDetails,
+                    onOpenReaderSettings = onOpenReaderSettings,
+                    onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
                     onBack = onBack,
-                    ttsFilterCount = ttsFilterRules.size,
+                    ttsController = ttsController,
+                    ttsState = ttsState,
+                    showTtsControls = showTtsControls,
+                    onShowTtsControlsChange = { showTtsControls = it },
+                    isTtsScreenLocked = isTtsScreenLocked,
+                    onIsTtsScreenLockedChange = { isTtsScreenLocked = it },
+                    isTtsFingerScrubbing = isTtsFingerScrubbing,
+                    onIsTtsFingerScrubbingChange = { isTtsFingerScrubbing = it },
+                    onTtsScrubEdgePosChange = { ttsScrubEdgeRootPos = it },
                     showTtsVoicePicker = showTtsVoicePicker,
                     onShowTtsVoicePickerChange = { showTtsVoicePicker = it },
                     showTtsOptions = showTtsOptions,
@@ -1555,23 +1071,10 @@ fun OmniReaderScreen(
                     onShowTtsCharFiltersChange = { showTtsCharFilters = it },
                     showTtsConfirmDialog = showTtsConfirmDialog,
                     onShowTtsConfirmDialogChange = { showTtsConfirmDialog = it },
-                    onConfirmStartTts = {
-                        showOverlay = false
-                        showTtsControls = false
-                        isTtsScreenLocked = false
-                        ttsController.startFromBlock(
-                            blocks = blocks,
-                            startBlockIndex = listState.firstVisibleItemIndex,
-                            initialSettings = liveReaderSettings,
-                            replaceRules = compiledReplaceRules,
-                            ttsFilters = compiledTtsFilters
-                        )
-                    },
-                    previewVoiceShortName = ttsState.previewVoiceShortName,
-                    isPreviewLoading = ttsState.isPreviewLoading,
-                    onPreviewTtsVoice = { voiceShortName -> ttsController.previewEdgeVoice(voiceShortName) },
-                    onStopPreviewTtsVoice = { ttsController.stopPreview() },
-                    onOpenSystemTtsSettings = { openAndroidTtsSettings(context) }
+                    prefManager = prefManager,
+                    repository = repository,
+                    haptic = haptic,
+                    densityLocal = densityLocal
                 )
             }
         }
