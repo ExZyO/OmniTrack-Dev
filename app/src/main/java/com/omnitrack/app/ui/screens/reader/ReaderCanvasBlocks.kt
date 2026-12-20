@@ -1186,7 +1186,9 @@ object ReaderSelectionHandleMath {
         if (preferForward) {
             while (idx < text.length && isZeroWidthOrSoftHyphen(text[idx])) idx++
         } else {
-            while (idx > 0 && idx < text.length && isZeroWidthOrSoftHyphen(text[idx])) idx--
+            // Retreat onto the start of the invisible run (e.g. "foo\u200B\u00ADbar" @ 4 -> 3)
+            // without chopping off the preceding visible character ("foo").
+            while (idx > 0 && idx < text.length && isZeroWidthOrSoftHyphen(text[idx]) && isZeroWidthOrSoftHyphen(text[idx - 1])) idx--
         }
         if (idx in 1 until text.length && text[idx].isLowSurrogate() && text[idx - 1].isHighSurrogate()) {
             idx = if (preferForward) (idx + 1).coerceAtMost(text.length) else (idx - 1).coerceAtLeast(0)
