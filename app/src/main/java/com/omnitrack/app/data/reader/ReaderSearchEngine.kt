@@ -36,7 +36,9 @@ data class ReaderSearchMatch(
     val matchStartInSnippet: Int,
     val matchEndInSnippet: Int,
     val progressPercent: Float,
-    val isAhead: Boolean
+    val isAhead: Boolean,
+    val matchOccurrenceInChapter: Int = 0,
+    val charStartInChapter: Int = 0
 )
 
 /**
@@ -53,7 +55,7 @@ object ReaderSearchEngine {
         direction: ReaderSearchDirection,
         caseSensitive: Boolean = false,
         wholeWord: Boolean = false,
-        maxResults: Int = 250,
+        maxResults: Int = 50_000,
         isCancelled: () -> Boolean = { false }
     ): List<ReaderSearchMatch> {
         val cleanQuery = normalizeForSearch(query.trim())
@@ -66,37 +68,76 @@ object ReaderSearchEngine {
             Regex("""(?<![\p{L}\p{N}_])$escaped(?![\p{L}\p{N}_])""", opts)
         } else null
 
-        val matches = ArrayList<ReaderSearchMatch>(minOf(maxResults, 64))
+        val matches = ArrayList<ReaderSearchMatch>(minOf(maxResults, 256))
 
-        fun scanBlock(ch: SearchableChapter, blk: SearchableChapterBlock, isAhead: Boolean) {
-            if (matches.size >= maxResults || isCancelled()) return
+        fun scanBlockInto(
+            ch: SearchableChapter,
+            blk: SearchableChapterBlock,
+            isAhead: Boolean,
+            out: MutableList<ReaderSearchMatch>,
+            occurrenceStart: Int,
+            emitLimit: Int
+        ): Int {
+            var occ = occurrenceStart
             val text = blk.text
-            if (text.length < cleanQuery.length) return
+            if (text.length < cleanQuery.length || isCancelled()) return occ
             val normalizedText = blk.normalized(::normalizeForSearch)
 
             if (regex != null) {
                 for (m in regex.findAll(normalizedText)) {
-                    if (matches.size >= maxResults || isCancelled()) break
-                    matches.add(buildMatch(ch, blk, m.range.first, m.range.last + 1, totalChapters, isAhead))
+                    if (isCancelled()) break
+                    if (out.size < emitLimit) {
+                        out.add(
+                            buildMatch(
+                                chapter = ch,
+                                block = blk,
+                                start = m.range.first,
+                                end = m.range.last + 1,
+                                totalChapters = totalChapters,
+                                isAhead = isAhead,
+                                occurrenceInChapter = occ,
+                                charStartInChapter = m.range.first
+                            )
+                        )
+                    }
+                    occ++
+                    if (out.size >= emitLimit) break
                 }
             } else {
                 var fromIdx = 0
-                while (fromIdx <= normalizedText.length - cleanQuery.length && matches.size < maxResults && !isCancelled()) {
+                while (fromIdx <= normalizedText.length - cleanQuery.length && !isCancelled()) {
                     val found = normalizedText.indexOf(cleanQuery, startIndex = fromIdx, ignoreCase = !caseSensitive)
                     if (found < 0) break
-                    matches.add(buildMatch(ch, blk, found, found + cleanQuery.length, totalChapters, isAhead))
+                    if (out.size < emitLimit) {
+                        out.add(
+                            buildMatch(
+                                chapter = ch,
+                                block = blk,
+                                start = found,
+                                end = found + cleanQuery.length,
+                                totalChapters = totalChapters,
+                                isAhead = isAhead,
+                                occurrenceInChapter = occ,
+                                charStartInChapter = found
+                            )
+                        )
+                    }
+                    occ++
+                    if (out.size >= emitLimit) break
                     fromIdx = found + cleanQuery.length.coerceAtLeast(1)
                 }
             }
+            return occ
         }
 
         when (direction) {
             ReaderSearchDirection.ALL -> {
                 for (ch in chapters) {
                     if (matches.size >= maxResults || isCancelled()) break
+                    var chOcc = 0
                     for (blk in ch.blocks) {
                         if (matches.size >= maxResults || isCancelled()) break
-                        scanBlock(ch, blk, isAhead = ch.chapterIndex >= currentChapterIndex)
+                        chOcc = scanBlockInto(ch, blk, isAhead = ch.chapterIndex >= currentChapterIndex, out = matches, occurrenceStart = chOcc, emitLimit = maxResults)
                     }
                 }
             }
@@ -104,10 +145,16 @@ object ReaderSearchEngine {
                 for (ch in chapters) {
                     if (matches.size >= maxResults || isCancelled()) break
                     if (ch.chapterIndex < currentChapterIndex) continue
+                    var chOcc = 0
                     for (blk in ch.blocks) {
                         if (matches.size >= maxResults || isCancelled()) break
-                        if (ch.chapterIndex == currentChapterIndex && blk.blockIndex < currentBlockIndex) continue
-                        scanBlock(ch, blk, isAhead = true)
+                        if (ch.chapterIndex == currentChapterIndex && blk.blockIndex < currentBlockIndex) {
+                            // Count skipped occurrences so matchOccurrenceInChapter stays 0-based for the full chapter
+                            val skipped = ArrayList<ReaderSearchMatch>(4)
+                            chOcc = scanBlockInto(ch, blk, isAhead = false, out = skipped, occurrenceStart = chOcc, emitLimit = Int.MAX_VALUE)
+                            continue
+                        }
+                        chOcc = scanBlockInto(ch, blk, isAhead = true, out = matches, occurrenceStart = chOcc, emitLimit = maxResults)
                     }
                 }
             }
@@ -116,11 +163,16 @@ object ReaderSearchEngine {
                     if (matches.size >= maxResults || isCancelled()) break
                     val ch = chapters[i]
                     if (ch.chapterIndex > currentChapterIndex) continue
-                    for (j in ch.blocks.indices.reversed()) {
-                        if (matches.size >= maxResults || isCancelled()) break
-                        val blk = ch.blocks[j]
+                    val chapterMatches = ArrayList<ReaderSearchMatch>()
+                    var chOcc = 0
+                    for (blk in ch.blocks) {
+                        if (isCancelled()) break
                         if (ch.chapterIndex == currentChapterIndex && blk.blockIndex > currentBlockIndex) continue
-                        scanBlock(ch, blk, isAhead = false)
+                        chOcc = scanBlockInto(ch, blk, isAhead = false, out = chapterMatches, occurrenceStart = chOcc, emitLimit = maxResults)
+                    }
+                    for (k in chapterMatches.indices.reversed()) {
+                        if (matches.size >= maxResults) break
+                        matches.add(chapterMatches[k])
                     }
                 }
             }
@@ -135,7 +187,9 @@ object ReaderSearchEngine {
         start: Int,
         end: Int,
         totalChapters: Int,
-        isAhead: Boolean
+        isAhead: Boolean,
+        occurrenceInChapter: Int,
+        charStartInChapter: Int
     ): ReaderSearchMatch {
         val text = block.text
         val ctxStart = (start - 48).coerceAtLeast(0)
@@ -155,11 +209,13 @@ object ReaderSearchEngine {
             matchStartInSnippet = hlStart,
             matchEndInSnippet = hlEnd,
             progressPercent = pct,
-            isAhead = isAhead
+            isAhead = isAhead,
+            matchOccurrenceInChapter = occurrenceInChapter,
+            charStartInChapter = charStartInChapter
         )
     }
 
-    private fun normalizeForSearch(input: String): String {
+    internal fun normalizeForSearch(input: String): String {
         var needsCopy = false
         for (i in input.indices) {
             val c = input[i]

@@ -42,7 +42,11 @@ data class ReaderJumpTarget(
     val blockIndex: Int,
     val scrollOffsetPx: Int = 0,
     val matchText: String = "",
-    val label: String = ""
+    val label: String = "",
+    val occurrenceInChapter: Int = -1,
+    val highlightId: Long = 0L,
+    val startOffset: Int = -1,
+    val endOffset: Int = -1
 )
 
 data class ReaderJumpSession(
@@ -52,7 +56,12 @@ data class ReaderJumpSession(
     val currentIndex: Int,
     val originChapterIndex: Int,
     val originBlockIndex: Int,
-    val originScrollOffsetPx: Int
+    val originScrollOffsetPx: Int,
+    val caseSensitive: Boolean = false,
+    val wholeWord: Boolean = false,
+    val activeBlockIndex: Int = -1,
+    val activeMatchStart: Int = -1,
+    val activeMatchEnd: Int = -1
 )
 
 /**

@@ -435,6 +435,17 @@ fun OmniReaderScreen(
         selectionRegistry.clear()
     }
 
+    // Heal any previously imported Moon+ notes that still hold raw <img src="..."> markup
+    LaunchedEffect(epubUri) {
+        runCatching {
+            com.omnitrack.app.data.reader.ReaderBackupImporter.healExistingInlineNoteImages(
+                context = context,
+                repository = repository,
+                epubUri = epubUri
+            )
+        }
+    }
+
     // Clear jump flash indicator after 1.6s
     LaunchedEffect(flashJumpBlock) {
         if (flashJumpBlock != null) {
@@ -524,7 +535,10 @@ fun OmniReaderScreen(
     fun navigateToTocNode(node: EpubTocNode) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
-        val safeIdx = node.chapterIndex.coerceIn(0, s.chapters.lastIndex)
+        val resolvedFromHref = if (node.chapterIndex == 0 && node.href.isNotBlank()) {
+            s.resolveChapterIndexByHref(node.href)
+        } else null
+        val safeIdx = (resolvedFromHref ?: node.chapterIndex).coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
         activeJumpJob?.cancel()
         activeJumpJob = scope.launch {
@@ -1224,7 +1238,16 @@ fun OmniReaderScreen(
                             }
                         }
                 ) {
-                    val activeSearchQuery = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }?.query
+                    val activeSearchSession = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }
+                    val activeSearchQuery = activeSearchSession?.query
+                    val activeSearchCaseSens = activeSearchSession?.caseSensitive ?: false
+                    val activeSearchWholeWord = activeSearchSession?.wholeWord ?: false
+                    val activeSearchBlockIdx = activeSearchSession?.activeBlockIndex ?: -1
+                    val activeSearchPrimary = activeSearchSession?.let { s ->
+                        if (s.activeMatchStart >= 0 && s.activeMatchEnd > s.activeMatchStart) {
+                            s.activeMatchStart until s.activeMatchEnd
+                        } else null
+                    }
                     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                         LazyColumn(
                             state = listState,
@@ -1272,8 +1295,12 @@ fun OmniReaderScreen(
                                         activeSelection = activeSelection,
                                         selectionRegistry = selectionRegistry,
                                         activeSearchHighlightQuery = activeSearchQuery,
+                                        activeSearchCaseSensitive = activeSearchCaseSens,
+                                        activeSearchWholeWord = activeSearchWholeWord,
+                                        activeSearchPrimaryRange = if (activeSearchBlockIdx == idx) activeSearchPrimary else null,
                                         allBlocks = blocks,
-                                        isJumpFlashTarget = flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
+                                        isJumpFlashTarget = activeSearchSession == null &&
+                                            flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
                                         onLongPressDragStateChange = { dragging, rootPos ->
                                             isLongPressDraggingSelection = dragging
                                             longPressDragRootPos = rootPos
@@ -1379,27 +1406,142 @@ fun OmniReaderScreen(
                     // Persistent Bottom Jump Navigator Bar (Search / Bookmarks / Highlights / Notes)
                     val jumpSes = activeJumpSession
                     if (jumpSes != null) {
+                        fun prefetchAroundJumpIndex(ses: ReaderJumpSession, centerIdx: Int) {
+                            val s = activeSession
+                            val adjChapters = buildSet {
+                                ses.targets.getOrNull(centerIdx + 1)?.chapterIndex?.let { add(it) }
+                                ses.targets.getOrNull(centerIdx - 1)?.chapterIndex?.let { add(it) }
+                            }
+                            if (adjChapters.isNotEmpty()) {
+                                scope.launch(Dispatchers.IO) {
+                                    adjChapters.forEach { chIdx ->
+                                        if (chIdx in s.chapters.indices) runCatching { s.loadChapter(chIdx) }
+                                    }
+                                }
+                            }
+                        }
                         fun stepJumpTo(nextIdx: Int) {
-                            val target = jumpSes.targets.getOrNull(nextIdx) ?: return
-                            activeJumpSession = jumpSes.copy(currentIndex = nextIdx)
-                            val matchQuery = if (jumpSes.mode == ReaderJumpMode.SEARCH && jumpSes.query.isNotBlank()) {
-                                jumpSes.query
-                            } else {
-                                target.matchText
+                            val curSes = activeJumpSession ?: return
+                            val target = curSes.targets.getOrNull(nextIdx) ?: return
+                            if (curSes.mode == ReaderJumpMode.SEARCH && curSes.query.isNotBlank()) {
+                                val s = activeSession
+                                activeJumpJob?.cancel()
+                                // 0ms fast-path when stepping inside the currently open chapter
+                                val activeCh = currentChapter
+                                if (target.chapterIndex == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
+                                    val loc = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+                                        blocks = activeCh.blocks,
+                                        query = curSes.query,
+                                        targetOccurrenceInChapter = target.occurrenceInChapter.coerceAtLeast(0),
+                                        snippetFallback = target.matchText,
+                                        caseSensitive = curSes.caseSensitive,
+                                        wholeWord = curSes.wholeWord
+                                    )
+                                    val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, activeCh.blocks.lastIndex)
+                                    activeJumpSession = curSes.copy(
+                                        currentIndex = nextIdx,
+                                        activeBlockIndex = destBlk,
+                                        activeMatchStart = loc?.startOffset ?: -1,
+                                        activeMatchEnd = loc?.endOffset ?: -1
+                                    )
+                                    activeJumpJob = scope.launch { listState.scrollToItem(destBlk, 0) }
+                                    prefetchAroundJumpIndex(curSes, nextIdx)
+                                    return
+                                }
+                                activeJumpSession = curSes.copy(currentIndex = nextIdx)
+                                activeJumpJob = scope.launch {
+                                    val (loaded, loc) = withContext(Dispatchers.Default) {
+                                        val ch = s.loadChapter(target.chapterIndex)
+                                        val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+                                            blocks = ch.blocks,
+                                            query = curSes.query,
+                                            targetOccurrenceInChapter = target.occurrenceInChapter.coerceAtLeast(0),
+                                            snippetFallback = target.matchText,
+                                            caseSensitive = curSes.caseSensitive,
+                                            wholeWord = curSes.wholeWord
+                                        )
+                                        ch to found
+                                    }
+                                    val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                                    currentChapterIndex = target.chapterIndex
+                                    currentChapter = loaded
+                                    pendingScrollToBottom = false
+                                    pendingBlockScrollIndex = destBlk
+                                    pendingBlockScrollOffset = 0
+                                    scrollTriggerNonce++
+                                    val latest = activeJumpSession ?: curSes
+                                    if (latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == nextIdx) {
+                                        activeJumpSession = latest.copy(
+                                            activeBlockIndex = destBlk,
+                                            activeMatchStart = loc?.startOffset ?: -1,
+                                            activeMatchEnd = loc?.endOffset ?: -1
+                                        )
+                                    }
+                                    prefetchAroundJumpIndex(latest, nextIdx)
+                                }
+                                return
+                            }
+
+                            // Bookmarks / Highlights / Notes: preserve exact verified block when available
+                            activeJumpSession = curSes.copy(currentIndex = nextIdx)
+                            val activeCh = currentChapter
+                            if (target.chapterIndex == currentChapterIndex &&
+                                activeCh != null &&
+                                activeCh.blocks.isNotEmpty() &&
+                                (target.blockIndex > 0 || target.startOffset > 0)
+                            ) {
+                                val safeBlk = target.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
+                                val blockText = when (val b = activeCh.blocks[safeBlk]) {
+                                    is EpubBlock.Paragraph -> b.text
+                                    is EpubBlock.Heading -> b.text
+                                    is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
+                                    else -> ""
+                                }
+                                val normProbe = ReaderAnnotationLocator.normalizeForProbeMatch(target.matchText).take(16)
+                                val normBlk = ReaderAnnotationLocator.normalizeForProbeMatch(blockText)
+                                if (normProbe.length < 3 || normBlk.contains(normProbe, ignoreCase = true)) {
+                                    activeJumpJob?.cancel()
+                                    flashJumpBlock = null
+                                    activeJumpJob = scope.launch {
+                                        listState.scrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                                        flashJumpBlock = target.chapterIndex to safeBlk
+                                    }
+                                    prefetchAroundJumpIndex(curSes, nextIdx)
+                                    return
+                                }
                             }
                             jumpToAnnotationAndRepair(
                                 chapterIdx = target.chapterIndex,
                                 blockIdx = target.blockIndex,
-                                matchText = matchQuery,
+                                matchText = target.matchText,
                                 scrollOffsetPx = target.scrollOffsetPx
-                            ) { rCh, rBlk, _, _, _ ->
+                            ) { rCh, rBlk, sOff, eOff, rTitle ->
                                 val cur = activeJumpSession ?: return@jumpToAnnotationAndRepair
-                                if (cur.mode == jumpSes.mode && nextIdx in cur.targets.indices) {
+                                if (cur.mode == curSes.mode && nextIdx in cur.targets.indices) {
                                     val updatedTargets = cur.targets.toMutableList()
-                                    updatedTargets[nextIdx] = updatedTargets[nextIdx].copy(chapterIndex = rCh, blockIndex = rBlk)
+                                    updatedTargets[nextIdx] = updatedTargets[nextIdx].copy(
+                                        chapterIndex = rCh,
+                                        blockIndex = rBlk,
+                                        startOffset = sOff,
+                                        endOffset = eOff
+                                    )
                                     activeJumpSession = cur.copy(targets = updatedTargets)
                                 }
+                                if (target.highlightId > 0L) {
+                                    highlights.firstOrNull { it.id == target.highlightId }?.let { orig ->
+                                        repository.upsertReaderHighlight(
+                                            orig.copy(
+                                                chapterIndex = rCh,
+                                                blockIndex = rBlk,
+                                                startOffset = sOff,
+                                                endOffset = eOff,
+                                                chapterTitle = rTitle
+                                            )
+                                        )
+                                    }
+                                }
                             }
+                            prefetchAroundJumpIndex(curSes, nextIdx)
                         }
                         ReaderJumpNavigatorBar(
                             session = jumpSes,
@@ -1605,7 +1747,7 @@ fun OmniReaderScreen(
                     onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
                         jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
                     },
-                    onJumpToSearchMatchWithContext = { match, allMatches, cleanQ ->
+                    onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
                         val origCh = currentChapterIndex
                         val origBlk = listState.firstVisibleItemIndex
                         val origOff = listState.firstVisibleItemScrollOffset
@@ -1614,11 +1756,13 @@ fun OmniReaderScreen(
                                 chapterIndex = m.chapterIndex,
                                 blockIndex = 0,
                                 matchText = m.snippet,
-                                label = m.chapterTitle
+                                label = m.chapterTitle,
+                                occurrenceInChapter = m.matchOccurrenceInChapter
                             )
                         }
                         val idx = allMatches.indexOfFirst {
-                            it.chapterIndex == match.chapterIndex && it.snippet == match.snippet
+                            it.chapterIndex == match.chapterIndex &&
+                                it.matchOccurrenceInChapter == match.matchOccurrenceInChapter
                         }.coerceAtLeast(0)
                         activeJumpSession = ReaderJumpSession(
                             mode = ReaderJumpMode.SEARCH,
@@ -1627,21 +1771,49 @@ fun OmniReaderScreen(
                             currentIndex = idx,
                             originChapterIndex = origCh,
                             originBlockIndex = origBlk,
-                            originScrollOffsetPx = origOff
+                            originScrollOffsetPx = origOff,
+                            caseSensitive = caseSens,
+                            wholeWord = whole
                         )
                         recordCurrentPositionInHistory()
-                        scope.launch {
+                        activeJumpJob?.cancel()
+                        activeJumpJob = scope.launch {
                             val (loaded, loc) = withContext(Dispatchers.Default) {
                                 val ch = activeSession.loadChapter(match.chapterIndex)
-                                ch to ReaderAnnotationLocator.locateInBlocks(ch.blocks, cleanQ.ifBlank { match.snippet })
+                                val found = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+                                    blocks = ch.blocks,
+                                    query = cleanQ,
+                                    targetOccurrenceInChapter = match.matchOccurrenceInChapter,
+                                    snippetFallback = match.snippet,
+                                    caseSensitive = caseSens,
+                                    wholeWord = whole
+                                )
+                                ch to found
                             }
+                            val destBlk = (loc?.blockIndex ?: 0).coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
                             currentChapterIndex = match.chapterIndex
                             currentChapter = loaded
-                            pendingBlockScrollIndex = loc?.blockIndex ?: 0
+                            pendingScrollToBottom = false
+                            pendingBlockScrollIndex = destBlk
                             pendingBlockScrollOffset = 0
-                            flashJumpBlock = match.chapterIndex to (loc?.blockIndex ?: 0)
                             scrollTriggerNonce++
-                            launch(Dispatchers.IO) { activeSession.prefetchAdjacent(match.chapterIndex) }
+                            val latest = activeJumpSession
+                            if (latest != null && latest.mode == ReaderJumpMode.SEARCH && latest.currentIndex == idx) {
+                                activeJumpSession = latest.copy(
+                                    activeBlockIndex = destBlk,
+                                    activeMatchStart = loc?.startOffset ?: -1,
+                                    activeMatchEnd = loc?.endOffset ?: -1
+                                )
+                            }
+                            launch(Dispatchers.IO) {
+                                activeSession.prefetchAdjacent(match.chapterIndex)
+                                targets.getOrNull(idx + 1)?.chapterIndex?.let { nextCh ->
+                                    if (nextCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(nextCh) }
+                                }
+                                targets.getOrNull(idx - 1)?.chapterIndex?.let { prevCh ->
+                                    if (prevCh in activeSession.chapters.indices) runCatching { activeSession.loadChapter(prevCh) }
+                                }
+                            }
                         }
                     },
                     onJumpToBookmarkWithContext = { bm, allBm ->
@@ -1670,7 +1842,16 @@ fun OmniReaderScreen(
                         val origBlk = listState.firstVisibleItemIndex
                         val origOff = listState.firstVisibleItemScrollOffset
                         val targets = allItems.map { h ->
-                            ReaderJumpTarget(h.chapterIndex, h.blockIndex, 0, h.selectedText, h.chapterTitle)
+                            ReaderJumpTarget(
+                                chapterIndex = h.chapterIndex,
+                                blockIndex = h.blockIndex,
+                                scrollOffsetPx = 0,
+                                matchText = h.selectedText,
+                                label = h.chapterTitle,
+                                highlightId = h.id,
+                                startOffset = h.startOffset,
+                                endOffset = h.endOffset
+                            )
                         }
                         val idx = allItems.indexOfFirst { it.id == hl.id }.coerceAtLeast(0)
                         activeJumpSession = ReaderJumpSession(

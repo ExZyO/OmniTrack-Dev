@@ -205,17 +205,36 @@ fun ReaderNavigationScreen(
         exportHtmlLauncher.launch(fileName)
     }
 
-    val filteredBookmarks = remember(bookmarks, bookmarkSearch, isReversed) {
+    val uniqueBookmarks = remember(bookmarks) {
+        val seen = HashSet<String>(bookmarks.size * 2)
+        bookmarks.filter { bm ->
+            seen.add("${bm.chapterIndex}|${bm.blockIndex}|${bm.snippet.trim().lowercase()}")
+        }
+    }
+
+    val filteredBookmarks = remember(uniqueBookmarks, bookmarkSearch, isReversed) {
         val q = bookmarkSearch.trim()
-        val list = if (q.isEmpty()) bookmarks else bookmarks.filter { bm ->
+        val list = if (q.isEmpty()) uniqueBookmarks else uniqueBookmarks.filter { bm ->
             bm.chapterTitle.contains(q, ignoreCase = true) || bm.snippet.contains(q, ignoreCase = true)
         }
         if (isReversed) list.reversed() else list
     }
 
-    val filteredHighlights = remember(highlights, highlightSearch, isReversed) {
+    val uniqueHighlights = remember(highlights) {
+        val seen = LinkedHashMap<String, ReaderHighlightEntity>(highlights.size)
+        for (hl in highlights) {
+            val k = "${hl.chapterIndex}|${hl.selectedText.trim().lowercase()}|${hl.noteText.orEmpty().trim().lowercase()}|${hl.imagePath.orEmpty()}"
+            val existing = seen[k]
+            if (existing == null || (existing.imagePath.isNullOrBlank() && !hl.imagePath.isNullOrBlank())) {
+                seen[k] = hl
+            }
+        }
+        seen.values.toList()
+    }
+
+    val filteredHighlights = remember(uniqueHighlights, highlightSearch, isReversed) {
         val q = highlightSearch.trim()
-        val list = if (q.isEmpty()) highlights else highlights.filter { hl ->
+        val list = if (q.isEmpty()) uniqueHighlights else uniqueHighlights.filter { hl ->
             hl.selectedText.contains(q, ignoreCase = true) ||
                 hl.noteText?.contains(q, ignoreCase = true) == true ||
                 hl.chapterTitle.contains(q, ignoreCase = true)
@@ -223,8 +242,8 @@ fun ReaderNavigationScreen(
         if (isReversed) list.reversed() else list
     }
 
-    val allNotes = remember(highlights) {
-        highlights.filter { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() }
+    val allNotes = remember(uniqueHighlights) {
+        uniqueHighlights.filter { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() }
     }
 
     val filteredNotes = remember(allNotes, noteSearch, isReversed) {

@@ -90,7 +90,82 @@ object ExternalAppLauncher {
     fun findInstalledMoonReaderPackage(context: Context): String? =
         MOON_READER_PACKAGES.firstOrNull { isPackageInstalled(context, it) }
 
-    fun primaryLaunchAction(context: Context, item: MediaItemEntity): LaunchAction? {
+    data class ResolvedDetailLaunch(
+        val action: LaunchAction,
+        val bestLocalEpub: LocalEpubFileEntity?,
+        val primaryLocalEpubUri: String?,
+        val isBuiltInEpubLaunch: Boolean
+    )
+
+    fun isReadableBookType(mediaType: MediaType): Boolean =
+        mediaType == MediaType.BOOK || mediaType == MediaType.NOVEL || mediaType == MediaType.FANFICTION
+
+    /**
+     * Single source of truth for whether a Details page (or sibling swipe preview) shows a
+     * primary Read / Watch action button. Guarantees:
+     * - Non-book types (Show, Movie, Anime, Game, Comic, etc.) NEVER show a Read button.
+     * - Books/Novels/Fanfiction NEVER show a Read button unless an EPUB is attached to that item.
+     */
+    fun resolveDetailLaunchAction(
+        context: Context,
+        item: MediaItemEntity,
+        localEpubFiles: List<LocalEpubFileEntity>,
+        watchedVolumes: Set<Int> = emptySet(),
+        useBuiltInReaderByDefault: Boolean,
+        showExternalLaunchButton: Boolean
+    ): ResolvedDetailLaunch? {
+        val isBookType = isReadableBookType(item.mediaType)
+        val epubsForItem = if (isBookType) localEpubFiles.filter { it.mediaId == item.id } else emptyList()
+        val bestEpub = if (isBookType) {
+            selectBestLocalEpub(epubsForItem, watchedVolumes, preferredUri = item.localEpubUri)
+        } else null
+        val primaryUri = if (isBookType) {
+            bestEpub?.uri ?: item.localEpubUri?.takeIf { it.isNotBlank() }
+        } else null
+        val hasAttachedEpub = !primaryUri.isNullOrBlank()
+        val isBuiltIn = isBookType && hasAttachedEpub && useBuiltInReaderByDefault
+
+        if (isBuiltIn) {
+            val volLabel = if (epubsForItem.size > 1) {
+                bestEpub?.volumeLabel?.takeIf { it.isNotBlank() }
+                    ?: bestEpub?.volumeNumber?.let { "Vol. $it" }
+            } else null
+            return ResolvedDetailLaunch(
+                action = LaunchAction(
+                    label = if (volLabel != null) "Read $volLabel" else "Read",
+                    kind = LaunchKind.EPUB_CHOOSER
+                ),
+                bestLocalEpub = bestEpub,
+                primaryLocalEpubUri = primaryUri,
+                isBuiltInEpubLaunch = true
+            )
+        }
+        if (!showExternalLaunchButton) return null
+        val base = primaryLaunchAction(context, item, hasAttachedEpub = hasAttachedEpub) ?: return null
+        val labeled = if (isBookType &&
+            (base.kind == LaunchKind.MOON_READER || base.kind == LaunchKind.EPUB_CHOOSER) &&
+            epubsForItem.size > 1
+        ) {
+            val volLabel = bestEpub?.volumeLabel?.takeIf { it.isNotBlank() }
+                ?: bestEpub?.volumeNumber?.let { "Vol. $it" }
+            if (volLabel != null) {
+                val suffix = if (base.kind == LaunchKind.MOON_READER) "in Moon+ Reader" else ""
+                base.copy(label = "Read $volLabel $suffix".trim())
+            } else base
+        } else base
+        return ResolvedDetailLaunch(
+            action = labeled,
+            bestLocalEpub = bestEpub,
+            primaryLocalEpubUri = primaryUri,
+            isBuiltInEpubLaunch = false
+        )
+    }
+
+    fun primaryLaunchAction(
+        context: Context,
+        item: MediaItemEntity,
+        hasAttachedEpub: Boolean = !item.localEpubUri.isNullOrBlank()
+    ): LaunchAction? {
         return when (item.mediaType) {
             MediaType.MOVIE, MediaType.SHOW, MediaType.ANIME -> {
                 if (findInstalledNuvioPackage(context) != null) {
@@ -102,23 +177,14 @@ object ExternalAppLauncher {
                     LaunchAction("Read in Chimanew", LaunchKind.CHIMANEW)
                 } else null
             }
-            MediaType.NOVEL, MediaType.BOOK -> {
-                when {
-                    findInstalledMoonReaderPackage(context) != null ->
-                        LaunchAction("Read in Moon+ Reader", LaunchKind.MOON_READER)
-                    !item.localEpubUri.isNullOrBlank() ->
-                        LaunchAction("Open EPUB", LaunchKind.EPUB_CHOOSER)
-                    else -> null
+            MediaType.NOVEL, MediaType.BOOK, MediaType.FANFICTION -> {
+                if (!hasAttachedEpub) {
+                    null
+                } else if (findInstalledMoonReaderPackage(context) != null) {
+                    LaunchAction("Read in Moon+ Reader", LaunchKind.MOON_READER)
+                } else {
+                    LaunchAction("Open EPUB", LaunchKind.EPUB_CHOOSER)
                 }
-            }
-            MediaType.FANFICTION -> {
-                if (!item.localEpubUri.isNullOrBlank()) {
-                    if (findInstalledMoonReaderPackage(context) != null) {
-                        LaunchAction("Read in Moon+ Reader", LaunchKind.MOON_READER)
-                    } else {
-                        LaunchAction("Open EPUB", LaunchKind.EPUB_CHOOSER)
-                    }
-                } else null
             }
             else -> null
         }

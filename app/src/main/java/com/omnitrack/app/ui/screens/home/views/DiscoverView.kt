@@ -95,8 +95,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -716,7 +718,8 @@ fun DiscoverView(
             onOpenSwipeQueue = { showSwipeQueueSheet = true },
             onOpenFanficImport = onOpenFanficImport,
             onOpenCustomizer = onOpenCustomizer,
-            onSearchFocusChanged = { isSearchFieldFocused = it }
+            onSearchFocusChanged = { isSearchFieldFocused = it },
+            searchFocusTrigger = searchFocusTrigger
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -894,8 +897,22 @@ private fun DiscoverSearchHeaderAndFilters(
     onOpenSwipeQueue: () -> Unit,
     onOpenFanficImport: (String, Int) -> Unit,
     onOpenCustomizer: () -> Unit,
-    onSearchFocusChanged: (Boolean) -> Unit = {}
+    onSearchFocusChanged: (Boolean) -> Unit = {},
+    searchFocusTrigger: Int = 0
 ) {
+    var searchFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = searchQuery, selection = TextRange(searchQuery.length)))
+    }
+    LaunchedEffect(searchQuery) {
+        if (searchFieldValue.text != searchQuery) {
+            searchFieldValue = TextFieldValue(text = searchQuery, selection = TextRange(searchQuery.length))
+        }
+    }
+    LaunchedEffect(searchFocusTrigger) {
+        if (searchFocusTrigger > 0) {
+            searchFieldValue = searchFieldValue.copy(selection = TextRange(searchFieldValue.text.length))
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         // Editorial Header + Back button (when pushed from Details title tap) + Customize button
         Row(
@@ -1012,12 +1029,22 @@ private fun DiscoverSearchHeaderAndFilters(
                 modifier = Modifier.size(20.dp)
             )
             BasicTextField(
-                value = searchQuery,
-                onValueChange = onQueryChange,
+                value = searchFieldValue,
+                onValueChange = { next ->
+                    searchFieldValue = next
+                    if (next.text != searchQuery) {
+                        onQueryChange(next.text)
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(searchFocusRequester)
-                    .onFocusChanged { onSearchFocusChanged(it.isFocused) },
+                    .onFocusChanged { state ->
+                        onSearchFocusChanged(state.isFocused)
+                        if (state.isFocused && searchFieldValue.text.isNotEmpty() && searchFieldValue.selection == TextRange.Zero) {
+                            searchFieldValue = searchFieldValue.copy(selection = TextRange(searchFieldValue.text.length))
+                        }
+                    },
                 singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
                 cursorBrush = SolidColor(AccentGold),
@@ -1091,7 +1118,10 @@ private fun DiscoverSearchHeaderAndFilters(
                     tint = TextSecondary,
                     modifier = Modifier
                         .size(16.dp)
-                        .clickable { onQueryChange("") }
+                        .clickable {
+                            searchFieldValue = TextFieldValue("")
+                            onQueryChange("")
+                        }
                 )
             }
         }

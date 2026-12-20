@@ -1790,6 +1790,8 @@ class DetailViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    private val siblingEpubCache = java.util.concurrent.ConcurrentHashMap<Long, List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>>()
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val localEpubFiles: StateFlow<List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>> =
         combine(_mediaId, _previewItem) { id, prev ->
@@ -1797,6 +1799,32 @@ class DetailViewModel(
         }.distinctUntilChanged().flatMapLatest { activeId ->
             if (activeId > 0L) {
                 repository.observeLocalEpubsForMedia(activeId)
+                    .onEach { list -> siblingEpubCache[activeId] = list }
+                    .onStart { emit(siblingEpubCache[activeId] ?: emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val previousLocalEpubFiles: StateFlow<List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>> =
+        _previousItem.map { it?.id ?: -1L }.distinctUntilChanged().flatMapLatest { sibId ->
+            if (sibId > 0L) {
+                repository.observeLocalEpubsForMedia(sibId)
+                    .onEach { list -> siblingEpubCache[sibId] = list }
+                    .onStart { emit(siblingEpubCache[sibId] ?: emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val nextLocalEpubFiles: StateFlow<List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>> =
+        _nextItem.map { it?.id ?: -1L }.distinctUntilChanged().flatMapLatest { sibId ->
+            if (sibId > 0L) {
+                repository.observeLocalEpubsForMedia(sibId)
+                    .onEach { list -> siblingEpubCache[sibId] = list }
+                    .onStart { emit(siblingEpubCache[sibId] ?: emptyList()) }
             } else {
                 flowOf(emptyList())
             }

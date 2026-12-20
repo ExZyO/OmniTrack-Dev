@@ -145,6 +145,79 @@ object ReaderAnnotationLocator {
     }
 
     /**
+     * Finds all matching raw character ranges in [text] for [query], preserving 1:1 indices
+     * while normalizing curly quotes/apostrophes and non-breaking spaces.
+     */
+    fun findSearchMatchesInText(
+        text: String,
+        query: String,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
+    ): List<IntRange> {
+        val cleanQuery = ReaderSearchEngine.normalizeForSearch(query.trim())
+        if (cleanQuery.isEmpty() || text.length < cleanQuery.length) return emptyList()
+        val normText = ReaderSearchEngine.normalizeForSearch(text)
+        val results = ArrayList<IntRange>()
+        if (wholeWord) {
+            val escaped = Regex.escape(cleanQuery)
+            val opts = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+            val regex = Regex("""(?<![\p{L}\p{N}_])$escaped(?![\p{L}\p{N}_])""", opts)
+            for (m in regex.findAll(normText)) {
+                results.add(m.range.first..(m.range.last))
+            }
+        } else {
+            var from = 0
+            while (from <= normText.length - cleanQuery.length) {
+                val hit = normText.indexOf(cleanQuery, startIndex = from, ignoreCase = !caseSensitive)
+                if (hit < 0) break
+                results.add(hit until (hit + cleanQuery.length))
+                from = hit + cleanQuery.length.coerceAtLeast(1)
+            }
+        }
+        return results
+    }
+
+    /**
+     * Locates the exact [targetOccurrenceInChapter]-th occurrence of [query] across [blocks],
+     * falling back to [snippetFallback] or the first match if HTML whitespace slightly shifted counts.
+     */
+    fun locateSearchOccurrenceInBlocks(
+        blocks: List<EpubBlock>,
+        query: String,
+        targetOccurrenceInChapter: Int,
+        snippetFallback: String = "",
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
+    ): LocatedAnnotation? {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty() || blocks.isEmpty()) return null
+        val wantIdx = targetOccurrenceInChapter.coerceAtLeast(0)
+        var seen = 0
+        var firstHit: LocatedAnnotation? = null
+        var lastHit: LocatedAnnotation? = null
+        blocks.forEachIndexed { blkIdx, block ->
+            val rawText = when (block) {
+                is EpubBlock.Paragraph -> block.text
+                is EpubBlock.Heading -> block.text
+                is EpubBlock.StyledBox -> block.lines.joinToString("\n") { it.text }.takeIf { it.isNotBlank() }
+                else -> null
+            } ?: return@forEachIndexed
+            val hits = findSearchMatchesInText(rawText, cleanQuery, caseSensitive, wholeWord)
+            for (r in hits) {
+                val loc = LocatedAnnotation(blkIdx, r.first, (r.last + 1).coerceAtMost(rawText.length))
+                if (firstHit == null) firstHit = loc
+                lastHit = loc
+                if (seen == wantIdx) return loc
+                seen++
+            }
+        }
+        if (snippetFallback.isNotBlank()) {
+            locateInBlocks(blocks, snippetFallback)?.let { return it }
+        }
+        return lastHit ?: firstHit
+    }
+
+    /**
      * Precomputes normalized alphanumeric stems once so filtering hundreds of local files
      * against hundreds of backup keys runs in O(1) per file instead of O(N*M).
      */

@@ -1792,6 +1792,23 @@ object NativeEpubParser {
         }?.first
     }
 
+    private val OPF_ITEMREF_COUNT_REGEX = Regex("""<itemref\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Counts `<itemref>` entries in the OPF spine (namespace-tolerant for merged EPUBs
+     * whose `<itemref xmlns="" .../>` elements strict XML parsers may drop).
+     */
+    fun countOpfSpineItemsFromXml(opfXml: String): Int {
+        if (opfXml.isBlank()) return 0
+        return OPF_ITEMREF_COUNT_REGEX.findAll(opfXml).count()
+    }
+
+    internal fun countOpfSpineItems(zip: ZipFile): Int {
+        val opfPath = findOpfPath(zip) ?: return 0
+        val opfXml = readZipText(zip, opfPath) ?: return 0
+        return countOpfSpineItemsFromXml(opfXml)
+    }
+
     internal fun findOpfPath(zip: ZipFile): String? {
         val containerXml = readZipText(zip, "META-INF/container.xml")
         if (containerXml != null) {

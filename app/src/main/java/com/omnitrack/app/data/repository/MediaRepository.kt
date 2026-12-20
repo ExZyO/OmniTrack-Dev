@@ -105,10 +105,26 @@ class MediaRepository(
         replaceRules: List<ReaderReplaceRuleEntity>
     ) {
         if (bookmarks.isNotEmpty()) {
-            bookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
+            val existingBmKeys = readerBookmarkDao?.getAllOnce()
+                ?.mapTo(HashSet()) { "${it.epubUri}|${it.chapterIndex}|${it.snippet.trim().lowercase()}" }
+                ?: HashSet()
+            val uniqueBookmarks = bookmarks.filter { bm ->
+                existingBmKeys.add("${bm.epubUri}|${bm.chapterIndex}|${bm.snippet.trim().lowercase()}")
+            }
+            uniqueBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
         }
         if (highlights.isNotEmpty()) {
-            highlights.chunked(250).forEach { readerHighlightDao?.upsertAll(it) }
+            val existingHlKeys = readerHighlightDao?.getAllOnce()
+                ?.mapTo(HashSet()) {
+                    "${it.epubUri}|${it.chapterIndex}|${it.selectedText.trim().lowercase()}|${it.noteText.orEmpty().trim().lowercase()}|${it.imagePath.orEmpty()}"
+                }
+                ?: HashSet()
+            val uniqueHighlights = highlights.filter { hl ->
+                existingHlKeys.add(
+                    "${hl.epubUri}|${hl.chapterIndex}|${hl.selectedText.trim().lowercase()}|${hl.noteText.orEmpty().trim().lowercase()}|${hl.imagePath.orEmpty()}"
+                )
+            }
+            uniqueHighlights.chunked(250).forEach { readerHighlightDao?.upsertAll(it) }
         }
         if (sessions.isNotEmpty()) {
             sessions.chunked(250).forEach { readerSessionDao?.upsertAll(it) }

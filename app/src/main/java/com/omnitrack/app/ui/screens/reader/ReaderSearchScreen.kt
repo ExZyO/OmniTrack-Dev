@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +88,7 @@ fun ReaderSearchScreen(
     onJumpToMatch: (ReaderSearchMatch) -> Unit,
     onDismiss: () -> Unit,
     onJumpToMatchWithContext: ((ReaderSearchMatch, List<ReaderSearchMatch>, String) -> Unit)? = null,
+    onJumpToMatchWithOptions: ((ReaderSearchMatch, List<ReaderSearchMatch>, String, Boolean, Boolean) -> Unit)? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     currentChapter: ParsedChapterContent? = null,
     initialQuery: String = ""
@@ -96,10 +98,12 @@ fun ReaderSearchScreen(
     var caseSensitive by remember { mutableStateOf(false) }
     var wholeWord by remember { mutableStateOf(false) }
     var showHistoryView by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val resultsListState = rememberLazyListState()
+    val numberFmt = remember { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US) }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(120L)
@@ -111,67 +115,78 @@ fun ReaderSearchScreen(
         val q = query.trim()
         val idx = bookIndex
         if (q.isEmpty()) {
+            isSearching = false
             matches = emptyList()
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(if (q.length == 1) 260L else 170L)
-        val baseChapters = if (idx != null && idx.totalChars > 0) {
-            idx.searchChapters
-        } else if (currentChapter != null) {
-            val fallbackText = buildString {
-                currentChapter.blocks.forEach { blk ->
-                    val piece = when (blk) {
-                        is EpubBlock.Paragraph -> blk.text
-                        is EpubBlock.Heading -> blk.text
-                        is EpubBlock.StyledBox -> blk.lines.joinToString("\n") { it.text }
-                        else -> ""
-                    }
-                    if (piece.isNotBlank()) {
-                        if (isNotEmpty()) append('\n')
-                        append(piece)
+        isSearching = true
+        try {
+            kotlinx.coroutines.delay(if (q.length == 1) 240L else 150L)
+            val baseChapters = if (idx != null && idx.totalChars > 0) {
+                idx.searchChapters
+            } else if (currentChapter != null) {
+                val fallbackText = buildString {
+                    currentChapter.blocks.forEach { blk ->
+                        val piece = when (blk) {
+                            is EpubBlock.Paragraph -> blk.text
+                            is EpubBlock.Heading -> blk.text
+                            is EpubBlock.StyledBox -> blk.lines.joinToString("\n") { it.text }
+                            else -> ""
+                        }
+                        if (piece.isNotBlank()) {
+                            if (isNotEmpty()) append('\n')
+                            append(piece)
+                        }
                     }
                 }
-            }
-            if (fallbackText.isBlank()) {
+                if (fallbackText.isBlank()) {
+                    matches = emptyList()
+                    return@LaunchedEffect
+                }
+                listOf(
+                    SearchableChapter(
+                        chapterIndex = currentChapter.chapterIndex,
+                        chapterTitle = currentChapter.title,
+                        blocks = listOf(SearchableChapterBlock(0, fallbackText))
+                    )
+                )
+            } else {
                 matches = emptyList()
                 return@LaunchedEffect
             }
-            listOf(
-                SearchableChapter(
-                    chapterIndex = currentChapter.chapterIndex,
-                    chapterTitle = currentChapter.title,
-                    blocks = listOf(SearchableChapterBlock(0, fallbackText))
-                )
-            )
-        } else {
-            matches = emptyList()
-            return@LaunchedEffect
-        }
-        matches = withContext(Dispatchers.Default) {
-            runCatching {
-                val searchable = if (compiledReplaceRules.isEmpty()) {
-                    baseChapters
-                } else {
-                    baseChapters.map { ch ->
-                        ch.copy(
-                            blocks = ch.blocks.map { blk ->
-                                blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
-                            }
-                        )
+            val found = withContext(Dispatchers.Default) {
+                runCatching {
+                    val searchable = if (compiledReplaceRules.isEmpty()) {
+                        baseChapters
+                    } else {
+                        baseChapters.map { ch ->
+                            ch.copy(
+                                blocks = ch.blocks.map { blk ->
+                                    blk.copy(text = ReaderTextReplacer.apply(blk.text, compiledReplaceRules))
+                                }
+                            )
+                        }
                     }
-                }
-                ReaderSearchEngine.search(
-                    chapters = searchable,
-                    query = q,
-                    currentChapterIndex = currentChapterIndex,
-                    currentBlockIndex = 0,
-                    direction = direction,
-                    caseSensitive = caseSensitive,
-                    wholeWord = wholeWord,
-                    maxResults = 300,
-                    isCancelled = { !coroutineContext.isActive }
-                )
-            }.getOrDefault(emptyList())
+                    ReaderSearchEngine.search(
+                        chapters = searchable,
+                        query = q,
+                        currentChapterIndex = currentChapterIndex,
+                        currentBlockIndex = 0,
+                        direction = direction,
+                        caseSensitive = caseSensitive,
+                        wholeWord = wholeWord,
+                        maxResults = 50_000,
+                        isCancelled = { !coroutineContext.isActive }
+                    )
+                }.getOrDefault(emptyList())
+            }
+            if (coroutineContext.isActive) {
+                matches = found
+            }
+        } finally {
+            if (coroutineContext.isActive) {
+                isSearching = false
+            }
         }
     }
 
@@ -402,23 +417,42 @@ fun ReaderSearchScreen(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
 
                 if (query.isNotBlank()) {
-                    val statusLabel = if (bookIndex == null) {
-                        if (matches.isNotEmpty()) {
-                            "${matches.size} matches in current chapter (indexing ${indexProgress.first}/${indexProgress.second}…)"
-                        } else if (indexProgress.second > 0) {
-                            "Indexing book (${indexProgress.first}/${indexProgress.second})…"
+                    val countFormatted = if (matches.size >= 50_000) "50,000+" else numberFmt.format(matches.size)
+                    val statusLabel = when {
+                        isSearching -> if (bookIndex == null && indexProgress.second > 0) {
+                            "Searching… (indexing ${indexProgress.first}/${indexProgress.second})"
                         } else {
-                            "Indexing book…"
+                            "Searching…"
                         }
-                    } else {
-                        "${matches.size} matches"
+                        bookIndex == null -> {
+                            if (matches.isNotEmpty()) {
+                                "$countFormatted matches in current chapter (indexing ${indexProgress.first}/${indexProgress.second}…)"
+                            } else if (indexProgress.second > 0) {
+                                "Indexing book (${indexProgress.first}/${indexProgress.second})…"
+                            } else {
+                                "Indexing book…"
+                            }
+                        }
+                        else -> "$countFormatted matches"
                     }
-                    Text(
-                        text = statusLabel,
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isSearching || bookIndex == null) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = Color.White
+                            )
+                        }
+                        Text(
+                            text = statusLabel,
+                            color = Color.White.copy(alpha = 0.86f),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -434,7 +468,9 @@ fun ReaderSearchScreen(
                                     .clickable {
                                         val cleanQ = query.trim()
                                         if (cleanQ.isNotBlank()) onAddSearchHistory(cleanQ)
-                                        if (onJumpToMatchWithContext != null) {
+                                        if (onJumpToMatchWithOptions != null) {
+                                            onJumpToMatchWithOptions(match, matches, cleanQ, caseSensitive, wholeWord)
+                                        } else if (onJumpToMatchWithContext != null) {
                                             onJumpToMatchWithContext(match, matches, cleanQ)
                                         } else {
                                             onJumpToMatch(match)

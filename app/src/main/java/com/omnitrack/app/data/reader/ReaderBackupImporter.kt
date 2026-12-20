@@ -1,8 +1,11 @@
 package com.omnitrack.app.data.reader
 
+import android.content.ContentUris
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
@@ -27,7 +30,8 @@ data class BackupScanSummary(
     val sessionBooksCount: Int,
     val positionsCount: Int,
     val replaceRulesCount: Int,
-    val ttsFiltersCount: Int
+    val ttsFiltersCount: Int,
+    val noteImageRefsCount: Int = 0
 )
 
 data class BackupImportOptions(
@@ -151,6 +155,33 @@ object ReaderBackupLineParsers {
     }
 
     private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val IMG_TAG_REGEX = Regex("""<img\b[^>]*\bsrc\s*=\s*(?:["']([^"']+)["']|([^\s>]+))[^>]*>""", RegexOption.IGNORE_CASE)
+    private val ANY_IMG_TAG_REGEX = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val MULTI_BLANK_LINES_REGEX = Regex("""\n{3,}""")
+
+    /**
+     * Extracts the first `<img src="...">` path from a note and returns `(cleanedNoteText, imageSrcOrNull)`.
+     * Strips all `<img ...>` tags from the displayed note text and collapses excess blank lines.
+     */
+    fun extractNoteImageTag(rawNote: String): Pair<String, String?> {
+        if (rawNote.isEmpty() || !rawNote.contains("<img", ignoreCase = true)) {
+            return rawNote to null
+        }
+        val match = IMG_TAG_REGEX.find(rawNote)
+        val rawSrc = match?.let { m ->
+            m.groupValues[1].ifBlank { m.groupValues[2] }
+        }?.trim()
+            ?.replace("&amp;", "&")
+            ?.replace("&#39;", "'")
+            ?.replace("&apos;", "'")
+            ?.replace("&quot;", "\"")
+            ?.takeIf { it.isNotBlank() }
+        val stripped = ANY_IMG_TAG_REGEX.replace(rawNote, "")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+        val cleaned = MULTI_BLANK_LINES_REGEX.replace(stripped, "\n\n").trim()
+        return cleaned to rawSrc
+    }
 
     /**
      * Normalizes Moon+ Reader multi-paragraph text (converting `<br>` / `<BR>` / `<br/>`
@@ -190,7 +221,8 @@ object ReaderBackupImporter {
         val sessions: List<Pair<String, ReaderSessionEntity>>,
         val positions: Map<String, ParsedPositionValue>,
         val replaceRules: List<ReaderReplaceRuleEntity>,
-        val ttsFilters: List<ReaderReplaceRuleEntity>
+        val ttsFilters: List<ReaderReplaceRuleEntity>,
+        val noteImageRefsCount: Int = 0
     )
 
     suspend fun inspectMrproBackup(
@@ -198,7 +230,7 @@ object ReaderBackupImporter {
         uri: Uri,
         repository: MediaRepository
     ): BackupScanSummary = withContext(Dispatchers.IO) {
-        val payload = extractPayloadFromUri(context, uri)
+        val payload = extractPayloadFromUri(context, uri, copyNoteImages = false)
         val prefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
         if (payload.distinctBookKeys.isNotEmpty()) {
             runCatching { prefs?.setImportedBackupBookKeys(payload.distinctBookKeys) }
@@ -223,7 +255,8 @@ object ReaderBackupImporter {
             sessionBooksCount = payload.sessions.map { it.first }.distinct().size,
             positionsCount = payload.positions.size,
             replaceRulesCount = payload.replaceRules.size,
-            ttsFiltersCount = payload.ttsFilters.size
+            ttsFiltersCount = payload.ttsFilters.size,
+            noteImageRefsCount = payload.noteImageRefsCount
         )
     }
 
@@ -235,7 +268,7 @@ object ReaderBackupImporter {
         onProgress: (String, Float) -> Unit = { _, _ -> }
     ): BackupImportResult = withContext(Dispatchers.IO) {
         onProgress("Reading backup archive…", 0.15f)
-        val payload = extractPayloadFromUri(context, uri)
+        val payload = extractPayloadFromUri(context, uri, copyNoteImages = options.importHighlights)
         val prefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
         if (payload.distinctBookKeys.isNotEmpty()) {
             runCatching { prefs?.setImportedBackupBookKeys(payload.distinctBookKeys) }
@@ -374,7 +407,11 @@ object ReaderBackupImporter {
         )
     }
 
-    private fun extractPayloadFromUri(context: Context, uri: Uri): RawBackupPayload {
+    private fun extractPayloadFromUri(
+        context: Context,
+        uri: Uri,
+        copyNoteImages: Boolean = true
+    ): RawBackupPayload {
         val tempDir = File(context.cacheDir, "omnitrack_mrpro_import_${System.currentTimeMillis()}").apply { mkdirs() }
         val zipTempFile = File(tempDir, "backup.mrpro")
         val displayName = queryDisplayName(context, uri) ?: "backup.mrpro"
@@ -391,6 +428,7 @@ object ReaderBackupImporter {
             val positions = LinkedHashMap<String, ParsedPositionValue>()
             val replaceRules = ArrayList<ReaderReplaceRuleEntity>()
             val ttsFilters = ArrayList<ReaderReplaceRuleEntity>()
+            var noteImageRefsCount = 0
 
             ZipFile(zipTempFile).use { zip ->
                 val entriesList = zip.entries().toList()
@@ -429,7 +467,18 @@ object ReaderBackupImporter {
                             }
                         }
                     }
-                    readMrbooksDatabase(dbFile, distinctBooks, bookTitlesByKey, bookmarks, highlights, sessions)
+                    noteImageRefsCount = readMrbooksDatabase(
+                        context = context,
+                        dbFile = dbFile,
+                        zip = zip,
+                        pathToZipEntryName = pathToZipEntryName,
+                        copyNoteImages = copyNoteImages,
+                        distinctBooks = distinctBooks,
+                        bookTitleByKey = bookTitlesByKey,
+                        bookmarks = bookmarks,
+                        highlights = highlights,
+                        sessions = sessions
+                    )
                 }
 
                 // 2. positions10.xml
@@ -508,28 +557,217 @@ object ReaderBackupImporter {
                 sessions = sessions,
                 positions = positions,
                 replaceRules = replaceRules,
-                ttsFilters = ttsFilters
+                ttsFilters = ttsFilters,
+                noteImageRefsCount = noteImageRefsCount
             )
         } finally {
             runCatching { tempDir.deleteRecursively() }
         }
     }
 
+    /**
+     * Resolves a local note image path (e.g. `/sdcard/Download/GeminiTranslator/IMG_0285.JPG`
+     * or `/sdcard/backgrounds/1776763891499.png`) and copies it privately into OmniTrack's
+     * internal `reader_note_images/` directory so gallery edits or deletions never break notes.
+     */
+    fun resolveAndCopyNoteImage(
+        context: Context,
+        rawSrc: String,
+        zip: ZipFile? = null,
+        pathToZipEntryName: Map<String, String> = emptyMap()
+    ): String? {
+        val cleaned = rawSrc.trim()
+        if (cleaned.isBlank()) return null
+        val decoded = runCatching { Uri.decode(cleaned) }.getOrDefault(cleaned)
+        val normalized = decoded.replace('\\', '/')
+        val fileName = normalized.substringAfterLast('/').trim()
+        if (fileName.isBlank()) return null
+        val ext = fileName.substringAfterLast('.', "jpg").lowercase()
+            .takeIf { it in setOf("jpg", "jpeg", "png", "webp", "gif") } ?: "jpg"
+        val outDir = File(context.filesDir, "reader_note_images").apply { mkdirs() }
+        val outFile = File(outDir, "note_${NativeEpubParser.sha256(normalized.lowercase()).take(16)}.$ext")
+        if (outFile.exists() && outFile.length() > 128L) {
+            return outFile.absolutePath
+        }
+
+        val tmpFile = File(outDir, "${outFile.name}.tmp")
+        fun commitStream(copyBlock: (FileOutputStream) -> Unit): String? {
+            return runCatching {
+                FileOutputStream(tmpFile).use(copyBlock)
+                if (tmpFile.exists() && tmpFile.length() > 128L) {
+                    if (outFile.exists()) outFile.delete()
+                    val moved = tmpFile.renameTo(outFile) || runCatching {
+                        tmpFile.copyTo(outFile, overwrite = true)
+                        tmpFile.delete()
+                        true
+                    }.getOrDefault(false)
+                    if (moved && outFile.exists() && outFile.length() > 128L) {
+                        return outFile.absolutePath
+                    }
+                }
+                tmpFile.delete()
+                null
+            }.getOrElse {
+                runCatching { tmpFile.delete() }
+                null
+            }
+        }
+
+        // 1. Direct filesystem path (/sdcard/... or /storage/emulated/0/...)
+        val fileCandidates = listOf(
+            normalized,
+            normalized.replaceFirst(Regex("^/sdcard/", RegexOption.IGNORE_CASE), "/storage/emulated/0/"),
+            cleaned
+        ).distinct()
+        for (cand in fileCandidates) {
+            val f = File(cand)
+            if (f.exists() && f.isFile && f.canRead() && f.length() > 128L) {
+                commitStream { out -> f.inputStream().use { inp -> inp.copyTo(out, 32 * 1024) } }?.let { return it }
+            }
+        }
+
+        // 2. Embedded inside the .mrpro zip archive
+        if (zip != null) {
+            val tail = fileName.lowercase()
+            val entry = pathToZipEntryName.entries.firstOrNull { (orig, _) ->
+                orig.replace('\\', '/').equals(normalized, ignoreCase = true) ||
+                    orig.replace('\\', '/').substringAfterLast('/').equals(tail, ignoreCase = true)
+            }?.value?.let { zip.getEntry(it) }
+                ?: zip.entries().asSequence().firstOrNull { e ->
+                    !e.isDirectory && e.name.replace('\\', '/').substringAfterLast('/').equals(tail, ignoreCase = true)
+                }
+            if (entry != null) {
+                commitStream { out -> zip.getInputStream(entry).use { inp -> inp.copyTo(out, 32 * 1024) } }?.let { return it }
+            }
+        }
+
+        // 3. Android MediaStore query (works on Android 13-15 with READ_MEDIA_IMAGES)
+        val parentFolder = normalized.substringBeforeLast('/', "").substringAfterLast('/').lowercase()
+        val mediaUri = runCatching {
+            val projection = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.RELATIVE_PATH
+            )
+            val selection = "${MediaStore.Images.Media.DISPLAY_NAME} = ?"
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                arrayOf(fileName),
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                val relCol = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                var bestId: Long? = null
+                var fallbackId: Long? = null
+                while (cursor.moveToNext()) {
+                    if (idCol < 0) continue
+                    val id = cursor.getLong(idCol)
+                    val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty().lowercase() else ""
+                    if (fallbackId == null) fallbackId = id
+                    if (parentFolder.isNotBlank() && rel.contains(parentFolder)) {
+                        bestId = id
+                        break
+                    }
+                }
+                val chosenId = bestId ?: fallbackId
+                chosenId?.let { ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it) }
+            }
+        }.getOrNull()
+        if (mediaUri != null) {
+            commitStream { out ->
+                context.contentResolver.openInputStream(mediaUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
+            }?.let { return it }
+        }
+
+        // 4. Persisted SAF tree permissions fallback
+        val relAfterRoot = normalized
+            .replaceFirst(Regex("^/storage/emulated/0/", RegexOption.IGNORE_CASE), "")
+            .replaceFirst(Regex("^/sdcard/", RegexOption.IGNORE_CASE), "")
+            .trimStart('/')
+        if (relAfterRoot.isNotBlank()) {
+            for (perm in context.contentResolver.persistedUriPermissions) {
+                if (!perm.isReadPermission) continue
+                val foundUri = runCatching {
+                    val treeId = DocumentsContract.getTreeDocumentId(perm.uri)
+                    val treeRel = treeId.substringAfter(':', "").replace('\\', '/').trim('/')
+                    val candidateDocRel = when {
+                        treeRel.isNotBlank() && relAfterRoot.startsWith("$treeRel/", ignoreCase = true) -> relAfterRoot
+                        treeRel.isNotBlank() && relAfterRoot.startsWith(parentFolder, ignoreCase = true) -> {
+                            val sub = if (relAfterRoot.equals(fileName, ignoreCase = true)) fileName else relAfterRoot
+                            "$treeRel/$sub"
+                        }
+                        else -> relAfterRoot
+                    }
+                    val rootVol = treeId.substringBefore(':', "primary")
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(perm.uri, "$rootVol:$candidateDocRel")
+                    commitStream { out ->
+                        context.contentResolver.openInputStream(docUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
+                    }
+                }.getOrNull()
+                if (foundUri != null) return foundUri
+            }
+        }
+        return null
+    }
+
+    /**
+     * Retroactively heals already-imported highlights/notes whose noteText still holds raw
+     * `<img src="...">` markup by extracting the tag, copying the image into private storage
+     * (when readable), and updating the Room row.
+     */
+    suspend fun healExistingInlineNoteImages(
+        context: Context,
+        repository: MediaRepository,
+        epubUri: String
+    ) = withContext(Dispatchers.IO) {
+        val list = repository.getReaderHighlightsOnce(epubUri)
+        if (list.isEmpty()) return@withContext
+        for (hl in list) {
+            val rawNote = hl.noteText ?: continue
+            if (!rawNote.contains("<img", ignoreCase = true)) continue
+            val (cleanedNote, imgSrc) = ReaderBackupLineParsers.extractNoteImageTag(rawNote)
+            val resolvedPath = if (hl.imagePath.isNullOrBlank() && !imgSrc.isNullOrBlank()) {
+                resolveAndCopyNoteImage(context, imgSrc)
+            } else {
+                hl.imagePath
+            }
+            if (!resolvedPath.isNullOrBlank()) {
+                repository.upsertReaderHighlight(
+                    hl.copy(
+                        noteText = cleanedNote.takeIf { it.isNotBlank() },
+                        imagePath = resolvedPath
+                    )
+                )
+            }
+        }
+    }
+
     private fun readMrbooksDatabase(
+        context: Context,
         dbFile: File,
+        zip: ZipFile?,
+        pathToZipEntryName: Map<String, String>,
+        copyNoteImages: Boolean,
         distinctBooks: MutableSet<String>,
         bookTitleByKey: MutableMap<String, String>,
         bookmarks: MutableList<Pair<String, ReaderBookmarkEntity>>,
         highlights: MutableList<Pair<String, ReaderHighlightEntity>>,
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
-    ) {
+    ): Int {
+        var noteImageRefsCount = 0
         val db = runCatching {
             SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         }.getOrElse {
             runCatching {
                 SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
             }.getOrNull()
-        } ?: return
+        } ?: return 0
+
+        val seenBookmarkKeys = HashSet<String>()
+        val seenHighlightKeys = HashSet<String>()
+        val resolvedImageCache = HashMap<String, String?>()
 
         try {
             // Books table for accurate book count and filename -> title lookup
@@ -599,46 +837,66 @@ object ReaderBackupImporter {
                         val colorArgb = if ((rawColor ushr 24) == 0) (rawColor or 0xFF000000.toInt()) else rawColor
                         val timeMs = getLongOrZero("time").takeIf { it > 0L } ?: System.currentTimeMillis()
                         val bmText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("bookmark"))
-                        val noteText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("note"))
+                        val rawNoteText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("note"))
+                        val (strippedNoteText, noteImageSrc) = ReaderBackupLineParsers.extractNoteImageTag(rawNoteText)
+                        val resolvedNoteImagePath = if (!noteImageSrc.isNullOrBlank()) {
+                            noteImageRefsCount++
+                            if (copyNoteImages) {
+                                resolvedImageCache.getOrPut(noteImageSrc.lowercase()) {
+                                    resolveAndCopyNoteImage(context, noteImageSrc, zip, pathToZipEntryName)
+                                }
+                            } else null
+                        } else null
+                        val effectiveNoteText = when {
+                            resolvedNoteImagePath != null -> strippedNoteText
+                            else -> rawNoteText
+                        }
                         val origText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("original"))
                         val underline = getIntOrZero("underline")
                         val strike = getIntOrZero("strikethrough")
 
                         if (bmText.isNotEmpty()) {
-                            bookmarks.add(
-                                key to ReaderBookmarkEntity(
-                                    epubUri = "pending://$key",
-                                    chapterIndex = chIdx,
-                                    blockIndex = 0,
-                                    scrollOffsetPx = posOffset,
-                                    chapterTitle = "Chapter ${chIdx + 1}",
-                                    snippet = bmText,
-                                    createdAtMs = timeMs
+                            val bmDedupKey = "$key|$chIdx|${bmText.trim().lowercase()}"
+                            if (seenBookmarkKeys.add(bmDedupKey)) {
+                                bookmarks.add(
+                                    key to ReaderBookmarkEntity(
+                                        epubUri = "pending://$key",
+                                        chapterIndex = chIdx,
+                                        blockIndex = 0,
+                                        scrollOffsetPx = posOffset,
+                                        chapterTitle = "Chapter ${chIdx + 1}",
+                                        snippet = bmText,
+                                        createdAtMs = timeMs
+                                    )
                                 )
-                            )
-                        }
-                        if (origText.isNotEmpty() || noteText.isNotEmpty()) {
-                            val style = when {
-                                strike == 1 -> "STRIKE"
-                                bakCol == "1" || underline == 2 -> "WAVY"
-                                underline == 1 -> "UNDERLINE"
-                                else -> "HIGHLIGHT"
                             }
-                            highlights.add(
-                                key to ReaderHighlightEntity(
-                                    epubUri = "pending://$key",
-                                    chapterIndex = chIdx,
-                                    blockIndex = 0,
-                                    startOffset = 0,
-                                    endOffset = (origText.length.takeIf { it > 0 } ?: hlLen).coerceAtLeast(1),
-                                    selectedText = origText.ifBlank { noteText },
-                                    style = style,
-                                    colorArgb = colorArgb,
-                                    noteText = noteText.takeIf { it.isNotBlank() },
-                                    chapterTitle = "Chapter ${chIdx + 1}",
-                                    createdAtMs = timeMs
+                        }
+                        if (origText.isNotEmpty() || effectiveNoteText.isNotEmpty() || resolvedNoteImagePath != null) {
+                            val hlDedupKey = "$key|$chIdx|${origText.trim().lowercase()}|${effectiveNoteText.trim().lowercase()}|${resolvedNoteImagePath.orEmpty()}"
+                            if (seenHighlightKeys.add(hlDedupKey)) {
+                                val style = when {
+                                    strike == 1 -> "STRIKE"
+                                    bakCol == "1" || underline == 2 -> "WAVY"
+                                    underline == 1 -> "UNDERLINE"
+                                    else -> "HIGHLIGHT"
+                                }
+                                highlights.add(
+                                    key to ReaderHighlightEntity(
+                                        epubUri = "pending://$key",
+                                        chapterIndex = chIdx,
+                                        blockIndex = 0,
+                                        startOffset = 0,
+                                        endOffset = (origText.length.takeIf { it > 0 } ?: hlLen).coerceAtLeast(1),
+                                        selectedText = origText.ifBlank { effectiveNoteText.ifBlank { "Image note" } },
+                                        style = style,
+                                        colorArgb = colorArgb,
+                                        noteText = effectiveNoteText.takeIf { it.isNotBlank() },
+                                        imagePath = resolvedNoteImagePath,
+                                        chapterTitle = "Chapter ${chIdx + 1}",
+                                        createdAtMs = timeMs
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -674,6 +932,7 @@ object ReaderBackupImporter {
         } finally {
             runCatching { db.close() }
         }
+        return noteImageRefsCount
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {

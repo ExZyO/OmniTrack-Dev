@@ -591,4 +591,98 @@ class ReaderEngineRulesTest {
             )
         )
     }
+
+    @Test
+    fun backupLineParsers_extractNoteImageTag_stripsTagAndKeepsMultilineNote() {
+        val raw1 = """<img src="/sdcard/Download/GeminiTranslator/IMG_0285.JPG">"""
+        val (clean1, src1) = ReaderBackupLineParsers.extractNoteImageTag(raw1)
+        assertEquals("", clean1)
+        assertEquals("/sdcard/Download/GeminiTranslator/IMG_0285.JPG", src1)
+
+        val raw2 = "Song Zi Xing who has the Blood Bat:\n<img src=\"/sdcard/backgrounds/1776763891499.png\">\n\nSecond line."
+        val (clean2, src2) = ReaderBackupLineParsers.extractNoteImageTag(raw2)
+        assertEquals("Song Zi Xing who has the Blood Bat:\n\nSecond line.", clean2)
+        assertEquals("/sdcard/backgrounds/1776763891499.png", src2)
+    }
+
+    @Test
+    fun nativeEpubParser_countOpfSpineItemsFromXml_countsEmptyNamespaceMergedItems() {
+        val opf = """
+            <package xmlns="http://www.idpf.org/2007/opf">
+              <spine>
+                <itemref idref="cover"/>
+                <itemref xmlns="" idref="b23_content-22"/>
+                <itemref xmlns="" idref="b23_content-23"/>
+                <itemref xmlns="" idref="b23_content-24"/>
+              </spine>
+            </package>
+        """.trimIndent()
+        assertEquals(4, NativeEpubParser.countOpfSpineItemsFromXml(opf))
+    }
+
+    @Test
+    fun searchEngine_supportsMoreThan300MatchesAndAccurateOccurrenceIndices() {
+        val repeated = List(420) { "Dokja's plan worked in turn $it." }.joinToString(" ")
+        val chapters = listOf(
+            SearchableChapter(
+                chapterIndex = 0,
+                chapterTitle = "Ch 1",
+                blocks = listOf(SearchableChapterBlock(0, repeated))
+            )
+        )
+        val allMatches = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "Dokja",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL
+        )
+        assertEquals(420, allMatches.size)
+        assertEquals(0, allMatches[0].matchOccurrenceInChapter)
+        assertEquals(350, allMatches[350].matchOccurrenceInChapter)
+
+        val backMatches = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "Dokja",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.BACKWARDS
+        )
+        assertEquals(420, backMatches.size)
+        assertEquals(419, backMatches.first().matchOccurrenceInChapter)
+
+        val blocks = listOf(
+            EpubBlock.Paragraph(0, "First Dokja’s quote here."),
+            EpubBlock.Paragraph(0, "Second Dokja's quote and third Dokja’s quote.")
+        )
+        val second = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+            blocks = blocks,
+            query = "Dokja's",
+            targetOccurrenceInChapter = 1
+        )
+        assertNotNull(second)
+        assertEquals(1, second!!.blockIndex)
+        assertEquals(7, second.startOffset)
+
+        val third = ReaderAnnotationLocator.locateSearchOccurrenceInBlocks(
+            blocks = blocks,
+            query = "Dokja's",
+            targetOccurrenceInChapter = 2
+        )
+        assertNotNull(third)
+        assertEquals(1, third!!.blockIndex)
+        assertEquals(31, third.startOffset)
+    }
+
+    @Test
+    fun externalAppLauncher_isReadableBookType_strictlyExcludesNonBookMedia() {
+        assertTrue(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.BOOK))
+        assertTrue(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.NOVEL))
+        assertTrue(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.FANFICTION))
+        assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.SHOW))
+        assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.MOVIE))
+        assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.ANIME))
+        assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.MANGA))
+        assertFalse(com.omnitrack.app.data.launcher.ExternalAppLauncher.isReadableBookType(com.omnitrack.app.data.model.MediaType.GAME))
+    }
 }

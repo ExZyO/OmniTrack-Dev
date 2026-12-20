@@ -88,6 +88,8 @@ private val LINK_NIGHT_BLUE = Color(0xFF8A94D6)
 private val NOTE_ACCENT_BAR = Color(0xFFC49A6C)
 private val SCENARIO_BORDER_GRAY = Color(0xFF666666)
 private val SELECTION_HANDLE_BLUE = Color(0xFF2196F3)
+private val SEARCH_MATCH_ACTIVE_GOLD = Color(0xFFF3C64F)
+private val SEARCH_MATCH_SECONDARY_GOLD = Color(0x45F3C64F)
 private val SEARCH_MATCH_GOLD = Color(0x99F3C64F)
 
 data class BlockLayoutSnapshot(
@@ -257,6 +259,9 @@ fun ReaderChapterBlockItem(
     activeSelection: ActiveInPlaceSelection? = null,
     selectionRegistry: ReaderSelectionLayoutRegistry? = null,
     activeSearchHighlightQuery: String? = null,
+    activeSearchCaseSensitive: Boolean = false,
+    activeSearchWholeWord: Boolean = false,
+    activeSearchPrimaryRange: IntRange? = null,
     projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>? = null,
     allBlocks: List<EpubBlock> = emptyList(),
     isJumpFlashTarget: Boolean = false,
@@ -282,7 +287,16 @@ fun ReaderChapterBlockItem(
                 else -> settings.fontSizeSp + 2f
             }
             val headingSelection = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
-            val headingAnnotated = remember(headingText, block.spans, blockHighlights, headingSelection, activeSearchHighlightQuery) {
+            val headingAnnotated = remember(
+                headingText,
+                block.spans,
+                blockHighlights,
+                headingSelection,
+                activeSearchHighlightQuery,
+                activeSearchCaseSensitive,
+                activeSearchWholeWord,
+                activeSearchPrimaryRange
+            ) {
                 buildAnnotatedString {
                     append(headingText)
                     block.spans.forEach { sp ->
@@ -312,13 +326,31 @@ fun ReaderChapterBlockItem(
                         }
                     }
                     val sq = activeSearchHighlightQuery?.trim().orEmpty()
-                    if (sq.length >= 2) {
-                        var from = 0
-                        while (from <= headingText.length - sq.length) {
-                            val hit = headingText.indexOf(sq, startIndex = from, ignoreCase = true)
-                            if (hit < 0) break
-                            addStyle(SpanStyle(background = SEARCH_MATCH_GOLD, color = Color.Black), hit, hit + sq.length)
-                            from = hit + sq.length
+                    if (sq.isNotEmpty()) {
+                        ReaderAnnotationLocator.findSearchMatchesInText(
+                            text = headingText,
+                            query = sq,
+                            caseSensitive = activeSearchCaseSensitive,
+                            wholeWord = activeSearchWholeWord
+                        ).forEach { r ->
+                            val s = r.first.coerceIn(0, headingText.length)
+                            val e = (r.last + 1).coerceIn(s, headingText.length)
+                            if (e > s) {
+                                val isActive = activeSearchPrimaryRange != null &&
+                                    r.first <= activeSearchPrimaryRange.last &&
+                                    r.last >= activeSearchPrimaryRange.first
+                                addStyle(
+                                    if (isActive) SpanStyle(
+                                        background = SEARCH_MATCH_ACTIVE_GOLD,
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.SemiBold
+                                    ) else SpanStyle(
+                                        background = SEARCH_MATCH_SECONDARY_GOLD
+                                    ),
+                                    s,
+                                    e
+                                )
+                            }
                         }
                     }
                     if (headingSelection != null) {
@@ -507,7 +539,18 @@ fun ReaderChapterBlockItem(
             val selectionStartForBlock = selectionForThisBlock?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
             val selectionEndForBlock = selectionForThisBlock?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else effectiveBlock.text.length } ?: 0
 
-            val annotated = remember(effectiveBlock, resolvedHighlights, effectivePrefix, selectionForThisBlock, selectionStartForBlock, selectionEndForBlock, activeSearchHighlightQuery) {
+            val annotated = remember(
+                effectiveBlock,
+                resolvedHighlights,
+                effectivePrefix,
+                selectionForThisBlock,
+                selectionStartForBlock,
+                selectionEndForBlock,
+                activeSearchHighlightQuery,
+                activeSearchCaseSensitive,
+                activeSearchWholeWord,
+                activeSearchPrimaryRange
+            ) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
                     indentPrefix = effectivePrefix,
@@ -515,7 +558,10 @@ fun ReaderChapterBlockItem(
                     activeSelection = selectionForThisBlock,
                     selectionStartOverride = selectionStartForBlock,
                     selectionEndOverride = selectionEndForBlock,
-                    searchHighlightQuery = activeSearchHighlightQuery
+                    searchHighlightQuery = activeSearchHighlightQuery,
+                    searchCaseSensitive = activeSearchCaseSensitive,
+                    searchWholeWord = activeSearchWholeWord,
+                    searchPrimaryRange = activeSearchPrimaryRange
                 )
             }
 
@@ -1490,7 +1536,10 @@ private fun buildParagraphAnnotatedString(
     activeSelection: ActiveInPlaceSelection?,
     selectionStartOverride: Int = activeSelection?.startOffset ?: 0,
     selectionEndOverride: Int = activeSelection?.endOffset ?: 0,
-    searchHighlightQuery: String? = null
+    searchHighlightQuery: String? = null,
+    searchCaseSensitive: Boolean = false,
+    searchWholeWord: Boolean = false,
+    searchPrimaryRange: IntRange? = null
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val fullText = indentPrefix + block.text
@@ -1580,16 +1629,32 @@ private fun buildParagraphAnnotatedString(
         }
 
         val sq = searchHighlightQuery?.trim().orEmpty()
-        if (sq.length >= 2) {
-            var from = 0
+        if (sq.isNotEmpty()) {
             val bodyStart = offsetShift
-            while (from <= block.text.length - sq.length) {
-                val hit = block.text.indexOf(sq, startIndex = from, ignoreCase = true)
-                if (hit < 0) break
-                val s = (hit + bodyStart).coerceIn(0, fullText.length)
-                val e = (hit + sq.length + bodyStart).coerceIn(s, fullText.length)
-                if (e > s) addStyle(SpanStyle(background = SEARCH_MATCH_GOLD, color = Color.Black), start = s, end = e)
-                from = hit + sq.length
+            ReaderAnnotationLocator.findSearchMatchesInText(
+                text = block.text,
+                query = sq,
+                caseSensitive = searchCaseSensitive,
+                wholeWord = searchWholeWord
+            ).forEach { r ->
+                val s = (r.first + bodyStart).coerceIn(0, fullText.length)
+                val e = (r.last + 1 + bodyStart).coerceIn(s, fullText.length)
+                if (e > s) {
+                    val isActive = searchPrimaryRange != null &&
+                        r.first <= searchPrimaryRange.last &&
+                        r.last >= searchPrimaryRange.first
+                    addStyle(
+                        if (isActive) SpanStyle(
+                            background = SEARCH_MATCH_ACTIVE_GOLD,
+                            color = Color.Black,
+                            fontWeight = FontWeight.SemiBold
+                        ) else SpanStyle(
+                            background = SEARCH_MATCH_SECONDARY_GOLD
+                        ),
+                        start = s,
+                        end = e
+                    )
+                }
             }
         }
 

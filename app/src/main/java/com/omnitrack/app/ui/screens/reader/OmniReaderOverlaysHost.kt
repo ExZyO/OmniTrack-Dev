@@ -98,7 +98,7 @@ fun OmniReaderOverlaysHost(
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: ((EpubTocNode) -> Unit)? = null,
     onJumpToAnnotationAndRepair: (chapterIdx: Int, blockIdx: Int, matchText: String, onRepair: suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
-    onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String) -> Unit,
+    onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String, caseSensitive: Boolean, wholeWord: Boolean) -> Unit,
     onJumpToBookmarkWithContext: (bm: ReaderBookmarkEntity, allBookmarks: List<ReaderBookmarkEntity>) -> Unit,
     onJumpToHighlightWithContext: (hl: ReaderHighlightEntity, allItems: List<ReaderHighlightEntity>, isNotesTab: Boolean) -> Unit,
     onBack: () -> Unit
@@ -441,10 +441,13 @@ fun OmniReaderOverlaysHost(
             onRemoveSearchHistoryItem = { q -> scope.launch { prefManager.removeReaderSearchQuery(q) } },
             onClearSearchHistory = { scope.launch { prefManager.clearReaderSearchHistory() } },
             onJumpToMatch = { match ->
-                onJumpToSearchMatchWithContext(match, listOf(match), searchInitialQuery)
+                onJumpToSearchMatchWithContext(match, listOf(match), searchInitialQuery, false, false)
             },
             onJumpToMatchWithContext = { match, allMatches, cleanQ ->
-                onJumpToSearchMatchWithContext(match, allMatches, cleanQ)
+                onJumpToSearchMatchWithContext(match, allMatches, cleanQ, false, false)
+            },
+            onJumpToMatchWithOptions = { match, allMatches, cleanQ, caseSens, whole ->
+                onJumpToSearchMatchWithContext(match, allMatches, cleanQ, caseSens, whole)
             },
             onDismiss = { onShowSearchChange(false) },
             compiledReplaceRules = compiledReplaceRules,

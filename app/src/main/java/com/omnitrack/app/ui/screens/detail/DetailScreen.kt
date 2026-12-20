@@ -437,6 +437,12 @@ fun DetailScreen(
         }
     }
     val localEpubFiles by viewModel.localEpubFiles.collectAsState()
+    val prevLocalEpubFiles by viewModel.previousLocalEpubFiles.collectAsState()
+    val nextLocalEpubFiles by viewModel.nextLocalEpubFiles.collectAsState()
+    val showExternalLaunchButton by prefManager.showExternalLaunchButton.collectAsState(initial = false)
+    val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
+        initial = PreferenceManager.cachedReaderThemeSettings
+    )
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
     )
@@ -675,7 +681,7 @@ fun DetailScreen(
         coroutineScope.launch { lazyListState.scrollToItem(0) }
     }
 
-    val stepBackOneLevel: () -> Unit = {
+    val stepBackOneLevel: () -> Boolean = {
         if (navHistory.isNotEmpty()) {
             when (val step = navHistory.removeAt(navHistory.lastIndex)) {
                 is DetailNavStep.Sheet -> {
@@ -683,16 +689,19 @@ fun DetailScreen(
                     if (restoredOffset != null) {
                         coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
                     }
+                    false
                 }
                 is DetailNavStep.Preview -> {
                     val handled = viewModel.closePreview()
                     if (!handled) {
                         latestOnBack()
+                        true
                     } else {
                         val restoredOffset = viewModel.popScrollOffset()
                         if (restoredOffset != null) {
                             coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
                         }
+                        false
                     }
                 }
                 is DetailNavStep.LibraryEntry -> {
@@ -703,20 +712,24 @@ fun DetailScreen(
                     } else {
                         coroutineScope.launch { lazyListState.scrollToItem(0) }
                     }
+                    false
                 }
             }
         } else if (uiState.isPreviewMode || viewModel.isPreviewActive()) {
             val handled = viewModel.closePreview()
             if (!handled) {
                 latestOnBack()
+                true
             } else {
                 val restoredOffset = viewModel.popScrollOffset()
                 if (restoredOffset != null) {
                     coroutineScope.launch { lazyListState.scrollToItem(restoredOffset.first, restoredOffset.second) }
                 }
+                false
             }
         } else {
             latestOnBack()
+            true
         }
     }
 
@@ -907,7 +920,10 @@ fun DetailScreen(
                 SiblingDetailPreview(
                     item = activePrevPreview,
                     presentationSettings = presentationSettings,
-                    customPosterPattern = customPosterPattern
+                    customPosterPattern = customPosterPattern,
+                    localEpubFiles = prevLocalEpubFiles,
+                    useBuiltInReaderByDefault = readerThemeSettings.useBuiltInReaderByDefault,
+                    showExternalLaunchButton = showExternalLaunchButton
                 )
             }
         }
@@ -931,7 +947,10 @@ fun DetailScreen(
                 SiblingDetailPreview(
                     item = activeNextPreview,
                     presentationSettings = presentationSettings,
-                    customPosterPattern = customPosterPattern
+                    customPosterPattern = customPosterPattern,
+                    localEpubFiles = nextLocalEpubFiles,
+                    useBuiltInReaderByDefault = readerThemeSettings.useBuiltInReaderByDefault,
+                    showExternalLaunchButton = showExternalLaunchButton
                 )
             }
         }
@@ -993,14 +1012,18 @@ fun DetailScreen(
                                             pullDismissProgress.animateTo(
                                                 targetValue = 1f,
                                                 animationSpec = tween(
-                                                    durationMillis = 210,
+                                                    durationMillis = 135,
                                                     easing = androidx.compose.animation.core.FastOutLinearInEasing
                                                 )
                                             )
-                                            latestStepBack()
-                                            pullDownY.snapTo(0f)
-                                            pullDismissProgress.snapTo(0f)
-                                            isPullDismissing = false
+                                            val exited = latestStepBack()
+                                            // Only reset when staying inside DetailScreen; when popping out to Home/Library,
+                                            // keep alpha=0 so the cover NEVER flashes back during NavHost's exit transition.
+                                            if (!exited) {
+                                                pullDownY.snapTo(0f)
+                                                pullDismissProgress.snapTo(0f)
+                                                isPullDismissing = false
+                                            }
                                         }
                                     } else {
                                         coroutineScope.launch {
@@ -1147,12 +1170,14 @@ fun DetailScreen(
                                         animatableOffsetX.animateTo(
                                             targetValue = screenWidthPx,
                                             animationSpec = tween(
-                                                durationMillis = 175,
+                                                durationMillis = 160,
                                                 easing = androidx.compose.animation.core.FastOutSlowInEasing
                                             )
                                         )
-                                        latestStepBack()
-                                        animatableOffsetX.snapTo(0f)
+                                        val exited = latestStepBack()
+                                        if (!exited) {
+                                            animatableOffsetX.snapTo(0f)
+                                        }
                                     }
                                 }
                                 else -> {
@@ -1487,7 +1512,7 @@ fun DetailScreen(
                 dominantAccent = dominantAccent,
                 lazyListState = lazyListState,
                 viewModel = viewModel,
-                onStepBack = stepBackOneLevel,
+                onStepBack = { stepBackOneLevel() },
                 onExitAllToRoot = exitAllToRoot,
                 onShowOptionsMenu = { modalState.showOptionsMenu = true }
             )
@@ -1554,7 +1579,7 @@ fun DetailScreen(
             onOpenBuiltInReader = onOpenBuiltInReader,
             viewModel = viewModel,
             modalState = modalState,
-            onStepBack = stepBackOneLevel,
+            onStepBack = { stepBackOneLevel() },
             onPushSheet = pushSheet,
             onPushPreview = pushPreview
         )
@@ -2144,49 +2169,28 @@ private fun LazyListScope.detailTopHeaderItem(
             val readerThemeSettings by prefManager.readerThemeSettings.collectAsState(
                 initial = PreferenceManager.cachedReaderThemeSettings
             )
-            val bestLocalEpub = remember(localEpubFiles, uiState.watchedEpisodes, item.localEpubUri) {
-                val watchedVols = uiState.watchedEpisodes.map { it.second }.toSet()
-                ExternalAppLauncher.selectBestLocalEpub(localEpubFiles, watchedVols, preferredUri = item.localEpubUri)
+            val watchedVolSetForLaunch = remember(uiState.watchedEpisodes) {
+                uiState.watchedEpisodes.map { it.second }.toSet()
             }
-            val primaryLocalEpubUri = remember(bestLocalEpub, item.localEpubUri) {
-                bestLocalEpub?.uri ?: item.localEpubUri?.takeIf { it.isNotBlank() }
-            }
-            val isBuiltInEpubLaunch = primaryLocalEpubUri != null && readerThemeSettings.useBuiltInReaderByDefault
-            val launchAction = remember(
-                item.id,
-                item.mediaType,
-                primaryLocalEpubUri,
-                showExternalLaunchButton,
-                bestLocalEpub,
-                isBuiltInEpubLaunch,
-                localEpubFiles.size
+            val resolvedLaunch = remember(
+                item,
+                localEpubFiles,
+                watchedVolSetForLaunch,
+                readerThemeSettings.useBuiltInReaderByDefault,
+                showExternalLaunchButton
             ) {
-                if (isBuiltInEpubLaunch) {
-                    val volLabel = if (localEpubFiles.size > 1) {
-                        bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
-                            ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
-                    } else null
-                    ExternalAppLauncher.LaunchAction(
-                        kind = ExternalAppLauncher.LaunchKind.EPUB_CHOOSER,
-                        label = if (volLabel != null) "Read $volLabel" else "Read"
-                    )
-                } else if (!showExternalLaunchButton) {
-                    null
-                } else {
-                    val base = ExternalAppLauncher.primaryLaunchAction(context, item)
-                    if (base != null &&
-                        (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER || base.kind == ExternalAppLauncher.LaunchKind.EPUB_CHOOSER) &&
-                        localEpubFiles.size > 1
-                    ) {
-                        val volLabel = bestLocalEpub?.volumeLabel?.takeIf { it.isNotBlank() }
-                            ?: bestLocalEpub?.volumeNumber?.let { "Vol. $it" }
-                        if (volLabel != null) {
-                            val suffix = if (base.kind == ExternalAppLauncher.LaunchKind.MOON_READER) "in Moon+ Reader" else ""
-                            base.copy(label = "Read $volLabel $suffix".trim())
-                        } else base
-                    } else base
-                }
+                ExternalAppLauncher.resolveDetailLaunchAction(
+                    context = context,
+                    item = item,
+                    localEpubFiles = localEpubFiles,
+                    watchedVolumes = watchedVolSetForLaunch,
+                    useBuiltInReaderByDefault = readerThemeSettings.useBuiltInReaderByDefault,
+                    showExternalLaunchButton = showExternalLaunchButton
+                )
             }
+            val primaryLocalEpubUri = resolvedLaunch?.primaryLocalEpubUri
+            val isBuiltInEpubLaunch = resolvedLaunch?.isBuiltInEpubLaunch == true
+            val launchAction = resolvedLaunch?.action
             if (launchAction != null) {
                 Row(
                     modifier = Modifier
@@ -4935,8 +4939,12 @@ private fun SiblingDetailPreview(
     item: com.omnitrack.app.data.db.entity.MediaItemEntity,
     presentationSettings: PresentationSettings,
     customPosterPattern: String = "",
+    localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyList(),
+    useBuiltInReaderByDefault: Boolean = true,
+    showExternalLaunchButton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val sibContext = LocalContext.current
     val cachedAux = remember(item.id, item.mediaType, item.tmdbId, item.anilistId, item.malId, item.igdbId, item.steamAppId) {
         val allowTmdbFallback = item.mediaType == MediaType.SHOW || item.mediaType == MediaType.MOVIE ||
             (item.mediaType == MediaType.ANIME && (item.anilistId == null || item.anilistId <= 0L))
@@ -5114,6 +5122,58 @@ private fun SiblingDetailPreview(
                 Spacer(modifier = Modifier.height(4.dp))
             } else {
                 Spacer(modifier = Modifier.height(if (hasBackdrop) (-12).dp else 8.dp))
+            }
+
+            val siblingResolvedLaunch = remember(
+                item,
+                localEpubFiles,
+                useBuiltInReaderByDefault,
+                showExternalLaunchButton
+            ) {
+                ExternalAppLauncher.resolveDetailLaunchAction(
+                    context = sibContext,
+                    item = item,
+                    localEpubFiles = localEpubFiles,
+                    watchedVolumes = emptySet(),
+                    useBuiltInReaderByDefault = useBuiltInReaderByDefault,
+                    showExternalLaunchButton = showExternalLaunchButton
+                )
+            }
+            if (siblingResolvedLaunch != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            imageVector = when (siblingResolvedLaunch.action.kind) {
+                                ExternalAppLauncher.LaunchKind.NUVIO -> Icons.Default.PlayArrow
+                                else -> Icons.Default.AutoStories
+                            },
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = siblingResolvedLaunch.action.label,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
             }
 
             if (!displayItem.synopsis.isNullOrBlank()) {

@@ -102,6 +102,25 @@ class EpubBookSession internal constructor(
 
     fun getCachedIndex(): EpubBookIndex? = cachedIndex
 
+    fun resolveChapterIndexByHref(rawHref: String): Int? {
+        val clean = rawHref.substringBefore('#').substringBefore('?').replace('\\', '/').trimStart('/')
+        if (clean.isBlank()) return null
+        val lower = clean.lowercase()
+        val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
+        chapterIndexByHref[lower]?.let { return it }
+        chapterIndexByHref[decoded]?.let { return it }
+        val noPrefix = decoded.removePrefix("oebps/")
+        chapterIndexByHref[noPrefix]?.let { return it }
+        chapterIndexByHref["oebps/$noPrefix"]?.let { return it }
+        val suffixMatches = chapters.filter { ch ->
+            val sp = ch.href.replace('\\', '/').trimStart('/').lowercase()
+            sp == decoded || sp.endsWith("/$decoded") || decoded.endsWith("/$sp")
+        }
+        if (suffixMatches.size == 1) return suffixMatches.first().index
+        val tail = decoded.substringAfterLast('/')
+        return if (tail.isNotBlank()) chapterIndexByHref[tail] else null
+    }
+
     fun getCurrentIllustrationsSnapshot(): List<EpubIllustration> {
         val live = _illustrationsFlow.value
         if (live.isNotEmpty()) return live
@@ -853,8 +872,11 @@ object EpubSessionOpener {
         val (displayFileName, displayLocation) = resolveDisplayFileInfo(context, uriString, uri)
 
         val readiumSource = ReadiumEpubEngine.open(context, localEpubFile)
-        if (readiumSource != null) {
-            val fallbackZip = runCatching { ZipFile(localEpubFile) }.getOrNull()
+        val fallbackZip = runCatching { ZipFile(localEpubFile) }.getOrNull()
+        val opfSpineCount = fallbackZip?.let { NativeEpubParser.countOpfSpineItems(it) } ?: 0
+        val readiumHasCompleteSpine = readiumSource != null &&
+            (opfSpineCount <= 0 || readiumSource.readingOrderHrefs.size >= opfSpineCount)
+        if (readiumSource != null && readiumHasCompleteSpine) {
             val session = runCatching {
                 buildFromReadium(
                     uriString = uriString,
@@ -871,9 +893,15 @@ object EpubSessionOpener {
             if (session != null) return@withContext session
             runCatching { fallbackZip?.close() }
             runCatching { readiumSource.close() }
+        } else if (readiumSource != null) {
+            com.omnitrack.app.util.AppLogger.i(
+                "ReaderTOC",
+                "Readium readingOrder (${readiumSource.readingOrderHrefs.size}) < OPF spine ($opfSpineCount); using namespace-tolerant ZIP session"
+            )
+            runCatching { readiumSource.close() }
         }
 
-        val zip = ZipFile(localEpubFile)
+        val zip = fallbackZip ?: ZipFile(localEpubFile)
         try {
             buildFromZip(
                 uriString = uriString,
@@ -1061,8 +1089,11 @@ object EpubSessionOpener {
                     }
                     tmp
                 }
+                val zipFallback = runCatching { ZipFile(targetFile) }.getOrNull()
+                val opfSpineCount = zipFallback?.let { NativeEpubParser.countOpfSpineItems(it) } ?: 0
                 val readium = ReadiumEpubEngine.open(context, targetFile)
-                if (readium != null) {
+                if (readium != null && (opfSpineCount <= 0 || readium.readingOrderHrefs.size >= opfSpineCount)) {
+                    runCatching { zipFallback?.close() }
                     return@withContext try {
                         readium.readingOrderHrefs.mapIndexedNotNull { idx, href ->
                             val dec = runCatching { Uri.decode(href) }.getOrDefault(href)
@@ -1073,6 +1104,70 @@ object EpubSessionOpener {
                         }
                     } finally {
                         runCatching { readium.close() }
+                    }
+                }
+                runCatching { readium?.close() }
+                if (zipFallback != null) {
+                    return@withContext try {
+                        val opfPath = NativeEpubParser.findOpfPath(zipFallback) ?: return@withContext emptyList()
+                        val opfDir = NativeEpubParser.parentDir(opfPath)
+                        val opfXml = NativeEpubParser.readZipText(zipFallback, opfPath) ?: return@withContext emptyList()
+                        val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
+                        val manifestHrefs = HashMap<String, String>()
+                        val manifestTypes = HashMap<String, String>()
+                        val manifestProps = HashMap<String, String>()
+                        opfDoc.select("manifest > item").forEach { el ->
+                            val id = el.attr("id")
+                            val href = NativeEpubParser.resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                            if (id.isNotBlank() && href.isNotBlank()) {
+                                manifestHrefs[id] = href
+                                manifestTypes[id] = el.attr("media-type").lowercase()
+                                manifestProps[id] = el.attr("properties").lowercase()
+                            }
+                        }
+                        val titleByHref = HashMap<String, String>()
+                        val navId = manifestProps.entries.firstOrNull { "nav" in it.value }?.key
+                        if (navId != null) {
+                            val navHref = manifestHrefs[navId]
+                            val navHtml = navHref?.let { NativeEpubParser.readZipText(zipFallback, it) }
+                            if (navHref != null && navHtml != null) {
+                                val navDir = NativeEpubParser.parentDir(navHref)
+                                Jsoup.parse(navHtml).select("nav a[href]").forEach { a ->
+                                    val label = a.text().trim()
+                                    val raw = a.attr("href").substringBefore('#').substringBefore('?')
+                                    if (label.isNotBlank() && raw.isNotBlank()) {
+                                        val res = NativeEpubParser.resolveZipPath(navDir, Uri.decode(raw)).lowercase()
+                                        titleByHref.putIfAbsent(res, label)
+                                    }
+                                }
+                            }
+                        }
+                        if (titleByHref.isEmpty()) {
+                            val ncxId = manifestTypes.entries.firstOrNull { it.value.contains("dtbncx") }?.key
+                                ?: manifestHrefs.entries.firstOrNull { it.value.lowercase().endsWith(".ncx") }?.key
+                            val ncxHref = ncxId?.let { manifestHrefs[it] }
+                            val ncxXml = ncxHref?.let { NativeEpubParser.readZipText(zipFallback, it) }
+                            if (ncxHref != null && ncxXml != null) {
+                                val ncxDir = NativeEpubParser.parentDir(ncxHref)
+                                Jsoup.parse(ncxXml, "", Parser.xmlParser()).select("navPoint").forEach { pt ->
+                                    val label = pt.selectFirst("navLabel > text")?.text()?.trim().orEmpty()
+                                    val raw = pt.selectFirst("content")?.attr("src")?.substringBefore('#')?.substringBefore('?').orEmpty()
+                                    if (label.isNotBlank() && raw.isNotBlank()) {
+                                        val res = NativeEpubParser.resolveZipPath(ncxDir, Uri.decode(raw)).lowercase()
+                                        titleByHref.putIfAbsent(res, label)
+                                    }
+                                }
+                            }
+                        }
+                        opfDoc.select("spine > itemref").mapIndexedNotNull { idx, ref ->
+                            val href = manifestHrefs[ref.attr("idref")] ?: return@mapIndexedNotNull null
+                            val dec = runCatching { Uri.decode(href) }.getOrDefault(href)
+                            titleByHref[href.lowercase()]
+                                ?: titleByHref[dec.lowercase()]
+                                ?: "Chapter ${idx + 1}"
+                        }
+                    } finally {
+                        runCatching { zipFallback.close() }
                     }
                 }
                 emptyList()
@@ -1180,9 +1275,15 @@ object EpubSessionOpener {
         val uniqueTailToIdx = uniqueTailFirst.filter { (tail, _) -> uniqueTailCounts[tail] == 1 }
         fun resolveZipTocChapterIndex(resolvedPath: String): Int? {
             if (resolvedPath.isBlank()) return null
-            val norm = runCatching { Uri.decode(resolvedPath) }.getOrDefault(resolvedPath).replace('\\', '/').trimStart('/').lowercase()
-            chapterIndexByExactHref[resolvedPath.replace('\\', '/').trimStart('/').lowercase()]?.let { return it }
+            val rawLower = resolvedPath.replace('\\', '/').trimStart('/').lowercase()
+            val norm = runCatching { Uri.decode(rawLower) }.getOrDefault(rawLower)
+            chapterIndexByExactHref[rawLower]?.let { return it }
             chapterIndexByExactHref[norm]?.let { return it }
+            val noPrefix = norm.removePrefix("oebps/")
+            chapterIndexByExactHref[noPrefix]?.let { return it }
+            chapterIndexByExactHref["oebps/$noPrefix"]?.let { return it }
+            val opfResolved = NativeEpubParser.resolveZipPath(opfDir, Uri.decode(resolvedPath)).replace('\\', '/').trimStart('/').lowercase()
+            chapterIndexByExactHref[opfResolved]?.let { return it }
             val suffixHits = normSpine.withIndex().filter { (_, sp) -> sp.endsWith("/$norm") || norm.endsWith("/$sp") }
             if (suffixHits.size == 1) return suffixHits.first().index
             return uniqueTailToIdx[norm.substringAfterLast('/')]
@@ -1210,7 +1311,7 @@ object EpubSessionOpener {
                             tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
                         }
                         val subOl = li.children().firstOrNull { it.tagName().equals("ol", true) }
-                        val kids = if (subOl != null && depth < 5) walkOl(subOl, depth + 1) else emptyList()
+                        val kids = if (subOl != null && depth < 8) walkOl(subOl, depth + 1) else emptyList()
                         val chIdx = resolveZipTocChapterIndex(resolved)
                             ?: kids.firstOrNull()?.chapterIndex
                             ?: 0
@@ -1238,7 +1339,7 @@ object EpubSessionOpener {
                             if (resolved.isNotBlank() && label.isNotBlank()) {
                                 tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
                             }
-                            val kids = if (depth < 5) walkNavPoints(pt, depth + 1) else emptyList()
+                            val kids = if (depth < 8) walkNavPoints(pt, depth + 1) else emptyList()
                             val chIdx = resolveZipTocChapterIndex(resolved)
                                 ?: kids.firstOrNull()?.chapterIndex
                                 ?: 0
