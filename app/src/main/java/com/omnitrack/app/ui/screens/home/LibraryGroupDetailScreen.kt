@@ -1830,11 +1830,17 @@ private fun AddEntriesToGroupSheet(
         val q = search.trim().lowercase()
         allLibrary
             .filter { it.id !in alreadyInGroupIds }
-            .filter {
-                q.isBlank() ||
-                    it.title.lowercase().contains(q) ||
-                    it.nativeTitle?.lowercase()?.contains(q) == true ||
-                    it.searchAliases?.lowercase()?.contains(q) == true
+            .filter { item ->
+                if (q.isBlank()) {
+                    true
+                } else {
+                    val titleMatches = item.title.lowercase().contains(q)
+                    val nativeTitle = item.nativeTitle
+                    val nativeTitleMatches = nativeTitle != null && nativeTitle.lowercase().contains(q)
+                    val searchAliases = item.searchAliases
+                    val aliasesMatch = searchAliases != null && searchAliases.lowercase().contains(q)
+                    titleMatches || nativeTitleMatches || aliasesMatch
+                }
             }
             .sortedByDescending { it.lastUpdated }
     }
