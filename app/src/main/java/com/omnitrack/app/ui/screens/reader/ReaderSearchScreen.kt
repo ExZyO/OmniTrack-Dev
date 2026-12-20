@@ -63,6 +63,7 @@ import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderSearchDirection
+import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.reader.ReaderSearchEngine
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.reader.ReaderTextReplacer
@@ -150,7 +151,10 @@ fun ReaderSearchScreen(
                         ) {
                             onQueryFtsCandidates(q)
                         } else null
-                        ReaderSearchEngine.searchMapped(
+                        var skippedCh = 0
+                        var scannedCh = 0
+                        var elapsedMs = 0L
+                        val tbl = ReaderSearchEngine.searchMapped(
                             store = textMmapStore,
                             query = q,
                             currentChapterIndex = currentChapterIndex,
@@ -160,8 +164,18 @@ fun ReaderSearchScreen(
                             compiledReplaceRules = compiledReplaceRules,
                             candidateChapterIndices = ftsCandidates,
                             maxStoredHits = SearchHitTable.MAX_STORED_HITS,
-                            isCancelled = { !coroutineContext.isActive }
+                            isCancelled = { !coroutineContext.isActive },
+                            onStats = { skipped, totalCh, ms ->
+                                skippedCh = skipped
+                                scannedCh = totalCh
+                                elapsedMs = ms
+                            }
                         )
+                        AppLogger.d(
+                            "ReaderSearch",
+                            "mapped=true qLen=${q.length} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=$skippedCh/$scannedCh ms=$elapsedMs"
+                        )
+                        tbl
                     }.getOrDefault(SearchHitTable(16))
                 }
                 if (coroutineContext.isActive) {

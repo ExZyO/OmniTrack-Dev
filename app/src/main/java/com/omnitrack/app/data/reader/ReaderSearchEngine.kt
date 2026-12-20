@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.reader
 
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -290,8 +291,10 @@ object ReaderSearchEngine {
         compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
         candidateChapterIndices: Set<Int>? = null,
         maxStoredHits: Int = SearchHitTable.MAX_STORED_HITS,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        onStats: ((asciiSkipped: Int, totalChapters: Int, elapsedMs: Long) -> Unit)? = null
     ): SearchHitTable {
+        val t0 = System.currentTimeMillis()
         val result = SearchHitTable(initialCapacity = 256, maxStoredHits = maxStoredHits)
         val cleanQuery = normalizeForSearch(query.trim())
         if (cleanQuery.isEmpty() || store.chapterCount <= 0 || isCancelled()) return result
@@ -325,6 +328,7 @@ object ReaderSearchEngine {
 
         val workers = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
         val batches = orderedChapters.chunked(16)
+        val asciiSkipped = AtomicInteger(0)
         val workerLocalScratch = object : ThreadLocal<CharArray>() {
             override fun initialValue(): CharArray = CharArray(32 * 1024)
         }
@@ -347,7 +351,8 @@ object ReaderSearchEngine {
                             maxHitsPerChapter = maxStoredHits,
                             scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
                             scratchSaver = { workerLocalScratch.set(it) },
-                            isCancelled = isCancelled
+                            isCancelled = isCancelled,
+                            asciiSkipped = asciiSkipped
                         )
                     )
                 } else {
@@ -367,7 +372,8 @@ object ReaderSearchEngine {
                                 maxHitsPerChapter = maxStoredHits,
                                 scratchProvider = { workerLocalScratch.get() ?: CharArray(32 * 1024) },
                                 scratchSaver = { workerLocalScratch.set(it) },
-                                isCancelled = isCancelled
+                                isCancelled = isCancelled,
+                                asciiSkipped = asciiSkipped
                             )
                         }
                     }.awaitAll()
@@ -378,6 +384,7 @@ object ReaderSearchEngine {
                     result.appendFrom(part)
                 }
             }
+            onStats?.invoke(asciiSkipped.get(), orderedChapters.size, System.currentTimeMillis() - t0)
             result
         }
     }
@@ -395,7 +402,8 @@ object ReaderSearchEngine {
         maxHitsPerChapter: Int,
         scratchProvider: () -> CharArray,
         scratchSaver: (CharArray) -> Unit,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        asciiSkipped: AtomicInteger? = null
     ): SearchHitTable {
         val local = SearchHitTable(initialCapacity = 64, maxStoredHits = maxHitsPerChapter)
         var scratch = scratchProvider()
@@ -422,6 +430,7 @@ object ReaderSearchEngine {
                 } else {
                     // Self-synchronizing UTF-8 byte pre-filter: skips non-matching chapters with 0 decoding!
                     if (!store.chapterContainsAsciiBytes(chIdx, asciiNeedle, caseSensitive)) {
+                        asciiSkipped?.incrementAndGet()
                         continue
                     }
                 }
