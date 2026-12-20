@@ -471,12 +471,13 @@ object LocalBookTreeScanner {
                 // Apply Moon+ group member ordering if present in preferences
                 if (moonGroupOrder.isNotEmpty() && prefManager != null) {
                     val allGroups = repository.getAllLibraryGroupsOnce()
+                    val allMemberships = repository.getAllLibraryGroupMemberships().first()
                     val epubsByMedia = allEntitiesToUpsert.groupBy { it.mediaId }
                     for (grp in allGroups) {
                         val orderKeys = moonGroupOrder[grp.name]
                             ?: moonGroupOrder.entries.firstOrNull { it.key.equals(grp.name, ignoreCase = true) }?.value
                             ?: continue
-                        val memberIds = repository.getAllLibraryGroupMembershipsOnce()
+                        val memberIds = allMemberships
                             .filter { it.groupId == grp.id }.map { it.mediaId }.distinct()
                         if (memberIds.size <= 1) continue
                         val indexByKey = orderKeys.withIndex().associate { (i, k) -> k to i }

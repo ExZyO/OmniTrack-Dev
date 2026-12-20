@@ -4380,7 +4380,7 @@ class DetailViewModel(
                 val epubs = repository.getLocalEpubsForMediaOnce(item.id)
                 val primaryUri = epubs
                     .sortedWith(compareByDescending<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> { it.isPinned }
-                        .thenByDescending { it.lastOpenedMs ?: 0L })
+                        .thenByDescending { it.readerLastOpenedMs })
                     .firstOrNull()?.uri
                     ?: item.localEpubUri?.takeIf { it.isNotBlank() }
                     ?: return@launch
@@ -4634,7 +4634,7 @@ class DetailViewModel(
                             val epubs = repository.getLocalEpubsForMediaOnce(item.id)
                             val primaryUri = epubs
                                 .sortedWith(compareByDescending<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> { it.isPinned }
-                                    .thenByDescending { it.lastOpenedMs ?: 0L })
+                                    .thenByDescending { it.readerLastOpenedMs })
                                 .firstOrNull()?.uri
                                 ?: item.localEpubUri?.takeIf { it.isNotBlank() }
                             val appCtx = runCatching { com.omnitrack.app.OmniTrackApplication.instance }.getOrNull()
@@ -8058,7 +8058,7 @@ class DetailViewModel(
             }
             val matching = repository.getLocalEpubsForMediaOnce(id).firstOrNull { it.uri == uri }
             if (matching != null) {
-                repository.upsertLocalEpubs(listOf(matching.copy(lastOpenedMs = System.currentTimeMillis())))
+                repository.upsertLocalEpubs(listOf(matching.copy(readerLastOpenedMs = System.currentTimeMillis())))
             }
         }
     }

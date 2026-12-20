@@ -1571,11 +1571,14 @@ private fun LibraryTabScaffoldContent(
                     if (q.isNotEmpty()) nameMatch || hasMatch else hasMatch || (isAllTab && !hasAny)
                 }.map { it.id }.toSet()
             }
-            val looseItemIdsInTab = remember(activeTabFilteredItems, groupIdsByMediaId, modalState.debouncedSearchQuery, libSettings.filterGroupsOnly) {
+            val memberMediaIds = remember(allLibraryGroupMemberships) {
+                allLibraryGroupMemberships.map { it.mediaId }.toSet()
+            }
+            val looseItemIdsInTab = remember(activeTabFilteredItems, memberMediaIds, modalState.debouncedSearchQuery, libSettings.filterGroupsOnly) {
                 when {
                     libSettings.filterGroupsOnly -> emptySet()
                     modalState.debouncedSearchQuery.isNotBlank() -> activeTabFilteredItems.map { it.id }.toSet()
-                    else -> activeTabFilteredItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }.map { it.id }.toSet()
+                    else -> activeTabFilteredItems.filter { it.id !in memberMediaIds }.map { it.id }.toSet()
                 }
             }
             MultiSelectTopBar(

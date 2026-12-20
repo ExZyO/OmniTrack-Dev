@@ -993,7 +993,7 @@ object EpubSessionOpener {
      */
     suspend fun extractChapterTitlesFast(context: Context, uriString: String): List<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val uri = NativeEpubParser.resolveReadableUri(context, uriString)
                 val cacheKey = NativeEpubParser.sha256(uriString).take(20)
                 val localFile = File(context.cacheDir, "omnitrack_epub_cache/$cacheKey/book.epub")
@@ -1024,7 +1024,9 @@ object EpubSessionOpener {
                     }
                 }
                 emptyList()
-            }.getOrDefault(emptyList())
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }
 
     private fun buildFromZip(
