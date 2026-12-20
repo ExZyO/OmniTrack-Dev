@@ -380,4 +380,18 @@ class ReaderEngineRulesTest {
         assertEquals(1, quoteMatches.size)
         assertTrue(quoteMatches[0].snippet.contains("didn\u2019t"))
     }
+
+    @Test
+    fun backupLineParsers_stripSafPrefixAndAuthorTail() {
+        assertEquals(
+            "your story.epub",
+            ReaderBackupLineParsers.normalizeFileNameKey("primary:Your Story.epub")
+        )
+        assertEquals(
+            "yourstory",
+            ReaderBackupLineParsers.normalizeAuthorStrippedStem(
+                "Your Story -- Miaki, Sugaru -- 2018 -- Hayakawa Publishing.epub"
+            )
+        )
+    }
 }

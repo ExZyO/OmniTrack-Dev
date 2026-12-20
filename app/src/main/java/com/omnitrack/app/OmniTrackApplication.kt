@@ -140,6 +140,15 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                     )
                 }
             }
+            launch {
+                kotlinx.coroutines.delay(3_500L)
+                runCatching {
+                    com.omnitrack.app.data.reader.LocalBookTreeScanner.healMissingLocalBookCovers(
+                        this@OmniTrackApplication,
+                        repository
+                    )
+                }
+            }
             launch { preferenceManager.groupGlobalDefaults.collect { } }
             launch { preferenceManager.perGroupViewSettings.collect { } }
             launch { preferenceManager.watchProviderRegion.collect { } }

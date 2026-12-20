@@ -135,6 +135,7 @@ class MediaRepository(
         val exactKeys = LinkedHashSet<String>()
         val stemKeys = LinkedHashSet<String>()
         val strippedStemKeys = LinkedHashSet<String>()
+        val authorStrippedStemKeys = LinkedHashSet<String>()
         candidateRawNames.forEach { raw ->
             val key = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(raw)
             if (key.isNotBlank()) exactKeys.add(key)
@@ -142,8 +143,12 @@ class MediaRepository(
             if (stem.length >= 2) stemKeys.add(stem)
             val stripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeBracketStrippedStem(raw)
             if (stripped.length >= 2) strippedStemKeys.add(stripped)
+            val authorStripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeAuthorStrippedStem(raw)
+            if (authorStripped.length >= 2) authorStrippedStemKeys.add(authorStripped)
         }
         if (exactKeys.isEmpty() && stemKeys.isEmpty()) return
+
+        fun extractDigitsToken(s: String): String = s.filter { it.isDigit() }
 
         fun matchesPendingKey(rawPendingKey: String): Boolean {
             val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(rawPendingKey)
@@ -152,6 +157,17 @@ class MediaRepository(
             if (stem.length >= 2 && stem in stemKeys) return true
             val stripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeBracketStrippedStem(rawPendingKey)
             if (stripped.length >= 2 && stripped in strippedStemKeys) return true
+            val authorStripped = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeAuthorStrippedStem(rawPendingKey)
+            if (authorStripped.length >= 2 && authorStripped in authorStrippedStemKeys) return true
+            if (authorStripped.length >= 6) {
+                val pDigits = extractDigitsToken(authorStripped)
+                val matchCandidate = authorStrippedStemKeys.any { cand ->
+                    cand.length >= 6 &&
+                        extractDigitsToken(cand) == pDigits &&
+                        (cand.startsWith(authorStripped) || authorStripped.startsWith(cand))
+                }
+                if (matchCandidate) return true
+            }
             return false
         }
 
@@ -166,10 +182,19 @@ class MediaRepository(
             val keyPart = pUri.removePrefix("pending://")
             if (matchesPendingKey(keyPart)) matchingPendingUris.add(pUri)
         }
+        var totalBm = 0
+        var totalHl = 0
+        var totalSess = 0
         matchingPendingUris.forEach { pUri ->
-            readerBookmarkDao?.reassignEpubUri(pUri, epubUri)
-            readerHighlightDao?.reassignEpubUri(pUri, epubUri)
-            readerSessionDao?.reassignEpubUri(pUri, epubUri)
+            totalBm += readerBookmarkDao?.reassignEpubUri(pUri, epubUri) ?: 0
+            totalHl += readerHighlightDao?.reassignEpubUri(pUri, epubUri) ?: 0
+            totalSess += readerSessionDao?.reassignEpubUri(pUri, epubUri) ?: 0
+        }
+        if (totalBm > 0 || totalHl > 0 || totalSess > 0) {
+            com.omnitrack.app.util.AppLogger.d(
+                "MoonClaim",
+                "Claimed bm=$totalBm hl=$totalHl sess=$totalSess for '$fileName'"
+            )
         }
 
         val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()

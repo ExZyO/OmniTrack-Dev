@@ -126,7 +126,8 @@ object ReaderBackupLineParsers {
 
     fun normalizeFileNameKey(rawPathOrName: String): String {
         val decoded = safeUrlDecode(rawPathOrName)
-        val leaf = decoded.replace('\\', '/').substringAfterLast('/').trim()
+        val afterSlash = decoded.replace('\\', '/').substringAfterLast('/').trim()
+        val leaf = if (afterSlash.contains(':')) afterSlash.substringAfterLast(':').trim() else afterSlash
         val nfc = java.text.Normalizer.normalize(leaf, java.text.Normalizer.Form.NFC)
         return nfc
             .replace('\u2019', '\'')
@@ -146,6 +147,13 @@ object ReaderBackupLineParsers {
     fun normalizeBracketStrippedStem(rawPathOrName: String): String {
         val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
         val stripped = BRACKET_TAG_REGEX.replace(base, " ")
+        return NON_ALNUM_REGEX.replace(stripped, "")
+    }
+
+    fun normalizeAuthorStrippedStem(rawPathOrName: String): String {
+        val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
+        val noTail = base.substringBefore(" -- ").trim()
+        val stripped = BRACKET_TAG_REGEX.replace(noTail, " ")
         return NON_ALNUM_REGEX.replace(stripped, "")
     }
 }
@@ -360,12 +368,23 @@ object ReaderBackupImporter {
                         ?.value?.let { zip.getEntry(it) }
                         ?: entriesList.firstOrNull { it.name.endsWith(suffix, ignoreCase = true) }
 
-                // 1. SQLite mrbooks.db -> books, notes (bookmarks + highlights), statistics
+                // 1. SQLite mrbooks.db (+ any WAL/SHM/journal sidecars) -> books, notes (bookmarks + highlights), statistics
                 val dbEntry = findEntryBySuffix("databases/mrbooks.db")
                 if (dbEntry != null) {
                     val dbFile = File(tempDir, "mrbooks.db")
                     zip.getInputStream(dbEntry).use { inp ->
                         FileOutputStream(dbFile).use { out -> inp.copyTo(out, 64 * 1024) }
+                    }
+                    listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                        val sideEntry = findEntryBySuffix("databases/mrbooks.db$suffix")
+                        if (sideEntry != null) {
+                            val sideFile = File(tempDir, "mrbooks.db$suffix")
+                            runCatching {
+                                zip.getInputStream(sideEntry).use { inp ->
+                                    FileOutputStream(sideFile).use { out -> inp.copyTo(out, 64 * 1024) }
+                                }
+                            }
+                        }
                     }
                     readMrbooksDatabase(dbFile, distinctBooks, bookmarks, highlights, sessions)
                 }
@@ -460,66 +479,63 @@ object ReaderBackupImporter {
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
     ) {
         val db = runCatching {
-            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-        }.getOrNull() ?: return
+            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        }.getOrElse {
+            runCatching {
+                SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            }.getOrNull()
+        } ?: return
 
         try {
-            // Books table for accurate book count
-            runCatching {
-                db.rawQuery("SELECT filename FROM books", null).use { c ->
-                    while (c.moveToNext()) {
-                        val fn = c.getString(0).orEmpty()
-                        val key = ReaderBackupLineParsers.normalizeFileNameKey(fn)
-                        if (key.isNotBlank()) distinctBooks.add(key)
-                    }
-                }
-            }
-
-            // Build filename -> book title lookup from books table so renamed/abbreviated files still match
+            // Books table for accurate book count and filename -> title lookup
             val bookTitleByKey = HashMap<String, String>()
             runCatching {
-                db.rawQuery("SELECT filename, lowerFilename, book FROM books", null).use { c ->
+                db.rawQuery("SELECT * FROM books", null).use { c ->
+                    val fnIdx = c.getColumnIndex("filename")
+                    val lfnIdx = c.getColumnIndex("lowerFilename").takeIf { it >= 0 } ?: c.getColumnIndex("lowerfilename")
+                    val bookIdx = c.getColumnIndex("book")
                     while (c.moveToNext()) {
-                        val fn = c.getString(0).orEmpty()
-                        val lfn = c.getString(1).orEmpty()
-                        val title = c.getString(2).orEmpty().trim()
+                        val fn = if (fnIdx >= 0) c.getString(fnIdx).orEmpty() else ""
+                        val lfn = if (lfnIdx >= 0) c.getString(lfnIdx).orEmpty() else ""
+                        val title = if (bookIdx >= 0) c.getString(bookIdx).orEmpty().trim() else ""
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { lfn })
-                        if (key.isNotBlank() && title.isNotBlank()) {
-                            bookTitleByKey[key] = title
-                            bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(key)] = title
+                        if (key.isNotBlank()) {
+                            distinctBooks.add(key)
+                            if (title.isNotBlank()) {
+                                bookTitleByKey[key] = title
+                                bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(key)] = title
+                                val titleKey = ReaderBackupLineParsers.normalizeFileNameKey(title)
+                                if (titleKey.isNotBlank()) distinctBooks.add(titleKey)
+                            }
                         }
                     }
                 }
             }
 
-            // Notes table (Bookmarks + Highlights + Notes)
+            // Notes table (Bookmarks + Highlights + Notes) — resilient across all Moon+ schema versions
             runCatching {
-                val notesCols = HashSet<String>()
-                runCatching {
-                    db.rawQuery("PRAGMA table_info(notes)", null).use { ti ->
-                        val nameIdx = ti.getColumnIndex("name")
-                        while (ti.moveToNext()) {
-                            if (nameIdx >= 0) notesCols.add(ti.getString(nameIdx).orEmpty().lowercase())
-                        }
+                db.rawQuery("SELECT * FROM notes", null).use { c ->
+                    val colMap = HashMap<String, Int>(c.columnCount * 2)
+                    for (i in 0 until c.columnCount) {
+                        colMap[c.getColumnName(i).lowercase()] = i
                     }
-                }
-                val hasBookCol = "book" in notesCols
-                val hasLowerFnCol = "lowerfilename" in notesCols
-                val hasBakCol = "bak" in notesCols
-                val selectSql = buildString {
-                    append("SELECT filename, lastChapter, lastPosition, highlightLength, highlightColor, time, bookmark, note, original, underline, strikethrough")
-                    if (hasBookCol) append(", book")
-                    if (hasLowerFnCol) append(", lowerFilename")
-                    if (hasBakCol) append(", bak")
-                    append(" FROM notes")
-                }
-                db.rawQuery(selectSql, null).use { c ->
+                    fun getStr(name: String): String {
+                        val idx = colMap[name.lowercase()] ?: return ""
+                        return if (c.isNull(idx)) "" else c.getString(idx).orEmpty()
+                    }
+                    fun getIntOrZero(name: String): Int {
+                        val idx = colMap[name.lowercase()] ?: return 0
+                        return if (c.isNull(idx)) 0 else c.getInt(idx)
+                    }
+                    fun getLongOrZero(name: String): Long {
+                        val idx = colMap[name.lowercase()] ?: return 0L
+                        return if (c.isNull(idx)) 0L else c.getLong(idx)
+                    }
                     while (c.moveToNext()) {
-                        var colIdx = 11
-                        val bookCol = if (hasBookCol) c.getString(colIdx++).orEmpty().trim() else ""
-                        val lowerFnCol = if (hasLowerFnCol) c.getString(colIdx++).orEmpty() else ""
-                        val bakCol = if (hasBakCol) c.getString(colIdx).orEmpty().trim() else ""
-                        val fn = c.getString(0).orEmpty().ifBlank { lowerFnCol }
+                        val bookCol = getStr("book").trim()
+                        val lowerFnCol = getStr("lowerfilename")
+                        val bakCol = getStr("bak").trim()
+                        val fn = getStr("filename").ifBlank { lowerFnCol }
                         val resolvedBookTitle = bookCol.ifBlank {
                             val k = ReaderBackupLineParsers.normalizeFileNameKey(fn)
                             bookTitleByKey[k] ?: bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(k)].orEmpty()
@@ -527,18 +543,22 @@ object ReaderBackupImporter {
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { resolvedBookTitle })
                         if (key.isBlank()) continue
                         distinctBooks.add(key)
+                        if (resolvedBookTitle.isNotBlank()) {
+                            val titleKey = ReaderBackupLineParsers.normalizeFileNameKey(resolvedBookTitle)
+                            if (titleKey.isNotBlank()) distinctBooks.add(titleKey)
+                        }
 
-                        val chIdx = c.getInt(1).coerceAtLeast(0)
-                        val posOffset = c.getInt(2).coerceAtLeast(0)
-                        val hlLen = c.getInt(3).coerceAtLeast(0)
-                        val rawColor = c.getLong(4).toInt()
+                        val chIdx = getIntOrZero("lastchapter").coerceAtLeast(0)
+                        val posOffset = getIntOrZero("lastposition").coerceAtLeast(0)
+                        val hlLen = getIntOrZero("highlightlength").coerceAtLeast(0)
+                        val rawColor = getLongOrZero("highlightcolor").toInt()
                         val colorArgb = if ((rawColor ushr 24) == 0) (rawColor or 0xFF000000.toInt()) else rawColor
-                        val timeMs = c.getLong(5).takeIf { it > 0L } ?: System.currentTimeMillis()
-                        val bmText = c.getString(6)?.trim().orEmpty()
-                        val noteText = c.getString(7)?.trim().orEmpty()
-                        val origText = c.getString(8)?.trim().orEmpty()
-                        val underline = c.getInt(9)
-                        val strike = c.getInt(10)
+                        val timeMs = getLongOrZero("time").takeIf { it > 0L } ?: System.currentTimeMillis()
+                        val bmText = getStr("bookmark").trim()
+                        val noteText = getStr("note").trim()
+                        val origText = getStr("original").trim()
+                        val underline = getIntOrZero("underline")
+                        val strike = getIntOrZero("strikethrough")
 
                         if (bmText.isNotEmpty()) {
                             bookmarks.add(

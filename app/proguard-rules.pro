@@ -53,4 +53,6 @@
 -dontwarn coil3.**
 -dontwarn androidx.media3.**
 -dontwarn org.jsoup.**
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
 -keep class com.omnitrack.app.data.fanfic.** { *; }

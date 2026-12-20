@@ -309,8 +309,11 @@ fun DetailLocalEpubSection(
             val subtitle = listOfNotNull(
                 progressPart,
                 wordsPart,
-                epub.readablePath?.let { "/$it" } ?: epub.fileName.substringBeforeLast('.')
+                epub.fileName.substringBeforeLast('.')
             ).joinToString(" · ")
+            val exactLocation = remember(epub.uri, epub.readablePath) {
+                com.omnitrack.app.data.reader.EpubSessionOpener.formatExactEpubLocation(epub.uri, epub.readablePath)
+            }
 
             Column(
                 modifier = Modifier
@@ -338,6 +341,14 @@ fun DetailLocalEpubSection(
                             color = if (pct != null && pct in 1f..94.9f) AccentGold else TextMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = exactLocation,
+                            color = TextMuted.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (pct != null && pct in 1f..94.9f) {

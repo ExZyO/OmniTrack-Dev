@@ -8,7 +8,9 @@ import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.repository.MediaRepository
+import com.omnitrack.app.util.AppLogger
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -458,14 +460,69 @@ object LocalBookTreeScanner {
                 }
             }
 
-            // Quietly extract covers in the background after returning so import finishes in <1s
+            // Extract covers inline for the first 24 books so Library shows real covers right away,
+            // and finish any remaining books in the background with frequent Room flushes.
             if (coversToExtract.isNotEmpty()) {
-                extractCoversInBackground(context.applicationContext, coversToExtract, repository)
+                val appCtx = context.applicationContext
+                val inlineTargets = coversToExtract.take(24)
+                val remainingTargets = coversToExtract.drop(24)
+                val doneCount = AtomicInteger(0)
+                val inlineTotal = inlineTargets.size
+                extractCoversBatch(
+                    appContext = appCtx,
+                    targets = inlineTargets,
+                    repository = repository,
+                    onEachDone = {
+                        val done = doneCount.incrementAndGet()
+                        val frac = (done.toFloat() / inlineTotal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                        onProgress(done, inlineTotal, "Extracting covers $done / $inlineTotal")
+                    }
+                )
+                if (remainingTargets.isNotEmpty()) {
+                    extractCoversInBackground(appCtx, remainingTargets, repository)
+                }
             }
 
             createdEntries to importedFiles
         } finally {
             isBusy = false
+        }
+    }
+
+    fun healMissingLocalBookCovers(appContext: Context, repository: MediaRepository) {
+        backgroundCoverScope.launch {
+            runCatching {
+                val allEpubs = repository.getAllLocalEpubsOnce()
+                if (allEpubs.isEmpty()) return@runCatching
+                val allMedia = repository.getAllMediaOnce().associateBy { it.id }
+                val missing = ArrayList<Pair<Long, String>>()
+                for (epub in allEpubs) {
+                    if (!epub.fileName.lowercase().endsWith(".epub")) continue
+                    val media = allMedia[epub.mediaId] ?: continue
+                    val needsCover = (media.coverUrl.isBlank() && media.customCoverPath.isNullOrBlank()) ||
+                        epub.coverPath.isNullOrBlank()
+                    if (needsCover) {
+                        missing.add(media.id to epub.uri)
+                    }
+                }
+                if (missing.isNotEmpty()) {
+                    AppLogger.d("LocalBookCover", "Healing ${missing.size} local EPUB cover(s)")
+                    extractCoversBatch(appContext, missing, repository)
+                }
+                for (epub in allEpubs) {
+                    val media = allMedia[epub.mediaId]
+                    runCatching {
+                        repository.claimPendingReaderDataForBook(
+                            epubUri = epub.uri,
+                            fileName = epub.fileName,
+                            displayTitle = epub.displayTitle,
+                            mediaTitle = media?.title ?: epub.seriesTitle
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                AppLogger.w("LocalBookCover", "Background local cover heal failed: ${err.message}")
+            }
         }
     }
 
@@ -475,81 +532,111 @@ object LocalBookTreeScanner {
         repository: MediaRepository
     ) {
         backgroundCoverScope.launch {
-            val sem = Semaphore(6)
-            val batchLock = Any()
-            val pendingMediaUpdates = ArrayList<MediaItemEntity>(16)
-            val pendingEpubUpdates = ArrayList<LocalEpubFileEntity>(16)
+            extractCoversBatch(appContext, targets, repository)
+        }
+    }
 
-            suspend fun flushBatches() {
-                val mediaChunk: List<MediaItemEntity>
-                val epubChunk: List<LocalEpubFileEntity>
-                synchronized(batchLock) {
-                    mediaChunk = pendingMediaUpdates.toList()
-                    epubChunk = pendingEpubUpdates.toList()
-                    pendingMediaUpdates.clear()
-                    pendingEpubUpdates.clear()
-                }
-                if (mediaChunk.isNotEmpty()) {
-                    runCatching { repository.updateMediaList(mediaChunk) }
-                }
-                if (epubChunk.isNotEmpty()) {
-                    runCatching { repository.upsertLocalEpubs(epubChunk) }
-                }
+    private suspend fun extractCoversBatch(
+        appContext: Context,
+        targets: List<Pair<Long, String>>,
+        repository: MediaRepository,
+        onEachDone: (suspend () -> Unit)? = null
+    ) = coroutineScope {
+        val sem = Semaphore(6)
+        val batchLock = Any()
+        val pendingMediaUpdates = ArrayList<MediaItemEntity>(8)
+        val pendingEpubUpdates = ArrayList<LocalEpubFileEntity>(8)
+
+        suspend fun flushBatches() {
+            val mediaChunk: List<MediaItemEntity>
+            val epubChunk: List<LocalEpubFileEntity>
+            synchronized(batchLock) {
+                mediaChunk = pendingMediaUpdates.toList()
+                epubChunk = pendingEpubUpdates.toList()
+                pendingMediaUpdates.clear()
+                pendingEpubUpdates.clear()
             }
+            if (mediaChunk.isNotEmpty()) {
+                runCatching { repository.updateMediaList(mediaChunk) }
+                    .onFailure { AppLogger.w("LocalBookCover", "updateMediaList failed: ${it.message}") }
+            }
+            if (epubChunk.isNotEmpty()) {
+                runCatching { repository.upsertLocalEpubs(epubChunk) }
+                    .onFailure { AppLogger.w("LocalBookCover", "upsertLocalEpubs failed: ${it.message}") }
+            }
+        }
 
-            targets.map { (mediaId, epubUri) ->
-                async {
-                    sem.withPermit {
-                        runCatching {
-                            val meta = NativeEpubParser.extractOpfMetaAndCoverFast(appContext, epubUri)
-                            val coverPath = meta.coverPath
-                            if (!coverPath.isNullOrBlank()) {
-                                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(coverPath)
-                            }
-                            val current = repository.getMediaByIdOnce(mediaId)
-                            val epubRow = repository.getLocalEpubByUri(epubUri)
-                            var shouldFlush = false
-                            synchronized(batchLock) {
-                                if (current != null) {
-                                    val fileStem = epubRow?.fileName?.substringBeforeLast('.')?.trim().orEmpty()
-                                    val shouldUpdateTitle = !meta.title.isNullOrBlank() &&
-                                        current.isCustomEntry &&
-                                        current.title.isNotBlank() &&
-                                        (current.title.equals(fileStem, ignoreCase = true) ||
-                                            current.title.equals(epubRow?.displayTitle, ignoreCase = true))
-                                    val nextCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.coverUrl
-                                    val nextCustomCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.customCoverPath
-                                    val nextTitle = if (shouldUpdateTitle) meta.title!! else current.title
-                                    val nextAuthor = if (current.bookAuthor.isNullOrBlank() && !meta.author.isNullOrBlank()) meta.author else current.bookAuthor
-                                    if (nextCover != current.coverUrl || nextCustomCover != current.customCoverPath || nextTitle != current.title || nextAuthor != current.bookAuthor) {
-                                        pendingMediaUpdates.add(
-                                            current.copy(
-                                                title = nextTitle,
-                                                bookAuthor = nextAuthor,
-                                                coverUrl = nextCover,
-                                                customCoverPath = nextCustomCover
-                                            )
+        targets.map { (mediaId, epubUri) ->
+            async(Dispatchers.IO) {
+                sem.withPermit {
+                    runCatching {
+                        val meta = NativeEpubParser.extractOpfMetaAndCoverFast(appContext, epubUri)
+                        val coverPath = meta.coverPath
+                        if (!coverPath.isNullOrBlank()) {
+                            com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(coverPath)
+                        } else {
+                            AppLogger.w("LocalBookCover", "No cover extracted for $epubUri")
+                        }
+                        val current = repository.getMediaByIdOnce(mediaId)
+                        val epubRow = repository.getLocalEpubByUri(epubUri)
+                        var shouldFlush = false
+                        var resolvedTitleForClaim: String? = null
+                        synchronized(batchLock) {
+                            if (current != null) {
+                                val fileStem = epubRow?.fileName?.substringBeforeLast('.')?.trim().orEmpty()
+                                val shouldUpdateTitle = !meta.title.isNullOrBlank() &&
+                                    current.isCustomEntry &&
+                                    current.title.isNotBlank() &&
+                                    (current.title.equals(fileStem, ignoreCase = true) ||
+                                        current.title.equals(epubRow?.displayTitle, ignoreCase = true))
+                                val nextCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.coverUrl
+                                val nextCustomCover = if (current.coverUrl.isBlank() && current.customCoverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else current.customCoverPath
+                                val nextTitle = if (shouldUpdateTitle) meta.title!! else current.title
+                                val nextAuthor = if (current.bookAuthor.isNullOrBlank() && !meta.author.isNullOrBlank()) meta.author else current.bookAuthor
+                                if (nextCover != current.coverUrl || nextCustomCover != current.customCoverPath || nextTitle != current.title || nextAuthor != current.bookAuthor) {
+                                    pendingMediaUpdates.add(
+                                        current.copy(
+                                            title = nextTitle,
+                                            bookAuthor = nextAuthor,
+                                            coverUrl = nextCover,
+                                            customCoverPath = nextCustomCover
                                         )
-                                    }
+                                    )
                                 }
-                                if (epubRow != null) {
-                                    val fileStem = epubRow.fileName.substringBeforeLast('.').trim()
-                                    val nextDisplay = if (!meta.title.isNullOrBlank() && epubRow.displayTitle.equals(fileStem, ignoreCase = true)) meta.title else epubRow.displayTitle
-                                    val nextCover = if (epubRow.coverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else epubRow.coverPath
-                                    if (nextDisplay != epubRow.displayTitle || nextCover != epubRow.coverPath) {
-                                        pendingEpubUpdates.add(epubRow.copy(displayTitle = nextDisplay, coverPath = nextCover))
-                                    }
-                                }
-                                shouldFlush = pendingMediaUpdates.size >= 16 || pendingEpubUpdates.size >= 16
+                                resolvedTitleForClaim = meta.title ?: current.title
                             }
-                            if (shouldFlush) {
-                                flushBatches()
+                            if (epubRow != null) {
+                                val fileStem = epubRow.fileName.substringBeforeLast('.').trim()
+                                val nextDisplay = if (!meta.title.isNullOrBlank() && epubRow.displayTitle.equals(fileStem, ignoreCase = true)) meta.title else epubRow.displayTitle
+                                val nextCover = if (epubRow.coverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else epubRow.coverPath
+                                if (nextDisplay != epubRow.displayTitle || nextCover != epubRow.coverPath) {
+                                    pendingEpubUpdates.add(epubRow.copy(displayTitle = nextDisplay, coverPath = nextCover))
+                                }
+                            }
+                            shouldFlush = pendingMediaUpdates.size >= 4 || pendingEpubUpdates.size >= 4
+                        }
+                        if (epubRow != null && !meta.title.isNullOrBlank()) {
+                            runCatching {
+                                repository.claimPendingReaderDataForBook(
+                                    epubUri = epubUri,
+                                    fileName = epubRow.fileName,
+                                    displayTitle = meta.title,
+                                    mediaTitle = resolvedTitleForClaim
+                                )
                             }
                         }
+                        if (shouldFlush) {
+                            flushBatches()
+                        }
+                    }.onFailure { err ->
+                        AppLogger.w("LocalBookCover", "Cover extract failed for $epubUri: ${err.message}")
+                    }
+                    if (onEachDone != null) {
+                        withContext(Dispatchers.Main.immediate) { onEachDone() }
                     }
                 }
-            }.awaitAll()
-            flushBatches()
-        }
+            }
+        }.awaitAll()
+        flushBatches()
     }
 }

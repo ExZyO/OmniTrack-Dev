@@ -82,9 +82,10 @@ fun ReaderSearchScreen(
     onJumpToMatch: (ReaderSearchMatch) -> Unit,
     onDismiss: () -> Unit,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
-    currentChapter: ParsedChapterContent? = null
+    currentChapter: ParsedChapterContent? = null,
+    initialQuery: String = ""
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var direction by remember { mutableStateOf(ReaderSearchDirection.ALL) }
     var caseSensitive by remember { mutableStateOf(false) }
     var wholeWord by remember { mutableStateOf(false) }

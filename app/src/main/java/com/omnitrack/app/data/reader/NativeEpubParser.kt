@@ -268,7 +268,10 @@ object NativeEpubParser {
     )
 
     private fun extractCleanOpfTitle(opfDoc: org.jsoup.nodes.Document): String? {
-        val raw = opfDoc.selectFirst("metadata > dc\\:title, metadata > title")?.text()
+        val raw = opfDoc.allElements.firstOrNull { el ->
+            el.tagName().substringAfter(':').equals("title", ignoreCase = true) &&
+                el.parent()?.tagName()?.substringAfter(':')?.equals("metadata", ignoreCase = true) == true
+        }?.text()
             ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -279,7 +282,10 @@ object NativeEpubParser {
     }
 
     private fun extractCleanOpfAuthor(opfDoc: org.jsoup.nodes.Document): String? {
-        val raw = opfDoc.selectFirst("metadata > dc\\:creator, metadata > creator")?.text()
+        val raw = opfDoc.allElements.firstOrNull { el ->
+            el.tagName().substringAfter(':').equals("creator", ignoreCase = true) &&
+                el.parent()?.tagName()?.substringAfter(':')?.equals("metadata", ignoreCase = true) == true
+        }?.text()
             ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -287,6 +293,23 @@ object NativeEpubParser {
         val lower = raw.lowercase()
         if (lower in setOf("unknown", "unknown author", "author", "none", "n/a")) return null
         return raw
+    }
+
+    private fun resolveXhtmlCoverImageHref(html: String, htmlPath: String): String? {
+        val doc = runCatching { Jsoup.parse(html) }.getOrNull() ?: return null
+        val baseDir = parentDir(htmlPath)
+        val imgSrc = doc.selectFirst("img[src]")?.attr("src")?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("data:", true) }
+        if (imgSrc != null) {
+            return resolveZipPath(baseDir, Uri.decode(imgSrc.substringBefore('#').substringBefore('?')))
+        }
+        val svgImg = doc.selectFirst("image, svg\\:image")
+        val svgHref = svgImg?.let { el ->
+            el.attr("xlink:href").ifBlank { el.attr("href") }.trim()
+        }?.takeIf { it.isNotBlank() && !it.startsWith("data:", true) }
+        if (svgHref != null) {
+            return resolveZipPath(baseDir, Uri.decode(svgHref.substringBefore('#').substringBefore('?')))
+        }
+        return null
     }
 
     /**
@@ -331,33 +354,44 @@ object NativeEpubParser {
                 author = extractCleanOpfAuthor(opfDoc)
                 if (existingCover == null) {
                     val manifestById = HashMap<String, Pair<String, String>>()
-                    opfDoc.select("manifest > item").forEach { el ->
-                        val id = el.attr("id")
-                        val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
-                        val mediaType = el.attr("media-type").lowercase()
-                        if (id.isNotBlank() && href.isNotBlank()) manifestById[id] = href to mediaType
+                    opfDoc.allElements.forEach { el ->
+                        if (el.tagName().substringAfter(':').equals("item", ignoreCase = true) &&
+                            el.parent()?.tagName()?.substringAfter(':')?.equals("manifest", ignoreCase = true) == true
+                        ) {
+                            val id = el.attr("id")
+                            val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                            val mediaType = el.attr("media-type").lowercase()
+                            if (id.isNotBlank() && href.isNotBlank()) manifestById[id] = href to mediaType
+                        }
                     }
                     targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
+                    val targetLower = targetCoverEntry?.lowercase().orEmpty()
+                    if (targetCoverEntry != null && (targetLower.endsWith(".xhtml") || targetLower.endsWith(".html") || targetLower.endsWith(".htm"))) {
+                        val coverHtml = readApacheZipEntryText(zip, entriesSnapshot, targetCoverEntry)
+                        if (coverHtml != null) {
+                            targetCoverEntry = resolveXhtmlCoverImageHref(coverHtml, targetCoverEntry) ?: targetCoverEntry
+                        }
+                    }
                 }
             }
         }
         var coverPath = existingCover
         if (coverPath == null) {
-            val candidates = ArrayList<String>(8)
+            val candidates = ArrayList<String>(16)
             if (targetCoverEntry != null) candidates.add(targetCoverEntry)
-            val otherImages = ArrayList<String>(8)
+            val otherImages = ArrayList<Pair<String, Long>>()
             for (e in entriesSnapshot) {
                 if (e.isDirectory) continue
                 val lower = e.name.lowercase()
                 if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
                     if (lower.substringAfterLast('/').contains("cover")) {
                         if (e.name !in candidates) candidates.add(e.name)
-                    } else if (otherImages.size < 6) {
-                        otherImages.add(e.name)
+                    } else {
+                        otherImages.add(e.name to e.size)
                     }
                 }
             }
-            candidates.addAll(otherImages)
+            candidates.addAll(otherImages.sortedByDescending { it.second }.take(12).map { it.first })
             for (cand in candidates) {
                 val entry = zip.getEntry(cand)
                     ?: entriesSnapshot.firstOrNull { it.name.equals(cand, ignoreCase = true) }
@@ -420,7 +454,11 @@ object NativeEpubParser {
         }.getOrNull()
 
         if (fast != null) {
-            return@withContext fast
+            return@withContext if (fast.coverPath != null) {
+                fast
+            } else {
+                fast.copy(coverPath = existingCover ?: extractCoverOnlyFast(context, uriString))
+            }
         }
         FastOpfMeta(coverPath = existingCover ?: extractCoverOnlyFast(context, uriString))
     }
@@ -442,7 +480,9 @@ object NativeEpubParser {
             val resolvedUri = resolveReadableUri(context, uriString)
 
             // Fast path (~5ms): Open Zip Central Directory directly via ParcelFileDescriptor (no full-file streaming!)
-            extractCoverViaFastZipFd(context, uriString, resolvedUri, coverDir, cacheKey)?.let { fastPath ->
+            runCatching {
+                extractCoverViaFastZipFd(context, uriString, resolvedUri, coverDir, cacheKey)
+            }.getOrNull()?.let { fastPath ->
                 return@runCatching fastPath
             }
 
@@ -577,33 +617,44 @@ object NativeEpubParser {
                 if (opfXml != null) {
                     val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
                     val manifestById = HashMap<String, Pair<String, String>>()
-                    opfDoc.select("manifest > item").forEach { el ->
-                        val id = el.attr("id")
-                        val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
-                        val mediaType = el.attr("media-type").lowercase()
-                        if (id.isNotBlank() && href.isNotBlank()) {
-                            manifestById[id] = href to mediaType
+                    opfDoc.allElements.forEach { el ->
+                        if (el.tagName().substringAfter(':').equals("item", ignoreCase = true) &&
+                            el.parent()?.tagName()?.substringAfter(':')?.equals("manifest", ignoreCase = true) == true
+                        ) {
+                            val id = el.attr("id")
+                            val href = resolveZipPath(opfDir, Uri.decode(el.attr("href")))
+                            val mediaType = el.attr("media-type").lowercase()
+                            if (id.isNotBlank() && href.isNotBlank()) {
+                                manifestById[id] = href to mediaType
+                            }
                         }
                     }
                     targetCoverEntry = findCoverHref(opfDoc, opfDir, manifestById)
+                    val targetLower = targetCoverEntry?.lowercase().orEmpty()
+                    if (targetCoverEntry != null && (targetLower.endsWith(".xhtml") || targetLower.endsWith(".html") || targetLower.endsWith(".htm"))) {
+                        val coverHtml = readApacheEntryText(zip, targetCoverEntry)
+                        if (coverHtml != null) {
+                            targetCoverEntry = resolveXhtmlCoverImageHref(coverHtml, targetCoverEntry) ?: targetCoverEntry
+                        }
+                    }
                 }
             }
 
-            val candidates = ArrayList<String>(8)
+            val candidates = ArrayList<String>(16)
             if (targetCoverEntry != null) candidates.add(targetCoverEntry)
-            val otherImages = ArrayList<String>(8)
+            val otherImages = ArrayList<Pair<String, Long>>()
             for (e in entriesSnapshot) {
                 if (e.isDirectory) continue
                 val lower = e.name.lowercase()
                 if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
                     if (lower.substringAfterLast('/').contains("cover")) {
                         if (e.name !in candidates) candidates.add(e.name)
-                    } else if (otherImages.size < 6) {
-                        otherImages.add(e.name)
+                    } else {
+                        otherImages.add(e.name to e.size)
                     }
                 }
             }
-            candidates.addAll(otherImages)
+            candidates.addAll(otherImages.sortedByDescending { it.second }.take(12).map { it.first })
 
             for (cand in candidates) {
                 val entry = zip.getEntry(cand)
@@ -1661,10 +1712,18 @@ object NativeEpubParser {
         opfDir: String,
         manifestById: Map<String, Pair<String, String>>
     ): String? {
-        opfDoc.selectFirst("manifest > item[properties~=cover-image]")?.attr("href")?.takeIf { it.isNotBlank() }?.let {
+        opfDoc.allElements.firstOrNull { el ->
+            el.tagName().substringAfter(':').equals("item", ignoreCase = true) &&
+                el.parent()?.tagName()?.substringAfter(':')?.equals("manifest", ignoreCase = true) == true &&
+                el.attr("properties").split(' ').any { p -> p.equals("cover-image", ignoreCase = true) }
+        }?.attr("href")?.takeIf { it.isNotBlank() }?.let {
             return resolveZipPath(opfDir, Uri.decode(it))
         }
-        val metaCoverId = opfDoc.selectFirst("metadata > meta[name=cover]")?.attr("content")?.trim()
+        val metaCoverId = opfDoc.allElements.firstOrNull { el ->
+            el.tagName().substringAfter(':').equals("meta", ignoreCase = true) &&
+                el.parent()?.tagName()?.substringAfter(':')?.equals("metadata", ignoreCase = true) == true &&
+                el.attr("name").equals("cover", ignoreCase = true)
+        }?.attr("content")?.trim()
         if (!metaCoverId.isNullOrBlank()) {
             manifestById[metaCoverId]?.first?.let { return it }
         }

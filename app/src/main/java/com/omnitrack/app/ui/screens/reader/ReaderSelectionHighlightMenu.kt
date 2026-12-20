@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -127,20 +131,25 @@ fun ReaderSelectionToolbar(
         imagePath: String?,
         applyToEntireBook: Boolean
     ) -> Unit,
-    onShareMore: (selectedText: String) -> Unit,
+    onShare: (selectedText: String) -> Unit,
+    onSearchInBook: (selectedText: String) -> Unit,
+    onTranslate: (selectedText: String) -> Unit,
+    onWebSearch: (selectedText: String) -> Unit,
+    onSelectParagraph: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedSlice = selection.selectedText
-    var activeStyle by remember(selection.existingHighlight?.id, selection.blockIndex) {
+    var activeStyle by remember(selection.existingHighlight?.id, selection.blockIndex, selection.style) {
         mutableStateOf(if (selection.style == "SOLID") "HIGHLIGHT" else selection.style)
     }
-    var activeColorArgb by remember(selection.existingHighlight?.id, selection.blockIndex) {
+    var activeColorArgb by remember(selection.existingHighlight?.id, selection.blockIndex, selection.colorArgb) {
         mutableIntStateOf(selection.colorArgb)
     }
     var showCustomColorPicker by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
     var toolbarHeightPx by remember { mutableIntStateOf(with(density) { 132.dp.roundToPx() }) }
@@ -178,43 +187,39 @@ fun ReaderSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StyleToggleButton(
-                    label = "T",
+                    styleKey = "HIGHLIGHT",
+                    accentColor = Color(activeColorArgb),
                     active = activeStyle == "HIGHLIGHT",
-                    decoration = TextDecoration.None,
-                    isSolid = true,
                     onClick = {
                         activeStyle = "HIGHLIGHT"
-                        onStyleColorChange(activeStyle, activeColorArgb)
+                        onStyleColorChange("HIGHLIGHT", activeColorArgb)
                     }
                 )
                 StyleToggleButton(
-                    label = "T",
+                    styleKey = "UNDERLINE",
+                    accentColor = Color(activeColorArgb),
                     active = activeStyle == "UNDERLINE",
-                    decoration = TextDecoration.Underline,
-                    isSolid = false,
                     onClick = {
                         activeStyle = "UNDERLINE"
-                        onStyleColorChange(activeStyle, activeColorArgb)
+                        onStyleColorChange("UNDERLINE", activeColorArgb)
                     }
                 )
                 StyleToggleButton(
-                    label = "T",
+                    styleKey = "STRIKE",
+                    accentColor = Color(activeColorArgb),
                     active = activeStyle == "STRIKE",
-                    decoration = TextDecoration.LineThrough,
-                    isSolid = false,
                     onClick = {
                         activeStyle = "STRIKE"
-                        onStyleColorChange(activeStyle, activeColorArgb)
+                        onStyleColorChange("STRIKE", activeColorArgb)
                     }
                 )
                 StyleToggleButton(
-                    label = "T~",
+                    styleKey = "WAVY",
+                    accentColor = Color(activeColorArgb),
                     active = activeStyle == "WAVY",
-                    decoration = TextDecoration.Underline,
-                    isSolid = false,
                     onClick = {
                         activeStyle = "WAVY"
-                        onStyleColorChange(activeStyle, activeColorArgb)
+                        onStyleColorChange("WAVY", activeColorArgb)
                     }
                 )
                 Box(
@@ -222,7 +227,7 @@ fun ReaderSelectionToolbar(
                         .size(34.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .clickable {
-                            onShareMore(selectedSlice)
+                            onShare(selectedSlice)
                             onDismiss()
                         },
                     contentAlignment = Alignment.Center
@@ -326,9 +331,47 @@ fun ReaderSelectionToolbar(
                 HighlightActionLabel("Note") {
                     showNoteDialog = true
                 }
-                HighlightActionLabel("More") {
-                    onShareMore(selectedSlice)
-                    onDismiss()
+                Box {
+                    HighlightActionLabel("More") {
+                        showMoreMenu = true
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        containerColor = Color(0xFF1F1F1F)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Search in Book", color = Color.White) },
+                            onClick = {
+                                showMoreMenu = false
+                                onSearchInBook(selectedSlice)
+                                onDismiss()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Translate", color = Color.White) },
+                            onClick = {
+                                showMoreMenu = false
+                                onTranslate(selectedSlice)
+                                onDismiss()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Web Search", color = Color.White) },
+                            onClick = {
+                                showMoreMenu = false
+                                onWebSearch(selectedSlice)
+                                onDismiss()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Select Paragraph", color = Color.White) },
+                            onClick = {
+                                showMoreMenu = false
+                                onSelectParagraph()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -540,28 +583,83 @@ private fun copyNoteImageToInternalStorage(context: Context, uri: Uri): String? 
 
 @Composable
 private fun StyleToggleButton(
-    label: String,
+    styleKey: String,
+    accentColor: Color,
     active: Boolean,
-    decoration: TextDecoration,
-    isSolid: Boolean,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .size(width = 44.dp, height = 32.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(if (active) Color.White.copy(alpha = 0.22f) else Color.Transparent)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 16.sp,
-            fontFamily = FontFamily.Serif,
-            fontWeight = if (isSolid || active) FontWeight.Bold else FontWeight.Medium,
-            textDecoration = decoration
-        )
+        when (styleKey) {
+            "HIGHLIGHT" -> Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(accentColor.copy(alpha = 0.85f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "T",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            "STRIKE" -> Text(
+                text = "T",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                textDecoration = TextDecoration.LineThrough
+            )
+            "UNDERLINE" -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "T",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                )
+                Box(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(2.dp)
+                        .background(accentColor)
+                )
+            }
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "T",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                )
+                Canvas(modifier = Modifier.size(width = 18.dp, height = 4.dp)) {
+                    val path = Path().apply {
+                        val seg = size.width / 3f
+                        val midY = size.height / 2f
+                        moveTo(0f, midY)
+                        quadraticTo(seg * 0.5f, 0f, seg, midY)
+                        quadraticTo(seg * 1.5f, size.height, seg * 2f, midY)
+                        quadraticTo(seg * 2.5f, 0f, size.width, midY)
+                    }
+                    drawPath(
+                        path = path,
+                        color = accentColor,
+                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+        }
     }
 }
 

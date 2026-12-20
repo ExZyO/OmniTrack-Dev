@@ -1166,6 +1166,36 @@ object EpubSessionOpener {
         )
     }
 
+    fun formatExactEpubLocation(uriString: String, fallbackRelativePath: String? = null): String {
+        val raw = uriString.trim()
+        if (raw.startsWith("/")) return raw
+        if (raw.startsWith("file://", ignoreCase = true)) {
+            return runCatching { Uri.parse(raw).path }.getOrNull()?.takeIf { it.isNotBlank() } ?: raw
+        }
+        var decoded = raw
+        repeat(2) {
+            if (!decoded.contains('%')) return@repeat
+            val next = runCatching { Uri.decode(decoded) }.getOrNull() ?: return@repeat
+            if (next == decoded) return@repeat
+            decoded = next
+        }
+        val docPart = decoded.substringAfter("/document/", decoded).substringBefore('?')
+        val primaryIdx = docPart.indexOf("primary:", ignoreCase = true)
+        if (primaryIdx >= 0) {
+            val rel = docPart.substring(primaryIdx + "primary:".length).trimStart('/')
+            return if (rel.isNotBlank()) "/sdcard/$rel" else "/sdcard"
+        }
+        val colonIdx = docPart.indexOf(':')
+        if (colonIdx > 0 && colonIdx < docPart.lastIndex) {
+            val vol = docPart.substring(0, colonIdx).substringAfterLast('/')
+            val rest = docPart.substring(colonIdx + 1).trimStart('/')
+            if (vol.isNotBlank() && !vol.equals("content", ignoreCase = true) && !vol.equals("document", ignoreCase = true)) {
+                return "/storage/$vol/$rest"
+            }
+        }
+        return fallbackRelativePath?.takeIf { it.isNotBlank() }?.let { "/${it.trimStart('/')}" } ?: "Device Storage"
+    }
+
     private fun resolveDisplayFileInfo(context: Context, uriString: String, resolvedUri: Uri): Pair<String, String> {
         if (uriString.startsWith("/")) {
             val f = File(uriString)
@@ -1181,16 +1211,14 @@ object EpubSessionOpener {
                 if (c.moveToFirst()) name = c.getString(0)
             }
         }
-        val decoded = runCatching { Uri.decode(uriString) }.getOrDefault(uriString)
-        val afterPrimary = decoded.substringAfter("primary:", "")
-        val location = if (afterPrimary.isNotBlank()) {
-            val dir = afterPrimary.substringBeforeLast('/', "")
-            if (dir.isNotBlank()) "/sdcard/$dir" else "/sdcard"
+        val exactPath = formatExactEpubLocation(uriString)
+        val location = if (exactPath.startsWith("/")) {
+            exactPath.substringBeforeLast('/', exactPath).ifBlank { "/" }
         } else {
-            "Device Storage"
+            exactPath
         }
         val finalName = name?.takeIf { it.isNotBlank() }
-            ?: afterPrimary.substringAfterLast('/').takeIf { it.isNotBlank() }
+            ?: exactPath.substringAfterLast('/').takeIf { it.isNotBlank() && exactPath.startsWith("/") }
             ?: "book.epub"
         return finalName to location
     }
