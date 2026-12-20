@@ -114,7 +114,7 @@ object ReaderTtsBufferPolicy {
         return start
     }
 
-    fun <T> pickEvictionKey(
+    fun pickEvictionKey(
         keys: Collection<Int>,
         playIdx: Int,
         protectedStart: Int,

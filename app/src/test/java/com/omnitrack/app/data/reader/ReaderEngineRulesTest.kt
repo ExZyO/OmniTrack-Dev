@@ -1300,7 +1300,7 @@ class ReaderEngineRulesTest {
         val tmpDir = kotlin.io.path.createTempDirectory("ot_tts_cache").toFile()
         try {
             val cache = com.omnitrack.app.data.reader.tts.TtsEdgeDiskCache(tmpDir, maxBytes = 2_500L)
-            val timings = listOf(com.omnitrack.app.data.reader.tts.TtsWordTiming("Hello", 120L, 250L))
+            val timings = listOf(com.omnitrack.app.data.reader.tts.TtsWordTiming(offsetMs = 120L, durationMs = 250L, text = "Hello"))
             val payload = ByteArray(1_000) { it.toByte() }
             cache.put(k1, payload, timings)
             cache.put(k2, payload, timings)
