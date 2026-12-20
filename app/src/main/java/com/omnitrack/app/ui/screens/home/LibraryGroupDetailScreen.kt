@@ -577,269 +577,63 @@ fun LibraryGroupDetailScreen(
             )
         }
 
-        when {
-            group == null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Group not found",
-                        color = TextMuted,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            isReorderMode -> {
-                GroupReorderList(
-                    items = memberItems,
-                    onCommitOrder = { orderedIds ->
-                        viewModel.reorderLibraryGroupMembers(groupId, orderedIds)
-                        if (effectiveSettings.sortOption != "CUSTOM_ORDER" || !effectiveSettings.sortAscending) {
-                            coroutineScope.launch {
-                                prefManager.updatePerGroupSettings(groupId) { cur ->
-                                    cur.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
-                                }
-                            }
-                        }
-                    }
-                )
-            }
-
-            displayedMembers.isEmpty() && childGroupModels.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(horizontal = 32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Text(
-                            text = if (memberItems.isEmpty()) "This group has no entries yet"
-                            else "No entries match your active filters",
-                            color = TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (memberItems.isEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { showAddEntriesSheet = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Entries", fontWeight = FontWeight.Bold)
-                                }
-                                Button(
-                                    onClick = { showNewSubgroupDialog = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = TextPrimary),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("New Subgroup", fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    searchQuery = ""
-                                    debouncedSearchQuery = ""
-                                    coroutineScope.launch {
-                                        prefManager.updatePerGroupSettings(groupId) { cur ->
-                                            cur.copy(
-                                                selectedStatus = TrackingStatus.ALL.name,
-                                                filterStarted = TriStateFilter.OFF.name,
-                                                filterCompleted = TriStateFilter.OFF.name,
-                                                filterUnread = TriStateFilter.OFF.name,
-                                                filterRated = TriStateFilter.OFF.name,
-                                                filterFavorite = TriStateFilter.OFF.name,
-                                                filterMediaTypes = emptySet(),
-                                                filterTrackers = emptySet()
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Reset Filters", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            effectiveDisplayMode != LibraryDisplayMode.LIST -> {
-                val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val cols = if (isLandscape) {
-                    effectiveSettings.landscapeColumns.coerceIn(4, 8)
-                } else {
-                    effectiveSettings.portraitColumns.coerceIn(2, 6)
-                }
-                val isDense = cols >= 5
-                LazyVerticalGrid(
-                    state = mainGridState,
-                    columns = GridCells.Fixed(cols),
-                    contentPadding = PaddingValues(
-                        start = if (isDense) 12.dp else 14.dp,
-                        end = if (isDense) 12.dp else 14.dp,
-                        top = 8.dp,
-                        bottom = if (isMultiSelect) 112.dp else 20.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(if (isDense) 7.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (childGroupModels.isNotEmpty()) {
-                        gridItemsIndexed(
-                            items = childGroupModels,
-                            key = { _, grp -> "subgrp_grid_${grp.groupId}" }
-                        ) { _, grp ->
-                            val isGrpSelected = grp.groupId in selectedChildGroupIds
-                            LibraryGroupGridCard(
-                                group = grp,
-                                style = libSettings.groupCardStyle,
-                                isSelectionMode = isMultiSelect,
-                                isSelected = isGrpSelected,
-                                onClick = {
-                                    if (isMultiSelect) {
-                                        selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
-                                    } else {
-                                        onGroupClick(grp.groupId)
-                                    }
-                                },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    isMultiSelect = true
-                                    selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
-                                }
-                            )
-                        }
-                    }
-                    gridItemsIndexed(
-                        items = displayedMembers,
-                        key = { _, it -> "grp_grid_${it.id}" }
-                    ) { _, item ->
-                        val isItemSelected = item.id in selectedIds
-                        MediaCard(
-                            item = item,
-                            isSelectionMode = isMultiSelect,
-                            isSelected = isItemSelected,
-                            cornerRadiusDp = if (isDense) minOf(posterStyle.cornerRadiusDp, 8) else posterStyle.cornerRadiusDp,
-                            isLandscape = posterStyle.isLandscape,
-                            hideLabels = posterStyle.hideLabels,
-                            cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
-                            cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
-                            cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
-                            cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
-                            showQuickProgressButton = effectiveSettings.showQuickContinue && !isMultiSelect,
-                            showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
-                            showRemainingBadge = effectiveSettings.showRemainingBadge,
-                            showTypeBadge = effectiveSettings.showTypeBadge,
-                            showScoreBadge = effectiveSettings.showScoreBadge,
-                            displayMode = effectiveDisplayMode,
-                            isDenseGrid = isDense,
-                            onCardClick = {
-                                if (isMultiSelect) {
-                                    selectedIds = if (isItemSelected) selectedIds - item.id else selectedIds + item.id
-                                } else {
-                                    focusManager.clearFocus(force = true)
-                                    ActiveSiblingHolder.setSiblings(displayedMembers.map { it.id })
-                                    onItemClick(item.id)
-                                }
-                            },
-                            onCardLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                isMultiSelect = true
-                                selectedIds = if (isItemSelected) selectedIds - item.id else selectedIds + item.id
-                            },
-                            onQuickProgress = { viewModel.incrementProgress(item) }
+        LibraryGroupBodyContent(
+            group = group,
+            groupId = groupId,
+            isReorderMode = isReorderMode,
+            isMultiSelect = isMultiSelect,
+            memberItems = memberItems,
+            displayedMembers = displayedMembers,
+            childGroupModels = childGroupModels,
+            selectedIds = selectedIds,
+            selectedChildGroupIds = selectedChildGroupIds,
+            effectiveSettings = effectiveSettings,
+            effectiveDisplayMode = effectiveDisplayMode,
+            posterStyle = posterStyle,
+            libSettings = libSettings,
+            mainGridState = mainGridState,
+            mainListState = mainListState,
+            viewModel = viewModel,
+            onShowAddEntries = { showAddEntriesSheet = true },
+            onShowNewSubgroup = { showNewSubgroupDialog = true },
+            onResetFilters = {
+                searchQuery = ""
+                debouncedSearchQuery = ""
+                coroutineScope.launch {
+                    prefManager.updatePerGroupSettings(groupId) { cur ->
+                        cur.copy(
+                            selectedStatus = TrackingStatus.ALL.name,
+                            filterStarted = TriStateFilter.OFF.name,
+                            filterCompleted = TriStateFilter.OFF.name,
+                            filterUnread = TriStateFilter.OFF.name,
+                            filterRated = TriStateFilter.OFF.name,
+                            filterFavorite = TriStateFilter.OFF.name,
+                            filterMediaTypes = emptySet(),
+                            filterTrackers = emptySet()
                         )
                     }
                 }
-            }
-
-            else -> {
-                LazyColumn(
-                    state = mainListState,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = if (isMultiSelect) 112.dp else 20.dp
-                    ),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (childGroupModels.isNotEmpty()) {
-                        items(
-                            items = childGroupModels,
-                            key = { "subgrp_list_${it.groupId}" }
-                        ) { grp ->
-                            val isGrpSelected = grp.groupId in selectedChildGroupIds
-                            LibraryGroupListRow(
-                                group = grp,
-                                style = libSettings.groupCardStyle,
-                                isSelectionMode = isMultiSelect,
-                                isSelected = isGrpSelected,
-                                onClick = {
-                                    if (isMultiSelect) {
-                                        selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
-                                    } else {
-                                        onGroupClick(grp.groupId)
-                                    }
-                                },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    isMultiSelect = true
-                                    selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
-                                }
-                            )
+            },
+            onCommitReorder = { orderedIds ->
+                viewModel.reorderLibraryGroupMembers(groupId, orderedIds)
+                if (effectiveSettings.sortOption != "CUSTOM_ORDER" || !effectiveSettings.sortAscending) {
+                    coroutineScope.launch {
+                        prefManager.updatePerGroupSettings(groupId) { cur ->
+                            cur.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
                         }
                     }
-                    items(
-                        items = displayedMembers,
-                        key = { "grp_row_${it.id}" }
-                    ) { item ->
-                        val isItemSelected = item.id in selectedIds
-                        GroupFullCoverListRow(
-                            item = item,
-                            showMediumLabel = effectiveSettings.showTypeBadge,
-                            showScoreBadge = effectiveSettings.showScoreBadge,
-                            showRemainingBadge = effectiveSettings.showRemainingBadge,
-                            showQuickProgressButton = effectiveSettings.showQuickContinue && !isMultiSelect,
-                            isSelectionMode = isMultiSelect,
-                            isSelected = isItemSelected,
-                            onClick = {
-                                if (isMultiSelect) {
-                                    selectedIds = if (isItemSelected) selectedIds - item.id else selectedIds + item.id
-                                } else {
-                                    focusManager.clearFocus(force = true)
-                                    ActiveSiblingHolder.setSiblings(displayedMembers.map { it.id })
-                                    onItemClick(item.id)
-                                }
-                            },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                isMultiSelect = true
-                                selectedIds = if (isItemSelected) selectedIds - item.id else selectedIds + item.id
-                            },
-                            onQuickProgress = { viewModel.incrementProgress(item) },
-                            onRemoveFromGroup = {
-                                viewModel.removeMediaFromGroup(groupId, item.id)
-                                Toast.makeText(context, "Removed \"${item.title}\" from group", Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                    }
                 }
-            }
-        }
+            },
+            onEnterMultiSelect = { isMultiSelect = true },
+            onToggleSelectedId = { id ->
+                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+            },
+            onToggleSelectedChildGroupId = { gid ->
+                selectedChildGroupIds = if (gid in selectedChildGroupIds) selectedChildGroupIds - gid else selectedChildGroupIds + gid
+            },
+            onGroupClick = onGroupClick,
+            onItemClick = onItemClick
+        )
     }
 
     val singleSelectedType = remember(selectedIds, displayedMembers) {
@@ -1173,6 +967,270 @@ fun LibraryGroupDetailScreen(
             showAddEntriesSheet = false
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryGroupBodyContent(
+    group: com.omnitrack.app.data.db.entity.LibraryGroupEntity?,
+    groupId: Long,
+    isReorderMode: Boolean,
+    isMultiSelect: Boolean,
+    memberItems: List<MediaCardSummary>,
+    displayedMembers: List<MediaCardSummary>,
+    childGroupModels: List<LibraryGroupCardModel>,
+    selectedIds: Set<Long>,
+    selectedChildGroupIds: Set<Long>,
+    effectiveSettings: com.omnitrack.app.data.preferences.GroupViewSettings,
+    effectiveDisplayMode: LibraryDisplayMode,
+    posterStyle: PosterCardStyle,
+    libSettings: com.omnitrack.app.data.preferences.ChimanewLibrarySettings,
+    mainGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    mainListState: androidx.compose.foundation.lazy.LazyListState,
+    viewModel: HomeViewModel,
+    onShowAddEntries: () -> Unit,
+    onShowNewSubgroup: () -> Unit,
+    onResetFilters: () -> Unit,
+    onCommitReorder: (List<Long>) -> Unit,
+    onEnterMultiSelect: () -> Unit,
+    onToggleSelectedId: (Long) -> Unit,
+    onToggleSelectedChildGroupId: (Long) -> Unit,
+    onGroupClick: (Long) -> Unit,
+    onItemClick: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+
+    when {
+        group == null -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Group not found",
+                    color = TextMuted,
+                    fontSize = 14.sp
+                )
+            }
+        }
+
+        isReorderMode -> {
+            GroupReorderList(
+                items = memberItems,
+                onCommitOrder = onCommitReorder
+            )
+        }
+
+        displayedMembers.isEmpty() && childGroupModels.isEmpty() -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = if (memberItems.isEmpty()) "This group has no entries yet"
+                        else "No entries match your active filters",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (memberItems.isEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onShowAddEntries,
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add Entries", fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = onShowNewSubgroup,
+                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = TextPrimary),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("New Subgroup", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onResetFilters,
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Reset Filters", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        effectiveDisplayMode != LibraryDisplayMode.LIST -> {
+            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val cols = if (isLandscape) {
+                effectiveSettings.landscapeColumns.coerceIn(4, 8)
+            } else {
+                effectiveSettings.portraitColumns.coerceIn(2, 6)
+            }
+            val isDense = cols >= 5
+            LazyVerticalGrid(
+                state = mainGridState,
+                columns = GridCells.Fixed(cols),
+                contentPadding = PaddingValues(
+                    start = if (isDense) 12.dp else 14.dp,
+                    end = if (isDense) 12.dp else 14.dp,
+                    top = 8.dp,
+                    bottom = if (isMultiSelect) 112.dp else 20.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(if (isDense) 7.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isDense) 10.dp else 14.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (childGroupModels.isNotEmpty()) {
+                    gridItemsIndexed(
+                        items = childGroupModels,
+                        key = { _, grp -> "subgrp_grid_${grp.groupId}" }
+                    ) { _, grp ->
+                        val isGrpSelected = grp.groupId in selectedChildGroupIds
+                        LibraryGroupGridCard(
+                            group = grp,
+                            style = libSettings.groupCardStyle,
+                            isSelectionMode = isMultiSelect,
+                            isSelected = isGrpSelected,
+                            onClick = {
+                                if (isMultiSelect) onToggleSelectedChildGroupId(grp.groupId)
+                                else onGroupClick(grp.groupId)
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onEnterMultiSelect()
+                                onToggleSelectedChildGroupId(grp.groupId)
+                            }
+                        )
+                    }
+                }
+                gridItemsIndexed(
+                    items = displayedMembers,
+                    key = { _, it -> "grp_grid_${it.id}" }
+                ) { _, item ->
+                    val isItemSelected = item.id in selectedIds
+                    MediaCard(
+                        item = item,
+                        isSelectionMode = isMultiSelect,
+                        isSelected = isItemSelected,
+                        cornerRadiusDp = if (isDense) minOf(posterStyle.cornerRadiusDp, 8) else posterStyle.cornerRadiusDp,
+                        isLandscape = posterStyle.isLandscape,
+                        hideLabels = posterStyle.hideLabels,
+                        cardDepthEnabled = posterStyle.cardDepthEnabled && posterStyle.cardDepthPostersEnabled,
+                        cardDepthEdgeStrength = posterStyle.cardDepthEdgeStrength.toFloat(),
+                        cardDepthSheenStrength = posterStyle.cardDepthSheenStrength.toFloat(),
+                        cardDepthEdgeCoverage = posterStyle.cardDepthEdgeCoverage.toFloat(),
+                        showQuickProgressButton = effectiveSettings.showQuickContinue && !isMultiSelect,
+                        showLandscapeClearlogo = posterStyle.alwaysShowLandscapeClearlogo,
+                        showRemainingBadge = effectiveSettings.showRemainingBadge,
+                        showTypeBadge = effectiveSettings.showTypeBadge,
+                        showScoreBadge = effectiveSettings.showScoreBadge,
+                        displayMode = effectiveDisplayMode,
+                        isDenseGrid = isDense,
+                        onCardClick = {
+                            if (isMultiSelect) onToggleSelectedId(item.id)
+                            else {
+                                focusManager.clearFocus(force = true)
+                                ActiveSiblingHolder.setSiblings(displayedMembers.map { it.id })
+                                onItemClick(item.id)
+                            }
+                        },
+                        onCardLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onEnterMultiSelect()
+                            onToggleSelectedId(item.id)
+                        },
+                        onQuickProgress = { viewModel.incrementProgress(item) }
+                    )
+                }
+            }
+        }
+
+        else -> {
+            LazyColumn(
+                state = mainListState,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = if (isMultiSelect) 112.dp else 20.dp
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (childGroupModels.isNotEmpty()) {
+                    items(
+                        items = childGroupModels,
+                        key = { "subgrp_list_${it.groupId}" }
+                    ) { grp ->
+                        val isGrpSelected = grp.groupId in selectedChildGroupIds
+                        LibraryGroupListRow(
+                            group = grp,
+                            style = libSettings.groupCardStyle,
+                            isSelectionMode = isMultiSelect,
+                            isSelected = isGrpSelected,
+                            onClick = {
+                                if (isMultiSelect) onToggleSelectedChildGroupId(grp.groupId)
+                                else onGroupClick(grp.groupId)
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onEnterMultiSelect()
+                                onToggleSelectedChildGroupId(grp.groupId)
+                            }
+                        )
+                    }
+                }
+                items(
+                    items = displayedMembers,
+                    key = { "grp_row_${it.id}" }
+                ) { item ->
+                    val isItemSelected = item.id in selectedIds
+                    GroupFullCoverListRow(
+                        item = item,
+                        showMediumLabel = effectiveSettings.showTypeBadge,
+                        showScoreBadge = effectiveSettings.showScoreBadge,
+                        showRemainingBadge = effectiveSettings.showRemainingBadge,
+                        showQuickProgressButton = effectiveSettings.showQuickContinue && !isMultiSelect,
+                        isSelectionMode = isMultiSelect,
+                        isSelected = isItemSelected,
+                        onClick = {
+                            if (isMultiSelect) onToggleSelectedId(item.id)
+                            else {
+                                focusManager.clearFocus(force = true)
+                                ActiveSiblingHolder.setSiblings(displayedMembers.map { it.id })
+                                onItemClick(item.id)
+                            }
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onEnterMultiSelect()
+                            onToggleSelectedId(item.id)
+                        },
+                        onQuickProgress = { viewModel.incrementProgress(item) },
+                        onRemoveFromGroup = {
+                            viewModel.removeMediaFromGroup(groupId, item.id)
+                            Toast.makeText(context, "Removed \"${item.title}\" from group", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

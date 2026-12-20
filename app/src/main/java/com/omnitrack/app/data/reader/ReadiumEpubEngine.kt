@@ -15,7 +15,8 @@ data class EpubTocNode(
     val href: String,
     val chapterIndex: Int,
     val depth: Int,
-    val children: List<EpubTocNode> = emptyList()
+    val children: List<EpubTocNode> = emptyList(),
+    val anchorId: String? = null
 )
 
 internal interface EpubContainerSource : AutoCloseable {
@@ -108,14 +109,46 @@ private class ReadiumPublicationSource(
         normalizeHref(it.href.toString().substringBefore('#').substringBefore('?'))
     }
 
-    private val chapterIndexByHref: Map<String, Int> = HashMap<String, Int>(readingOrderHrefs.size * 2).apply {
+    private val normalizedReadingOrder: List<String> = readingOrderHrefs.map { href ->
+        runCatching { Uri.decode(href) }.getOrDefault(href).replace('\\', '/').trimStart('/').lowercase()
+    }
+
+    private val chapterIndexByExactHref: Map<String, Int> = HashMap<String, Int>(readingOrderHrefs.size * 2).apply {
         readingOrderHrefs.forEachIndexed { idx, href ->
-            putIfAbsent(href.lowercase(), idx)
-            val decoded = runCatching { Uri.decode(href) }.getOrDefault(href).lowercase()
-            putIfAbsent(decoded, idx)
-            val tail = decoded.substringAfterLast('/')
-            if (tail.isNotBlank()) putIfAbsent(tail, idx)
+            val rawLower = href.replace('\\', '/').trimStart('/').lowercase()
+            putIfAbsent(rawLower, idx)
+            putIfAbsent(normalizedReadingOrder[idx], idx)
         }
+    }
+
+    private val uniqueTailToChapterIndex: Map<String, Int> = run {
+        val counts = HashMap<String, Int>()
+        val firstIdx = HashMap<String, Int>()
+        normalizedReadingOrder.forEachIndexed { idx, norm ->
+            val tail = norm.substringAfterLast('/')
+            if (tail.isNotBlank()) {
+                counts[tail] = (counts[tail] ?: 0) + 1
+                firstIdx.putIfAbsent(tail, idx)
+            }
+        }
+        firstIdx.filter { (tail, _) -> counts[tail] == 1 }
+    }
+
+    private fun resolveChapterIndexForHref(rawHref: String): Int {
+        val norm = normalizeHref(rawHref.substringBefore('#').substringBefore('?')).replace('\\', '/').trimStart('/')
+        if (norm.isBlank()) return -1
+        val normLower = norm.lowercase()
+        val decodedLower = runCatching { Uri.decode(norm) }.getOrDefault(norm).replace('\\', '/').trimStart('/').lowercase()
+        chapterIndexByExactHref[normLower]?.let { return it }
+        chapterIndexByExactHref[decodedLower]?.let { return it }
+        // Longest path-suffix match preserves multi-volume folder names (e.g. "Vol2/ch01.xhtml" vs "Vol1/ch01.xhtml")
+        val suffixHits = normalizedReadingOrder.withIndex().filter { (_, spine) ->
+            spine.endsWith("/$decodedLower") || decodedLower.endsWith("/$spine")
+        }
+        if (suffixHits.size == 1) return suffixHits.first().index
+        // Fallback to basename tail ONLY if unique across the entire spine
+        val tail = decodedLower.substringAfterLast('/')
+        return uniqueTailToChapterIndex[tail] ?: -1
     }
 
     override val tocTitleByHref: Map<String, String> = HashMap<String, String>().apply {
@@ -142,13 +175,11 @@ private class ReadiumPublicationSource(
     private fun buildTocNodes(links: List<Link>, depth: Int): List<EpubTocNode> {
         return links.mapNotNull { link ->
             val label = link.title?.trim().orEmpty()
-            val rawHref = link.href.toString().substringBefore('#').substringBefore('?')
+            val fullHref = link.href.toString()
+            val anchorId = fullHref.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
+            val rawHref = fullHref.substringBefore('#').substringBefore('?')
             val norm = normalizeHref(rawHref)
-            val decoded = runCatching { Uri.decode(norm) }.getOrDefault(norm).lowercase()
-            val chIdx = chapterIndexByHref[norm.lowercase()]
-                ?: chapterIndexByHref[decoded]
-                ?: chapterIndexByHref[decoded.substringAfterLast('/')]
-                ?: -1
+            val chIdx = resolveChapterIndexForHref(rawHref)
             val kids = if (link.children.isNotEmpty() && depth < 5) {
                 buildTocNodes(link.children, depth + 1)
             } else emptyList()
@@ -159,7 +190,8 @@ private class ReadiumPublicationSource(
                 href = norm,
                 chapterIndex = resolvedIdx,
                 depth = depth,
-                children = kids
+                children = kids,
+                anchorId = anchorId
             )
         }
     }

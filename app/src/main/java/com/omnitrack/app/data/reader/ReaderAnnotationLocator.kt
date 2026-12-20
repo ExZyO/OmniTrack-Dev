@@ -77,16 +77,42 @@ object ReaderAnnotationLocator {
         return candidates.filter { it.length >= 3 }
     }
 
+    fun normalizeForProbeMatch(input: String): String {
+        if (input.isEmpty()) return ""
+        val sb = StringBuilder(input.length)
+        var lastSpace = false
+        for (c in input) {
+            val mapped = when (c) {
+                '\u2019', '\u2018', '\u02BC', '\u201B', '\u2032' -> '\''
+                '\u201C', '\u201D', '\u201E', '\u201F', '\u2033' -> '"'
+                '\u00A0', '\u2009', '\u202F', '\u3000', '\uFEFF', '\uFFFC' -> ' '
+                else -> c
+            }
+            if (mapped.isWhitespace()) {
+                if (!lastSpace && sb.isNotEmpty()) {
+                    sb.append(' ')
+                    lastSpace = true
+                }
+            } else {
+                sb.append(mapped)
+                lastSpace = false
+            }
+        }
+        return sb.toString().trim()
+    }
+
     fun locateInBlocks(blocks: List<EpubBlock>, targetText: String): LocatedAnnotation? {
         val probes = cleanBookmarkOrHighlightProbes(targetText)
         if (probes.isEmpty()) return null
 
         for (probe in probes) {
             val probeLower = probe.lowercase()
+            val probeSmartLower = normalizeForProbeMatch(probe).lowercase()
             blocks.forEachIndexed { idx, block ->
                 val rawText = when (block) {
                     is EpubBlock.Paragraph -> block.text
                     is EpubBlock.Heading -> block.text
+                    is EpubBlock.StyledBox -> block.lines.joinToString(" ") { it.text }.takeIf { it.isNotBlank() }
                     else -> null
                 } ?: return@forEachIndexed
 
@@ -102,6 +128,16 @@ object ReaderAnnotationLocator {
                 if (normIdx >= 0) {
                     val mapped = mapNormalizedRangeToRaw(rawText, normIdx, normIdx + probe.length)
                     return LocatedAnnotation(idx, mapped.first, mapped.second)
+                }
+
+                // Smart-quote + whitespace normalized match (handles curly vs straight quotes/apostrophes)
+                if (probeSmartLower.length >= 3) {
+                    val smartText = normalizeForProbeMatch(rawText)
+                    val smartIdx = smartText.lowercase().indexOf(probeSmartLower)
+                    if (smartIdx >= 0) {
+                        val mapped = mapNormalizedRangeToRaw(rawText, smartIdx, smartIdx + probeSmartLower.length)
+                        return LocatedAnnotation(idx, mapped.first, mapped.second)
+                    }
                 }
             }
         }

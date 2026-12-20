@@ -112,6 +112,7 @@ fun ReaderNavigationScreen(
     highlights: List<ReaderHighlightEntity>,
     illustrations: List<EpubIllustration>,
     onSelectChapter: (Int) -> Unit,
+    onSelectTocNode: ((EpubTocNode) -> Unit)? = null,
     onJumpToBookmark: (ReaderBookmarkEntity) -> Unit,
     onDeleteBookmark: (ReaderBookmarkEntity) -> Unit,
     onJumpToHighlight: (ReaderHighlightEntity) -> Unit,
@@ -526,7 +527,11 @@ fun ReaderNavigationScreen(
                                         .fillMaxWidth()
                                         .background(if (isCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent)
                                         .clickable {
-                                            onSelectChapter(node.chapterIndex)
+                                            if (onSelectTocNode != null) {
+                                                onSelectTocNode(node)
+                                            } else {
+                                                onSelectChapter(node.chapterIndex)
+                                            }
                                             onDismiss()
                                         }
                                         .padding(start = (16 + node.depth * 24).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),

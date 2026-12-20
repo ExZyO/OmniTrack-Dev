@@ -86,12 +86,14 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -407,17 +409,28 @@ fun DiscoverView(
 
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var isSearchFieldFocused by remember { mutableStateOf(false) }
     val gridState = homeViewModel?.discoverGridState ?: rememberLazyGridState(
         initialFirstVisibleItemIndex = homeViewModel?.discoverGridScrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = homeViewModel?.discoverGridScrollOffset ?: 0
     )
     LaunchedEffect(searchFocusTrigger) {
         if (searchFocusTrigger > 0) {
-            runCatching { homeViewModel?.discoverBrowseListState?.animateScrollToItem(0) }
-            runCatching { gridState.animateScrollToItem(0) }
-            delay(100)
-            runCatching { searchFocusRequester.requestFocus() }
-            runCatching { keyboardController?.show() }
+            if (homeViewModel?.discoverBrowseListState?.let { it.firstVisibleItemIndex > 0 || it.firstVisibleItemScrollOffset > 0 } == true) {
+                launch { runCatching { homeViewModel.discoverBrowseListState.animateScrollToItem(0) } }
+            }
+            if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+                launch { runCatching { gridState.animateScrollToItem(0) } }
+            }
+            if (isSearchFieldFocused && searchQuery.isEmpty()) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            } else {
+                delay(80)
+                runCatching { searchFocusRequester.requestFocus() }
+                runCatching { keyboardController?.show() }
+            }
         }
     }
 
@@ -702,7 +715,8 @@ fun DiscoverView(
             onOpenModelPicker = { showModelPickerSheet = true },
             onOpenSwipeQueue = { showSwipeQueueSheet = true },
             onOpenFanficImport = onOpenFanficImport,
-            onOpenCustomizer = onOpenCustomizer
+            onOpenCustomizer = onOpenCustomizer,
+            onSearchFocusChanged = { isSearchFieldFocused = it }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -879,7 +893,8 @@ private fun DiscoverSearchHeaderAndFilters(
     onOpenModelPicker: () -> Unit,
     onOpenSwipeQueue: () -> Unit,
     onOpenFanficImport: (String, Int) -> Unit,
-    onOpenCustomizer: () -> Unit
+    onOpenCustomizer: () -> Unit,
+    onSearchFocusChanged: (Boolean) -> Unit = {}
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         // Editorial Header + Back button (when pushed from Details title tap) + Customize button
@@ -999,7 +1014,10 @@ private fun DiscoverSearchHeaderAndFilters(
             BasicTextField(
                 value = searchQuery,
                 onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(searchFocusRequester)
+                    .onFocusChanged { onSearchFocusChanged(it.isFocused) },
                 singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
                 cursorBrush = SolidColor(AccentGold),

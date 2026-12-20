@@ -80,6 +80,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -100,15 +102,18 @@ import com.omnitrack.app.data.reader.EpubBookSession
 import com.omnitrack.app.data.reader.EpubIllustration
 import com.omnitrack.app.data.reader.EpubLinkTarget
 import com.omnitrack.app.data.reader.EpubSessionOpener
+import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.util.AppLogger
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -186,6 +191,13 @@ fun OmniReaderScreen(
     var pinchHudFontSize by remember { mutableStateOf<Int?>(null) }
     val selectionRegistry = remember { ReaderSelectionLayoutRegistry() }
     val swipeOffsetX = remember { Animatable(0f) }
+    var isDraggingSelectionHandle by remember { mutableStateOf(false) }
+    var isLongPressDraggingSelection by remember { mutableStateOf(false) }
+    var longPressDragRootPos by remember { mutableStateOf<Offset?>(null) }
+    var activeJumpJob by remember { mutableStateOf<Job?>(null) }
+    var flashJumpBlock by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var canvasRootTopY by remember { mutableFloatStateOf(0f) }
+    var canvasHeightPx by remember { mutableFloatStateOf(0f) }
 
     // Highlight, note, footnote, and back-jump history popups
     var activeSelection by remember { mutableStateOf<ActiveInPlaceSelection?>(null) }
@@ -417,11 +429,75 @@ fun OmniReaderScreen(
         }
     }
 
-    // Auto-dismiss transient popups on scroll (keep active text selection alive during micro-scrolls!)
+    // Clear selection registry on chapter change so stale coordinates never linger
+    LaunchedEffect(currentChapter?.chapterIndex) {
+        selectionRegistry.clear()
+    }
+
+    // Clear jump flash indicator after 1.6s
+    LaunchedEffect(flashJumpBlock) {
+        if (flashJumpBlock != null) {
+            delay(1600L)
+            flashJumpBlock = null
+        }
+    }
+
+    // 60fps edge auto-scroll during initial long-press drag selection
+    val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
+    LaunchedEffect(isLongPressDraggingSelection) {
+        if (!isLongPressDraggingSelection) return@LaunchedEffect
+        val edgeZonePx = with(densityLocal) { 110.dp.toPx() }
+        val minStepPx = with(densityLocal) { 2.5.dp.toPx() }
+        val maxStepPx = with(densityLocal) { 14.dp.toPx() }
+        while (isLongPressDraggingSelection) {
+            val finger = latestLongPressDragPos
+            val topY = canvasRootTopY
+            val botY = canvasRootTopY + canvasHeightPx
+            val ch = currentChapter
+            val curSel = activeSelection
+            if (finger != null && ch != null && curSel != null && canvasHeightPx > 200f) {
+                val distFromTop = finger.y - topY
+                val distFromBot = botY - finger.y
+                val delta = when {
+                    distFromBot < edgeZonePx && listState.canScrollForward -> {
+                        val frac = ((edgeZonePx - distFromBot) / edgeZonePx).coerceIn(0f, 1f)
+                        minStepPx + (maxStepPx - minStepPx) * frac
+                    }
+                    distFromTop < edgeZonePx && listState.canScrollBackward -> {
+                        val frac = ((edgeZonePx - distFromTop) / edgeZonePx).coerceIn(0f, 1f)
+                        -(minStepPx + (maxStepPx - minStepPx) * frac)
+                    }
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    listState.scrollBy(delta)
+                    val hit = selectionRegistry.resolveCharAtRootPos(finger, curSel.endBlockIndex, topY, botY)
+                    if (hit != null) {
+                        activeSelection = selectionRegistry.buildSelectionBetween(
+                            anchorBlock = curSel.blockIndex,
+                            anchorOffset = curSel.startOffset,
+                            focusBlock = hit.first,
+                            focusOffset = hit.second,
+                            base = curSel,
+                            allBlocks = ch.blocks,
+                            compiledReplaceRules = compiledReplaceRules
+                        )
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    // Auto-dismiss transient popups AND clear text selection on manual user scroll
+    // (keep selection alive while user is actively holding a blue handle or long-press dragging!)
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             if (activeNotePopup != null) activeNotePopup = null
             if (activeFootnotePopup != null) activeFootnotePopup = null
+            if (activeSelection != null && !isDraggingSelectionHandle && !isLongPressDraggingSelection) {
+                activeSelection = null
+            }
         }
     }
 
@@ -491,15 +567,42 @@ fun OmniReaderScreen(
         }
     }
 
+    fun navigateToTocNode(node: EpubTocNode) {
+        val s = session ?: return
+        if (s.chapters.isEmpty()) return
+        val safeIdx = node.chapterIndex.coerceIn(0, s.chapters.lastIndex)
+        activeSelection = null
+        activeJumpJob?.cancel()
+        activeJumpJob = scope.launch {
+            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+            val destBlock = node.anchorId?.let { rawAnchor ->
+                loaded.anchorToBlockIndex[rawAnchor]
+                    ?: loaded.anchorToBlockIndex[Uri.decode(rawAnchor)]
+                    ?: loaded.anchorToBlockIndex[rawAnchor.lowercase()]
+            } ?: 0
+            AppLogger.d("ReaderTOC", "TOC jump '${node.title}' href='${node.href}' anchor='${node.anchorId}' -> ch=$safeIdx blk=$destBlock")
+            currentChapterIndex = safeIdx
+            currentChapter = loaded
+            sessionWordsVisited += loaded.wordCount
+            pendingScrollToBottom = false
+            pendingBlockScrollIndex = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            pendingBlockScrollOffset = 0
+            scrollTriggerNonce++
+            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
+        }
+    }
+
     fun jumpToAnnotationAndRepair(
         chapterIdx: Int,
         blockIdx: Int,
         matchText: String,
+        scrollOffsetPx: Int = 0,
         onRepair: suspend (resolvedCh: Int, resolvedBlk: Int, startOff: Int, endOff: Int, title: String) -> Unit
     ) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
         activeSelection = null
+        activeJumpJob?.cancel()
         val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
         val probe = matchText.trim()
         // 0ms fast-path when jumping inside the currently loaded chapter!
@@ -512,22 +615,27 @@ fun OmniReaderScreen(
                 is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
                 else -> ""
             }
-            if (probe.length < 3 || hintText.contains(probe.take(16), ignoreCase = true)) {
-                scope.launch { listState.scrollToItem(safeHint, 0) }
+            val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
+            val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
+            if (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true))) {
+                flashJumpBlock = base to safeHint
+                activeJumpJob = scope.launch { listState.scrollToItem(safeHint, scrollOffsetPx.coerceAtLeast(0)) }
                 return
             }
             val directLoc = ReaderAnnotationLocator.locateInBlocks(activeCh.blocks, probe)
             if (directLoc != null) {
-                scope.launch {
-                    listState.scrollToItem(directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex), 0)
+                val safeBlk = directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
+                flashJumpBlock = base to safeBlk
+                activeJumpJob = scope.launch {
+                    listState.scrollToItem(safeBlk, 0)
                     launch(Dispatchers.IO) {
-                        runCatching { onRepair(base, directLoc.blockIndex, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
+                        runCatching { onRepair(base, safeBlk, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
                     }
                 }
                 return
             }
         }
-        scope.launch {
+        activeJumpJob = scope.launch {
             if (probe.length >= 3) {
                 val resolved = withContext(Dispatchers.Default) {
                     // Check the expected chapter FIRST for instant jumps!
@@ -536,17 +644,22 @@ fun OmniReaderScreen(
                     if (baseLoc != null) {
                         return@withContext Triple(base, baseLoaded, baseLoc)
                     }
-                    // <2ms in-memory bookIndex-first lookup BEFORE touching neighbor chapters on disk!
+                    // <5ms in-memory bookIndex-first lookup with smart-quote normalization & multiple probes!
                     val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                        .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).take(36) }
+                        .filter { it.length >= 4 }
+                        .distinct()
+                        .take(4)
                     val candidateChapters = buildList {
                         val idx = bookIndex
                         if (idx != null && cleanedProbes.isNotEmpty()) {
-                            val fastProbe = cleanedProbes.first().take(36)
-                            if (fastProbe.length >= 4) {
-                                idx.searchChapters.forEach { ch ->
-                                    if (ch.chapterIndex != base && ch.blocks.any { it.text.contains(fastProbe, ignoreCase = true) }) {
-                                        if (ch.chapterIndex !in this) add(ch.chapterIndex)
+                            idx.searchChapters.forEach { ch ->
+                                if (ch.chapterIndex != base) {
+                                    val hit = ch.blocks.any { blk ->
+                                        val normBlk = ReaderAnnotationLocator.normalizeForProbeMatch(blk.text)
+                                        cleanedProbes.any { p -> normBlk.contains(p, ignoreCase = true) }
                                     }
+                                    if (hit && ch.chapterIndex !in this) add(ch.chapterIndex)
                                 }
                             }
                         }
@@ -566,10 +679,12 @@ fun OmniReaderScreen(
                 }
                 if (resolved != null) {
                     val (candCh, loaded, loc) = resolved
+                    AppLogger.d("ReaderJump", "Jump ch=$chapterIdx blk=$blockIdx probe='${probe.take(28)}' -> resolvedCh=$candCh blk=${loc.blockIndex}")
                     currentChapterIndex = candCh
                     currentChapter = loaded
                     pendingBlockScrollIndex = loc.blockIndex
                     pendingBlockScrollOffset = 0
+                    flashJumpBlock = candCh to loc.blockIndex
                     scrollTriggerNonce++
                     launch(Dispatchers.IO) {
                         runCatching { onRepair(candCh, loc.blockIndex, loc.startOffset, loc.endOffset, loaded.title) }
@@ -578,7 +693,9 @@ fun OmniReaderScreen(
                     return@launch
                 }
             }
-            navigateToChapter(base, blockIdx)
+            AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
+            flashJumpBlock = base to blockIdx
+            navigateToChapter(base, blockIdx, scrollOffsetPx)
         }
     }
 
@@ -933,6 +1050,10 @@ fun OmniReaderScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            canvasRootTopY = coords.positionInRoot().y
+                            canvasHeightPx = coords.size.height.toFloat()
+                        }
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -1096,6 +1217,12 @@ fun OmniReaderScreen(
                                         activeSelection = activeSelection,
                                         selectionRegistry = selectionRegistry,
                                         activeSearchHighlightQuery = activeSearchQuery,
+                                        allBlocks = blocks,
+                                        isJumpFlashTarget = flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
+                                        onLongPressDragStateChange = { dragging, rootPos ->
+                                            isLongPressDraggingSelection = dragging
+                                            longPressDragRootPos = rootPos
+                                        },
                                         compactPrevImage = isImg && prevIsImg,
                                         compactNextImage = isImg && nextIsImg,
                                         onToggleOverlayOrStopScroll = {
@@ -1133,6 +1260,18 @@ fun OmniReaderScreen(
                             }
                         }
                     }
+
+                    // Hoisted Blue Pentagon Selection Handles Overlay (survives scrolling across paragraphs + 60fps edge auto-scroll!)
+                    ReaderSelectionHandlesOverlay(
+                        activeSelection = activeSelection,
+                        selectionRegistry = selectionRegistry,
+                        listState = listState,
+                        allBlocks = blocks,
+                        compiledReplaceRules = compiledReplaceRules,
+                        onUpdateSelection = { sel -> activeSelection = sel },
+                        onDraggingChange = { dragging -> isDraggingSelectionHandle = dragging },
+                        modifier = Modifier.fillMaxSize()
+                    )
 
                     if (isAutoScrolling && rollingBlindFraction > 0f) {
                         ReaderRollingBlindOverlay(progressFraction = rollingBlindFraction)
@@ -1185,22 +1324,40 @@ fun OmniReaderScreen(
                     // Persistent Bottom Jump Navigator Bar (Search / Bookmarks / Highlights / Notes)
                     val jumpSes = activeJumpSession
                     if (jumpSes != null) {
+                        fun stepJumpTo(nextIdx: Int) {
+                            val target = jumpSes.targets.getOrNull(nextIdx) ?: return
+                            activeJumpSession = jumpSes.copy(currentIndex = nextIdx)
+                            val matchQuery = if (jumpSes.mode == ReaderJumpMode.SEARCH && jumpSes.query.isNotBlank()) {
+                                jumpSes.query
+                            } else {
+                                target.matchText
+                            }
+                            jumpToAnnotationAndRepair(
+                                chapterIdx = target.chapterIndex,
+                                blockIdx = target.blockIndex,
+                                matchText = matchQuery,
+                                scrollOffsetPx = target.scrollOffsetPx
+                            ) { rCh, rBlk, _, _, _ ->
+                                val cur = activeJumpSession ?: return@jumpToAnnotationAndRepair
+                                if (cur.mode == jumpSes.mode && nextIdx in cur.targets.indices) {
+                                    val updatedTargets = cur.targets.toMutableList()
+                                    updatedTargets[nextIdx] = updatedTargets[nextIdx].copy(chapterIndex = rCh, blockIndex = rBlk)
+                                    activeJumpSession = cur.copy(targets = updatedTargets)
+                                }
+                            }
+                        }
                         ReaderJumpNavigatorBar(
                             session = jumpSes,
                             onPrevious = {
                                 if (jumpSes.targets.isNotEmpty()) {
                                     val nextIdx = if (jumpSes.currentIndex > 0) jumpSes.currentIndex - 1 else jumpSes.targets.lastIndex
-                                    val target = jumpSes.targets[nextIdx]
-                                    activeJumpSession = jumpSes.copy(currentIndex = nextIdx)
-                                    jumpToAnnotationAndRepair(target.chapterIndex, target.blockIndex, target.matchText) { _, _, _, _, _ -> }
+                                    stepJumpTo(nextIdx)
                                 }
                             },
                             onNext = {
                                 if (jumpSes.targets.isNotEmpty()) {
                                     val nextIdx = (jumpSes.currentIndex + 1) % jumpSes.targets.size
-                                    val target = jumpSes.targets[nextIdx]
-                                    activeJumpSession = jumpSes.copy(currentIndex = nextIdx)
-                                    jumpToAnnotationAndRepair(target.chapterIndex, target.blockIndex, target.matchText) { _, _, _, _, _ -> }
+                                    stepJumpTo(nextIdx)
                                 }
                             },
                             onReturnToList = {
@@ -1351,6 +1508,7 @@ fun OmniReaderScreen(
                     illustrations = illustrations,
                     positionHistory = positionHistory,
                     activeSelection = activeSelection,
+                    hideSelectionToolbar = isDraggingSelectionHandle || isLongPressDraggingSelection,
                     onActiveSelectionChange = { activeSelection = it },
                     editingNoteHighlight = editingNoteHighlight,
                     onEditingNoteHighlightChange = { editingNoteHighlight = it },
@@ -1388,8 +1546,9 @@ fun OmniReaderScreen(
                     onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
                         navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
                     },
+                    onNavigateToTocNode = { node -> navigateToTocNode(node) },
                     onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, onRepair)
+                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
                     },
                     onJumpToSearchMatchWithContext = { match, allMatches, cleanQ ->
                         val origCh = currentChapterIndex
@@ -1425,6 +1584,7 @@ fun OmniReaderScreen(
                             currentChapter = loaded
                             pendingBlockScrollIndex = loc?.blockIndex ?: 0
                             pendingBlockScrollOffset = 0
+                            flashJumpBlock = match.chapterIndex to (loc?.blockIndex ?: 0)
                             scrollTriggerNonce++
                             launch(Dispatchers.IO) { activeSession.prefetchAdjacent(match.chapterIndex) }
                         }
@@ -1446,7 +1606,7 @@ fun OmniReaderScreen(
                             originBlockIndex = origBlk,
                             originScrollOffsetPx = origOff
                         )
-                        jumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet) { chIdx, blkIdx, _, _, title ->
+                        jumpToAnnotationAndRepair(bm.chapterIndex, bm.blockIndex, bm.snippet, bm.scrollOffsetPx) { chIdx, blkIdx, _, _, title ->
                             repository.insertReaderBookmark(bm.copy(chapterIndex = chIdx, blockIndex = blkIdx, chapterTitle = title))
                         }
                     },
@@ -1467,7 +1627,7 @@ fun OmniReaderScreen(
                             originBlockIndex = origBlk,
                             originScrollOffsetPx = origOff
                         )
-                        jumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText) { chIdx, blkIdx, sOff, eOff, title ->
+                        jumpToAnnotationAndRepair(hl.chapterIndex, hl.blockIndex, hl.selectedText, 0) { chIdx, blkIdx, sOff, eOff, title ->
                             repository.upsertReaderHighlight(
                                 hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
                             )

@@ -168,14 +168,19 @@ fun ReaderIllustrationViewer(
                         )
                     }
                     .pointerInput(page) {
-                        // Only consume pointers on 2+ finger pinch or when zoomed in (> 1.02x),
-                        // so 1-finger horizontal swipes pass straight through to HorizontalPager!
+                        // Only consume pointers on 2+ finger pinch or 1-finger pan PAST touchSlop
+                        // when zoomed in (> 1.02x), so double-taps always reach detectTapGestures
+                        // both when zooming IN and zooming OUT!
+                        val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            var panAccum = Offset.Zero
+                            var lockedGesture = false
                             do {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 || scale > 1.02f) {
+                                if (pressedCount >= 2) {
+                                    lockedGesture = true
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val newScale = (scale * zoom).coerceIn(1f, 5f)
@@ -188,11 +193,26 @@ fun ReaderIllustrationViewer(
                                             y = (offset.y + pan.y).coerceIn(-maxY, maxY)
                                         )
                                         currentScale = newScale
-                                        event.changes.forEach { it.consume() }
                                     } else {
                                         scale = 1f
                                         offset = Offset.Zero
                                         currentScale = 1f
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (scale > 1.02f && pressedCount == 1) {
+                                    val pan = event.calculatePan()
+                                    panAccum += pan
+                                    if (!lockedGesture && panAccum.getDistance() > touchSlop) {
+                                        lockedGesture = true
+                                    }
+                                    if (lockedGesture) {
+                                        val maxX = (containerSize.width * (scale - 1f)) / 2f
+                                        val maxY = (containerSize.height * (scale - 1f)) / 2f
+                                        offset = Offset(
+                                            x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                            y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                        )
+                                        event.changes.forEach { it.consume() }
                                     }
                                 }
                             } while (event.changes.any { it.pressed })

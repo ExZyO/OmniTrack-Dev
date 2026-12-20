@@ -66,6 +66,7 @@ import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.data.reader.SearchableChapter
 import com.omnitrack.app.data.reader.SearchableChapterBlock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -113,6 +114,7 @@ fun ReaderSearchScreen(
             matches = emptyList()
             return@LaunchedEffect
         }
+        kotlinx.coroutines.delay(if (q.length == 1) 260L else 170L)
         val baseChapters = if (idx != null && idx.totalChars > 0) {
             idx.searchChapters
         } else if (currentChapter != null) {
@@ -166,7 +168,8 @@ fun ReaderSearchScreen(
                     direction = direction,
                     caseSensitive = caseSensitive,
                     wholeWord = wholeWord,
-                    maxResults = 300
+                    maxResults = 300,
+                    isCancelled = { !coroutineContext.isActive }
                 )
             }.getOrDefault(emptyList())
         }

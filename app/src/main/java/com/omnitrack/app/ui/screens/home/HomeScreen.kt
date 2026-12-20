@@ -943,7 +943,12 @@ fun HomeScreen(
         if (!hideNavForMultiSelect) {
             OmniFloatingNavBar(
                 selectedDestination = modalState.currentNavDestination,
-                onDestinationSelected = { destination -> modalState.currentNavDestination = destination },
+                onDestinationSelected = { destination ->
+                    if (destination != NavDestination.DISCOVER && modalState.discoverSearchFocusTrigger != 0) {
+                        modalState.discoverSearchFocusTrigger = 0
+                    }
+                    modalState.currentNavDestination = destination
+                },
                 scrollState = navScrollState,
                 hazeState = if (enableLiveNavBlur) hazeState else null,
                 pauseLiveBlur = isActiveLibraryScrolling,

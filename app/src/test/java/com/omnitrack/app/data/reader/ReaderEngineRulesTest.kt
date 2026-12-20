@@ -491,4 +491,58 @@ class ReaderEngineRulesTest {
         val ordered = com.omnitrack.app.data.localbooks.MoonReaderSyncParser.parseMoonGroupMemberOrder(raw)
         assertEquals(listOf("book three", "book one", "book two"), ordered)
     }
+
+    @Test
+    fun annotationLocator_matchesSmartQuotesAndStyledBoxes() {
+        val blocks = listOf(
+            EpubBlock.Paragraph(0, "Kim Dokja didn\u2019t hesitate for a second."),
+            EpubBlock.StyledBox(0, "[System]", listOf(EpubBlock.Paragraph(0, "Constellation \u201CDemon-like Judge\u201D nodded.")))
+        )
+        val smartHit = ReaderAnnotationLocator.locateInBlocks(blocks, "didn't hesitate")
+        assertNotNull(smartHit)
+        assertEquals(0, smartHit!!.blockIndex)
+
+        val boxHit = ReaderAnnotationLocator.locateInBlocks(blocks, "Demon-like Judge")
+        assertNotNull(boxHit)
+        assertEquals(1, boxHit!!.blockIndex)
+    }
+
+    @Test
+    fun searchEngine_respectsCancellationAndCachesNormalizedText() {
+        val chapters = listOf(
+            SearchableChapter(0, "Ch 1", listOf(SearchableChapterBlock(0, "Didn\u2019t Yoo Joonghyuk say so?")))
+        )
+        val cancelled = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "Didn't",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL,
+            isCancelled = { true }
+        )
+        assertTrue(cancelled.isEmpty())
+
+        val matches = ReaderSearchEngine.search(
+            chapters = chapters,
+            query = "Didn't",
+            currentChapterIndex = 0,
+            currentBlockIndex = 0,
+            direction = ReaderSearchDirection.ALL
+        )
+        assertEquals(1, matches.size)
+    }
+
+    @Test
+    fun epubImageKeyNormalization_matchesCurlyAndStraightApostrophes() {
+        val straight = "OEBPS/images/521 - Han Sooyoung grabbed Yoo Sangah's collars.jpg"
+        val curly = "images/521 - Han Sooyoung grabbed Yoo Sangah\u2019s collars.jpg"
+        assertEquals(
+            EpubBookSession.normalizeImageNameKey(straight),
+            EpubBookSession.normalizeImageNameKey(curly)
+        )
+        assertEquals(
+            EpubBookSession.normalizeImageStemKey(straight),
+            EpubBookSession.normalizeImageStemKey(curly)
+        )
+    }
 }

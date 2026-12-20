@@ -9,7 +9,18 @@ enum class ReaderSearchDirection {
 data class SearchableChapterBlock(
     val blockIndex: Int,
     val text: String
-)
+) {
+    @Transient
+    private var cachedNormalized: String? = null
+
+    fun normalized(normalizer: (String) -> String): String {
+        val existing = cachedNormalized
+        if (existing != null) return existing
+        val computed = normalizer(text)
+        cachedNormalized = computed
+        return computed
+    }
+}
 
 data class SearchableChapter(
     val chapterIndex: Int,
@@ -42,10 +53,11 @@ object ReaderSearchEngine {
         direction: ReaderSearchDirection,
         caseSensitive: Boolean = false,
         wholeWord: Boolean = false,
-        maxResults: Int = 250
+        maxResults: Int = 250,
+        isCancelled: () -> Boolean = { false }
     ): List<ReaderSearchMatch> {
         val cleanQuery = normalizeForSearch(query.trim())
-        if (cleanQuery.isEmpty() || chapters.isEmpty()) return emptyList()
+        if (cleanQuery.isEmpty() || chapters.isEmpty() || isCancelled()) return emptyList()
 
         val totalChapters = chapters.size.coerceAtLeast(1)
         val regex = if (wholeWord) {
@@ -57,19 +69,19 @@ object ReaderSearchEngine {
         val matches = ArrayList<ReaderSearchMatch>(minOf(maxResults, 64))
 
         fun scanBlock(ch: SearchableChapter, blk: SearchableChapterBlock, isAhead: Boolean) {
-            if (matches.size >= maxResults) return
+            if (matches.size >= maxResults || isCancelled()) return
             val text = blk.text
             if (text.length < cleanQuery.length) return
-            val normalizedText = normalizeForSearch(text)
+            val normalizedText = blk.normalized(::normalizeForSearch)
 
             if (regex != null) {
                 for (m in regex.findAll(normalizedText)) {
-                    if (matches.size >= maxResults) break
+                    if (matches.size >= maxResults || isCancelled()) break
                     matches.add(buildMatch(ch, blk, m.range.first, m.range.last + 1, totalChapters, isAhead))
                 }
             } else {
                 var fromIdx = 0
-                while (fromIdx <= normalizedText.length - cleanQuery.length && matches.size < maxResults) {
+                while (fromIdx <= normalizedText.length - cleanQuery.length && matches.size < maxResults && !isCancelled()) {
                     val found = normalizedText.indexOf(cleanQuery, startIndex = fromIdx, ignoreCase = !caseSensitive)
                     if (found < 0) break
                     matches.add(buildMatch(ch, blk, found, found + cleanQuery.length, totalChapters, isAhead))
@@ -81,19 +93,19 @@ object ReaderSearchEngine {
         when (direction) {
             ReaderSearchDirection.ALL -> {
                 for (ch in chapters) {
-                    if (matches.size >= maxResults) break
+                    if (matches.size >= maxResults || isCancelled()) break
                     for (blk in ch.blocks) {
-                        if (matches.size >= maxResults) break
+                        if (matches.size >= maxResults || isCancelled()) break
                         scanBlock(ch, blk, isAhead = ch.chapterIndex >= currentChapterIndex)
                     }
                 }
             }
             ReaderSearchDirection.AHEAD -> {
                 for (ch in chapters) {
-                    if (matches.size >= maxResults) break
+                    if (matches.size >= maxResults || isCancelled()) break
                     if (ch.chapterIndex < currentChapterIndex) continue
                     for (blk in ch.blocks) {
-                        if (matches.size >= maxResults) break
+                        if (matches.size >= maxResults || isCancelled()) break
                         if (ch.chapterIndex == currentChapterIndex && blk.blockIndex < currentBlockIndex) continue
                         scanBlock(ch, blk, isAhead = true)
                     }
@@ -101,11 +113,11 @@ object ReaderSearchEngine {
             }
             ReaderSearchDirection.BACKWARDS -> {
                 for (i in chapters.indices.reversed()) {
-                    if (matches.size >= maxResults) break
+                    if (matches.size >= maxResults || isCancelled()) break
                     val ch = chapters[i]
                     if (ch.chapterIndex > currentChapterIndex) continue
                     for (j in ch.blocks.indices.reversed()) {
-                        if (matches.size >= maxResults) break
+                        if (matches.size >= maxResults || isCancelled()) break
                         val blk = ch.blocks[j]
                         if (ch.chapterIndex == currentChapterIndex && blk.blockIndex > currentBlockIndex) continue
                         scanBlock(ch, blk, isAhead = false)
@@ -114,7 +126,7 @@ object ReaderSearchEngine {
             }
         }
 
-        return matches
+        return if (isCancelled()) emptyList() else matches
     }
 
     private fun buildMatch(

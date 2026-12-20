@@ -20,6 +20,7 @@ import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
 import com.omnitrack.app.data.reader.EpubBookSession
 import com.omnitrack.app.data.reader.EpubIllustration
+import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.repository.MediaRepository
@@ -59,6 +60,7 @@ fun OmniReaderOverlaysHost(
     illustrations: List<EpubIllustration>,
     positionHistory: List<ReaderPositionJumpPoint>,
     activeSelection: ActiveInPlaceSelection?,
+    hideSelectionToolbar: Boolean = false,
     onActiveSelectionChange: (ActiveInPlaceSelection?) -> Unit,
     editingNoteHighlight: ReaderHighlightEntity?,
     onEditingNoteHighlightChange: (ReaderHighlightEntity?) -> Unit,
@@ -94,14 +96,15 @@ fun OmniReaderOverlaysHost(
     onPickCustomFontFolder: () -> Unit,
     onRecordCurrentPositionInHistory: () -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
+    onNavigateToTocNode: ((EpubTocNode) -> Unit)? = null,
     onJumpToAnnotationAndRepair: (chapterIdx: Int, blockIdx: Int, matchText: String, onRepair: suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
     onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String) -> Unit,
     onJumpToBookmarkWithContext: (bm: ReaderBookmarkEntity, allBookmarks: List<ReaderBookmarkEntity>) -> Unit,
     onJumpToHighlightWithContext: (hl: ReaderHighlightEntity, allItems: List<ReaderHighlightEntity>, isNotesTab: Boolean) -> Unit,
     onBack: () -> Unit
 ) {
-    // Floating In-Place 3-Tier Selection Toolbar
-    if (activeSelection != null) {
+    // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
+    if (activeSelection != null && !hideSelectionToolbar) {
         val curSel = activeSelection
         val existingHl = curSel.existingHighlight
         ReaderSelectionToolbar(
@@ -375,6 +378,14 @@ fun OmniReaderOverlaysHost(
             onSelectChapter = { chIdx ->
                 onRecordCurrentPositionInHistory()
                 onNavigateToChapter(chIdx, 0, 0, false)
+            },
+            onSelectTocNode = { node ->
+                onRecordCurrentPositionInHistory()
+                if (onNavigateToTocNode != null) {
+                    onNavigateToTocNode(node)
+                } else {
+                    onNavigateToChapter(node.chapterIndex, 0, 0, false)
+                }
             },
             onJumpToBookmark = { bm ->
                 onRecordCurrentPositionInHistory()

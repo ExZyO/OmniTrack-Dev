@@ -522,6 +522,21 @@ class EpubBookSession internal constructor(
                     if (tailMatches.size == 1) entry = tailMatches.first()
                 }
             }
+            if (entry == null) {
+                val targetKey = normalizeImageNameKey(decoded)
+                if (targetKey.isNotBlank()) {
+                    val normMatches = allEntries.filter { !it.isDirectory && normalizeImageNameKey(it.name) == targetKey }
+                    if (normMatches.size == 1) {
+                        entry = normMatches.first()
+                    } else if (normMatches.isEmpty()) {
+                        val targetStem = normalizeImageStemKey(decoded)
+                        if (targetStem.isNotBlank()) {
+                            val stemMatches = allEntries.filter { !it.isDirectory && normalizeImageStemKey(it.name) == targetStem }
+                            if (stemMatches.size == 1) entry = stemMatches.first()
+                        }
+                    }
+                }
+            }
         }
         if (entry == null) {
             com.omnitrack.app.util.AppLogger.w("EpubImage", "Unresolved EPUB image entry: '$href'")
@@ -650,6 +665,43 @@ class EpubBookSession internal constructor(
     }
 
     companion object {
+        /**
+         * Normalizes image basenames (URL-decode, NFC unicode, curly vs straight quotes/apostrophes,
+         * collapsed whitespace) so ORV-style apostrophe mismatches resolve cleanly inside EPUB ZIPs.
+         */
+        fun normalizeImageNameKey(raw: String): String {
+            val leaf = raw.replace('\\', '/').substringAfterLast('/').trim()
+            val decoded = if ('%' in leaf) {
+                runCatching { java.net.URLDecoder.decode(leaf.replace("+", "%2B"), "UTF-8") }.getOrDefault(leaf)
+            } else leaf
+            val nfc = java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFC)
+            val sb = StringBuilder(nfc.length)
+            var lastSpace = false
+            for (c in nfc.lowercase()) {
+                val mapped = when (c) {
+                    '\u2019', '\u2018', '\u02BC', '\u201B', '\u2032', '`' -> '\''
+                    '\u201C', '\u201D', '\u201E', '\u201F', '\u2033' -> '"'
+                    '\u00A0', '\u2009', '\u202F', '\u3000' -> ' '
+                    else -> c
+                }
+                if (mapped.isWhitespace()) {
+                    if (!lastSpace && sb.isNotEmpty()) { sb.append(' '); lastSpace = true }
+                } else {
+                    sb.append(mapped)
+                    lastSpace = false
+                }
+            }
+            return sb.toString().trim()
+        }
+
+        fun normalizeImageStemKey(raw: String): String {
+            val norm = normalizeImageNameKey(raw)
+            val ext = norm.substringAfterLast('.', "").lowercase()
+            val base = norm.substringBeforeLast('.')
+            val alphaNum = base.filter { it.isLetterOrDigit() }
+            return if (alphaNum.isBlank()) "" else if (ext.isBlank()) alphaNum else "$alphaNum.$ext"
+        }
+
         private val DECORATIVE_ALT_NAMES = setOf("icon", "divider", "ornament", "spacer", "separator")
 
         private val BLOCK_TAG_NAMES = setOf(
@@ -1109,11 +1161,31 @@ object EpubSessionOpener {
         val spineHrefs = opfDoc.select("spine > itemref").mapNotNull { ref ->
             manifestById[ref.attr("idref")]?.href
         }
-        val chapterIndexByHref = HashMap<String, Int>(spineHrefs.size * 2).apply {
+        val normSpine = spineHrefs.map { runCatching { Uri.decode(it) }.getOrDefault(it).replace('\\', '/').trimStart('/').lowercase() }
+        val chapterIndexByExactHref = HashMap<String, Int>(spineHrefs.size * 2).apply {
             spineHrefs.forEachIndexed { idx, href ->
-                putIfAbsent(href.lowercase(), idx)
-                putIfAbsent(href.substringAfterLast('/').lowercase(), idx)
+                putIfAbsent(href.replace('\\', '/').trimStart('/').lowercase(), idx)
+                putIfAbsent(normSpine[idx], idx)
             }
+        }
+        val uniqueTailCounts = HashMap<String, Int>()
+        val uniqueTailFirst = HashMap<String, Int>()
+        normSpine.forEachIndexed { idx, norm ->
+            val tail = norm.substringAfterLast('/')
+            if (tail.isNotBlank()) {
+                uniqueTailCounts[tail] = (uniqueTailCounts[tail] ?: 0) + 1
+                uniqueTailFirst.putIfAbsent(tail, idx)
+            }
+        }
+        val uniqueTailToIdx = uniqueTailFirst.filter { (tail, _) -> uniqueTailCounts[tail] == 1 }
+        fun resolveZipTocChapterIndex(resolvedPath: String): Int? {
+            if (resolvedPath.isBlank()) return null
+            val norm = runCatching { Uri.decode(resolvedPath) }.getOrDefault(resolvedPath).replace('\\', '/').trimStart('/').lowercase()
+            chapterIndexByExactHref[resolvedPath.replace('\\', '/').trimStart('/').lowercase()]?.let { return it }
+            chapterIndexByExactHref[norm]?.let { return it }
+            val suffixHits = normSpine.withIndex().filter { (_, sp) -> sp.endsWith("/$norm") || norm.endsWith("/$sp") }
+            if (suffixHits.size == 1) return suffixHits.first().index
+            return uniqueTailToIdx[norm.substringAfterLast('/')]
         }
 
         // Hierarchical TOC (EPUB3 nav or EPUB2 NCX)
@@ -1130,19 +1202,20 @@ object EpubSessionOpener {
                         val a = li.children().firstOrNull { it.tagName().equals("a", true) }
                             ?: li.selectFirst("a[href]")
                         val label = a?.text()?.trim().orEmpty()
-                        val rawHref = a?.attr("href")?.substringBefore('#').orEmpty()
+                        val fullAttr = a?.attr("href").orEmpty()
+                        val anchorId = fullAttr.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
+                        val rawHref = fullAttr.substringBefore('#').substringBefore('?')
                         val resolved = if (rawHref.isNotBlank()) NativeEpubParser.resolveZipPath(navDir, Uri.decode(rawHref)) else ""
                         if (resolved.isNotBlank() && label.isNotBlank()) {
                             tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
                         }
                         val subOl = li.children().firstOrNull { it.tagName().equals("ol", true) }
                         val kids = if (subOl != null && depth < 5) walkOl(subOl, depth + 1) else emptyList()
-                        val chIdx = chapterIndexByHref[resolved.lowercase()]
-                            ?: chapterIndexByHref[resolved.substringAfterLast('/').lowercase()]
+                        val chIdx = resolveZipTocChapterIndex(resolved)
                             ?: kids.firstOrNull()?.chapterIndex
                             ?: 0
                         if (label.isBlank() && kids.isEmpty()) null
-                        else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids)
+                        else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids, anchorId)
                     }
                 }
                 navDoc.selectFirst("nav ol")?.let { tocTree.addAll(walkOl(it, 0)) }
@@ -1158,18 +1231,19 @@ object EpubSessionOpener {
                     fun walkNavPoints(parent: Element, depth: Int): List<EpubTocNode> {
                         return parent.children().filter { it.tagName().equals("navPoint", true) }.mapNotNull { pt ->
                             val label = pt.selectFirst("navLabel > text")?.text()?.trim().orEmpty()
-                            val src = pt.selectFirst("content")?.attr("src")?.substringBefore('#').orEmpty()
+                            val fullSrc = pt.selectFirst("content")?.attr("src").orEmpty()
+                            val anchorId = fullSrc.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
+                            val src = fullSrc.substringBefore('#').substringBefore('?')
                             val resolved = if (src.isNotBlank()) NativeEpubParser.resolveZipPath(ncxDir, Uri.decode(src)) else ""
                             if (resolved.isNotBlank() && label.isNotBlank()) {
                                 tocTitleByHref.putIfAbsent(resolved.lowercase(), label)
                             }
                             val kids = if (depth < 5) walkNavPoints(pt, depth + 1) else emptyList()
-                            val chIdx = chapterIndexByHref[resolved.lowercase()]
-                                ?: chapterIndexByHref[resolved.substringAfterLast('/').lowercase()]
+                            val chIdx = resolveZipTocChapterIndex(resolved)
                                 ?: kids.firstOrNull()?.chapterIndex
                                 ?: 0
                             if (label.isBlank() && kids.isEmpty()) null
-                            else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids)
+                            else EpubTocNode(label.ifBlank { "Section ${chIdx + 1}" }, resolved, chIdx, depth, kids, anchorId)
                         }
                     }
                     ncxDoc.selectFirst("navMap")?.let { tocTree.addAll(walkNavPoints(it, 0)) }
