@@ -4338,6 +4338,9 @@ class DetailViewModel(
             _realSeasons.value = emptyList()
             _episodesBySeason.value = emptyMap()
             _realEpisodes.value = emptyList()
+            if (item.mediaType == MediaType.NOVEL && !isLightNovel && item.id > 0L) {
+                launchLocalEpubChapterTitlesOverlay(item)
+            }
             return
         }
         val unitLabel = if (isLightNovel) "Volume" else "Chapter"
@@ -4366,6 +4369,54 @@ class DetailViewModel(
         _episodesBySeason.value = mapOf(1 to eps)
         _selectedSeasonNumber.value = 1
         _realEpisodes.value = eps
+        if (item.mediaType == MediaType.NOVEL && !isLightNovel && item.id > 0L) {
+            launchLocalEpubChapterTitlesOverlay(item)
+        }
+    }
+
+    private fun launchLocalEpubChapterTitlesOverlay(item: MediaItemEntity) {
+        seriesFetchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val epubs = repository.getLocalEpubsForMediaOnce(item.id)
+                val primaryUri = epubs
+                    .sortedWith(compareByDescending<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> { it.isPinned }
+                        .thenByDescending { it.lastOpenedMs ?: 0L })
+                    .firstOrNull()?.uri
+                    ?: item.localEpubUri?.takeIf { it.isNotBlank() }
+                    ?: return@launch
+                val appCtx = runCatching { com.omnitrack.app.OmniTrackApplication.instance }.getOrNull() ?: return@launch
+                val titles = com.omnitrack.app.data.reader.EpubSessionOpener.extractChapterTitlesFast(appCtx, primaryUri)
+                if (titles.isEmpty()) return@launch
+                if (_previewItem.value != null || _mediaId.value != item.id) return@launch
+                val cover = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
+                val season = com.omnitrack.app.data.model.MediaSeason(
+                    seasonNumber = 1,
+                    name = "Chapters",
+                    episodeCount = titles.size,
+                    posterUrl = cover
+                )
+                val eps = titles.mapIndexed { idx, title ->
+                    com.omnitrack.app.data.model.MediaEpisode(
+                        id = (idx + 1).toLong(),
+                        episodeNumber = idx + 1,
+                        seasonNumber = 1,
+                        title = title,
+                        overview = null,
+                        stillUrl = null,
+                        airDate = null,
+                        runtimeMinutes = null
+                    )
+                }
+                _isMangaSeasonGrouped.value = false
+                _realSeasons.value = listOf(season)
+                _episodesBySeason.value = mapOf(1 to eps)
+                _selectedSeasonNumber.value = 1
+                _realEpisodes.value = eps
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun launchMangaSeriesFetch(item: MediaItemEntity, allowCustomOnline: Boolean = false) {
@@ -4573,6 +4624,51 @@ class DetailViewModel(
                     if (item.id > 0L) {
                         SeriesContentMemoryCache.putSeasons(item, null, content.seasons, item.anilistId)
                         SeriesContentMemoryCache.putEpisodesBySeason(item, null, content.episodesBySeason, item.anilistId)
+                    }
+                    if (!content.isLightNovel && item.id > 0L) {
+                        val currentEps = content.episodesBySeason[targetSeason].orEmpty()
+                        val allGeneric = currentEps.isEmpty() || currentEps.all {
+                            it.title.matches(Regex("^(Chapter|Ch\\.)\\s*\\d+$", RegexOption.IGNORE_CASE))
+                        }
+                        if (allGeneric) {
+                            val epubs = repository.getLocalEpubsForMediaOnce(item.id)
+                            val primaryUri = epubs
+                                .sortedWith(compareByDescending<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> { it.isPinned }
+                                    .thenByDescending { it.lastOpenedMs ?: 0L })
+                                .firstOrNull()?.uri
+                                ?: item.localEpubUri?.takeIf { it.isNotBlank() }
+                            val appCtx = runCatching { com.omnitrack.app.OmniTrackApplication.instance }.getOrNull()
+                            if (primaryUri != null && appCtx != null) {
+                                val realTitles = com.omnitrack.app.data.reader.EpubSessionOpener
+                                    .extractChapterTitlesFast(appCtx, primaryUri)
+                                if (realTitles.isNotEmpty() && isStillCurrentItem()) {
+                                    val cover = item.customCoverPath?.takeIf { it.isNotBlank() } ?: item.coverUrl
+                                    val epubSeason = MediaSeason(
+                                        seasonNumber = 1,
+                                        name = "Chapters",
+                                        episodeCount = realTitles.size,
+                                        posterUrl = cover
+                                    )
+                                    val epubEps = realTitles.mapIndexed { idx, title ->
+                                        MediaEpisode(
+                                            id = (idx + 1).toLong(),
+                                            episodeNumber = idx + 1,
+                                            seasonNumber = 1,
+                                            title = title,
+                                            overview = null,
+                                            stillUrl = null,
+                                            airDate = null,
+                                            runtimeMinutes = null
+                                        )
+                                    }
+                                    _isMangaSeasonGrouped.value = false
+                                    _realSeasons.value = listOf(epubSeason)
+                                    _episodesBySeason.value = mapOf(1 to epubEps)
+                                    _selectedSeasonNumber.value = 1
+                                    _realEpisodes.value = epubEps
+                                }
+                            }
+                        }
                     }
                 } else if (isStillCurrentItem()) {
                     val localEpubs = if (item.id > 0L) repository.getLocalEpubsForMediaOnce(item.id) else emptyList()
@@ -7948,6 +8044,22 @@ class DetailViewModel(
             val clean = newLabel?.trim()?.takeIf { it.isNotBlank() }
             val token = clean?.let { com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(it) }
             repository.updateLocalEpubVolumeLabel(uri, clean, token?.sortKey)
+        }
+    }
+
+    fun rememberLastOpenedLocalEpub(uri: String) {
+        if (uri.isBlank()) return
+        val id = _mediaId.value
+        if (id <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = repository.getMediaByIdOnce(id) ?: return@launch
+            if (cur.localEpubUri != uri) {
+                repository.updateMedia(cur.copy(localEpubUri = uri))
+            }
+            val matching = repository.getLocalEpubsForMediaOnce(id).firstOrNull { it.uri == uri }
+            if (matching != null) {
+                repository.upsertLocalEpubs(listOf(matching.copy(lastOpenedMs = System.currentTimeMillis())))
+            }
         }
     }
 

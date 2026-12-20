@@ -818,13 +818,19 @@ object EpubHtmlBlockParser {
                         }
                     }
                     "a", "span", "strong", "b", "em", "i" -> {
-                        val para = buildParagraphBlock(child)
-                        if (para != null) {
-                            val idx = blocks.size
-                            recordAnchors(child, idx)
-                            blocks.add(para)
-                            totalWords += countWords(para.text)
-                            totalChars += para.text.length
+                        val nestedImgs = child.select("img")
+                        val nestedSvgImgs = child.select("svg image, image")
+                        if (nestedImgs.isNotEmpty() || nestedSvgImgs.isNotEmpty()) {
+                            walk(child)
+                        } else {
+                            val para = buildParagraphBlock(child)
+                            if (para != null) {
+                                val idx = blocks.size
+                                recordAnchors(child, idx)
+                                blocks.add(para)
+                                totalWords += countWords(para.text)
+                                totalChars += para.text.length
+                            }
                         }
                     }
                     "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "fieldset", "ul", "ol", "dl" -> {
@@ -848,7 +854,7 @@ object EpubHtmlBlockParser {
                             }
                             continue
                         }
-                        if (tag == "blockquote" && !isStyledBoxElement(child, effectiveCssStyles) && child.select("img").isEmpty()) {
+                        if (tag == "blockquote" && !isStyledBoxElement(child, effectiveCssStyles) && child.select("img, svg, image").isEmpty()) {
                             val bqParas = child.select("p").mapNotNull { p ->
                                 buildParagraphBlock(p, isBlockquote = true)
                             }.ifEmpty {
@@ -865,7 +871,7 @@ object EpubHtmlBlockParser {
                                 continue
                             }
                         }
-                        if (isStyledBoxElement(child, effectiveCssStyles) && child.select("img").isEmpty()) {
+                        if (isStyledBoxElement(child, effectiveCssStyles) && child.select("img, svg, image").isEmpty()) {
                             val (boxTitle, boxLines) = extractBoxTitleAndParagraphs(child)
                             if (boxTitle != null || boxLines.isNotEmpty()) {
                                 val idx = blocks.size
@@ -897,9 +903,9 @@ object EpubHtmlBlockParser {
                             it.tagName().lowercase() in setOf(
                                 "p", "div", "section", "article", "h1", "h2", "h3", "h4",
                                 "blockquote", "ul", "ol", "dl", "dt", "dd", "li", "figure",
-                                "hr", "img", "svg", "pre", "table", "fieldset"
+                                "hr", "img", "svg", "image", "pre", "table", "fieldset"
                             )
-                        }
+                        } || child.selectFirst("img, svg, image") != null
                         if (hasBlockChildren) {
                             walk(child)
                         } else {

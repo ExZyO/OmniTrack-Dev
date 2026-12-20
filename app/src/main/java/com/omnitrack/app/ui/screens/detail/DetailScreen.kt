@@ -416,6 +416,10 @@ fun DetailScreen(
     }
 
     val item = uiState.item
+    val perEntryProgressUnits by prefManager.perEntryProgressUnits.collectAsState(initial = emptyMap())
+    val entryProgressUnit = remember(item?.id, perEntryProgressUnits) {
+        item?.id?.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
+    }
     val localEpubFiles by viewModel.localEpubFiles.collectAsState()
     val localBooksSettings by prefManager.localBooksSettings.collectAsState(
         initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
@@ -586,7 +590,11 @@ fun DetailScreen(
         }
     }
     val isReadingType = item?.mediaType == MediaType.MANGA || item?.mediaType == MediaType.NOVEL
-    val isLightNovelVolumeMode = item?.mediaType == MediaType.NOVEL && uiState.isLightNovelMode
+    val isLightNovelVolumeMode = item?.mediaType == MediaType.NOVEL && when (entryProgressUnit) {
+        "VOLUMES" -> true
+        "CHAPTERS" -> false
+        else -> uiState.isLightNovelMode
+    }
     val fallbackSeriesCover = effectiveCover.takeIf { it.isNotBlank() } ?: item?.coverUrl
 
     val isBannerExplicitlyDisabled = item?.customBannerPath == "NONE" || item?.artworkRole == "DISABLE_BANNER"
@@ -716,8 +724,10 @@ fun DetailScreen(
     val pullDeadZonePx = remember(pullDensity) { with(pullDensity) { 8.dp.toPx() } }
     val pullBackRawPx = remember(pullDensity) { with(pullDensity) { 84.dp.toPx() } }
     val pullRefreshRawPx = remember(pullDensity) { with(pullDensity) { 215.dp.toPx() } }
-    val visualBackThresholdPx = pullBackRawPx * 0.62f
-    val visualRefreshThresholdPx = visualBackThresholdPx + (pullRefreshRawPx - pullBackRawPx) * 0.34f
+    val pullRubberKPx = remember(pullDensity) { with(pullDensity) { 165.dp.toPx() } }
+    val pullMaxWithRefreshPx = remember(pullDensity) { with(pullDensity) { 176.dp.toPx() } }
+    val pullMaxNoRefreshPx = remember(pullDensity) { with(pullDensity) { 128.dp.toPx() } }
+    val pullDismissTargetPx = remember(pullDensity) { with(pullDensity) { 260.dp.toPx() } }
     val pullFlickVelocityPx = remember(pullDensity) { with(pullDensity) { 340.dp.toPx() } }
 
     val isPullRefreshingDetails by viewModel.isPullRefreshingDetails.collectAsState()
@@ -726,6 +736,9 @@ fun DetailScreen(
             (item.mediaType == MediaType.NOVEL && !item.fanficSourceUrl.isNullOrBlank())
         )
     val currentSupportsPullRefresh = item != null && (currentSupportsFanficRefresh || (item.id > 0L && !uiState.isPreviewMode))
+    val activeMaxPullPx = if (currentSupportsPullRefresh) pullMaxWithRefreshPx else pullMaxNoRefreshPx
+    val visualBackThresholdPx = activeMaxPullPx * (1f - kotlin.math.exp(-pullBackRawPx / pullRubberKPx))
+    val visualRefreshThresholdPx = activeMaxPullPx * (1f - kotlin.math.exp(-pullRefreshRawPx / pullRubberKPx))
     val latestSupportsPullRefresh by rememberUpdatedState(currentSupportsPullRefresh)
     val latestIsAtTop by rememberUpdatedState(isAtTopOfList)
     val latestTriggerDetailsRefresh by rememberUpdatedState(
@@ -836,19 +849,39 @@ fun DetailScreen(
     ) {
         val density = LocalDensity.current
         val screenWidthPx = with(density) { maxWidth.toPx() }
-        val currentOffsetX = if (item?.id == gestureBaseItemId) animatableOffsetX.value else 0f
+        val maxPullCornerPx = remember(density) { with(density) { 24.dp.toPx() } }
         val activePrevPreview = frozenPrevPreview ?: uiState.previousItem
         val activeNextPreview = frozenNextPreview ?: uiState.nextItem
+        val showPrevPreview by remember(item?.id, gestureBaseItemId) {
+            derivedStateOf { item?.id == gestureBaseItemId && animatableOffsetX.value > 0.5f }
+        }
+        val showNextPreview by remember(item?.id, gestureBaseItemId) {
+            derivedStateOf { item?.id == gestureBaseItemId && animatableOffsetX.value < -0.5f }
+        }
+        val showPullPill by remember(pullDeadZonePx) {
+            derivedStateOf { pullDownY.value > pullDeadZonePx }
+        }
+        val inPullRefreshStage by remember(visualRefreshThresholdPx, currentSupportsPullRefresh) {
+            derivedStateOf { currentSupportsPullRefresh && pullDownY.value >= visualRefreshThresholdPx }
+        }
+        val inPullBackStage by remember(visualBackThresholdPx) {
+            derivedStateOf { pullDownY.value >= visualBackThresholdPx }
+        }
 
-        val currentPullY = pullDownY.value.coerceAtLeast(0f)
         // 1. PREVIOUS SIBLING PREVIEW (Slides in from the left when user drags right)
-        if (uiState.hasPreviousEntry && activePrevPreview != null && currentOffsetX > 0f) {
+        if (uiState.hasPreviousEntry && activePrevPreview != null && showPrevPreview) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = currentOffsetX - screenWidthPx
-                        translationY = currentPullY
+                        val ox = if (item?.id == gestureBaseItemId) animatableOffsetX.value else 0f
+                        val py = pullDownY.value.coerceAtLeast(0f)
+                        val progress = (kotlin.math.abs(ox) / screenWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val incomingScale = 0.96f + 0.04f * progress
+                        translationX = ox - screenWidthPx
+                        translationY = py
+                        scaleX = incomingScale
+                        scaleY = incomingScale
                     }
             ) {
                 SiblingDetailPreview(
@@ -860,13 +893,19 @@ fun DetailScreen(
         }
 
         // 2. NEXT SIBLING PREVIEW (Slides in from the right when user drags left)
-        if (uiState.hasNextEntry && activeNextPreview != null && currentOffsetX < 0f) {
+        if (uiState.hasNextEntry && activeNextPreview != null && showNextPreview) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = currentOffsetX + screenWidthPx
-                        translationY = currentPullY
+                        val ox = if (item?.id == gestureBaseItemId) animatableOffsetX.value else 0f
+                        val py = pullDownY.value.coerceAtLeast(0f)
+                        val progress = (kotlin.math.abs(ox) / screenWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val incomingScale = 0.96f + 0.04f * progress
+                        translationX = ox + screenWidthPx
+                        translationY = py
+                        scaleX = incomingScale
+                        scaleY = incomingScale
                     }
             ) {
                 SiblingDetailPreview(
@@ -927,13 +966,24 @@ fun DetailScreen(
                                         }
                                         latestTriggerDetailsRefresh()
                                     } else if (shouldGoBack) {
-                                        coroutineScope.launch { pullDownY.snapTo(0f) }
-                                        latestStepBack()
+                                        coroutineScope.launch {
+                                            pullDownY.animateTo(
+                                                targetValue = pullDismissTargetPx,
+                                                animationSpec = tween(
+                                                    durationMillis = 140,
+                                                    easing = androidx.compose.animation.core.FastOutLinearInEasing
+                                                )
+                                            )
+                                            latestStepBack()
+                                        }
                                     } else {
                                         coroutineScope.launch {
                                             pullDownY.animateTo(
                                                 targetValue = 0f,
-                                                animationSpec = tween(durationMillis = 200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
                                             )
                                         }
                                     }
@@ -963,16 +1013,8 @@ fun DetailScreen(
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 val rawPull = (dy - touchSlop).coerceAtLeast(0f)
                                 lastRawPull = rawPull
-                                val maxExtra = if (latestSupportsPullRefresh) {
-                                    (pullRefreshRawPx - pullBackRawPx) * 0.34f + with(pullDensity) { 28.dp.toPx() }
-                                } else {
-                                    with(pullDensity) { 36.dp.toPx() }
-                                }
-                                val visualY = if (rawPull <= pullBackRawPx) {
-                                    rawPull * 0.62f
-                                } else {
-                                    visualBackThresholdPx + ((rawPull - pullBackRawPx) * 0.34f).coerceAtMost(maxExtra)
-                                }
+                                val maxPullPx = if (latestSupportsPullRefresh) pullMaxWithRefreshPx else pullMaxNoRefreshPx
+                                val visualY = (maxPullPx * (1f - kotlin.math.exp(-rawPull / pullRubberKPx))).coerceAtLeast(0f)
                                 coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                     pullDownY.snapTo(visualY)
                                 }
@@ -1033,7 +1075,11 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = screenWidthPx,
-                                            animationSpec = tween(durationMillis = 155, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            initialVelocity = vx
                                         )
                                         if (pendingNavDir == -1) {
                                             pendingNavDir = 0
@@ -1053,7 +1099,11 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = -screenWidthPx,
-                                            animationSpec = tween(durationMillis = 155, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            initialVelocity = vx
                                         )
                                         if (pendingNavDir == 1) {
                                             pendingNavDir = 0
@@ -1072,7 +1122,11 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = screenWidthPx,
-                                            animationSpec = tween(durationMillis = 155, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            initialVelocity = vx
                                         )
                                         latestStepBack()
                                         animatableOffsetX.snapTo(0f)
@@ -1082,7 +1136,11 @@ fun DetailScreen(
                                     activeSwipeJob = coroutineScope.launch {
                                         animatableOffsetX.animateTo(
                                             targetValue = 0f,
-                                            animationSpec = tween(durationMillis = 180, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            initialVelocity = vx
                                         )
                                     }
                                 }
@@ -1093,7 +1151,10 @@ fun DetailScreen(
                             activeSwipeJob = coroutineScope.launch {
                                 animatableOffsetX.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = tween(durationMillis = 180, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
                                 )
                             }
                         },
@@ -1113,13 +1174,27 @@ fun DetailScreen(
                     )
                 }
                 .graphicsLayer {
-                    translationX = currentOffsetX
-                    translationY = currentPullY
-                    val dismissScale = (1f - (currentPullY / 1100f * 0.10f)).coerceIn(0.90f, 1f)
-                    val dismissAlpha = (1f - (currentPullY / 900f * 0.30f)).coerceIn(0.70f, 1f)
+                    val ox = if (item?.id == gestureBaseItemId) animatableOffsetX.value else 0f
+                    val py = pullDownY.value.coerceAtLeast(0f)
+                    translationX = ox
+                    translationY = py
+                    val dismissScale = (1f - (py / 1400f * 0.06f)).coerceIn(0.94f, 1f)
+                    val dismissAlpha = (1f - (py / 1100f * 0.25f)).coerceIn(0.75f, 1f)
                     scaleX = dismissScale
                     scaleY = dismissScale
                     alpha = dismissAlpha
+                    if (py > 2f) {
+                        val cornerPx = (py / 140f).coerceIn(0f, 1f) * maxPullCornerPx
+                        shape = RoundedCornerShape(
+                            topStart = cornerPx,
+                            topEnd = cornerPx,
+                            bottomStart = 0f,
+                            bottomEnd = 0f
+                        )
+                        clip = true
+                    } else {
+                        clip = false
+                    }
                 }
         ) {
             if ((uiState.isLoading && item == null) || isTransitionLoading) {
@@ -1266,6 +1341,7 @@ fun DetailScreen(
                     canCustomizeSeasons = canCustomizeSeasons,
                     isReadingType = isReadingType,
                     isLightNovelVolumeMode = isLightNovelVolumeMode,
+                    entryProgressUnit = entryProgressUnit,
                     fallbackSeriesCover = fallbackSeriesCover,
                     localEpubFiles = localEpubFiles,
                     localBooksSettings = localBooksSettings,
@@ -1301,9 +1377,9 @@ fun DetailScreen(
                 )
 
                 val activeRefreshing = fanficAuxState.isCheckingUpdates || isPullRefreshingDetails
-                if (activeRefreshing || currentPullY > pullDeadZonePx) {
-                    val inRefreshStage = supportsPullRefresh && currentPullY >= visualRefreshThresholdPx
-                    val inBackStage = !inRefreshStage && currentPullY >= visualBackThresholdPx
+                if (activeRefreshing || showPullPill) {
+                    val inRefreshStage = inPullRefreshStage
+                    val inBackStage = !inRefreshStage && inPullBackStage
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1578,6 +1654,7 @@ private fun DetailScrollBody(
     canCustomizeSeasons: Boolean,
     isReadingType: Boolean,
     isLightNovelVolumeMode: Boolean,
+    entryProgressUnit: String? = null,
     fallbackSeriesCover: String?,
     localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
     localBooksSettings: com.omnitrack.app.data.preferences.LocalBooksSettings,
@@ -1683,6 +1760,7 @@ private fun DetailScrollBody(
                         canCustomizeSeasons = canCustomizeSeasons,
                         isReadingType = isReadingType,
                         isLightNovelVolumeMode = isLightNovelVolumeMode,
+                        entryProgressUnit = entryProgressUnit,
                         effectiveBanner = backdropTargetUrl,
                         fallbackSeriesCover = fallbackSeriesCover,
                         mergedEpisodeMeta = mergedEpisodeMeta,
@@ -2208,6 +2286,7 @@ private fun LazyListScope.detailTopHeaderItem(
                     showOnlineLinkButton = item.mediaType != MediaType.FANFICTION,
                     watchedVolumes = watchedVolSet,
                     onOpenEpub = { epub ->
+                        viewModel.rememberLastOpenedLocalEpub(epub.uri)
                         if (readerThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
@@ -2302,6 +2381,7 @@ private fun LazyListScope.detailTrackingSectionItem(
     canCustomizeSeasons: Boolean,
     isReadingType: Boolean,
     isLightNovelVolumeMode: Boolean,
+    entryProgressUnit: String? = null,
     effectiveBanner: String?,
     fallbackSeriesCover: String?,
     mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
@@ -2412,7 +2492,11 @@ private fun LazyListScope.detailTrackingSectionItem(
                             onUpdateAudioMinutes = { curM, totM -> viewModel.updateBookAudioMinutes(curM, totM) },
                             onToggleEntryCompleted = { viewModel.toggleBookEntryCompleted(it) },
                             onAddEntry = { name, type -> viewModel.addCustomBookEntry(name, type) },
-                            onOpenEntryDetail = { entry -> onPushSheet(DetailSheetTarget.BookEntry(entry.id)) }
+                            onOpenEntryDetail = { entry -> onPushSheet(DetailSheetTarget.BookEntry(entry.id)) },
+                            progressUnitOverride = entryProgressUnit,
+                            onSelectProgressUnit = if (item.id > 0L) {
+                                { unit -> coroutineScope.launch { prefManager.setEntryProgressUnit(item.id, unit) } }
+                            } else null
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                     }
@@ -2494,6 +2578,43 @@ private fun LazyListScope.detailTrackingSectionItem(
                 item.mediaType == MediaType.NOVEL ||
                 (item.mediaType == MediaType.MOVIE && allCustomizedSeasons.isNotEmpty())
             ) {
+                if (item.mediaType == MediaType.NOVEL && item.id > 0L) {
+                    item(key = "novel_progress_unit_bar", contentType = "novel_progress_unit_bar") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (unitKey, label) ->
+                                val isSel = (unitKey == "VOLUMES") == isLightNovelVolumeMode
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isSel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = if (isSel) AccentGold else Color.White.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(999.dp)
+                                        )
+                                        .clickable {
+                                            coroutineScope.launch { prefManager.setEntryProgressUnit(item.id, unitKey) }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSel) AccentGold else TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 detailSeriesItems(
                     seriesState = seriesUiState,
                     seasons = visibleSeasons,
@@ -2547,6 +2668,7 @@ private fun LazyListScope.detailTrackingSectionItem(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
+                        viewModel.rememberLastOpenedLocalEpub(epub.uri)
                         if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {
@@ -3405,6 +3527,7 @@ private fun DetailItemModalsHost(
     visibleSeasons: List<com.omnitrack.app.data.model.MediaSeason>,
     isReadingType: Boolean,
     isLightNovelVolumeMode: Boolean,
+    entryProgressUnit: String? = null,
     fallbackSeriesCover: String?,
     localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
     localEpubByVolumeNumber: Map<Int, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
@@ -4470,6 +4593,7 @@ private fun DetailNavSheetOverlay(
     vnSpoilerLevel: VnSpoilerLevel,
     isReadingType: Boolean,
     isLightNovelVolumeMode: Boolean,
+    entryProgressUnit: String? = null,
     fallbackSeriesCover: String?,
     mergedEpisodeMeta: Map<Pair<Int, Int>, com.omnitrack.app.data.db.entity.EpisodeProgressEntity>,
     ranobeBookDetails: Map<Long, com.omnitrack.app.data.enrichment.EnrichmentRepository.RanobeDbBookDetail>,
@@ -4644,6 +4768,7 @@ private fun DetailNavSheetOverlay(
                     },
                     localEpubByVolumeNumber = if (isLightNovelVolumeMode) localEpubByVolumeNumber else emptyMap(),
                     onOpenLocalEpub = { epub ->
+                        viewModel.rememberLastOpenedLocalEpub(epub.uri)
                         if (PreferenceManager.cachedReaderThemeSettings.useBuiltInReaderByDefault) {
                             onOpenBuiltInReader(epub.uri, item.id)
                         } else {

@@ -503,15 +503,33 @@ class EpubBookSession internal constructor(
 
     private suspend fun readEntryBytes(href: String): ByteArray? {
         source?.let { s ->
-            s.readBytes(href)?.let { return it }
+            s.readBytes(href)?.let { if (it.isNotEmpty()) return it }
         }
-        zipFile?.let { z ->
-            val entry = z.getEntry(href)
-                ?: z.entries().asSequence().firstOrNull { it.name.equals(href, ignoreCase = true) }
-                ?: return null
-            return runCatching { z.getInputStream(entry).use { it.readBytes() } }.getOrNull()
+        val z = zipFile ?: return null
+        val norm = href.replace('\\', '/').trimStart('/')
+        val decoded = runCatching { Uri.decode(norm) }.getOrDefault(norm)
+        val candidates = listOf(norm, decoded, norm.removePrefix("OEBPS/"), decoded.removePrefix("OEBPS/"), "OEBPS/$norm", "OEBPS/$decoded")
+            .distinct()
+        var entry = candidates.firstNotNullOfOrNull { c -> z.getEntry(c) }
+        if (entry == null) {
+            val lowerSet = candidates.map { it.lowercase() }.toSet()
+            val allEntries = synchronized(z) { z.entries().toList() }
+            entry = allEntries.firstOrNull { !it.isDirectory && it.name.replace('\\', '/').trimStart('/').lowercase() in lowerSet }
+            if (entry == null) {
+                val tail = decoded.substringAfterLast('/').lowercase()
+                if (tail.isNotBlank()) {
+                    val tailMatches = allEntries.filter { !it.isDirectory && it.name.substringAfterLast('/').lowercase() == tail }
+                    if (tailMatches.size == 1) entry = tailMatches.first()
+                }
+            }
         }
-        return null
+        if (entry == null) {
+            com.omnitrack.app.util.AppLogger.w("EpubImage", "Unresolved EPUB image entry: '$href'")
+            return null
+        }
+        return runCatching {
+            synchronized(z) { z.getInputStream(entry).use { it.readBytes() } }
+        }.getOrNull()
     }
 
     private fun targetImageFile(resolvedHref: String): File {
@@ -784,6 +802,7 @@ object EpubSessionOpener {
 
         val readiumSource = ReadiumEpubEngine.open(context, localEpubFile)
         if (readiumSource != null) {
+            val fallbackZip = runCatching { ZipFile(localEpubFile) }.getOrNull()
             val session = runCatching {
                 buildFromReadium(
                     uriString = uriString,
@@ -791,12 +810,14 @@ object EpubSessionOpener {
                     displayLocation = displayLocation,
                     fileSizeBytes = fileSize,
                     source = readiumSource,
+                    fallbackZip = fallbackZip,
                     cacheRoot = cacheRoot,
                     fontsDir = fontsDir,
                     imagesDir = imagesDir
                 )
             }.getOrNull()
             if (session != null) return@withContext session
+            runCatching { fallbackZip?.close() }
             runCatching { readiumSource.close() }
         }
 
@@ -824,6 +845,7 @@ object EpubSessionOpener {
         displayLocation: String,
         fileSizeBytes: Long,
         source: EpubContainerSource,
+        fallbackZip: ZipFile? = null,
         cacheRoot: File,
         fontsDir: File,
         imagesDir: File
@@ -961,9 +983,49 @@ object EpubSessionOpener {
             cssStyles = cssStyles,
             imagesDir = imagesDir,
             source = source,
-            zipFile = null
+            zipFile = fallbackZip
         )
     }
+
+    /**
+     * Lightweight chapter-title extractor for Details page (reads TOC/spine titles
+     * without parsing chapter HTML bodies).
+     */
+    suspend fun extractChapterTitlesFast(context: Context, uriString: String): List<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = NativeEpubParser.resolveReadableUri(context, uriString)
+                val cacheKey = NativeEpubParser.sha256(uriString).take(20)
+                val localFile = File(context.cacheDir, "omnitrack_epub_cache/$cacheKey/book.epub")
+                val targetFile = if (localFile.exists() && localFile.length() > 512L) {
+                    localFile
+                } else {
+                    val tempDir = File(context.cacheDir, "omnitrack_epub_titles").apply { mkdirs() }
+                    val tmp = File(tempDir, "$cacheKey.epub")
+                    if (!tmp.exists() || tmp.length() < 512L) {
+                        NativeEpubParser.openReadableStream(context, uriString, uri)?.use { inp ->
+                            FileOutputStream(tmp).use { out -> inp.copyTo(out, 64 * 1024) }
+                        } ?: return@withContext emptyList()
+                    }
+                    tmp
+                }
+                val readium = ReadiumEpubEngine.open(context, targetFile)
+                if (readium != null) {
+                    return@withContext try {
+                        readium.readingOrderHrefs.mapIndexedNotNull { idx, href ->
+                            val dec = runCatching { Uri.decode(href) }.getOrDefault(href)
+                            val title = readium.tocTitleByHref[href.lowercase()]
+                                ?: readium.tocTitleByHref[dec.lowercase()]
+                                ?: return@mapIndexedNotNull null
+                            title.trim().takeIf { it.isNotBlank() } ?: "Chapter ${idx + 1}"
+                        }
+                    } finally {
+                        runCatching { readium.close() }
+                    }
+                }
+                emptyList()
+            }.getOrDefault(emptyList())
+        }
 
     private fun buildFromZip(
         uriString: String,

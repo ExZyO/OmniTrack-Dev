@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.reader
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -415,13 +416,66 @@ object NativeEpubParser {
                 if ((bounds.outWidth >= 120 && bounds.outHeight >= 120) ||
                     (cand == targetCoverEntry && bounds.outWidth > 0 && bounds.outHeight > 0)
                 ) {
-                    coverPath = outFile.absolutePath
+                    val savedPath = downscaleCoverIfNeeded(outFile, coverDir, cacheKey, bounds.outWidth, bounds.outHeight)
+                    coverPath = savedPath
                     break
                 }
                 outFile.delete()
             }
         }
         return FastOpfMeta(title = title, author = author, coverPath = coverPath)
+    }
+
+    private fun downscaleCoverIfNeeded(
+        srcFile: File,
+        coverDir: File,
+        cacheKey: String,
+        srcW: Int,
+        srcH: Int
+    ): String {
+        val maxEdge = maxOf(srcW, srcH)
+        if (srcW <= 720 && srcH <= 1080 && srcFile.length() <= 260_000L) {
+            return srcFile.absolutePath
+        }
+        return runCatching {
+            var inSample = 1
+            while (maxEdge / (inSample * 2) >= 800) {
+                inSample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = inSample }
+            val decoded = BitmapFactory.decodeFile(srcFile.absolutePath, opts) ?: return@runCatching srcFile.absolutePath
+            val dw = decoded.width
+            val dh = decoded.height
+            val scale = 800f / maxOf(dw, dh).toFloat()
+            val finalBmp = if (scale < 1f) {
+                val tw = (dw * scale).toInt().coerceAtLeast(1)
+                val th = (dh * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, tw, th, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else decoded
+            val jpgFile = File(coverDir, "$cacheKey.jpg")
+            val tmpFile = File(coverDir, "$cacheKey.jpg.tmp")
+            FileOutputStream(tmpFile).use { out ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            finalBmp.recycle()
+            if (tmpFile.exists() && tmpFile.length() > 512L) {
+                if (srcFile.absolutePath != jpgFile.absolutePath) srcFile.delete()
+                if (jpgFile.exists()) jpgFile.delete()
+                tmpFile.renameTo(jpgFile)
+                jpgFile.absolutePath
+            } else {
+                tmpFile.delete()
+                srcFile.absolutePath
+            }
+        }.getOrElse { srcFile.absolutePath }
+    }
+
+    fun hasConfirmedNoCoverSentinel(context: Context, uriString: String): Boolean {
+        val cacheKey = sha256(uriString).take(20)
+        val coverDir = File(context.filesDir, "covers/epub")
+        return File(coverDir, "$cacheKey.nocover").exists()
     }
 
     suspend fun extractOpfMetaAndCoverFast(
@@ -433,6 +487,10 @@ object NativeEpubParser {
         val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
         val existingCover = listOf("jpg", "jpeg", "png", "webp").firstNotNullOfOrNull { ext ->
             File(coverDir, "$cacheKey.$ext").takeIf { it.exists() && it.length() > 512L }?.absolutePath
+        }
+        val noCoverSentinel = File(coverDir, "$cacheKey.nocover")
+        if (existingCover == null && noCoverSentinel.exists()) {
+            return@withContext FastOpfMeta(coverPath = null)
         }
 
         val fast = runCatching {
@@ -454,13 +512,15 @@ object NativeEpubParser {
         }.getOrNull()
 
         if (fast != null) {
-            return@withContext if (fast.coverPath != null) {
-                fast
-            } else {
-                fast.copy(coverPath = existingCover ?: extractCoverOnlyFast(context, uriString))
+            if (fast.coverPath == null && existingCover == null) {
+                runCatching { noCoverSentinel.createNewFile() }
+            } else if (fast.coverPath != null && noCoverSentinel.exists()) {
+                runCatching { noCoverSentinel.delete() }
             }
+            return@withContext fast
         }
-        FastOpfMeta(coverPath = existingCover ?: extractCoverOnlyFast(context, uriString))
+        val fallbackCover = existingCover ?: extractCoverOnlyFast(context, uriString)
+        FastOpfMeta(coverPath = fallbackCover)
     }
 
     suspend fun extractCoverOnlyFast(

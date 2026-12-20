@@ -68,7 +68,8 @@ fun ReaderBookInfoScreen(
     onSetRatingOutOf10: (Float) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenDetailsPage: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    totalWordsReadAllBooks: Long = 0L
 ) {
     val numFmt = NumberFormat.getIntegerInstance(Locale.US)
     val totalWords = bookIndex?.totalWords ?: 0
@@ -87,7 +88,9 @@ fun ReaderBookInfoScreen(
 
     val currentChapterWords = bookIndex?.chapterWordCounts?.getOrNull(currentChapterIndex) ?: 1800
     val minsLeftInChapter = max(1, (currentChapterWords / weightedWpm.toDouble()).roundToInt())
-    val wordsLeftInBook = ((1f - overallPercent.coerceIn(0f, 1f)) * totalWords).roundToInt().coerceAtLeast(0)
+    val wordsReadInBook = (overallPercent.coerceIn(0f, 1f) * totalWords).roundToInt().coerceIn(0, totalWords)
+    val wordsLeftInBook = (totalWords - wordsReadInBook).coerceAtLeast(0)
+    val effectiveAllBooksWords = maxOf(totalWordsReadAllBooks, sessions.sumOf { it.wordsRead.toLong() })
     val totalMinsLeftInBook = max(0, (wordsLeftInBook / weightedWpm.toDouble()).roundToInt())
     val hoursLeftInBook = totalMinsLeftInBook / 60
     val remMinsLeftInBook = totalMinsLeftInBook % 60
@@ -237,6 +240,18 @@ fun ReaderBookInfoScreen(
                     InfoPlainRow(
                         "Current Position",
                         "Page ${numFmt.format(currentPage)} of ${numFmt.format(totalPages)} · Ch. ${currentChapterIndex + 1}: $currentChapterTitle"
+                    )
+                    InfoPlainRow(
+                        "Words Read (This Book)",
+                        if (totalWords > 0) "${numFmt.format(wordsReadInBook)} words" else "Indexing…"
+                    )
+                    InfoPlainRow(
+                        "Words Left (This Book)",
+                        if (totalWords > 0) "${numFmt.format(wordsLeftInBook)} words" else "Indexing…"
+                    )
+                    InfoPlainRow(
+                        "Total Words Read (All Books)",
+                        "${numFmt.format(effectiveAllBooksWords)} words"
                     )
                     InfoPlainRow(
                         "Total Reading Hours",

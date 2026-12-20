@@ -981,6 +981,9 @@ class PreferenceManager(private val context: Context) {
         val COMBINE_BOOKS_AND_NOVELS = booleanPreferencesKey("combine_books_and_novels")
         val READER_SEARCH_HISTORY_JSON = stringPreferencesKey("reader_search_history_json")
         val IMPORTED_BACKUP_BOOK_KEYS_JSON = stringPreferencesKey("imported_backup_book_keys_json")
+        val IMPORTED_BACKUP_BOOK_TITLES_JSON = stringPreferencesKey("imported_backup_book_titles_json")
+        val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
+        val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
         val TRACKER_AUTO_BIND_ENABLED = booleanPreferencesKey("tracker_auto_bind_enabled")
         val TRACKER_AUTO_PULL_ENABLED = booleanPreferencesKey("tracker_auto_pull_enabled")
         val TRACKER_AUTO_PUSH_ENABLED = booleanPreferencesKey("tracker_auto_push_enabled")
@@ -3669,6 +3672,82 @@ class PreferenceManager(private val context: Context) {
         context.dataStore.edit { prefs ->
             if (keys.isEmpty()) prefs.remove(PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON)
             else prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON] = prefJson.encodeToString(keys.toList())
+        }
+    }
+
+    val importedBackupBookTitles: Flow<Map<String, String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_TITLES_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        }
+
+    suspend fun setImportedBackupBookTitles(titles: Map<String, String>, merge: Boolean = true) {
+        if (titles.isEmpty() && merge) return
+        context.dataStore.edit { prefs ->
+            val existing = if (merge) {
+                prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_TITLES_JSON]?.let { raw ->
+                    runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+                }.orEmpty()
+            } else emptyMap()
+            val merged = LinkedHashMap<String, String>(existing.size + titles.size)
+            merged.putAll(existing)
+            titles.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) merged[k] = v
+            }
+            if (merged.isEmpty()) prefs.remove(PreferencesKeys.IMPORTED_BACKUP_BOOK_TITLES_JSON)
+            else prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_TITLES_JSON] = prefJson.encodeToString(merged)
+        }
+    }
+
+    val importedMoonGroupOrder: Flow<Map<String, List<String>>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.IMPORTED_MOON_GROUP_ORDER_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching { prefJson.decodeFromString<Map<String, List<String>>>(raw) }.getOrDefault(emptyMap())
+        }
+
+    suspend fun setImportedMoonGroupOrder(orderMap: Map<String, List<String>>, merge: Boolean = true) {
+        if (orderMap.isEmpty() && merge) return
+        context.dataStore.edit { prefs ->
+            val existing = if (merge) {
+                prefs[PreferencesKeys.IMPORTED_MOON_GROUP_ORDER_JSON]?.let { raw ->
+                    runCatching { prefJson.decodeFromString<Map<String, List<String>>>(raw) }.getOrNull()
+                }.orEmpty()
+            } else emptyMap()
+            val merged = LinkedHashMap<String, List<String>>(existing.size + orderMap.size)
+            merged.putAll(existing)
+            orderMap.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotEmpty()) merged[k] = v
+            }
+            if (merged.isEmpty()) prefs.remove(PreferencesKeys.IMPORTED_MOON_GROUP_ORDER_JSON)
+            else prefs[PreferencesKeys.IMPORTED_MOON_GROUP_ORDER_JSON] = prefJson.encodeToString(merged)
+        }
+    }
+
+    val perEntryProgressUnits: Flow<Map<Long, String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.PER_ENTRY_PROGRESS_UNIT_JSON]
+            if (raw.isNullOrBlank()) emptyMap()
+            else runCatching {
+                prefJson.decodeFromString<Map<String, String>>(raw)
+                    .mapNotNull { (k, v) -> k.toLongOrNull()?.let { id -> id to v } }
+                    .toMap()
+            }.getOrDefault(emptyMap())
+        }
+
+    suspend fun setEntryProgressUnit(mediaId: Long, unit: String) {
+        if (mediaId <= 0L) return
+        val norm = unit.uppercase()
+        context.dataStore.edit { prefs ->
+            val existing = prefs[PreferencesKeys.PER_ENTRY_PROGRESS_UNIT_JSON]?.let { raw ->
+                runCatching { prefJson.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }.orEmpty().toMutableMap()
+            existing[mediaId.toString()] = norm
+            prefs[PreferencesKeys.PER_ENTRY_PROGRESS_UNIT_JSON] = prefJson.encodeToString(existing)
         }
     }
 

@@ -1287,11 +1287,11 @@ class HomeViewModel(
         }
     }
 
-    fun createLibraryGroup(name: String, onCreated: (Long) -> Unit = {}) {
+    fun createLibraryGroup(name: String, onCreated: (Long) -> Unit = {}, parentGroupId: Long? = null) {
         val clean = name.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
-            val newId = repository.createLibraryGroup(clean)
+            val newId = repository.createLibraryGroup(clean, parentGroupId = parentGroupId)
             if (newId != null && newId > 0L) onCreated(newId)
         }
     }
@@ -1302,6 +1302,22 @@ class HomeViewModel(
 
     fun deleteLibraryGroup(groupId: Long) {
         viewModelScope.launch { repository.deleteLibraryGroup(groupId) }
+    }
+
+    fun batchDeleteGroups(
+        groupIds: Collection<Long>,
+        looseMediaIds: Collection<Long> = emptyList(),
+        deleteContainedMedia: Boolean
+    ) {
+        if (groupIds.isEmpty() && looseMediaIds.isEmpty()) return
+        viewModelScope.launch {
+            if (groupIds.isNotEmpty()) {
+                repository.deleteLibraryGroups(groupIds, deleteContainedMedia = deleteContainedMedia)
+            }
+            for (id in looseMediaIds) {
+                repository.deleteMediaById(id)
+            }
+        }
     }
 
     fun assignMediaToGroup(mediaId: Long, groupId: Long?) {

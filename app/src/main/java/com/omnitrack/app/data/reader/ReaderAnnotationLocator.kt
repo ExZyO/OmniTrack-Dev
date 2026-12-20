@@ -166,6 +166,78 @@ object ReaderAnnotationLocator {
         return results
     }
 
+    /**
+     * Projects a single- or multi-paragraph highlight onto [targetBlockIndex], returning
+     * clamped local character ranges within that block's raw text.
+     * Works for both OmniTrack multi-paragraph selections (`\n\n`) and imported Moon+
+     * multi-paragraph highlights (`\n`).
+     */
+    fun projectHighlightRangesForBlockText(
+        targetBlockText: String,
+        targetBlockIndex: Int,
+        startBlockIndex: Int,
+        startOffset: Int,
+        endOffset: Int,
+        selectedText: String
+    ): List<IntRange> {
+        if (targetBlockText.isEmpty()) return emptyList()
+        if (!selectedText.contains('\n')) {
+            if (targetBlockIndex != startBlockIndex) return emptyList()
+            val s = startOffset.coerceIn(0, targetBlockText.length)
+            val e = endOffset.coerceIn(s, targetBlockText.length)
+            return if (e > s) listOf(s until e) else emptyList()
+        }
+        val segments = selectedText.split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return emptyList()
+        val relIdx = targetBlockIndex - startBlockIndex
+        if (relIdx < 0 || relIdx >= segments.size) return emptyList()
+        val seg = segments[relIdx]
+        return when (relIdx) {
+            0 -> {
+                val s = startOffset.coerceIn(0, targetBlockText.length)
+                val direct = targetBlockText.indexOf(seg, startIndex = s, ignoreCase = true)
+                if (direct >= 0) {
+                    listOf(direct until (direct + seg.length).coerceAtMost(targetBlockText.length))
+                } else {
+                    val end = targetBlockText.length
+                    if (end > s) listOf(s until end) else emptyList()
+                }
+            }
+            segments.lastIndex -> {
+                val direct = targetBlockText.indexOf(seg, ignoreCase = true)
+                if (direct >= 0) {
+                    listOf(direct until (direct + seg.length).coerceAtMost(targetBlockText.length))
+                } else {
+                    val e = seg.length.coerceIn(1, targetBlockText.length)
+                    listOf(0 until e)
+                }
+            }
+            else -> listOf(0 until targetBlockText.length)
+        }
+    }
+
+    fun projectHighlightForBlock(
+        blocks: List<EpubBlock>,
+        targetBlockIndex: Int,
+        highlight: com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+    ): List<IntRange> {
+        val rawText = when (val b = blocks.getOrNull(targetBlockIndex)) {
+            is EpubBlock.Paragraph -> b.text
+            is EpubBlock.Heading -> b.text
+            else -> return emptyList()
+        }
+        return projectHighlightRangesForBlockText(
+            targetBlockText = rawText,
+            targetBlockIndex = targetBlockIndex,
+            startBlockIndex = highlight.blockIndex,
+            startOffset = highlight.startOffset,
+            endOffset = highlight.endOffset,
+            selectedText = highlight.selectedText
+        )
+    }
+
     private fun normalizeWhitespace(raw: String): String {
         return MULTI_SPACE_REGEX.replace(raw.replace('\u00A0', ' ').trim(), " ")
     }

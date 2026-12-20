@@ -421,6 +421,7 @@ fun LibraryGroupDetailScreen(
     var isReorderMode by remember { mutableStateOf(false) }
     var isMultiSelect by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var selectedChildGroupIds by remember { mutableStateOf(emptySet<Long>()) }
     var showGroupOptionsSheet by remember { mutableStateOf(false) }
     var showMultiSelectCategoriesSheet by remember { mutableStateOf(false) }
     var showBatchGroupsSheet by remember { mutableStateOf(false) }
@@ -428,14 +429,18 @@ fun LibraryGroupDetailScreen(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showNewSubgroupDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddEntriesSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(memberItems) {
+    LaunchedEffect(memberItems, childGroups) {
         val valid = memberItems.mapTo(HashSet()) { it.id }
         val trimmed = selectedIds.intersect(valid)
         if (trimmed != selectedIds) selectedIds = trimmed
-        if (trimmed.isEmpty() && isMultiSelect) isMultiSelect = false
+        val validChildGroups = childGroups.mapTo(HashSet()) { it.id }
+        val trimmedGroups = selectedChildGroupIds.intersect(validChildGroups)
+        if (trimmedGroups != selectedChildGroupIds) selectedChildGroupIds = trimmedGroups
+        if (trimmed.isEmpty() && trimmedGroups.isEmpty() && isMultiSelect) isMultiSelect = false
     }
 
     BackHandler(enabled = isMultiSelect || isReorderMode || isSearchVisible) {
@@ -443,6 +448,7 @@ fun LibraryGroupDetailScreen(
             isMultiSelect -> {
                 isMultiSelect = false
                 selectedIds = emptySet()
+                selectedChildGroupIds = emptySet()
             }
             isReorderMode -> isReorderMode = false
             isSearchVisible -> {
@@ -482,17 +488,26 @@ fun LibraryGroupDetailScreen(
         // Header (or Multi-Select Top Bar)
         if (isMultiSelect) {
             MultiSelectTopBar(
-                selectedCount = selectedIds.size,
-                totalCount = displayedMembers.size,
-                onSelectAll = { selectedIds = displayedMembers.map { it.id }.toSet() },
+                selectedCount = selectedIds.size + selectedChildGroupIds.size,
+                totalCount = displayedMembers.size + childGroupModels.size,
+                onSelectAll = {
+                    selectedIds = displayedMembers.map { it.id }.toSet()
+                    selectedChildGroupIds = childGroupModels.map { it.groupId }.toSet()
+                },
                 onInvertSelection = {
                     val allIds = displayedMembers.map { it.id }.toSet()
                     selectedIds = (selectedIds - allIds) + (allIds - selectedIds)
+                    val allGids = childGroupModels.map { it.groupId }.toSet()
+                    selectedChildGroupIds = (selectedChildGroupIds - allGids) + (allGids - selectedChildGroupIds)
                 },
-                onClearSelection = { selectedIds = emptySet() },
+                onClearSelection = {
+                    selectedIds = emptySet()
+                    selectedChildGroupIds = emptySet()
+                },
                 onExitMultiSelect = {
                     isMultiSelect = false
                     selectedIds = emptySet()
+                    selectedChildGroupIds = emptySet()
                 }
             )
         } else {
@@ -534,6 +549,10 @@ fun LibraryGroupDetailScreen(
                 onAddEntries = {
                     showOverflowMenu = false
                     showAddEntriesSheet = true
+                },
+                onCreateSubgroup = {
+                    showOverflowMenu = false
+                    showNewSubgroupDialog = true
                 },
                 onStartReorder = {
                     showOverflowMenu = false
@@ -606,14 +625,26 @@ fun LibraryGroupDetailScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         if (memberItems.isEmpty()) {
-                            Button(
-                                onClick = { showAddEntriesSheet = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
-                                shape = RoundedCornerShape(10.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add Entries", fontWeight = FontWeight.Bold)
+                                Button(
+                                    onClick = { showAddEntriesSheet = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = AmoledBlack),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add Entries", fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = { showNewSubgroupDialog = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = TextPrimary),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("New Subgroup", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         } else {
                             Button(
@@ -671,10 +702,24 @@ fun LibraryGroupDetailScreen(
                             items = childGroupModels,
                             key = { _, grp -> "subgrp_grid_${grp.groupId}" }
                         ) { _, grp ->
+                            val isGrpSelected = grp.groupId in selectedChildGroupIds
                             LibraryGroupGridCard(
                                 group = grp,
                                 style = libSettings.groupCardStyle,
-                                onClick = { onGroupClick(grp.groupId) }
+                                isSelectionMode = isMultiSelect,
+                                isSelected = isGrpSelected,
+                                onClick = {
+                                    if (isMultiSelect) {
+                                        selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
+                                    } else {
+                                        onGroupClick(grp.groupId)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    isMultiSelect = true
+                                    selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
+                                }
                             )
                         }
                     }
@@ -737,10 +782,24 @@ fun LibraryGroupDetailScreen(
                             items = childGroupModels,
                             key = { "subgrp_list_${it.groupId}" }
                         ) { grp ->
+                            val isGrpSelected = grp.groupId in selectedChildGroupIds
                             LibraryGroupListRow(
                                 group = grp,
                                 style = libSettings.groupCardStyle,
-                                onClick = { onGroupClick(grp.groupId) }
+                                isSelectionMode = isMultiSelect,
+                                isSelected = isGrpSelected,
+                                onClick = {
+                                    if (isMultiSelect) {
+                                        selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
+                                    } else {
+                                        onGroupClick(grp.groupId)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    isMultiSelect = true
+                                    selectedChildGroupIds = if (isGrpSelected) selectedChildGroupIds - grp.groupId else selectedChildGroupIds + grp.groupId
+                                }
                             )
                         }
                     }
@@ -795,8 +854,9 @@ fun LibraryGroupDetailScreen(
         modifier = Modifier.align(Alignment.BottomCenter)
     ) {
         MultiSelectBottomActionDock(
-            selectedCount = selectedIds.size,
+            selectedCount = selectedIds.size + selectedChildGroupIds.size,
             singleMediaType = singleSelectedType,
+            groupsOnlyMode = selectedChildGroupIds.isNotEmpty() && selectedIds.isEmpty(),
             onOpenCategories = { showMultiSelectCategoriesSheet = true },
             onMoveToGroup = { showBatchGroupsSheet = true },
             onRemoveFromGroup = {
@@ -859,7 +919,7 @@ fun LibraryGroupDetailScreen(
                 selectedIds = emptySet()
             },
             onDeleteSelected = {
-                if (selectedIds.isNotEmpty()) showBatchDeleteConfirm = true
+                if (selectedIds.isNotEmpty() || selectedChildGroupIds.isNotEmpty()) showBatchDeleteConfirm = true
             }
         )
     }
@@ -920,6 +980,7 @@ fun LibraryGroupDetailScreen(
             categories = allCategories,
             categoryAssignments = categoryAssignments,
             onCreateCategory = { name -> viewModel.createCategory(name) },
+            onCreateCategoryWithId = { name, onId -> viewModel.createCategory(name, onId) },
             onApplyChanges = { addIds, removeIds ->
                 val targetIds = selectedIds
                 coroutineScope.launch {
@@ -1044,6 +1105,9 @@ fun LibraryGroupDetailScreen(
         groupId = group?.id,
         groupName = group?.name,
         selectedIds = selectedIds,
+        selectedChildGroupIds = selectedChildGroupIds,
+        allGroups = allGroups,
+        allMemberships = allMemberships,
         allLibrary = homeUiState.allMediaSummaries,
         memberItems = memberItems,
         showBatchDeleteConfirm = showBatchDeleteConfirm,
@@ -1054,6 +1118,34 @@ fun LibraryGroupDetailScreen(
             Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
             isMultiSelect = false
             selectedIds = emptySet()
+            selectedChildGroupIds = emptySet()
+        },
+        onConfirmBatchDeleteGroups = { gIds, looseIds, deleteEntries ->
+            showBatchDeleteConfirm = false
+            viewModel.batchDeleteGroups(gIds, looseIds, deleteContainedMedia = deleteEntries)
+            val msg = if (deleteEntries) {
+                "Deleted ${gIds.size} subgroup(s) & entries inside"
+            } else if (looseIds.isNotEmpty()) {
+                "Deleted ${gIds.size} subgroup(s) & ${looseIds.size} item(s)"
+            } else {
+                "Deleted ${gIds.size} subgroup(s)"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            isMultiSelect = false
+            selectedIds = emptySet()
+            selectedChildGroupIds = emptySet()
+        },
+        showNewSubgroupDialog = showNewSubgroupDialog,
+        onDismissNewSubgroup = { showNewSubgroupDialog = false },
+        onConfirmNewSubgroup = { parentId, subName ->
+            showNewSubgroupDialog = false
+            viewModel.createLibraryGroup(
+                name = subName,
+                onCreated = {
+                    Toast.makeText(context, "Created subgroup \"$subName\"", Toast.LENGTH_SHORT).show()
+                },
+                parentGroupId = parentId
+            )
         },
         showRenameDialog = showRenameDialog,
         onDismissRename = { showRenameDialog = false },
@@ -1102,6 +1194,7 @@ private fun LibraryGroupTopBar(
     onToggleDisplayMode: () -> Unit,
     onShowOverflowMenuChange: (Boolean) -> Unit,
     onAddEntries: () -> Unit,
+    onCreateSubgroup: () -> Unit,
     onStartReorder: () -> Unit,
     onRenameGroup: () -> Unit,
     onDeleteGroup: () -> Unit
@@ -1241,6 +1334,11 @@ private fun LibraryGroupTopBar(
                             leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
                             onClick = onAddEntries
                         )
+                        DropdownMenuItem(
+                            text = { Text("New Subgroup", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Add, null, tint = AccentGold) },
+                            onClick = onCreateSubgroup
+                        )
                         if (totalCount > 1) {
                             DropdownMenuItem(
                                 text = { Text("Reorder Entries", color = TextPrimary) },
@@ -1270,11 +1368,18 @@ private fun LibraryGroupDialogsHost(
     groupId: Long?,
     groupName: String?,
     selectedIds: Set<Long>,
+    selectedChildGroupIds: Set<Long>,
+    allGroups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    allMemberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
     allLibrary: List<MediaCardSummary>,
     memberItems: List<MediaCardSummary>,
     showBatchDeleteConfirm: Boolean,
     onDismissBatchDelete: () -> Unit,
     onConfirmBatchDelete: (Set<Long>) -> Unit,
+    onConfirmBatchDeleteGroups: (Set<Long>, Set<Long>, Boolean) -> Unit,
+    showNewSubgroupDialog: Boolean,
+    onDismissNewSubgroup: () -> Unit,
+    onConfirmNewSubgroup: (Long, String) -> Unit,
     showRenameDialog: Boolean,
     onDismissRename: () -> Unit,
     onConfirmRename: (Long, String) -> Unit,
@@ -1285,7 +1390,75 @@ private fun LibraryGroupDialogsHost(
     onDismissAddEntries: () -> Unit,
     onConfirmAddEntries: (Long, Set<Long>) -> Unit
 ) {
-    if (showBatchDeleteConfirm) {
+    if (showBatchDeleteConfirm && selectedChildGroupIds.isNotEmpty()) {
+        val containedCount = remember(selectedChildGroupIds, allGroups, allMemberships) {
+            val toVisit = ArrayDeque<Long>(selectedChildGroupIds)
+            val allTargetGroupIds = HashSet<Long>(selectedChildGroupIds)
+            while (toVisit.isNotEmpty()) {
+                val cur = toVisit.removeFirst()
+                allGroups.forEach { g ->
+                    if (g.parentGroupId == cur && allTargetGroupIds.add(g.id)) {
+                        toVisit.add(g.id)
+                    }
+                }
+            }
+            allMemberships.asSequence()
+                .filter { it.groupId in allTargetGroupIds }
+                .map { it.mediaId }
+                .toSet()
+                .size
+        }
+        AlertDialog(
+            onDismissRequest = onDismissBatchDelete,
+            containerColor = AmoledBlack,
+            title = {
+                Text(
+                    if (selectedIds.isNotEmpty()) {
+                        "Delete ${selectedChildGroupIds.size} Subgroup(s) & ${selectedIds.size} Item(s)?"
+                    } else {
+                        "Delete ${selectedChildGroupIds.size} Selected Subgroup(s)?"
+                    },
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (containedCount > 0) {
+                        "These subgroups contain $containedCount entries (including nested subgroups). Delete only the subgroups and keep entries in your Library, or delete everything inside too?"
+                    } else {
+                        "The selected subgroups are empty."
+                    },
+                    fontSize = 13.sp,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    TextButton(
+                        onClick = { onConfirmBatchDeleteGroups(selectedChildGroupIds, selectedIds, false) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Delete Groups Only", color = AccentGold, fontWeight = FontWeight.Bold)
+                    }
+                    if (containedCount > 0) {
+                        TextButton(
+                            onClick = { onConfirmBatchDeleteGroups(selectedChildGroupIds, selectedIds, true) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Delete Groups & Entries ($containedCount)", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    TextButton(onClick = onDismissBatchDelete, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            }
+        )
+    } else if (showBatchDeleteConfirm) {
         AlertDialog(
             onDismissRequest = onDismissBatchDelete,
             containerColor = AmoledBlack,
@@ -1306,6 +1479,44 @@ private fun LibraryGroupDialogsHost(
             },
             dismissButton = {
                 TextButton(onClick = onDismissBatchDelete) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showNewSubgroupDialog && groupId != null) {
+        var subNameInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onDismissNewSubgroup,
+            containerColor = DarkSurface,
+            title = { Text("New Subgroup", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = subNameInput,
+                    onValueChange = { subNameInput = it },
+                    singleLine = true,
+                    placeholder = { Text("Subgroup name", color = TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentGold,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = AccentGold
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = subNameInput.trim().isNotBlank(),
+                    onClick = { onConfirmNewSubgroup(groupId, subNameInput.trim()) }
+                ) {
+                    Text("Create", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissNewSubgroup) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

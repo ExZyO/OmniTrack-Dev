@@ -74,6 +74,8 @@ private fun iconForBookFormat(format: BookFormat): Int? = when (format) {
 @Composable
 private fun BookProgressDialog(
     activeMode: BookTrackingMode,
+    unitLabelSingular: String = "page",
+    unitLabelPlural: String = "pages",
     currentProgress: Double,
     currentAudioMins: Int,
     totalPages: Double?,
@@ -116,7 +118,7 @@ private fun BookProgressDialog(
                 text = when (activeMode) {
                     BookTrackingMode.AUDIO_MINUTES -> "Update Audiobook Time"
                     BookTrackingMode.PERCENT -> "Set Progress (%)"
-                    BookTrackingMode.PAGES -> "Update Page Progress"
+                    BookTrackingMode.PAGES -> "Update ${unitLabelSingular.replaceFirstChar { it.uppercase() }} Progress"
                 },
                 color = Color.White,
                 fontWeight = FontWeight.Bold
@@ -132,7 +134,7 @@ private fun BookProgressDialog(
                             when (activeMode) {
                                 BookTrackingMode.AUDIO_MINUTES -> "Hours listened"
                                 BookTrackingMode.PERCENT -> "Percentage (0–100)"
-                                BookTrackingMode.PAGES -> "Current page"
+                                BookTrackingMode.PAGES -> "Current $unitLabelSingular"
                             }
                         )
                     },
@@ -152,7 +154,7 @@ private fun BookProgressDialog(
                         Text(
                             when (activeMode) {
                                 BookTrackingMode.AUDIO_MINUTES -> "Minutes (0–59)"
-                                else -> "Total pages (optional)"
+                                else -> "Total $unitLabelPlural (optional)"
                             }
                         )
                     },
@@ -225,10 +227,34 @@ fun DetailBookTrackingSection(
     onToggleEntryCompleted: (BookEntryEntity) -> Unit,
     onAddEntry: (String, BookEntryType) -> Unit,
     onOpenEntryDetail: (BookEntryEntity) -> Unit,
+    progressUnitOverride: String? = null,
+    onSelectProgressUnit: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val activeMode = remember(item.bookTrackingMode) { BookTrackingMode.fromName(item.bookTrackingMode) }
     val activeFormat = remember(item.bookFormat) { BookFormat.fromName(item.bookFormat) }
+    val activeUnit = remember(progressUnitOverride) {
+        when (progressUnitOverride?.uppercase()?.trim()) {
+            "CHAPTERS" -> "CHAPTERS"
+            "VOLUMES" -> "VOLUMES"
+            else -> "PAGES"
+        }
+    }
+    val unitLabelSingular = when (activeUnit) {
+        "CHAPTERS" -> "chapter"
+        "VOLUMES" -> "volume"
+        else -> "page"
+    }
+    val unitLabelPlural = when (activeUnit) {
+        "CHAPTERS" -> "chapters"
+        "VOLUMES" -> "volumes"
+        else -> "pages"
+    }
+    val unitAbbrev = when (activeUnit) {
+        "CHAPTERS" -> "ch"
+        "VOLUMES" -> "vol"
+        else -> "pg"
+    }
     var showProgressDialog by remember { mutableStateOf(false) }
     var showAddEntryDialog by remember { mutableStateOf(false) }
 
@@ -252,6 +278,11 @@ fun DetailBookTrackingSection(
         ) {
             BookTrackingMode.entries.forEach { mode ->
                 val selected = activeMode == mode
+                val tabLabel = if (mode == BookTrackingMode.PAGES) {
+                    unitLabelPlural.replaceFirstChar { it.uppercase() }
+                } else {
+                    mode.label
+                }
                 Column(
                     modifier = Modifier
                         .width(IntrinsicSize.Max)
@@ -259,7 +290,7 @@ fun DetailBookTrackingSection(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = mode.label,
+                        text = tabLabel,
                         color = if (selected) Color.White else TextSecondary,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
@@ -271,6 +302,36 @@ fun DetailBookTrackingSection(
                             .height(2.dp)
                             .background(if (selected) AccentGold else Color.Transparent)
                     )
+                }
+            }
+        }
+
+        if (activeMode == BookTrackingMode.PAGES && onSelectProgressUnit != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes").forEach { (key, label) ->
+                    val sel = activeUnit == key
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (sel) AccentGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
+                            .border(
+                                width = 0.75.dp,
+                                color = if (sel) AccentGold else Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                            .clickable { onSelectProgressUnit(key) }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) AccentGold else TextSecondary
+                        )
+                    }
                 }
             }
         }
@@ -310,7 +371,7 @@ fun DetailBookTrackingSection(
                         }
                         Text(
                             text = if (totalPages != null && totalPages > 0.0) {
-                                "$pct% · ${item.currentProgress.toInt()} / ${totalPages.toInt()} pg"
+                                "$pct% · ${item.currentProgress.toInt()} / ${totalPages.toInt()} $unitAbbrev"
                             } else {
                                 "$pct% read"
                             },
@@ -329,13 +390,13 @@ fun DetailBookTrackingSection(
                         val tot = totalPages?.toInt()
                         val pctSuffix = if (tot != null && tot > 0) " (${((cur.toDouble() / tot) * 100.0).roundToInt().coerceIn(0, 100)}%)" else ""
                         Text(
-                            text = if (tot != null && tot > 0) "$cur / $tot pages$pctSuffix" else "$cur pages",
+                            text = if (tot != null && tot > 0) "$cur / $tot $unitLabelPlural$pctSuffix" else "$cur $unitLabelPlural",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
                         Text(
-                            text = "Tap to enter exact page",
+                            text = "Tap to enter exact $unitLabelSingular",
                             fontSize = 11.5.sp,
                             color = TextSecondary
                         )
@@ -350,7 +411,11 @@ fun DetailBookTrackingSection(
                 val steps = when (activeMode) {
                     BookTrackingMode.AUDIO_MINUTES -> listOf(-15 to "−15m", 15 to "+15m", 60 to "+1h")
                     BookTrackingMode.PERCENT -> listOf(-5 to "−5%", 5 to "+5%", 10 to "+10%")
-                    BookTrackingMode.PAGES -> listOf(-1 to "−1", 10 to "+10", 25 to "+25")
+                    BookTrackingMode.PAGES -> if (activeUnit == "CHAPTERS" || activeUnit == "VOLUMES") {
+                        listOf(-1 to "−1", 1 to "+1", 5 to "+5")
+                    } else {
+                        listOf(-1 to "−1", 10 to "+10", 25 to "+25")
+                    }
                 }
                 steps.forEachIndexed { idx, (delta, label) ->
                     Text(
@@ -611,6 +676,8 @@ fun DetailBookTrackingSection(
     if (showProgressDialog) {
         BookProgressDialog(
             activeMode = activeMode,
+            unitLabelSingular = unitLabelSingular,
+            unitLabelPlural = unitLabelPlural,
             currentProgress = item.currentProgress,
             currentAudioMins = currentAudioMins,
             totalPages = totalPages,

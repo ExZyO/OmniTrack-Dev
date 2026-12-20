@@ -290,6 +290,7 @@ private class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
         get() = viewModel.isLibrarySearchVisible
         set(value) { viewModel.isLibrarySearchVisible = value }
     var searchFocusTrigger by mutableIntStateOf(0)
+    var discoverSearchFocusTrigger by mutableIntStateOf(0)
     var searchQuery: String
         get() = viewModel.librarySearchQuery
         set(value) { viewModel.librarySearchQuery = value }
@@ -299,6 +300,7 @@ private class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
     var isLibraryMultiSelect by mutableStateOf(false)
     var isHistoryMultiSelect by mutableStateOf(false)
     var selectedLibraryIds by mutableStateOf(setOf<Long>())
+    var selectedGroupIds by mutableStateOf(setOf<Long>())
     var artworkPickerMediaId by mutableStateOf<Long?>(null)
     var showBatchDeleteConfirm by mutableStateOf(false)
     var pendingLibraryTabKey: String?
@@ -642,6 +644,7 @@ fun HomeScreen(
         val q = pendingLibSearch ?: return@LaunchedEffect
         modalState.isLibraryMultiSelect = false
         modalState.selectedLibraryIds = emptySet()
+        modalState.selectedGroupIds = emptySet()
         modalState.searchQuery = q
         modalState.debouncedSearchQuery = q
         modalState.isSearchVisible = true
@@ -667,6 +670,7 @@ fun HomeScreen(
         if (modalState.isLibraryMultiSelect) {
             modalState.isLibraryMultiSelect = false
             modalState.selectedLibraryIds = emptySet()
+            modalState.selectedGroupIds = emptySet()
         } else if (modalState.isSearchVisible) {
             modalState.isSearchVisible = false
             modalState.searchQuery = ""
@@ -819,6 +823,7 @@ fun HomeScreen(
                 NavDestination.DISCOVER -> {
                     DiscoverView(
                         allMedia = uiState.allMediaSummaries,
+                        searchFocusTrigger = modalState.discoverSearchFocusTrigger,
                         onItemClick = onItemClick,
                         onAddMedia = { searchItem ->
                             viewModel.addMediaFromSearch(searchItem) { newId ->
@@ -959,6 +964,8 @@ fun HomeScreen(
                             modalState.searchFocusTrigger++
                         }
                         modalState.isSearchVisible = nextVisible
+                    } else if (destination == NavDestination.DISCOVER) {
+                        modalState.discoverSearchFocusTrigger++
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1029,24 +1036,29 @@ fun HomeScreen(
             exit = fadeOut(animationSpec = tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
+            val totalSelectedCount = modalState.selectedLibraryIds.size + modalState.selectedGroupIds.size
+            val groupsOnly = modalState.selectedGroupIds.isNotEmpty() && modalState.selectedLibraryIds.isEmpty()
             MultiSelectBottomActionDock(
-                selectedCount = modalState.selectedLibraryIds.size,
+                selectedCount = totalSelectedCount,
                 singleMediaType = singleSelectedType,
+                groupsOnlyMode = groupsOnly,
                 onOpenCategories = { modalState.showMultiSelectCategoriesSheet = true },
                 onMoveToGroup = { modalState.showBatchGroupSheet = true },
                 onOpenDetails = {
                     val singleId = modalState.selectedLibraryIds.firstOrNull()
-                    if (singleId != null && modalState.selectedLibraryIds.size == 1) {
+                    if (singleId != null && modalState.selectedLibraryIds.size == 1 && modalState.selectedGroupIds.isEmpty()) {
                         modalState.isLibraryMultiSelect = false
                         modalState.selectedLibraryIds = emptySet()
+                        modalState.selectedGroupIds = emptySet()
                         onItemClick(singleId)
                     }
                 },
                 onCustomizeArtwork = {
                     val singleId = modalState.selectedLibraryIds.firstOrNull()
-                    if (singleId != null && modalState.selectedLibraryIds.size == 1) {
+                    if (singleId != null && modalState.selectedLibraryIds.size == 1 && modalState.selectedGroupIds.isEmpty()) {
                         modalState.isLibraryMultiSelect = false
                         modalState.selectedLibraryIds = emptySet()
+                        modalState.selectedGroupIds = emptySet()
                         modalState.artworkPickerMediaId = singleId
                     }
                 },
@@ -1056,6 +1068,7 @@ fun HomeScreen(
                     Toast.makeText(context, "Marked ${ids.size} items completed", Toast.LENGTH_SHORT).show()
                     modalState.isLibraryMultiSelect = false
                     modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
                 },
                 onMarkUnread = {
                     val ids = modalState.selectedLibraryIds
@@ -1063,6 +1076,7 @@ fun HomeScreen(
                     Toast.makeText(context, "Reset ${ids.size} items to unread (0)", Toast.LENGTH_SHORT).show()
                     modalState.isLibraryMultiSelect = false
                     modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
                 },
                 onIncrementProgress = {
                     val ids = modalState.selectedLibraryIds
@@ -1076,6 +1090,7 @@ fun HomeScreen(
                     Toast.makeText(context, "Updated ${ids.size} items to ${st.labelFor(singleSelectedType)}", Toast.LENGTH_SHORT).show()
                     modalState.isLibraryMultiSelect = false
                     modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
                 },
                 onSyncTrackers = {
                     val ids = modalState.selectedLibraryIds
@@ -1085,6 +1100,7 @@ fun HomeScreen(
                     }
                     modalState.isLibraryMultiSelect = false
                     modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
                 },
                 onUnlinkOnlineMetadata = if (uiState.allMediaSummaries.any {
                         it.id in modalState.selectedLibraryIds &&
@@ -1105,10 +1121,11 @@ fun HomeScreen(
                         }
                         modalState.isLibraryMultiSelect = false
                         modalState.selectedLibraryIds = emptySet()
+                        modalState.selectedGroupIds = emptySet()
                     }
                 } else null,
                 onDeleteSelected = {
-                    if (modalState.selectedLibraryIds.isNotEmpty()) {
+                    if (modalState.selectedLibraryIds.isNotEmpty() || modalState.selectedGroupIds.isNotEmpty()) {
                         modalState.showBatchDeleteConfirm = true
                     }
                 }
@@ -1527,18 +1544,59 @@ private fun LibraryTabScaffoldContent(
             .statusBarsPadding()
     ) {
         if (modalState.isLibraryMultiSelect) {
+            val topLevelGroupIdsInTab = remember(activeTabFilteredItems, allLibraryGroups, allLibraryGroupMemberships, modalState.debouncedSearchQuery, activeTab?.key) {
+                val visibleIds = activeTabFilteredItems.mapTo(HashSet()) { it.id }
+                val q = modalState.debouncedSearchQuery.trim().lowercase()
+                val isAllTab = activeTab?.key == "ALL" || activeTab?.key?.endsWith("_ALL") == true
+                val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
+                val membersByGroup = allLibraryGroupMemberships.groupBy { it.groupId }
+                fun hasMatchOrEmpty(gid: Long, seen: MutableSet<Long>): Pair<Boolean, Boolean> {
+                    if (!seen.add(gid)) return false to false
+                    var anyMember = false
+                    var anyMatch = false
+                    membersByGroup[gid].orEmpty().forEach { m ->
+                        anyMember = true
+                        if (m.mediaId in visibleIds) anyMatch = true
+                    }
+                    childrenByParent[gid].orEmpty().forEach { child ->
+                        val (cHas, cMatch) = hasMatchOrEmpty(child.id, seen)
+                        if (cHas) anyMember = true
+                        if (cMatch) anyMatch = true
+                    }
+                    return anyMember to anyMatch
+                }
+                allLibraryGroups.filter { it.parentGroupId == null }.filter { g ->
+                    val (hasAny, hasMatch) = hasMatchOrEmpty(g.id, HashSet())
+                    val nameMatch = q.isNotEmpty() && g.name.lowercase().contains(q)
+                    if (q.isNotEmpty()) nameMatch || hasMatch else hasMatch || (isAllTab && !hasAny)
+                }.map { it.id }.toSet()
+            }
+            val looseItemIdsInTab = remember(activeTabFilteredItems, groupIdsByMediaId, modalState.debouncedSearchQuery, libSettings.filterGroupsOnly) {
+                when {
+                    libSettings.filterGroupsOnly -> emptySet()
+                    modalState.debouncedSearchQuery.isNotBlank() -> activeTabFilteredItems.map { it.id }.toSet()
+                    else -> activeTabFilteredItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }.map { it.id }.toSet()
+                }
+            }
             MultiSelectTopBar(
-                selectedCount = modalState.selectedLibraryIds.size,
-                totalCount = activeTabFilteredItems.size,
-                onSelectAll = { modalState.selectedLibraryIds = activeTabFilteredItems.map { it.id }.toSet() },
-                onInvertSelection = {
-                    val currentIds = activeTabFilteredItems.map { it.id }.toSet()
-                    modalState.selectedLibraryIds = (modalState.selectedLibraryIds - currentIds) + (currentIds - modalState.selectedLibraryIds)
+                selectedCount = modalState.selectedLibraryIds.size + modalState.selectedGroupIds.size,
+                totalCount = looseItemIdsInTab.size + topLevelGroupIdsInTab.size,
+                onSelectAll = {
+                    modalState.selectedLibraryIds = looseItemIdsInTab
+                    modalState.selectedGroupIds = topLevelGroupIdsInTab
                 },
-                onClearSelection = { modalState.selectedLibraryIds = emptySet() },
+                onInvertSelection = {
+                    modalState.selectedLibraryIds = (modalState.selectedLibraryIds - looseItemIdsInTab) + (looseItemIdsInTab - modalState.selectedLibraryIds)
+                    modalState.selectedGroupIds = (modalState.selectedGroupIds - topLevelGroupIdsInTab) + (topLevelGroupIdsInTab - modalState.selectedGroupIds)
+                },
+                onClearSelection = {
+                    modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
+                },
                 onExitMultiSelect = {
                     modalState.isLibraryMultiSelect = false
                     modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
                 }
             )
         } else {
@@ -2244,12 +2302,32 @@ private fun LibraryPagerPageContent(
                 ) {
                     if (pageGroupModels.isNotEmpty()) {
                         items(items = pageGroupModels, key = { "lib_grp_list_${it.groupId}" }, contentType = { "library_group_row" }) { grp ->
+                            val isGrpSelected = grp.groupId in modalState.selectedGroupIds
                             LibraryGroupListRow(
                                 group = grp,
                                 style = libSettings.groupCardStyle,
+                                isSelectionMode = modalState.isLibraryMultiSelect,
+                                isSelected = isGrpSelected,
                                 onClick = {
-                                    focusManager.clearFocus(force = true)
-                                    onOpenGroupDetail(grp.groupId)
+                                    if (modalState.isLibraryMultiSelect) {
+                                        modalState.selectedGroupIds = if (isGrpSelected) {
+                                            modalState.selectedGroupIds - grp.groupId
+                                        } else {
+                                            modalState.selectedGroupIds + grp.groupId
+                                        }
+                                    } else {
+                                        focusManager.clearFocus(force = true)
+                                        onOpenGroupDetail(grp.groupId)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    modalState.isLibraryMultiSelect = true
+                                    modalState.selectedGroupIds = if (isGrpSelected) {
+                                        modalState.selectedGroupIds - grp.groupId
+                                    } else {
+                                        modalState.selectedGroupIds + grp.groupId
+                                    }
                                 }
                             )
                         }
@@ -2309,12 +2387,32 @@ private fun LibraryPagerPageContent(
                 ) {
                     if (pageGroupModels.isNotEmpty()) {
                         itemsIndexed(items = pageGroupModels, key = { _, grp -> "lib_grp_grid_${grp.groupId}" }, contentType = { _, _ -> "library_group_card" }) { _, grp ->
+                            val isGrpSelected = grp.groupId in modalState.selectedGroupIds
                             LibraryGroupGridCard(
                                 group = grp,
                                 style = libSettings.groupCardStyle,
+                                isSelectionMode = modalState.isLibraryMultiSelect,
+                                isSelected = isGrpSelected,
                                 onClick = {
-                                    focusManager.clearFocus(force = true)
-                                    onOpenGroupDetail(grp.groupId)
+                                    if (modalState.isLibraryMultiSelect) {
+                                        modalState.selectedGroupIds = if (isGrpSelected) {
+                                            modalState.selectedGroupIds - grp.groupId
+                                        } else {
+                                            modalState.selectedGroupIds + grp.groupId
+                                        }
+                                    } else {
+                                        focusManager.clearFocus(force = true)
+                                        onOpenGroupDetail(grp.groupId)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    modalState.isLibraryMultiSelect = true
+                                    modalState.selectedGroupIds = if (isGrpSelected) {
+                                        modalState.selectedGroupIds - grp.groupId
+                                    } else {
+                                        modalState.selectedGroupIds + grp.groupId
+                                    }
                                 }
                             )
                         }
@@ -2622,6 +2720,7 @@ private fun HomeScreenSecondaryModalsHost(
             categories = allCategories,
             categoryAssignments = categoryAssignments,
             onCreateCategory = { name -> viewModel.createCategory(name) },
+            onCreateCategoryWithId = { name, onId -> viewModel.createCategory(name, onId) },
             onApplyChanges = { addIds, removeIds ->
                 val targetIds = modalState.selectedLibraryIds
                 coroutineScope.launch { prefManager.assignCategoriesToMediaBatch(targetIds, addIds, removeIds) }
@@ -2742,37 +2841,124 @@ private fun HomeScreenSecondaryModalsHost(
     }
 
     if (modalState.showBatchDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { modalState.showBatchDeleteConfirm = false },
-            containerColor = AmoledBlack,
-            title = { Text("Delete ${modalState.selectedLibraryIds.size} Selected Items?", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    text = "This permanently removes the selected entries and their local notes/history from your OmniTrack Library.",
-                    fontSize = 13.sp,
-                    color = TextSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val ids = modalState.selectedLibraryIds
-                        modalState.showBatchDeleteConfirm = false
-                        viewModel.batchDeleteItems(ids)
-                        Toast.makeText(context, "Deleted ${ids.size} items", Toast.LENGTH_SHORT).show()
-                        modalState.isLibraryMultiSelect = false
-                        modalState.selectedLibraryIds = emptySet()
+        val groupIds = modalState.selectedGroupIds
+        val looseIds = modalState.selectedLibraryIds
+        if (groupIds.isNotEmpty()) {
+            val containedCount = remember(groupIds, allLibraryGroups, allLibraryGroupMemberships) {
+                val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
+                val membersByGroup = allLibraryGroupMemberships.groupBy { it.groupId }
+                val visited = HashSet<Long>()
+                val queue = ArrayDeque<Long>()
+                groupIds.forEach { queue.add(it) }
+                val uniqueMedia = HashSet<Long>()
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    if (!visited.add(cur)) continue
+                    membersByGroup[cur].orEmpty().forEach { uniqueMedia.add(it.mediaId) }
+                    childrenByParent[cur].orEmpty().forEach { child ->
+                        if (child.id !in visited) queue.add(child.id)
                     }
-                ) {
-                    Text("Delete All", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { modalState.showBatchDeleteConfirm = false }) {
-                    Text("Cancel", color = TextSecondary)
-                }
+                uniqueMedia.size
             }
-        )
+            val groupLabel = "${groupIds.size} Selected Group${if (groupIds.size == 1) "" else "s"}"
+            val titleText = if (looseIds.isNotEmpty()) {
+                "Delete $groupLabel + ${looseIds.size} Item${if (looseIds.size == 1) "" else "s"}?"
+            } else {
+                "Delete $groupLabel?"
+            }
+            val bodyText = if (containedCount > 0) {
+                "Choose whether to remove only the selected group${if (groupIds.size == 1) "" else "s"} (keeping $containedCount entr${if (containedCount == 1) "y" else "ies"} safe in your Library), or permanently delete the group${if (groupIds.size == 1) "" else "s"} along with all $containedCount entr${if (containedCount == 1) "y" else "ies"} inside."
+            } else {
+                "The selected group${if (groupIds.size == 1) "" else "s"} contain no entries. Confirm to remove them."
+            }
+            AlertDialog(
+                onDismissRequest = { modalState.showBatchDeleteConfirm = false },
+                containerColor = AmoledBlack,
+                title = { Text(titleText, color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(text = bodyText, fontSize = 13.sp, color = TextSecondary)
+                        TextButton(
+                            onClick = {
+                                modalState.showBatchDeleteConfirm = false
+                                viewModel.batchDeleteGroups(groupIds, looseIds, deleteContainedMedia = false)
+                                val msg = if (looseIds.isNotEmpty()) {
+                                    "Deleted ${groupIds.size} group(s) & ${looseIds.size} loose item(s)"
+                                } else {
+                                    "Deleted ${groupIds.size} group(s); entries kept"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                modalState.isLibraryMultiSelect = false
+                                modalState.selectedLibraryIds = emptySet()
+                                modalState.selectedGroupIds = emptySet()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Delete Groups Only", color = AccentGold, fontWeight = FontWeight.Bold)
+                        }
+                        if (containedCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    modalState.showBatchDeleteConfirm = false
+                                    viewModel.batchDeleteGroups(groupIds, looseIds, deleteContainedMedia = true)
+                                    Toast.makeText(
+                                        context,
+                                        "Deleted ${groupIds.size} group(s) & entries inside",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    modalState.isLibraryMultiSelect = false
+                                    modalState.selectedLibraryIds = emptySet()
+                                    modalState.selectedGroupIds = emptySet()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Delete Groups & Entries", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TextButton(
+                            onClick = { modalState.showBatchDeleteConfirm = false },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                    }
+                },
+                confirmButton = {}
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { modalState.showBatchDeleteConfirm = false },
+                containerColor = AmoledBlack,
+                title = { Text("Delete ${looseIds.size} Selected Items?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        text = "This permanently removes the selected entries and their local notes/history from your OmniTrack Library.",
+                        fontSize = 13.sp,
+                        color = TextSecondary
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            modalState.showBatchDeleteConfirm = false
+                            viewModel.batchDeleteItems(looseIds)
+                            Toast.makeText(context, "Deleted ${looseIds.size} items", Toast.LENGTH_SHORT).show()
+                            modalState.isLibraryMultiSelect = false
+                            modalState.selectedLibraryIds = emptySet()
+                            modalState.selectedGroupIds = emptySet()
+                        }
+                    ) {
+                        Text("Delete All", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { modalState.showBatchDeleteConfirm = false }) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            )
+        }
     }
 
     if (modalState.showFanficImportSheet) {

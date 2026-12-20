@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -221,6 +222,16 @@ object LocalBookTreeScanner {
         if (selectedFiles.isEmpty()) return@withContext (0 to 0)
         isBusy = true
         try {
+            val prefManager = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
+            val moonTitlesByKey = runCatching { prefManager?.importedBackupBookTitles?.first() }.getOrNull().orEmpty()
+            val moonGroupOrder = runCatching { prefManager?.importedMoonGroupOrder?.first() }.getOrNull().orEmpty()
+            fun resolveMoonRenamedTitle(fileName: String): String? {
+                if (moonTitlesByKey.isEmpty()) return null
+                val exact = ReaderBackupLineParsers.normalizeFileNameKey(fileName)
+                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(fileName)
+                return moonTitlesByKey[exact] ?: moonTitlesByKey[stem]
+            }
+
             val allExistingMedia = repository.getAllMediaOnce()
             val existingById = allExistingMedia.associateBy { it.id }
             val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
@@ -260,16 +271,23 @@ object LocalBookTreeScanner {
                 val isSingleDirectFile = files.size == 1 && files.first().subfolderGroup.isNullOrBlank()
                 if (isSingleDirectFile) {
                     val file = files.first()
-                    val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                    val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(cleanDisplay)
+                    val fileStemTitle = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
+                    val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
+                    val cleanDisplay = moonRenamedTitle ?: fileStemTitle
+                    val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
                     val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
                         ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${cleanDisplay.lowercase()}"]
+                        ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${fileStemTitle.lowercase()}"]
                         ?: existingBySingleTitle[folderTitle.trim().lowercase()]
                     val mediaId: Long = if (existing != null) {
-                        if (existing.localEpubUri.isNullOrBlank()) {
+                        val updatedTitle = if (moonRenamedTitle != null && existing.isCustomEntry && existing.title != moonRenamedTitle) {
+                            moonRenamedTitle
+                        } else existing.title
+                        if (existing.localEpubUri.isNullOrBlank() || updatedTitle != existing.title) {
                             repository.updateMedia(
                                 existing.copy(
-                                    localEpubUri = file.uri,
+                                    title = updatedTitle,
+                                    localEpubUri = existing.localEpubUri ?: file.uri,
                                     localEpubFolderId = existing.localEpubFolderId ?: rootFolderId
                                 )
                             )
@@ -280,7 +298,7 @@ object LocalBookTreeScanner {
                         existing.id
                     } else {
                         val newItem = MediaItemEntity(
-                            title = folderTitle,
+                            title = moonRenamedTitle ?: folderTitle,
                             mediaType = MediaType.BOOK,
                             status = TrackingStatus.PLAN_TO_TRACK,
                             coverUrl = "",
@@ -344,12 +362,15 @@ object LocalBookTreeScanner {
                     val childGroupMediaIds = LinkedHashMap<Long, MutableList<Long>>()
 
                     for (file in files) {
-                        val cleanDisplay = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
-                        val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(cleanDisplay)
+                        val fileStemTitle = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }
+                        val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
+                        val cleanDisplay = moonRenamedTitle ?: fileStemTitle
+                        val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
                         val scopedKey = "${folderTitle.trim().lowercase()}|${cleanDisplay.trim().lowercase()}"
                         // NEVER collide identically-named files (e.g. "Volume 01.epub") across different series folders!
                         val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
                             ?: existingByFolderAndTitle[scopedKey]
+                            ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${fileStemTitle.lowercase()}"]
                         val mediaId: Long = if (existing != null) {
                             if (existing.localEpubUri.isNullOrBlank()) {
                                 repository.updateMedia(
@@ -447,15 +468,51 @@ object LocalBookTreeScanner {
                 allEntitiesToUpsert.chunked(250).forEach { chunk ->
                     repository.upsertLocalEpubs(chunk)
                 }
-                // Auto-attach any pending imported bookmarks, highlights, sessions, or positions (exact + Unicode + bracket-stripped + title)
-                allEntitiesToUpsert.forEach { entity ->
-                    runCatching {
-                        repository.claimPendingReaderDataForBook(
-                            epubUri = entity.uri,
-                            fileName = entity.fileName,
-                            displayTitle = entity.displayTitle,
-                            mediaTitle = entity.seriesTitle
-                        )
+                // Apply Moon+ group member ordering if present in preferences
+                if (moonGroupOrder.isNotEmpty() && prefManager != null) {
+                    val allGroups = repository.getAllLibraryGroupsOnce()
+                    val epubsByMedia = allEntitiesToUpsert.groupBy { it.mediaId }
+                    for (grp in allGroups) {
+                        val orderKeys = moonGroupOrder[grp.name]
+                            ?: moonGroupOrder.entries.firstOrNull { it.key.equals(grp.name, ignoreCase = true) }?.value
+                            ?: continue
+                        val memberIds = repository.getAllLibraryGroupMembershipsOnce()
+                            .filter { it.groupId == grp.id }.map { it.mediaId }.distinct()
+                        if (memberIds.size <= 1) continue
+                        val indexByKey = orderKeys.withIndex().associate { (i, k) -> k to i }
+                        val sortedIds = memberIds.sortedBy { mId ->
+                            val keys = epubsByMedia[mId].orEmpty().flatMap { e ->
+                                listOf(
+                                    com.omnitrack.app.data.localbooks.MoonReaderSyncParser.normalizeMoonBookKey(e.fileName),
+                                    com.omnitrack.app.data.localbooks.MoonReaderSyncParser.normalizeMoonBookKey(e.displayTitle)
+                                )
+                            }
+                            keys.mapNotNull { indexByKey[it] }.minOrNull() ?: Int.MAX_VALUE
+                        }
+                        if (sortedIds != memberIds) {
+                            runCatching {
+                                repository.reorderLibraryGroupMembers(grp.id, sortedIds)
+                                prefManager.updatePerGroupSettings(grp.id) { cur ->
+                                    cur.copy(sortOption = "CUSTOM_ORDER", sortAscending = true)
+                                }
+                            }
+                        }
+                    }
+                }
+                // Batched pending reader-data claim (loads pending URIs & positions ONCE instead of N*4 SQLite queries!)
+                val claimTargets = allEntitiesToUpsert.map { entity ->
+                    MediaRepository.PendingClaimBookTarget(
+                        epubUri = entity.uri,
+                        fileName = entity.fileName,
+                        displayTitle = entity.displayTitle,
+                        mediaTitle = entity.seriesTitle
+                    )
+                }
+                runCatching {
+                    repository.claimPendingReaderDataBatch(claimTargets) { done, claimTotal ->
+                        withContext(Dispatchers.Main.immediate) {
+                            onProgress(done, claimTotal, "Linking bookmarks & notes ($done/$claimTotal)…")
+                        }
                     }
                 }
             }
@@ -501,7 +558,7 @@ object LocalBookTreeScanner {
                     val media = allMedia[epub.mediaId] ?: continue
                     val needsCover = (media.coverUrl.isBlank() && media.customCoverPath.isNullOrBlank()) ||
                         epub.coverPath.isNullOrBlank()
-                    if (needsCover) {
+                    if (needsCover && !NativeEpubParser.hasConfirmedNoCoverSentinel(appContext, epub.uri)) {
                         missing.add(media.id to epub.uri)
                     }
                 }
@@ -509,17 +566,16 @@ object LocalBookTreeScanner {
                     AppLogger.d("LocalBookCover", "Healing ${missing.size} local EPUB cover(s)")
                     extractCoversBatch(appContext, missing, repository)
                 }
-                for (epub in allEpubs) {
+                val claimTargets = allEpubs.map { epub ->
                     val media = allMedia[epub.mediaId]
-                    runCatching {
-                        repository.claimPendingReaderDataForBook(
-                            epubUri = epub.uri,
-                            fileName = epub.fileName,
-                            displayTitle = epub.displayTitle,
-                            mediaTitle = media?.title ?: epub.seriesTitle
-                        )
-                    }
+                    MediaRepository.PendingClaimBookTarget(
+                        epubUri = epub.uri,
+                        fileName = epub.fileName,
+                        displayTitle = epub.displayTitle,
+                        mediaTitle = media?.title ?: epub.seriesTitle
+                    )
                 }
+                runCatching { repository.claimPendingReaderDataBatch(claimTargets) }
             }.onFailure { err ->
                 AppLogger.w("LocalBookCover", "Background local cover heal failed: ${err.message}")
             }
@@ -542,10 +598,16 @@ object LocalBookTreeScanner {
         repository: MediaRepository,
         onEachDone: (suspend () -> Unit)? = null
     ) = coroutineScope {
-        val sem = Semaphore(6)
+        val sem = Semaphore(8)
         val batchLock = Any()
         val pendingMediaUpdates = ArrayList<MediaItemEntity>(8)
         val pendingEpubUpdates = ArrayList<LocalEpubFileEntity>(8)
+        val mediaById = repository.getAllMediaOnce().associateBy { it.id }
+        val epubByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
+        val moonTitlesByKey = runCatching {
+            (appContext.applicationContext as? com.omnitrack.app.OmniTrackApplication)
+                ?.preferenceManager?.importedBackupBookTitles?.first()
+        }.getOrNull().orEmpty()
 
         suspend fun flushBatches() {
             val mediaChunk: List<MediaItemEntity>
@@ -577,14 +639,18 @@ object LocalBookTreeScanner {
                         } else {
                             AppLogger.w("LocalBookCover", "No cover extracted for $epubUri")
                         }
-                        val current = repository.getMediaByIdOnce(mediaId)
-                        val epubRow = repository.getLocalEpubByUri(epubUri)
+                        val current = mediaById[mediaId]
+                        val epubRow = epubByUri[epubUri]
+                        val hasMoonTitle = epubRow != null && moonTitlesByKey.isNotEmpty() && (
+                            moonTitlesByKey.containsKey(ReaderBackupLineParsers.normalizeFileNameKey(epubRow.fileName)) ||
+                                moonTitlesByKey.containsKey(ReaderBackupLineParsers.normalizeAlphanumericStem(epubRow.fileName))
+                            )
                         var shouldFlush = false
                         var resolvedTitleForClaim: String? = null
                         synchronized(batchLock) {
                             if (current != null) {
                                 val fileStem = epubRow?.fileName?.substringBeforeLast('.')?.trim().orEmpty()
-                                val shouldUpdateTitle = !meta.title.isNullOrBlank() &&
+                                val shouldUpdateTitle = !hasMoonTitle && !meta.title.isNullOrBlank() &&
                                     current.isCustomEntry &&
                                     current.title.isNotBlank() &&
                                     (current.title.equals(fileStem, ignoreCase = true) ||
@@ -607,13 +673,13 @@ object LocalBookTreeScanner {
                             }
                             if (epubRow != null) {
                                 val fileStem = epubRow.fileName.substringBeforeLast('.').trim()
-                                val nextDisplay = if (!meta.title.isNullOrBlank() && epubRow.displayTitle.equals(fileStem, ignoreCase = true)) meta.title else epubRow.displayTitle
+                                val nextDisplay = if (!hasMoonTitle && !meta.title.isNullOrBlank() && epubRow.displayTitle.equals(fileStem, ignoreCase = true)) meta.title else epubRow.displayTitle
                                 val nextCover = if (epubRow.coverPath.isNullOrBlank() && !coverPath.isNullOrBlank()) coverPath else epubRow.coverPath
                                 if (nextDisplay != epubRow.displayTitle || nextCover != epubRow.coverPath) {
                                     pendingEpubUpdates.add(epubRow.copy(displayTitle = nextDisplay, coverPath = nextCover))
                                 }
                             }
-                            shouldFlush = pendingMediaUpdates.size >= 4 || pendingEpubUpdates.size >= 4
+                            shouldFlush = pendingMediaUpdates.size >= 8 || pendingEpubUpdates.size >= 8
                         }
                         if (epubRow != null && !meta.title.isNullOrBlank()) {
                             runCatching {

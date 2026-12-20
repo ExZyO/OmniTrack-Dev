@@ -149,10 +149,15 @@ fun LibraryGroupGridCard(
     style: LibraryGroupCardStyle,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val items = group.previewItems.take(4)
     val covers = group.previewCoverUrls.take(4)
+    val selectedBorderMod = if (isSelectionMode && isSelected) {
+        Modifier.border(2.dp, AccentGold, RoundedCornerShape(10.dp))
+    } else Modifier
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -161,6 +166,7 @@ fun LibraryGroupGridCard(
                 onLongClick = onLongClick
             )
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         when (style) {
             LibraryGroupCardStyle.STACK_PEEK -> {
                 Column(
@@ -190,6 +196,7 @@ fun LibraryGroupGridCard(
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(DarkSurfaceCard)
+                            .then(selectedBorderMod)
                     ) {
                         val leadItem = items.firstOrNull()
                         val leadUrl = covers.firstOrNull()
@@ -229,6 +236,7 @@ fun LibraryGroupGridCard(
                         .aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkSurfaceCard)
+                        .then(selectedBorderMod)
                         .padding(3.dp)
                 ) {
                     Row(
@@ -298,6 +306,7 @@ fun LibraryGroupGridCard(
                         .aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkSurfaceCard)
+                        .then(selectedBorderMod)
                         .padding(3.dp)
                 ) {
                     Column(
@@ -339,6 +348,15 @@ fun LibraryGroupGridCard(
                 }
             }
         }
+        if (isSelectionMode) {
+            MultiSelectCheckBadge(
+                selected = isSelected,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+            )
+        }
+        }
 
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -363,6 +381,8 @@ fun LibraryGroupListRow(
     style: LibraryGroupCardStyle,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val items = group.previewItems.take(4)
@@ -370,6 +390,10 @@ fun LibraryGroupListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isSelectionMode && isSelected) Modifier.background(AccentGold.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                else Modifier
+            )
             .drawBehind {
                 drawLine(
                     color = Color.White.copy(alpha = 0.08f),
@@ -479,12 +503,16 @@ fun LibraryGroupListRow(
             }
         }
 
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = TextMuted,
-            modifier = Modifier.size(20.dp)
-        )
+        if (isSelectionMode) {
+            MultiSelectCheckBadge(selected = isSelected)
+        } else {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

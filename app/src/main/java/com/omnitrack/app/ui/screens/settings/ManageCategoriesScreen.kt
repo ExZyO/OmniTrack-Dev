@@ -106,12 +106,17 @@ fun ManageCategoriesScreen(
     val hapticFeedback = LocalHapticFeedback.current
 
     val dbCategories by repository.getAllCategories().collectAsState(initial = null)
+    val dbGroups by repository.getAllLibraryGroups().collectAsState(initial = emptyList())
+    val dbGroupMemberships by repository.getAllLibraryGroupMemberships().collectAsState(initial = emptyList())
     val categoryAssignments by preferenceManager.categoryAssignments.collectAsState(initial = emptyMap())
     val libSettings by preferenceManager.chimanewLibrarySettings.collectAsState(initial = ChimanewLibrarySettings())
     val heroSettings by preferenceManager.homeHeroSettings.collectAsState(initial = HomeHeroSettings())
     val loadedMediaCategoryPrefs by preferenceManager.mediaCategoryPrefs.collectAsState(initial = null)
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Media Types (Hide & Reorder), 1 = Custom Folders
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Media Types, 1 = Categories, 2 = Folders (Groups)
+    var sortGroupsAZ by remember { mutableStateOf(true) }
+    var showNewGroupInput by remember { mutableStateOf(false) }
+    var newGroupName by remember { mutableStateOf("") }
     val currentMediaTabs = remember { mutableStateListOf<MediaTabKey>() }
     var mediaTypesInitialized by remember { mutableStateOf(false) }
     var isDraggingMediaType by remember { mutableStateOf(false) }
@@ -223,7 +228,11 @@ fun ManageCategoriesScreen(
                     letterSpacing = (-0.3).sp
                 )
                 Text(
-                    text = if (activeTab == 0) "Hide unused verticals & reorder tabs app-wide" else "Custom library folders, visibility & defaults",
+                    text = when (activeTab) {
+                        0 -> "Hide unused verticals & reorder tabs app-wide"
+                        1 -> "Custom library categories, visibility & defaults"
+                        else -> "Library groups & nested folders"
+                    },
                     color = TextMuted,
                     fontSize = 12.sp
                 )
@@ -246,11 +255,32 @@ fun ManageCategoriesScreen(
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
-            } else {
+            } else if (activeTab == 1) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (currentCategories.size > 1 && !isBulkSelectMode) {
+                        Text(
+                            text = "A–Z",
+                            color = TextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val sorted = currentCategories.sortedBy { it.name.lowercase() }
+                                    currentCategories.clear()
+                                    currentCategories.addAll(sorted)
+                                    coroutineScope.launch {
+                                        val persisted = sorted.mapIndexed { order, c -> c.copy(orderIndex = order) }
+                                        repository.insertAllCategories(persisted)
+                                        Toast.makeText(context, "Sorted categories A–Z", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
                     if (currentCategories.isNotEmpty()) {
                         Text(
                             text = if (isBulkSelectMode) "Done" else "Select",
@@ -283,6 +313,42 @@ fun ManageCategoriesScreen(
                         )
                     }
                 }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (sortGroupsAZ) "A–Z" else "Recent",
+                        color = if (sortGroupsAZ) AccentGold else TextSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                sortGroupsAZ = !sortGroupsAZ
+                                Toast.makeText(
+                                    context,
+                                    if (sortGroupsAZ) "Sorting folders A–Z" else "Sorting folders by recent",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                    Text(
+                        text = if (showNewGroupInput) "Close" else "+ Add",
+                        color = AccentGold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                showNewGroupInput = !showNewGroupInput
+                                if (!showNewGroupInput) newGroupName = ""
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -294,7 +360,7 @@ fun ManageCategoriesScreen(
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("Media Types", "Custom Folders").forEachIndexed { idx, label ->
+            listOf("Media Types", "Categories", "Folders").forEachIndexed { idx, label ->
                 val selected = activeTab == idx
                 Column(
                     modifier = Modifier
@@ -497,6 +563,36 @@ fun ManageCategoriesScreen(
                     }
                 }
             }
+        } else if (activeTab == 2) {
+            ManageGroupsTabContent(
+                groups = dbGroups,
+                memberships = dbGroupMemberships,
+                sortAZ = sortGroupsAZ,
+                showNewInput = showNewGroupInput,
+                newGroupName = newGroupName,
+                onNewGroupNameChange = { newGroupName = it },
+                onCreateGroup = { name ->
+                    coroutineScope.launch {
+                        repository.createLibraryGroup(name)
+                        newGroupName = ""
+                        showNewGroupInput = false
+                        Toast.makeText(context, "Created folder \"$name\"", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onRenameGroup = { gId, newName ->
+                    coroutineScope.launch { repository.renameLibraryGroup(gId, newName) }
+                },
+                onDeleteGroup = { gId, deleteEntries ->
+                    coroutineScope.launch {
+                        repository.deleteLibraryGroups(listOf(gId), deleteContainedMedia = deleteEntries)
+                        Toast.makeText(
+                            context,
+                            if (deleteEntries) "Deleted folder & entries inside" else "Deleted folder (entries kept)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
         } else {
 
         // Subtitle instructions row (1:1 ArtworkPriorityScreen)
@@ -1112,6 +1208,269 @@ private fun CategoryOptionSwitchRow(
                 uncheckedThumbColor = TextSecondary,
                 uncheckedTrackColor = Color.White.copy(alpha = 0.12f)
             )
+        )
+    }
+}
+
+@Composable
+private fun ManageGroupsTabContent(
+    groups: List<com.omnitrack.app.data.db.entity.LibraryGroupEntity>,
+    memberships: List<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>,
+    sortAZ: Boolean,
+    showNewInput: Boolean,
+    newGroupName: String,
+    onNewGroupNameChange: (String) -> Unit,
+    onCreateGroup: (String) -> Unit,
+    onRenameGroup: (Long, String) -> Unit,
+    onDeleteGroup: (Long, Boolean) -> Unit
+) {
+    var renameTarget by remember { mutableStateOf<com.omnitrack.app.data.db.entity.LibraryGroupEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<com.omnitrack.app.data.db.entity.LibraryGroupEntity?>(null) }
+
+    val countsByGroupId = remember(memberships) {
+        val m = HashMap<Long, Int>()
+        memberships.forEach { entry ->
+            m[entry.groupId] = (m[entry.groupId] ?: 0) + 1
+        }
+        m
+    }
+    val groupNameById = remember(groups) {
+        groups.associate { it.id to it.name }
+    }
+    val orderedGroups = remember(groups, sortAZ) {
+        if (sortAZ) groups.sortedBy { it.name.lowercase() }
+        else groups.sortedByDescending { it.updatedAtMs }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Info,
+            contentDescription = null,
+            tint = TextMuted,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = "Library folders group series & nested subfolders separately from categories.",
+            color = TextMuted,
+            fontSize = 11.5.sp
+        )
+    }
+
+    AnimatedVisibility(visible = showNewInput) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BasicTextField(
+                    value = newGroupName,
+                    onValueChange = onNewGroupNameChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    cursorBrush = SolidColor(AccentGold),
+                    decorationBox = { inner ->
+                        if (newGroupName.isEmpty()) {
+                            Text("Folder / group name...", color = TextMuted, fontSize = 14.sp)
+                        }
+                        inner()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
+                )
+                Text(
+                    text = "Create",
+                    color = if (newGroupName.trim().isNotEmpty()) AccentGold else TextMuted,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = newGroupName.trim().isNotEmpty()) {
+                            onCreateGroup(newGroupName.trim())
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            HorizontalDivider(color = AccentGold.copy(alpha = 0.55f), thickness = 0.8.dp)
+        }
+    }
+
+    if (orderedGroups.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.FolderOpen, null, tint = TextMuted, modifier = Modifier.size(44.dp))
+                Text("No library folders yet", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Tap + Add to create a folder for your series.", color = TextMuted, fontSize = 12.5.sp)
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            itemsIndexed(orderedGroups, key = { _, g -> g.id }) { _, grp ->
+                val count = countsByGroupId[grp.id] ?: 0
+                val parentLabel = grp.parentGroupId?.let { groupNameById[it] }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { renameTarget = grp }
+                        .drawBehind {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.08f),
+                                start = Offset(0f, size.height),
+                                end = Offset(size.width, size.height),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = grp.name,
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append(if (count == 1) "1 entry" else "$count entries")
+                                if (!parentLabel.isNullOrBlank()) append(" · inside $parentLabel")
+                            },
+                            color = TextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { deleteTarget = grp }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete Folder",
+                            tint = Color(0xFFF87171),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val rTarget = renameTarget
+    if (rTarget != null) {
+        var draft by remember(rTarget.id) { mutableStateOf(rTarget.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = DarkSurfaceElevated,
+            title = { Text("Rename Folder", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = TextPrimary, fontSize = 15.sp),
+                    cursorBrush = SolidColor(AccentGold),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AccentGold.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = draft.trim().isNotBlank(),
+                    onClick = {
+                        onRenameGroup(rTarget.id, draft.trim())
+                        renameTarget = null
+                    }
+                ) {
+                    Text("Save", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    val dTarget = deleteTarget
+    if (dTarget != null) {
+        val count = countsByGroupId[dTarget.id] ?: 0
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = AmoledBlack,
+            title = { Text("Delete \"${dTarget.name}\"?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = if (count > 0) {
+                        "This folder contains $count entries. Delete only the folder or delete everything inside too?"
+                    } else {
+                        "This folder is empty."
+                    },
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    TextButton(
+                        onClick = {
+                            onDeleteGroup(dTarget.id, false)
+                            deleteTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Delete Folder Only", color = AccentGold, fontWeight = FontWeight.Bold)
+                    }
+                    if (count > 0) {
+                        TextButton(
+                            onClick = {
+                                onDeleteGroup(dTarget.id, true)
+                                deleteTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Delete Folder & Entries ($count)", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    TextButton(onClick = { deleteTarget = null }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel", color = TextSecondary)
+                    }
+                }
+            }
         )
     }
 }

@@ -600,121 +600,15 @@ fun LocalBooksSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
-            // Artwork Priority toggle for Local Books
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Use Artwork Priority for Local Books",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Auto-fetch missing covers online; when off, generates a local book cover instead",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
+            LocalBooksMetadataMaintenanceSection(
+                settings = settings,
+                prefManager = prefManager,
+                repository = repository,
+                onStatusMessage = { msg ->
+                    localStatusText = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
-                Switch(
-                    checked = settings.useArtworkPriorityForLocalBooks,
-                    onCheckedChange = { on ->
-                        if (!on) {
-                            com.omnitrack.app.data.artwork.CoverAutoHealManager.clearAllHealed()
-                        }
-                        scope.launch { prefManager.updateLocalBooksSettings { it.copy(useArtworkPriorityForLocalBooks = on) } }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp)
             )
-
-            var showUnlinkAllConfirm by remember { mutableStateOf(false) }
-            var isUnlinkingAll by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !isUnlinkingAll) { showUnlinkAllConfirm = true }
-                    .padding(horizontal = 20.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Unlink All Online Metadata",
-                        color = Color(0xFFFCA5A5),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Reset local EPUBs back to embedded titles & covers (keeps files and progress)",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
-                if (isUnlinkingAll) {
-                    CircularProgressIndicator(
-                        color = AccentGold,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-            if (showUnlinkAllConfirm) {
-                AlertDialog(
-                    onDismissRequest = { showUnlinkAllConfirm = false },
-                    containerColor = AmoledBlack,
-                    title = {
-                        Text("Unlink All Online Metadata?", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    },
-                    text = {
-                        Text(
-                            "This will unlink online metadata from all local EPUB entries and restore their local titles and covers. Your EPUB files and reading progress will not be deleted.",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                showUnlinkAllConfirm = false
-                                scope.launch {
-                                    isUnlinkingAll = true
-                                    val count = runCatching {
-                                        LocalEpubScanner.unlinkOnlineMetadataForLocalEpubs(repository, null)
-                                    }.getOrDefault(0)
-                                    isUnlinkingAll = false
-                                    localStatusText = if (count > 0) {
-                                        "Unlinked online metadata from $count local EPUB ${if (count == 1) "entry" else "entries"}"
-                                    } else {
-                                        "No local EPUB entries had linked online metadata"
-                                    }
-                                    Toast.makeText(context, localStatusText, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        ) {
-                            Text("Unlink All", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showUnlinkAllConfirm = false }) {
-                            Text("Cancel", color = TextMuted)
-                        }
-                    }
-                )
-            }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
             LocalBooksMoonSyncSection(
@@ -766,6 +660,131 @@ fun LocalBooksSettingsScreen(
             onDontShowAgain = {
                 showTutorialSheet = false
                 scope.launch { prefManager.updateLocalBooksSettings { it.copy(hasSeenLocalBooksTutorial = true) } }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LocalBooksMetadataMaintenanceSection(
+    settings: LocalBooksSettings,
+    prefManager: com.omnitrack.app.data.preferences.PreferenceManager,
+    repository: com.omnitrack.app.data.repository.MediaRepository,
+    onStatusMessage: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var showUnlinkAllConfirm by remember { mutableStateOf(false) }
+    var isUnlinkingAll by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Use Artwork Priority for Local Books",
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Auto-fetch missing covers online; when off, generates a local book cover instead",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Switch(
+            checked = settings.useArtworkPriorityForLocalBooks,
+            onCheckedChange = { on ->
+                if (!on) {
+                    com.omnitrack.app.data.artwork.CoverAutoHealManager.clearAllHealed()
+                }
+                scope.launch { prefManager.updateLocalBooksSettings { it.copy(useArtworkPriorityForLocalBooks = on) } }
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = AccentGold
+            )
+        )
+    }
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isUnlinkingAll) { showUnlinkAllConfirm = true }
+            .padding(horizontal = 20.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Unlink All Online Metadata",
+                color = Color(0xFFFCA5A5),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Reset local EPUBs back to embedded titles & covers (keeps files and progress)",
+                color = TextMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        if (isUnlinkingAll) {
+            CircularProgressIndicator(
+                color = AccentGold,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+    if (showUnlinkAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnlinkAllConfirm = false },
+            containerColor = AmoledBlack,
+            title = {
+                Text("Unlink All Online Metadata?", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "This will unlink online metadata from all local EPUB entries and restore their local titles and covers. Your EPUB files and reading progress will not be deleted.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnlinkAllConfirm = false
+                        scope.launch {
+                            isUnlinkingAll = true
+                            val count = runCatching {
+                                LocalEpubScanner.unlinkOnlineMetadataForLocalEpubs(repository, null)
+                            }.getOrDefault(0)
+                            isUnlinkingAll = false
+                            val msg = if (count > 0) {
+                                "Unlinked online metadata from $count local EPUB ${if (count == 1) "entry" else "entries"}"
+                            } else {
+                                "No local EPUB entries had linked online metadata"
+                            }
+                            onStatusMessage(msg)
+                        }
+                    }
+                ) {
+                    Text("Unlink All", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlinkAllConfirm = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
             }
         )
     }

@@ -84,12 +84,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -235,6 +238,7 @@ fun DiscoverView(
     modifier: Modifier = Modifier,
     homeViewModel: HomeViewModel? = null,
     initialSearchQuery: String = "",
+    searchFocusTrigger: Int = 0,
     onBack: (() -> Unit)? = null,
     searchRepository: OmniSearchRepository = remember { OmniSearchRepository() },
     aiEngine: AiQueryEngine = remember { AiQueryEngine() }
@@ -401,10 +405,21 @@ fun DiscoverView(
         )
     }
 
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val gridState = homeViewModel?.discoverGridState ?: rememberLazyGridState(
         initialFirstVisibleItemIndex = homeViewModel?.discoverGridScrollIndex ?: 0,
         initialFirstVisibleItemScrollOffset = homeViewModel?.discoverGridScrollOffset ?: 0
     )
+    LaunchedEffect(searchFocusTrigger) {
+        if (searchFocusTrigger > 0) {
+            runCatching { homeViewModel?.discoverBrowseListState?.animateScrollToItem(0) }
+            runCatching { gridState.animateScrollToItem(0) }
+            delay(100)
+            runCatching { searchFocusRequester.requestFocus() }
+            runCatching { keyboardController?.show() }
+        }
+    }
 
     DisposableEffect(gridState) {
         onDispose {
@@ -659,6 +674,7 @@ fun DiscoverView(
     ) {
         DiscoverSearchHeaderAndFilters(
             onBack = onBack,
+            searchFocusRequester = searchFocusRequester,
             discoverSettings = discoverSettings,
             hasHomeViewModel = homeViewModel != null,
             fanfictionEnabled = fanfictionEnabled,
@@ -843,6 +859,7 @@ fun DiscoverView(
 @Composable
 private fun DiscoverSearchHeaderAndFilters(
     onBack: (() -> Unit)?,
+    searchFocusRequester: FocusRequester,
     discoverSettings: DiscoverCustomizationSettings,
     hasHomeViewModel: Boolean,
     fanfictionEnabled: Boolean,
@@ -982,7 +999,7 @@ private fun DiscoverSearchHeaderAndFilters(
             BasicTextField(
                 value = searchQuery,
                 onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
                 singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp),
                 cursorBrush = SolidColor(AccentGold),

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -71,6 +73,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import java.io.File
@@ -97,10 +101,19 @@ data class ActiveInPlaceSelection(
     val style: String = "HIGHLIGHT",
     val colorArgb: Int = PRESET_HIGHLIGHT_COLORS.first(),
     val existingHighlight: ReaderHighlightEntity? = null,
-    val anchorOffset: Offset? = null
+    val anchorOffset: Offset? = null,
+    val endBlockIndex: Int = blockIndex,
+    val endBlockOffset: Int = endOffset,
+    val multiParagraphText: String? = null
 ) {
+    val isMultiParagraph: Boolean
+        get() = endBlockIndex != blockIndex && !multiParagraphText.isNullOrBlank()
+
     val selectedText: String
         get() {
+            if (!multiParagraphText.isNullOrBlank() && endBlockIndex != blockIndex) {
+                return multiParagraphText
+            }
             val s = startOffset.coerceIn(0, paragraphText.length)
             val e = endOffset.coerceIn(s, paragraphText.length)
             return paragraphText.substring(s, e)
@@ -516,17 +529,65 @@ fun ReaderNoteEditorDialog(
                     }
                 }
 
-                if (!attachedImagePath.isNullOrBlank() && File(attachedImagePath!!).exists()) {
-                    AsyncImage(
-                        model = File(attachedImagePath!!),
-                        contentDescription = "Note attachment",
-                        contentScale = ContentScale.Crop,
+                val currentImg = attachedImagePath
+                if (!currentImg.isNullOrBlank() && File(currentImg).exists()) {
+                    var showFullscreenPreview by remember(currentImg) { mutableStateOf(false) }
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
-                    )
+                            .heightIn(min = 120.dp, max = 220.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            .clickable { showFullscreenPreview = true }
+                    ) {
+                        AsyncImage(
+                            model = File(currentImg),
+                            contentDescription = "Note attachment",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 220.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "View full screen",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    if (showFullscreenPreview) {
+                        Dialog(
+                            onDismissRequest = { showFullscreenPreview = false },
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            ReaderIllustrationViewer(
+                                illustrations = listOf(
+                                    com.omnitrack.app.data.reader.EpubIllustration(
+                                        index = 0,
+                                        chapterIndex = 0,
+                                        chapterTitle = "Note Attachment",
+                                        blockIndexInBook = 0,
+                                        filePath = currentImg,
+                                        fileName = File(currentImg).name,
+                                        caption = noteDraft.trim()
+                                    )
+                                ),
+                                initialIndex = 0,
+                                bookTitle = "Note Attachment",
+                                onDismiss = { showFullscreenPreview = false }
+                            )
+                        }
+                    }
                 }
 
                 // Highlight this word everywhere in this book
@@ -852,16 +913,38 @@ fun ReaderNotePopupCard(
                     val imgPath = highlight.imagePath
                     if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
                         Spacer(Modifier.height(8.dp))
-                        AsyncImage(
-                            model = File(imgPath),
-                            contentDescription = "Note image",
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .heightIn(min = 120.dp, max = 220.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.25f))
                                 .clickable { onOpenImage(imgPath) }
-                        )
+                        ) {
+                            AsyncImage(
+                                model = File(imgPath),
+                                contentDescription = "Note image",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 220.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = "View full screen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(

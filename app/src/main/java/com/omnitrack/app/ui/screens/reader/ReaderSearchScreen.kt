@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,8 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -81,6 +85,7 @@ fun ReaderSearchScreen(
     onClearSearchHistory: () -> Unit,
     onJumpToMatch: (ReaderSearchMatch) -> Unit,
     onDismiss: () -> Unit,
+    onJumpToMatchWithContext: ((ReaderSearchMatch, List<ReaderSearchMatch>, String) -> Unit)? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     currentChapter: ParsedChapterContent? = null,
     initialQuery: String = ""
@@ -91,6 +96,15 @@ fun ReaderSearchScreen(
     var wholeWord by remember { mutableStateOf(false) }
     var showHistoryView by remember { mutableStateOf(false) }
     var matches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val resultsListState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(120L)
+        runCatching { searchFocusRequester.requestFocus() }
+        runCatching { keyboardController?.show() }
+    }
 
     LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, currentChapter, currentChapterIndex, compiledReplaceRules) {
         val q = query.trim()
@@ -99,7 +113,7 @@ fun ReaderSearchScreen(
             matches = emptyList()
             return@LaunchedEffect
         }
-        val baseChapters = if (idx != null) {
+        val baseChapters = if (idx != null && idx.totalChars > 0) {
             idx.searchChapters
         } else if (currentChapter != null) {
             val fallbackText = buildString {
@@ -212,6 +226,7 @@ fun ReaderSearchScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = {
                             if (query.isNotBlank()) onAddSearchHistory(query.trim())
+                            runCatching { keyboardController?.hide() }
                         }),
                         decorationBox = { inner ->
                             if (query.isEmpty()) {
@@ -223,7 +238,7 @@ fun ReaderSearchScreen(
                             }
                             inner()
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
                     )
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
@@ -403,53 +418,66 @@ fun ReaderSearchScreen(
                     )
                 }
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    items(matches) { match ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (query.isNotBlank()) onAddSearchHistory(query.trim())
-                                    onJumpToMatch(match)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = resultsListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(end = 12.dp, bottom = 24.dp)
+                    ) {
+                        items(matches) { match ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val cleanQ = query.trim()
+                                        if (cleanQ.isNotBlank()) onAddSearchHistory(cleanQ)
+                                        if (onJumpToMatchWithContext != null) {
+                                            onJumpToMatchWithContext(match, matches, cleanQ)
+                                        } else {
+                                            onJumpToMatch(match)
+                                        }
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 12.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = match.chapterTitle,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${match.progressPercent.toInt()}%",
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = match.chapterTitle,
-                                    color = Color.White,
+                                    text = match.snippet,
+                                    color = Color.White.copy(alpha = 0.9f),
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "${match.progressPercent.toInt()}%",
-                                    color = Color.White.copy(alpha = 0.8f),
-                                    fontSize = 12.sp
+                                    lineHeight = 19.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = match.snippet,
-                                color = Color.White.copy(alpha = 0.9f),
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
+                    ReaderListFastScrollbar(
+                        listState = resultsListState,
+                        totalItems = matches.size,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
             }
         }

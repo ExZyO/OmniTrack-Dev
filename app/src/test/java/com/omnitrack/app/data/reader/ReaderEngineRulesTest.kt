@@ -394,4 +394,101 @@ class ReaderEngineRulesTest {
             )
         )
     }
+
+    @Test
+    fun backupLineParsers_normalizeMoonMultilineText_preservesParagraphs() {
+        val raw = "First paragraph<BR>Second paragraph<br/>Third paragraph<br>Fourth\r\nFifth\rSixth"
+        val normalized = ReaderBackupLineParsers.normalizeMoonMultilineText(raw)
+        assertEquals(
+            "First paragraph\nSecond paragraph\nThird paragraph\nFourth\nFifth\nSixth",
+            normalized
+        )
+    }
+
+    @Test
+    fun annotationLocator_projectHighlightRangesForBlockText_supportsSingleAndMultiParagraph() {
+        // Single-paragraph projection
+        val singleRanges = ReaderAnnotationLocator.projectHighlightRangesForBlockText(
+            targetBlockText = "There are three ways to survive.",
+            targetBlockIndex = 2,
+            startBlockIndex = 2,
+            startOffset = 10,
+            endOffset = 20,
+            selectedText = "three ways"
+        )
+        assertEquals(listOf(10 until 20), singleRanges)
+        assertTrue(
+            ReaderAnnotationLocator.projectHighlightRangesForBlockText(
+                targetBlockText = "Another paragraph.",
+                targetBlockIndex = 3,
+                startBlockIndex = 2,
+                startOffset = 10,
+                endOffset = 20,
+                selectedText = "three ways"
+            ).isEmpty()
+        )
+
+        // Multi-paragraph projection (OmniTrack \n\n and Moon+ \n)
+        listOf("\n\n", "\n").forEach { sep ->
+            val selected = listOf("ways to survive.", "Middle paragraph line.", "The beginning").joinToString(sep)
+            val startRanges = ReaderAnnotationLocator.projectHighlightRangesForBlockText(
+                targetBlockText = "Three ways to survive.",
+                targetBlockIndex = 5,
+                startBlockIndex = 5,
+                startOffset = 6,
+                endOffset = 22,
+                selectedText = selected
+            )
+            assertEquals(listOf(6 until 22), startRanges)
+
+            val midRanges = ReaderAnnotationLocator.projectHighlightRangesForBlockText(
+                targetBlockText = "Middle paragraph line.",
+                targetBlockIndex = 6,
+                startBlockIndex = 5,
+                startOffset = 6,
+                endOffset = 22,
+                selectedText = selected
+            )
+            assertEquals(listOf(0 until 22), midRanges)
+
+            val endRanges = ReaderAnnotationLocator.projectHighlightRangesForBlockText(
+                targetBlockText = "The beginning of the end.",
+                targetBlockIndex = 7,
+                startBlockIndex = 5,
+                startOffset = 6,
+                endOffset = 22,
+                selectedText = selected
+            )
+            assertEquals(listOf(0 until 13), endRanges)
+        }
+    }
+
+    @Test
+    fun htmlBlockParser_extractsIllustrationsInsideNestedAnchorsAndSpans() {
+        val html = """
+            <html><body>
+              <div><a href="img.jpg"><img src="cover.jpg"/></a></div>
+              <div><span><img src="art.png"/></span></div>
+            </body></html>
+        """.trimIndent()
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = html,
+            chapterIndex = 0,
+            fallbackTitle = "Gallery",
+            tocTitle = null,
+            cssStyles = emptyMap(),
+            onResolveImage = { src, _ -> 0 to "/tmp/$src" }
+        )
+        val illustrations = parsed.blocks.filterIsInstance<EpubBlock.Illustration>()
+        assertEquals(2, illustrations.size)
+        assertTrue(illustrations.any { it.filePath == "/tmp/cover.jpg" })
+        assertTrue(illustrations.any { it.filePath == "/tmp/art.png" })
+    }
+
+    @Test
+    fun moonReaderSyncParser_parseMoonGroupMemberOrder_preservesOrderAndStripsDelimiter() {
+        val raw = "Book Three.epub#@#\nBook One.epub#@#\nBook Two.epub\nBook One.epub#@#"
+        val ordered = com.omnitrack.app.data.localbooks.MoonReaderSyncParser.parseMoonGroupMemberOrder(raw)
+        assertEquals(listOf("book three", "book one", "book two"), ordered)
+    }
 }

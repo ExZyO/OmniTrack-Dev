@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,9 +46,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,6 +119,9 @@ fun ReaderNavigationScreen(
     onOpenIllustration: (Int) -> Unit,
     onJumpToIllustrationChapter: (Int) -> Unit = {},
     onEnsureIllustrationFile: (suspend (EpubIllustration) -> String?)? = null,
+    onJumpToBookmarkWithContext: ((ReaderBookmarkEntity, List<ReaderBookmarkEntity>) -> Unit)? = null,
+    onJumpToHighlightWithContext: ((ReaderHighlightEntity, List<ReaderHighlightEntity>, Boolean) -> Unit)? = null,
+    onOpenNoteImageFullScreen: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -269,6 +276,35 @@ fun ReaderNavigationScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+
+                // Collapse All / Expand All button for TOC tab
+                val allTocParentKeys = remember(tocTree) {
+                    buildList {
+                        fun collect(nodes: List<EpubTocNode>, prefix: String) {
+                            nodes.forEachIndexed { idx, node ->
+                                val key = "$prefix/$idx:${node.title}"
+                                if (node.children.isNotEmpty()) {
+                                    add(key)
+                                    collect(node.children, key)
+                                }
+                            }
+                        }
+                        collect(tocTree, "root")
+                    }
+                }
+                if (activeTab == 0 && allTocParentKeys.isNotEmpty()) {
+                    val allCollapsed = allTocParentKeys.all { collapsedNodeKeys[it] == true }
+                    IconButton(onClick = {
+                        val targetCollapsed = !allCollapsed
+                        allTocParentKeys.forEach { k -> collapsedNodeKeys[k] = targetCollapsed }
+                    }) {
+                        Icon(
+                            imageVector = if (allCollapsed) Icons.Filled.UnfoldMore else Icons.Filled.UnfoldLess,
+                            contentDescription = if (allCollapsed) "Expand all" else "Collapse all",
+                            tint = Color.White
+                        )
+                    }
+                }
 
                 // Global Reverse Order icon (no text) across all 5 tabs
                 if (!isArtSelectionMode) {
@@ -560,7 +596,14 @@ fun ReaderNavigationScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onJumpToBookmark(bm); onDismiss() }
+                                            .clickable {
+                                                if (onJumpToBookmarkWithContext != null) {
+                                                    onJumpToBookmarkWithContext(bm, filteredBookmarks)
+                                                } else {
+                                                    onJumpToBookmark(bm)
+                                                }
+                                                onDismiss()
+                                            }
                                             .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -578,7 +621,8 @@ fun ReaderNavigationScreen(
                                                 Text(
                                                     text = bm.snippet,
                                                     color = Color.White.copy(alpha = 0.88f),
-                                                    fontSize = 13.sp
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp
                                                 )
                                             }
                                         }
@@ -638,7 +682,15 @@ fun ReaderNavigationScreen(
                                         hl = hl,
                                         bookTitle = bookTitle,
                                         safeBase = safeBase,
-                                        onJump = { onJumpToHighlight(hl); onDismiss() },
+                                        onJump = {
+                                            if (onJumpToHighlightWithContext != null) {
+                                                onJumpToHighlightWithContext(hl, filteredHighlights, false)
+                                            } else {
+                                                onJumpToHighlight(hl)
+                                            }
+                                            onDismiss()
+                                        },
+                                        onOpenImage = onOpenNoteImageFullScreen,
                                         onCopy = ::copyToClipboard,
                                         onExportTxt = ::launchExportTxt,
                                         onExportHtml = ::launchExportHtml,
@@ -680,7 +732,15 @@ fun ReaderNavigationScreen(
                                         bookTitle = bookTitle,
                                         safeBase = safeBase,
                                         emphasizeNoteFirst = true,
-                                        onJump = { onJumpToHighlight(hl); onDismiss() },
+                                        onJump = {
+                                            if (onJumpToHighlightWithContext != null) {
+                                                onJumpToHighlightWithContext(hl, filteredNotes, true)
+                                            } else {
+                                                onJumpToHighlight(hl)
+                                            }
+                                            onDismiss()
+                                        },
+                                        onOpenImage = onOpenNoteImageFullScreen,
                                         onCopy = ::copyToClipboard,
                                         onExportTxt = ::launchExportTxt,
                                         onExportHtml = ::launchExportHtml,
@@ -851,6 +911,7 @@ private fun HighlightOrNoteRow(
     safeBase: String,
     emphasizeNoteFirst: Boolean = false,
     onJump: () -> Unit,
+    onOpenImage: ((String) -> Unit)? = null,
     onCopy: (String, String) -> Unit,
     onExportTxt: (String, String) -> Unit,
     onExportHtml: (String, String) -> Unit,
@@ -930,15 +991,40 @@ private fun HighlightOrNoteRow(
             val imgPath = hl.imagePath
             if (!imgPath.isNullOrBlank() && File(imgPath).exists()) {
                 Spacer(Modifier.height(8.dp))
-                AsyncImage(
-                    model = File(imgPath),
-                    contentDescription = "Note picture",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                )
+                        .heightIn(min = 120.dp, max = 220.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { onOpenImage?.invoke(imgPath) }
+                ) {
+                    AsyncImage(
+                        model = File(imgPath),
+                        contentDescription = "Note picture",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 220.dp)
+                    )
+                    if (onOpenImage != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "View full screen",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
         HoldableCopyIconButton(

@@ -150,6 +150,20 @@ object ReaderBackupLineParsers {
         return NON_ALNUM_REGEX.replace(stripped, "")
     }
 
+    private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Normalizes Moon+ Reader multi-paragraph text (converting `<br>` / `<BR>` / `<br/>`
+     * tags and CRLF sequences into clean `\n` line breaks without dropping paragraphs).
+     */
+    fun normalizeMoonMultilineText(raw: String): String {
+        if (raw.isEmpty()) return ""
+        return BR_TAG_REGEX.replace(raw, "\n")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .trim()
+    }
+
     fun normalizeAuthorStrippedStem(rawPathOrName: String): String {
         val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
         val noTail = base.substringBefore(" -- ").trim()
@@ -170,6 +184,7 @@ object ReaderBackupImporter {
     private data class RawBackupPayload(
         val fileName: String,
         val distinctBookKeys: Set<String>,
+        val bookTitlesByKey: Map<String, String>,
         val bookmarks: List<Pair<String, ReaderBookmarkEntity>>,
         val highlights: List<Pair<String, ReaderHighlightEntity>>,
         val sessions: List<Pair<String, ReaderSessionEntity>>,
@@ -184,12 +199,12 @@ object ReaderBackupImporter {
         repository: MediaRepository
     ): BackupScanSummary = withContext(Dispatchers.IO) {
         val payload = extractPayloadFromUri(context, uri)
+        val prefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
         if (payload.distinctBookKeys.isNotEmpty()) {
-            runCatching {
-                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)
-                    ?.preferenceManager
-                    ?.setImportedBackupBookKeys(payload.distinctBookKeys)
-            }
+            runCatching { prefs?.setImportedBackupBookKeys(payload.distinctBookKeys) }
+        }
+        if (payload.bookTitlesByKey.isNotEmpty()) {
+            runCatching { prefs?.setImportedBackupBookTitles(payload.bookTitlesByKey) }
         }
         val localEpubs = repository.getAllLocalEpubsOnce()
         val exactMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeFileNameKey(it.fileName) }
@@ -221,18 +236,45 @@ object ReaderBackupImporter {
     ): BackupImportResult = withContext(Dispatchers.IO) {
         onProgress("Reading backup archive…", 0.15f)
         val payload = extractPayloadFromUri(context, uri)
+        val prefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
         if (payload.distinctBookKeys.isNotEmpty()) {
-            runCatching {
-                (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)
-                    ?.preferenceManager
-                    ?.setImportedBackupBookKeys(payload.distinctBookKeys)
-            }
+            runCatching { prefs?.setImportedBackupBookKeys(payload.distinctBookKeys) }
+        }
+        if (payload.bookTitlesByKey.isNotEmpty()) {
+            runCatching { prefs?.setImportedBackupBookTitles(payload.bookTitlesByKey) }
         }
 
         onProgress("Matching books with your Library…", 0.40f)
         val localEpubs = repository.getAllLocalEpubsOnce()
         val exactMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeFileNameKey(it.fileName) }
         val stemMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeAlphanumericStem(it.fileName) }
+
+        // Apply Moon+ Reader custom/renamed display titles to already-imported local books immediately
+        if (payload.bookTitlesByKey.isNotEmpty() && localEpubs.isNotEmpty()) {
+            val allMediaById = repository.getAllMediaOnce().associateBy { it.id }.toMutableMap()
+            val mediaUpdates = ArrayList<com.omnitrack.app.data.db.entity.MediaItemEntity>()
+            val epubUpdates = ArrayList<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
+            for (epub in localEpubs) {
+                val exactKey = ReaderBackupLineParsers.normalizeFileNameKey(epub.fileName)
+                val stemKey = ReaderBackupLineParsers.normalizeAlphanumericStem(epub.fileName)
+                val moonTitle = payload.bookTitlesByKey[exactKey] ?: payload.bookTitlesByKey[stemKey] ?: continue
+                if (epub.displayTitle != moonTitle) {
+                    epubUpdates.add(epub.copy(displayTitle = moonTitle))
+                }
+                val media = allMediaById[epub.mediaId]
+                if (media != null && media.isCustomEntry && media.title != moonTitle) {
+                    val updated = media.copy(title = moonTitle, lastUpdated = System.currentTimeMillis())
+                    allMediaById[media.id] = updated
+                    mediaUpdates.add(updated)
+                }
+            }
+            if (epubUpdates.isNotEmpty()) {
+                runCatching { repository.upsertLocalEpubs(epubUpdates) }
+            }
+            if (mediaUpdates.isNotEmpty()) {
+                runCatching { repository.updateMediaList(mediaUpdates) }
+            }
+        }
 
         val matchedBookKeys = HashSet<String>()
         val pendingBookKeys = HashSet<String>()
@@ -342,6 +384,7 @@ object ReaderBackupImporter {
             } ?: throw IllegalStateException("Cannot read selected backup file")
 
             val distinctBooks = HashSet<String>()
+            val bookTitlesByKey = LinkedHashMap<String, String>()
             val bookmarks = ArrayList<Pair<String, ReaderBookmarkEntity>>()
             val highlights = ArrayList<Pair<String, ReaderHighlightEntity>>()
             val sessions = ArrayList<Pair<String, ReaderSessionEntity>>()
@@ -386,7 +429,7 @@ object ReaderBackupImporter {
                             }
                         }
                     }
-                    readMrbooksDatabase(dbFile, distinctBooks, bookmarks, highlights, sessions)
+                    readMrbooksDatabase(dbFile, distinctBooks, bookTitlesByKey, bookmarks, highlights, sessions)
                 }
 
                 // 2. positions10.xml
@@ -459,6 +502,7 @@ object ReaderBackupImporter {
             return RawBackupPayload(
                 fileName = displayName,
                 distinctBookKeys = distinctBooks,
+                bookTitlesByKey = bookTitlesByKey,
                 bookmarks = bookmarks,
                 highlights = highlights,
                 sessions = sessions,
@@ -474,6 +518,7 @@ object ReaderBackupImporter {
     private fun readMrbooksDatabase(
         dbFile: File,
         distinctBooks: MutableSet<String>,
+        bookTitleByKey: MutableMap<String, String>,
         bookmarks: MutableList<Pair<String, ReaderBookmarkEntity>>,
         highlights: MutableList<Pair<String, ReaderHighlightEntity>>,
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
@@ -488,7 +533,6 @@ object ReaderBackupImporter {
 
         try {
             // Books table for accurate book count and filename -> title lookup
-            val bookTitleByKey = HashMap<String, String>()
             runCatching {
                 db.rawQuery("SELECT * FROM books", null).use { c ->
                     val fnIdx = c.getColumnIndex("filename")
@@ -554,9 +598,9 @@ object ReaderBackupImporter {
                         val rawColor = getLongOrZero("highlightcolor").toInt()
                         val colorArgb = if ((rawColor ushr 24) == 0) (rawColor or 0xFF000000.toInt()) else rawColor
                         val timeMs = getLongOrZero("time").takeIf { it > 0L } ?: System.currentTimeMillis()
-                        val bmText = getStr("bookmark").trim()
-                        val noteText = getStr("note").trim()
-                        val origText = getStr("original").trim()
+                        val bmText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("bookmark"))
+                        val noteText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("note"))
+                        val origText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("original"))
                         val underline = getIntOrZero("underline")
                         val strike = getIntOrZero("strikethrough")
 

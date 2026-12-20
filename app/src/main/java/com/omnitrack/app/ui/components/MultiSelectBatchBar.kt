@@ -46,6 +46,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -181,6 +182,7 @@ fun MultiSelectBottomActionDock(
     onUnlinkOnlineMetadata: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
     isInline: Boolean = false,
+    groupsOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showStatusSheet by remember { mutableStateOf(false) }
@@ -199,7 +201,23 @@ fun MultiSelectBottomActionDock(
             thickness = 0.6.dp
         )
 
-        if (!isFullDock) {
+        if (groupsOnlyMode && onDeleteSelected != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FlushBottomBarAction(
+                    icon = Icons.Default.DeleteOutline,
+                    label = "Delete Groups",
+                    tint = Color(0xFFF87171),
+                    enabled = enabled,
+                    onClick = onDeleteSelected,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else if (!isFullDock) {
             // Inline 2-action strip for Episode / Fanfic Chapter multi-select
             Row(
                 modifier = Modifier
@@ -597,12 +615,13 @@ fun MultiSelectCategoriesSheet(
     categories: List<CategoryEntity>,
     categoryAssignments: Map<Long, Set<Long>>,
     onCreateCategory: (String) -> Unit,
+    onCreateCategoryWithId: ((String, (Long) -> Unit) -> Unit)? = null,
     onApplyChanges: (addIds: Set<Long>, removeIds: Set<Long>) -> Unit,
     onOpenManageCategories: () -> Unit,
     onDismiss: () -> Unit
 ) {
     // 0 = Unchecked, 1 = Checked, 2 = Partial (unchanged)
-    val states = remember(selectedMediaIds, categories, categoryAssignments) {
+    val states = remember(selectedMediaIds, categoryAssignments) {
         val map = mutableStateMapOf<Long, Int>()
         categories.forEach { cat ->
             val withCat = selectedMediaIds.count { id -> cat.id in categoryAssignments[id].orEmpty() }
@@ -613,6 +632,18 @@ fun MultiSelectCategoriesSheet(
             }
         }
         map
+    }
+    LaunchedEffect(categories) {
+        categories.forEach { cat ->
+            if (!states.containsKey(cat.id)) {
+                val withCat = selectedMediaIds.count { id -> cat.id in categoryAssignments[id].orEmpty() }
+                states[cat.id] = when {
+                    withCat == 0 -> 0
+                    withCat == selectedMediaIds.size && selectedMediaIds.isNotEmpty() -> 1
+                    else -> 2
+                }
+            }
+        }
     }
     var showNewInput by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -759,7 +790,14 @@ fun MultiSelectCategoriesSheet(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clickable(enabled = newName.trim().isNotEmpty()) {
-                                onCreateCategory(newName.trim())
+                                val trimmed = newName.trim()
+                                if (onCreateCategoryWithId != null) {
+                                    onCreateCategoryWithId(trimmed) { createdId ->
+                                        if (createdId > 0L) states[createdId] = 1
+                                    }
+                                } else {
+                                    onCreateCategory(trimmed)
+                                }
                                 newName = ""
                                 showNewInput = false
                             }
@@ -807,8 +845,19 @@ fun MultiSelectCategoriesSheet(
                             .clickable {
                                 val addIds = states.filterValues { it == 1 }.keys.toSet()
                                 val removeIds = states.filterValues { it == 0 }.keys.toSet()
-                                onApplyChanges(addIds, removeIds)
-                                onDismiss()
+                                val pendingName = newName.trim()
+                                if (showNewInput && pendingName.isNotEmpty() && onCreateCategoryWithId != null) {
+                                    onCreateCategoryWithId(pendingName) { createdId ->
+                                        val mergedAdd = if (createdId > 0L) addIds + createdId else addIds
+                                        onApplyChanges(mergedAdd, removeIds)
+                                    }
+                                    newName = ""
+                                    showNewInput = false
+                                    onDismiss()
+                                } else {
+                                    onApplyChanges(addIds, removeIds)
+                                    onDismiss()
+                                }
                             }
                             .padding(horizontal = 18.dp, vertical = 9.dp)
                     ) {

@@ -82,6 +82,116 @@ private val LINK_NIGHT_BLUE = Color(0xFF8A94D6)
 private val NOTE_ACCENT_BAR = Color(0xFFC49A6C)
 private val SCENARIO_BORDER_GRAY = Color(0xFF666666)
 private val SELECTION_HANDLE_BLUE = Color(0xFF2196F3)
+private val SEARCH_MATCH_GOLD = Color(0x99F3C64F)
+
+data class BlockLayoutSnapshot(
+    val blockIndex: Int,
+    val layout: TextLayoutResult,
+    val rawText: String,
+    val offsetShift: Int,
+    val rootTopLeft: Offset,
+    val rootBottom: Float
+)
+
+/**
+ * Lightweight registry of currently visible text blocks used for seamless
+ * multi-paragraph long-press dragging and selection handle dragging.
+ */
+class ReaderSelectionLayoutRegistry {
+    private val entries = HashMap<Int, BlockLayoutSnapshot>()
+
+    fun register(snapshot: BlockLayoutSnapshot) {
+        entries[snapshot.blockIndex] = snapshot
+    }
+
+    fun snapshot(blockIndex: Int): BlockLayoutSnapshot? = entries[blockIndex]
+
+    fun resolveCharAtRootPos(rootPos: Offset, fallbackBlockIndex: Int): Pair<Int, Int>? {
+        if (entries.isEmpty()) return null
+        val candidate = entries.values.firstOrNull { rootPos.y in it.rootTopLeft.y..it.rootBottom }
+            ?: entries.values.minByOrNull { snap ->
+                when {
+                    rootPos.y < snap.rootTopLeft.y -> snap.rootTopLeft.y - rootPos.y
+                    rootPos.y > snap.rootBottom -> rootPos.y - snap.rootBottom
+                    else -> 0f
+                }
+            }
+            ?: entries[fallbackBlockIndex]
+            ?: return null
+        val localPos = Offset(
+            x = (rootPos.x - candidate.rootTopLeft.x).coerceAtLeast(0f),
+            y = (rootPos.y - candidate.rootTopLeft.y).coerceIn(0f, (candidate.layout.size.height - 1).coerceAtLeast(0).toFloat())
+        )
+        val annLen = (candidate.rawText.length + candidate.offsetShift).coerceAtLeast(1)
+        val annIdx = resolveCharIndexFromTouch(candidate.layout, localPos, annLen)
+        val rawIdx = (annIdx - candidate.offsetShift).coerceIn(0, candidate.rawText.length)
+        return candidate.blockIndex to rawIdx
+    }
+
+    fun buildSelectionBetween(
+        anchorBlock: Int,
+        anchorOffset: Int,
+        focusBlock: Int,
+        focusOffset: Int,
+        base: ActiveInPlaceSelection
+    ): ActiveInPlaceSelection {
+        val (sBlk, sOff, eBlk, eOff) = if (
+            anchorBlock < focusBlock || (anchorBlock == focusBlock && anchorOffset <= focusOffset)
+        ) {
+            listOf(anchorBlock, anchorOffset, focusBlock, focusOffset)
+        } else {
+            listOf(focusBlock, focusOffset, anchorBlock, anchorOffset)
+        }
+        val startSnap = entries[sBlk] ?: return base
+        val endSnap = entries[eBlk] ?: startSnap
+        if (sBlk == eBlk) {
+            val safeS = sOff.coerceIn(0, startSnap.rawText.length)
+            val safeE = eOff.coerceIn(safeS, startSnap.rawText.length).coerceAtLeast((safeS + 1).coerceAtMost(startSnap.rawText.length))
+            val anchorChar = (safeS + startSnap.offsetShift).coerceIn(0, (startSnap.rawText.length + startSnap.offsetShift - 1).coerceAtLeast(0))
+            val newBox = runCatching { startSnap.layout.getBoundingBox(anchorChar) }.getOrNull()
+            val newAnchor = if (newBox != null) startSnap.rootTopLeft + Offset((newBox.left + newBox.right) / 2f, newBox.top) else base.anchorOffset
+            return base.copy(
+                blockIndex = sBlk,
+                paragraphText = startSnap.rawText,
+                startOffset = safeS,
+                endOffset = safeE,
+                endBlockIndex = sBlk,
+                endBlockOffset = safeE,
+                multiParagraphText = null,
+                anchorOffset = newAnchor
+            )
+        }
+        val firstStart = sOff.coerceIn(0, startSnap.rawText.length)
+        val lastEnd = eOff.coerceIn(1.coerceAtMost(endSnap.rawText.length), endSnap.rawText.length)
+        val joined = buildString {
+            for (bIdx in sBlk..eBlk) {
+                val snap = entries[bIdx] ?: continue
+                val piece = when (bIdx) {
+                    sBlk -> snap.rawText.substring(firstStart.coerceIn(0, snap.rawText.length))
+                    eBlk -> snap.rawText.substring(0, lastEnd.coerceIn(0, snap.rawText.length))
+                    else -> snap.rawText
+                }.trim()
+                if (piece.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(piece)
+                }
+            }
+        }
+        val anchorChar = (firstStart + startSnap.offsetShift).coerceIn(0, (startSnap.rawText.length + startSnap.offsetShift - 1).coerceAtLeast(0))
+        val newBox = runCatching { startSnap.layout.getBoundingBox(anchorChar) }.getOrNull()
+        val newAnchor = if (newBox != null) startSnap.rootTopLeft + Offset((newBox.left + newBox.right) / 2f, newBox.top) else base.anchorOffset
+        return base.copy(
+            blockIndex = sBlk,
+            paragraphText = startSnap.rawText,
+            startOffset = firstStart,
+            endOffset = startSnap.rawText.length,
+            endBlockIndex = eBlk,
+            endBlockOffset = lastEnd,
+            multiParagraphText = joined.ifBlank { null },
+            anchorOffset = newAnchor
+        )
+    }
+}
 
 private data class ResolvedBlockHighlight(
     val entity: ReaderHighlightEntity,
@@ -104,6 +214,9 @@ fun ReaderChapterBlockItem(
     blockHighlights: List<ReaderHighlightEntity>,
     bookWideHighlights: List<ReaderHighlightEntity> = emptyList(),
     activeSelection: ActiveInPlaceSelection? = null,
+    selectionRegistry: ReaderSelectionLayoutRegistry? = null,
+    activeSearchHighlightQuery: String? = null,
+    projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>? = null,
     compactPrevImage: Boolean = false,
     compactNextImage: Boolean = false,
     onToggleOverlayOrStopScroll: () -> Unit,
@@ -124,8 +237,8 @@ fun ReaderChapterBlockItem(
                 2 -> settings.fontSizeSp + 4f
                 else -> settings.fontSizeSp + 2f
             }
-            val headingSelection = activeSelection?.takeIf { it.blockIndex == blockIndex }
-            val headingAnnotated = remember(headingText, block.spans, blockHighlights, headingSelection) {
+            val headingSelection = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
+            val headingAnnotated = remember(headingText, block.spans, blockHighlights, headingSelection, activeSearchHighlightQuery) {
                 buildAnnotatedString {
                     append(headingText)
                     block.spans.forEach { sp ->
@@ -154,9 +267,19 @@ fun ReaderChapterBlockItem(
                             addStyle(spanStyle, s, e)
                         }
                     }
+                    val sq = activeSearchHighlightQuery?.trim().orEmpty()
+                    if (sq.length >= 2) {
+                        var from = 0
+                        while (from <= headingText.length - sq.length) {
+                            val hit = headingText.indexOf(sq, startIndex = from, ignoreCase = true)
+                            if (hit < 0) break
+                            addStyle(SpanStyle(background = SEARCH_MATCH_GOLD, color = Color.Black), hit, hit + sq.length)
+                            from = hit + sq.length
+                        }
+                    }
                     if (headingSelection != null) {
-                        val s = headingSelection.startOffset.coerceIn(0, headingText.length)
-                        val e = headingSelection.endOffset.coerceIn(s, headingText.length)
+                        val s = (if (blockIndex == headingSelection.blockIndex) headingSelection.startOffset else 0).coerceIn(0, headingText.length)
+                        val e = (if (blockIndex == headingSelection.endBlockIndex) headingSelection.endBlockOffset else headingText.length).coerceIn(s, headingText.length)
                         if (e > s) {
                             val selColor = Color(headingSelection.colorArgb)
                             val selStyle = if (headingSelection.style == "SOLID") "HIGHLIGHT" else headingSelection.style
@@ -253,25 +376,33 @@ fun ReaderChapterBlockItem(
             }
             val offsetShift = effectivePrefix.length
 
-            // Combine exact block highlights (with Name-Replacement fallback) + book-wide word highlights
-            val resolvedHighlights = remember(effectiveBlock.text, blockHighlights, bookWideHighlights) {
-                val list = ArrayList<ResolvedBlockHighlight>(blockHighlights.size + 4)
-                blockHighlights.forEach { hl ->
-                    val needle = hl.selectedText.trim()
-                    val sRaw = hl.startOffset.coerceIn(0, effectiveBlock.text.length)
-                    val eRaw = hl.endOffset.coerceIn(sRaw, effectiveBlock.text.length)
-                    val rawMatches = eRaw > sRaw && (needle.isEmpty() || effectiveBlock.text.substring(sRaw, eRaw).equals(needle, ignoreCase = true))
-                    if (rawMatches) {
-                        list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
-                    } else if (needle.length >= 2) {
-                        val foundIdx = effectiveBlock.text.indexOf(needle, ignoreCase = true)
-                        if (foundIdx >= 0) {
-                            list.add(ResolvedBlockHighlight(hl, foundIdx, (foundIdx + needle.length).coerceAtMost(effectiveBlock.text.length)))
+            // Combine exact + multi-paragraph projected block highlights + book-wide word highlights
+            val resolvedHighlights = remember(effectiveBlock.text, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
+                val list = ArrayList<ResolvedBlockHighlight>(blockHighlights.size + (projectedBlockHighlights?.size ?: 0) + 4)
+                if (projectedBlockHighlights != null) {
+                    projectedBlockHighlights.forEach { (hl, range) ->
+                        val s = range.first.coerceIn(0, effectiveBlock.text.length)
+                        val e = (range.last + 1).coerceIn(s, effectiveBlock.text.length)
+                        if (e > s) list.add(ResolvedBlockHighlight(hl, s, e))
+                    }
+                } else {
+                    blockHighlights.forEach { hl ->
+                        val needle = hl.selectedText.trim()
+                        val sRaw = hl.startOffset.coerceIn(0, effectiveBlock.text.length)
+                        val eRaw = hl.endOffset.coerceIn(sRaw, effectiveBlock.text.length)
+                        val rawMatches = eRaw > sRaw && (needle.isEmpty() || effectiveBlock.text.substring(sRaw, eRaw).equals(needle, ignoreCase = true))
+                        if (rawMatches) {
+                            list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
+                        } else if (needle.length >= 2) {
+                            val foundIdx = effectiveBlock.text.indexOf(needle, ignoreCase = true)
+                            if (foundIdx >= 0) {
+                                list.add(ResolvedBlockHighlight(hl, foundIdx, (foundIdx + needle.length).coerceAtMost(effectiveBlock.text.length)))
+                            } else if (eRaw > sRaw) {
+                                list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
+                            }
                         } else if (eRaw > sRaw) {
                             list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
                         }
-                    } else if (eRaw > sRaw) {
-                        list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
                     }
                 }
                 if (bookWideHighlights.isNotEmpty()) {
@@ -290,14 +421,19 @@ fun ReaderChapterBlockItem(
                 list
             }
 
-            val selectionForThisBlock = activeSelection?.takeIf { it.blockIndex == blockIndex }
+            val selectionForThisBlock = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
+            val selectionStartForBlock = selectionForThisBlock?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
+            val selectionEndForBlock = selectionForThisBlock?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else effectiveBlock.text.length } ?: 0
 
-            val annotated = remember(effectiveBlock, resolvedHighlights, effectivePrefix, selectionForThisBlock) {
+            val annotated = remember(effectiveBlock, resolvedHighlights, effectivePrefix, selectionForThisBlock, selectionStartForBlock, selectionEndForBlock, activeSearchHighlightQuery) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
                     indentPrefix = effectivePrefix,
                     highlights = resolvedHighlights,
-                    activeSelection = selectionForThisBlock
+                    activeSelection = selectionForThisBlock,
+                    selectionStartOverride = selectionStartForBlock,
+                    selectionEndOverride = selectionEndForBlock,
+                    searchHighlightQuery = activeSearchHighlightQuery
                 )
             }
 
@@ -364,10 +500,37 @@ fun ReaderChapterBlockItem(
                 Text(
                     text = annotated,
                     style = paragraphStyle,
-                    onTextLayout = { textLayoutResult = it },
+                    onTextLayout = { layout ->
+                        textLayoutResult = layout
+                        selectionRegistry?.register(
+                            BlockLayoutSnapshot(
+                                blockIndex = blockIndex,
+                                layout = layout,
+                                rawText = effectiveBlock.text,
+                                offsetShift = offsetShift,
+                                rootTopLeft = textRootPos,
+                                rootBottom = textRootPos.y + layout.size.height.toFloat()
+                            )
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { coords -> textRootPos = coords.positionInRoot() }
+                        .onGloballyPositioned { coords ->
+                            textRootPos = coords.positionInRoot()
+                            val layout = textLayoutResult
+                            if (layout != null) {
+                                selectionRegistry?.register(
+                                    BlockLayoutSnapshot(
+                                        blockIndex = blockIndex,
+                                        layout = layout,
+                                        rawText = effectiveBlock.text,
+                                        offsetShift = offsetShift,
+                                        rootTopLeft = textRootPos,
+                                        rootBottom = textRootPos.y + layout.size.height.toFloat()
+                                    )
+                                )
+                            }
+                        }
                         .drawBehind {
                             val layout = textLayoutResult ?: return@drawBehind
                             val len = annotated.length
@@ -493,50 +656,70 @@ fun ReaderChapterBlockItem(
                                 )
                                 latestOnStartSelection(initialSel)
 
-                                // Track smooth character-by-character expansion while finger stays down
+                                // Track smooth multi-paragraph expansion while finger stays down
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) break
                                     change.consume()
-                                    val curChar = resolveCharIndexFromTouch(layout, change.position, annLen)
-                                    val curRaw = (curChar - offsetShift).coerceIn(0, effectiveBlock.text.length)
-                                    val newStart = minOf(wordStart, curRaw)
-                                    val newEnd = maxOf(wordEnd, curRaw).coerceAtLeast((newStart + 1).coerceAtMost(effectiveBlock.text.length))
-                                    val curSel = latestSelection
-                                    if (curSel != null && curSel.blockIndex == blockIndex &&
-                                        (newStart != curSel.startOffset || newEnd != curSel.endOffset)
-                                    ) {
-                                        val newBox = runCatching {
-                                            layout.getBoundingBox((newStart + offsetShift).coerceIn(0, annLen - 1))
-                                        }.getOrNull()
-                                        val newAnchor = if (newBox != null) {
-                                            textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
-                                        } else curSel.anchorOffset
-                                        latestOnUpdateSelection(
-                                            curSel.copy(
-                                                startOffset = newStart,
-                                                endOffset = newEnd,
-                                                anchorOffset = newAnchor
-                                            )
+                                    val curSel = latestSelection ?: continue
+                                    val rootTouch = textRootPos + change.position
+                                    val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
+                                    if (crossHit != null && crossHit.first != blockIndex && selectionRegistry != null) {
+                                        val updated = selectionRegistry.buildSelectionBetween(
+                                            anchorBlock = blockIndex,
+                                            anchorOffset = wordStart,
+                                            focusBlock = crossHit.first,
+                                            focusOffset = crossHit.second,
+                                            base = curSel
                                         )
+                                        latestOnUpdateSelection(updated)
+                                    } else {
+                                        val curChar = resolveCharIndexFromTouch(layout, change.position, annLen)
+                                        val curRaw = (curChar - offsetShift).coerceIn(0, effectiveBlock.text.length)
+                                        val newStart = minOf(wordStart, curRaw)
+                                        val newEnd = maxOf(wordEnd, curRaw).coerceAtLeast((newStart + 1).coerceAtMost(effectiveBlock.text.length))
+                                        if (curSel.blockIndex != blockIndex || curSel.endBlockIndex != blockIndex ||
+                                            newStart != curSel.startOffset || newEnd != curSel.endOffset
+                                        ) {
+                                            val newBox = runCatching {
+                                                layout.getBoundingBox((newStart + offsetShift).coerceIn(0, annLen - 1))
+                                            }.getOrNull()
+                                            val newAnchor = if (newBox != null) {
+                                                textRootPos + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                            } else curSel.anchorOffset
+                                            latestOnUpdateSelection(
+                                                curSel.copy(
+                                                    blockIndex = blockIndex,
+                                                    paragraphText = effectiveBlock.text,
+                                                    startOffset = newStart,
+                                                    endOffset = newEnd,
+                                                    endBlockIndex = blockIndex,
+                                                    endBlockOffset = newEnd,
+                                                    multiParagraphText = null,
+                                                    anchorOffset = newAnchor
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                 )
 
-                // Unclipped 48dp draggable blue pentagon handles tracking root coordinates smoothly
+                // Unclipped 48dp draggable blue pentagon handles (start on first block, end on last block)
                 val layout = textLayoutResult
                 if (selectionForThisBlock != null && layout != null && annotated.isNotEmpty()) {
                     val density = LocalDensity.current
                     val touchBoxPx = with(density) { 48.dp.toPx() }
-                    val startCharInAnnotated = (selectionForThisBlock.startOffset + offsetShift)
+                    val isStartBlock = blockIndex == selectionForThisBlock.blockIndex
+                    val isEndBlock = blockIndex == selectionForThisBlock.endBlockIndex
+                    val startCharInAnnotated = (selectionStartForBlock + offsetShift)
                         .coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
-                    val endCharInAnnotated = (selectionForThisBlock.endOffset + offsetShift - 1)
+                    val endCharInAnnotated = (selectionEndForBlock + offsetShift - 1)
                         .coerceIn(startCharInAnnotated, (annotated.length - 1).coerceAtLeast(0))
-                    val startBox = runCatching { layout.getBoundingBox(startCharInAnnotated) }.getOrNull()
-                    val endBox = runCatching { layout.getBoundingBox(endCharInAnnotated) }.getOrNull()
+                    val startBox = if (isStartBlock) runCatching { layout.getBoundingBox(startCharInAnnotated) }.getOrNull() else null
+                    val endBox = if (isEndBlock) runCatching { layout.getBoundingBox(endCharInAnnotated) }.getOrNull() else null
 
                     if (startBox != null) {
                         DraggableSelectionHandle(
@@ -552,6 +735,7 @@ fun ReaderChapterBlockItem(
                             layout = layout,
                             textRootPos = textRootPos,
                             latestSelection = latestSelection,
+                            selectionRegistry = selectionRegistry,
                             onUpdateSelection = latestOnUpdateSelection
                         )
                     }
@@ -569,6 +753,7 @@ fun ReaderChapterBlockItem(
                             layout = layout,
                             textRootPos = textRootPos,
                             latestSelection = latestSelection,
+                            selectionRegistry = selectionRegistry,
                             onUpdateSelection = latestOnUpdateSelection
                         )
                     }
@@ -830,6 +1015,7 @@ private fun DraggableSelectionHandle(
     layout: TextLayoutResult,
     textRootPos: Offset,
     latestSelection: ActiveInPlaceSelection?,
+    selectionRegistry: ReaderSelectionLayoutRegistry? = null,
     onUpdateSelection: (ActiveInPlaceSelection) -> Unit
 ) {
     val curSelectionRef by rememberUpdatedState(latestSelection)
@@ -847,14 +1033,16 @@ private fun DraggableSelectionHandle(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val initialSel = curSelectionRef ?: return@awaitEachGesture
-                    if (initialSel.blockIndex != blockIndex) return@awaitEachGesture
+                    val expectedBlock = if (isStartHandle) initialSel.blockIndex else initialSel.endBlockIndex
+                    if (expectedBlock != blockIndex) return@awaitEachGesture
                     down.consume()
-                    val fixedAnchor = if (isStartHandle) initialSel.endOffset else initialSel.startOffset
+                    val fixedAnchorBlock = if (isStartHandle) initialSel.endBlockIndex else initialSel.blockIndex
+                    val fixedAnchorOffset = if (isStartHandle) initialSel.endBlockOffset else initialSel.startOffset
                     val startRootFinger = handleRootPos + down.position
                     val grabRefIdx = if (isStartHandle) {
                         (initialSel.startOffset + offsetShift).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
                     } else {
-                        (initialSel.endOffset + offsetShift - 1).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
+                        (initialSel.endBlockOffset + offsetShift - 1).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
                     }
                     val grabRefBox = runCatching { curLayoutRef.getBoundingBox(grabRefIdx) }.getOrNull()
                     val grabDeltaY = if (grabRefBox != null) {
@@ -866,23 +1054,50 @@ private fun DraggableSelectionHandle(
                         val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
                         change.consume()
-                        val localPos = Offset(
-                            x = (handleRootPos.x + change.position.x) - curTextRootRef.x,
-                            y = (handleRootPos.y + change.position.y) - curTextRootRef.y - grabDeltaY
+                        val rootFinger = Offset(
+                            x = handleRootPos.x + change.position.x,
+                            y = handleRootPos.y + change.position.y - grabDeltaY
                         )
-                        val newAnnIdx = resolveCharIndexFromTouch(curLayoutRef, localPos, annotatedLength)
-                        val rawIdx = (newAnnIdx - offsetShift).coerceIn(0, paragraphText.length)
-                        val rawStart = minOf(fixedAnchor, rawIdx)
-                        val rawEnd = maxOf(fixedAnchor, rawIdx)
-                            .coerceAtLeast((rawStart + 1).coerceAtMost(paragraphText.length))
                         val cur = curSelectionRef ?: break
-                        if (rawStart != cur.startOffset || rawEnd != cur.endOffset) {
-                            val anchorChar = (rawStart + offsetShift).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
-                            val newBox = runCatching { curLayoutRef.getBoundingBox(anchorChar) }.getOrNull()
-                            val newAnchor = if (newBox != null) {
-                                curTextRootRef + Offset((newBox.left + newBox.right) / 2f, newBox.top)
-                            } else cur.anchorOffset
-                            curOnUpdateRef(cur.copy(startOffset = rawStart, endOffset = rawEnd, anchorOffset = newAnchor))
+                        val crossHit = selectionRegistry?.resolveCharAtRootPos(rootFinger, blockIndex)
+                        if (selectionRegistry != null && crossHit != null && (crossHit.first != fixedAnchorBlock || fixedAnchorBlock != blockIndex)) {
+                            val updated = selectionRegistry.buildSelectionBetween(
+                                anchorBlock = fixedAnchorBlock,
+                                anchorOffset = fixedAnchorOffset,
+                                focusBlock = crossHit.first,
+                                focusOffset = crossHit.second,
+                                base = cur
+                            )
+                            curOnUpdateRef(updated)
+                        } else {
+                            val localPos = Offset(
+                                x = rootFinger.x - curTextRootRef.x,
+                                y = rootFinger.y - curTextRootRef.y
+                            )
+                            val newAnnIdx = resolveCharIndexFromTouch(curLayoutRef, localPos, annotatedLength)
+                            val rawIdx = (newAnnIdx - offsetShift).coerceIn(0, paragraphText.length)
+                            val rawStart = minOf(fixedAnchorOffset, rawIdx)
+                            val rawEnd = maxOf(fixedAnchorOffset, rawIdx)
+                                .coerceAtLeast((rawStart + 1).coerceAtMost(paragraphText.length))
+                            if (rawStart != cur.startOffset || rawEnd != cur.endOffset || cur.blockIndex != cur.endBlockIndex) {
+                                val anchorChar = (rawStart + offsetShift).coerceIn(0, (annotatedLength - 1).coerceAtLeast(0))
+                                val newBox = runCatching { curLayoutRef.getBoundingBox(anchorChar) }.getOrNull()
+                                val newAnchor = if (newBox != null) {
+                                    curTextRootRef + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                                } else cur.anchorOffset
+                                curOnUpdateRef(
+                                    cur.copy(
+                                        blockIndex = blockIndex,
+                                        paragraphText = paragraphText,
+                                        startOffset = rawStart,
+                                        endOffset = rawEnd,
+                                        endBlockIndex = blockIndex,
+                                        endBlockOffset = rawEnd,
+                                        multiParagraphText = null,
+                                        anchorOffset = newAnchor
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -1060,7 +1275,10 @@ private fun buildParagraphAnnotatedString(
     block: EpubBlock.Paragraph,
     indentPrefix: String,
     highlights: List<ResolvedBlockHighlight>,
-    activeSelection: ActiveInPlaceSelection?
+    activeSelection: ActiveInPlaceSelection?,
+    selectionStartOverride: Int = activeSelection?.startOffset ?: 0,
+    selectionEndOverride: Int = activeSelection?.endOffset ?: 0,
+    searchHighlightQuery: String? = null
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val fullText = indentPrefix + block.text
@@ -1149,9 +1367,23 @@ private fun buildParagraphAnnotatedString(
             }
         }
 
+        val sq = searchHighlightQuery?.trim().orEmpty()
+        if (sq.length >= 2) {
+            var from = 0
+            val bodyStart = offsetShift
+            while (from <= block.text.length - sq.length) {
+                val hit = block.text.indexOf(sq, startIndex = from, ignoreCase = true)
+                if (hit < 0) break
+                val s = (hit + bodyStart).coerceIn(0, fullText.length)
+                val e = (hit + sq.length + bodyStart).coerceIn(s, fullText.length)
+                if (e > s) addStyle(SpanStyle(background = SEARCH_MATCH_GOLD, color = Color.Black), start = s, end = e)
+                from = hit + sq.length
+            }
+        }
+
         if (activeSelection != null) {
-            val s = (activeSelection.startOffset + offsetShift).coerceIn(0, fullText.length)
-            val e = (activeSelection.endOffset + offsetShift).coerceIn(s, fullText.length)
+            val s = (selectionStartOverride + offsetShift).coerceIn(0, fullText.length)
+            val e = (selectionEndOverride + offsetShift).coerceIn(s, fullText.length)
             if (e > s) {
                 val selColor = Color(activeSelection.colorArgb)
                 val selStyle = if (activeSelection.style == "SOLID") "HIGHLIGHT" else activeSelection.style
