@@ -219,12 +219,17 @@ class ReaderTtsController(
     fun playOrPause() {
         if (!_uiState.value.isActive) return
         if (_uiState.value.isPlaying) {
-            AppLogger.d("ReaderTTS", "pause at seg=$currentSegIndex")
-            pauseInternal(releaseFocus = true)
+            pause()
         } else {
             AppLogger.d("ReaderTTS", "resume at seg=$currentSegIndex")
             resumeInternal()
         }
+    }
+
+    fun pause() {
+        if (!_uiState.value.isActive || !_uiState.value.isPlaying) return
+        AppLogger.d("ReaderTTS", "pause at seg=$currentSegIndex")
+        pauseInternal(releaseFocus = true)
     }
 
     fun pauseForSwipe() {

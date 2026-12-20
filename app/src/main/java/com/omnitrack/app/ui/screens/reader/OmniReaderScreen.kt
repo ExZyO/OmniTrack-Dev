@@ -190,6 +190,8 @@ fun OmniReaderScreen(
     var showTtsOptions by remember { mutableStateOf(false) }
     var showTtsCharFilters by remember { mutableStateOf(false) }
     var showTtsConfirmDialog by remember { mutableStateOf(false) }
+    var showTtsControls by remember { mutableStateOf(false) }
+    var isTtsScreenLocked by remember { mutableStateOf(false) }
     var pendingTtsAutoContinue by remember { mutableStateOf(false) }
     var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
     var viewerNoteImagePath by remember { mutableStateOf<String?>(null) }
@@ -232,55 +234,6 @@ fun OmniReaderScreen(
     var sessionWordsVisited by remember { mutableIntStateOf(0) }
     var lastChapterSwitchMs by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
-
-    // Step-by-step Back navigation (+ Reading Position Jump History popup when jump points exist)
-    val hasAnyOverlayOpen = viewerNoteImagePath != null ||
-        viewerIllustrationPath != null ||
-        showRsvpOverlay ||
-        showTtsCharFilters ||
-        showTtsConfirmDialog ||
-        showTtsVoicePicker ||
-        showTtsOptions ||
-        editingNoteHighlight != null ||
-        activeSelection != null ||
-        activeNotePopup != null ||
-        activeFootnotePopup != null ||
-        showTopOverflowMenu ||
-        showNameReplacement ||
-        showSearch ||
-        showTypographySheet ||
-        showAutoScrollSheet ||
-        navOverlayInitialTab != null ||
-        showBookInfo ||
-        showOverlay ||
-        activeJumpSession != null
-
-    BackHandler(enabled = hasAnyOverlayOpen || showPositionHistoryPopup || positionHistory.isNotEmpty()) {
-        when {
-            viewerNoteImagePath != null -> viewerNoteImagePath = null
-            viewerIllustrationPath != null -> viewerIllustrationPath = null
-            showRsvpOverlay -> showRsvpOverlay = false
-            showTtsCharFilters -> showTtsCharFilters = false
-            showTtsConfirmDialog -> showTtsConfirmDialog = false
-            showTtsVoicePicker -> showTtsVoicePicker = false
-            showTtsOptions -> showTtsOptions = false
-            editingNoteHighlight != null -> editingNoteHighlight = null
-            activeSelection != null -> activeSelection = null
-            activeNotePopup != null -> activeNotePopup = null
-            activeFootnotePopup != null -> activeFootnotePopup = null
-            showTopOverflowMenu -> showTopOverflowMenu = false
-            showNameReplacement -> showNameReplacement = false
-            showSearch -> showSearch = false
-            showTypographySheet -> showTypographySheet = false
-            showAutoScrollSheet -> showAutoScrollSheet = false
-            navOverlayInitialTab != null -> navOverlayInitialTab = null
-            showBookInfo -> showBookInfo = false
-            showOverlay -> showOverlay = false
-            activeJumpSession != null -> activeJumpSession = null
-            showPositionHistoryPopup -> showPositionHistoryPopup = false
-            positionHistory.isNotEmpty() -> showPositionHistoryPopup = true
-        }
-    }
 
     val customFontFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -897,6 +850,72 @@ fun OmniReaderScreen(
         onDispose { ttsController.release() }
     }
     val ttsState by ttsController.uiState.collectAsState()
+    LaunchedEffect(ttsState.isActive) {
+        if (!ttsState.isActive) {
+            showTtsControls = false
+            isTtsScreenLocked = false
+        }
+    }
+
+    // Unified Back navigation: overlays -> lock toast -> 2-step Read Aloud pause/stop -> reader history
+    val hasAnyOverlayOpen = viewerNoteImagePath != null ||
+        viewerIllustrationPath != null ||
+        showRsvpOverlay ||
+        showTtsCharFilters ||
+        showTtsConfirmDialog ||
+        showTtsVoicePicker ||
+        showTtsOptions ||
+        editingNoteHighlight != null ||
+        activeSelection != null ||
+        activeNotePopup != null ||
+        activeFootnotePopup != null ||
+        showTopOverflowMenu ||
+        showNameReplacement ||
+        showSearch ||
+        showTypographySheet ||
+        showAutoScrollSheet ||
+        navOverlayInitialTab != null ||
+        showBookInfo ||
+        showOverlay ||
+        activeJumpSession != null
+
+    BackHandler(enabled = hasAnyOverlayOpen || ttsState.isActive || isTtsScreenLocked || showPositionHistoryPopup || positionHistory.isNotEmpty()) {
+        when {
+            viewerNoteImagePath != null -> viewerNoteImagePath = null
+            viewerIllustrationPath != null -> viewerIllustrationPath = null
+            showRsvpOverlay -> showRsvpOverlay = false
+            showTtsCharFilters -> showTtsCharFilters = false
+            showTtsConfirmDialog -> showTtsConfirmDialog = false
+            showTtsVoicePicker -> showTtsVoicePicker = false
+            showTtsOptions -> showTtsOptions = false
+            editingNoteHighlight != null -> editingNoteHighlight = null
+            activeSelection != null -> activeSelection = null
+            activeNotePopup != null -> activeNotePopup = null
+            activeFootnotePopup != null -> activeFootnotePopup = null
+            showTopOverflowMenu -> showTopOverflowMenu = false
+            showNameReplacement -> showNameReplacement = false
+            showSearch -> showSearch = false
+            showTypographySheet -> showTypographySheet = false
+            showAutoScrollSheet -> showAutoScrollSheet = false
+            navOverlayInitialTab != null -> navOverlayInitialTab = null
+            showBookInfo -> showBookInfo = false
+            isTtsScreenLocked -> Toast.makeText(context, "Screen locked — tap Unlock", Toast.LENGTH_SHORT).show()
+            ttsState.isActive && ttsState.isPlaying -> {
+                ttsController.pause()
+                showTtsControls = true
+                Toast.makeText(context, "Read Aloud paused — press Back again to stop", Toast.LENGTH_SHORT).show()
+            }
+            ttsState.isActive && !ttsState.isPlaying -> {
+                ttsController.stop()
+                showTtsControls = false
+                isTtsScreenLocked = false
+            }
+            showOverlay -> showOverlay = false
+            activeJumpSession != null -> activeJumpSession = null
+            showPositionHistoryPopup -> showPositionHistoryPopup = false
+            positionHistory.isNotEmpty() -> showPositionHistoryPopup = true
+        }
+    }
     LaunchedEffect(currentChapter, compiledReplaceRules, compiledTtsFilters) {
         val ch = currentChapter ?: return@LaunchedEffect
         val autoCont = pendingTtsAutoContinue
@@ -945,6 +964,9 @@ fun OmniReaderScreen(
     val latestSession by rememberUpdatedState(session)
     val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
     val latestSelection by rememberUpdatedState(activeSelection)
+    val latestTtsActive by rememberUpdatedState(ttsState.isActive)
+    val latestTtsLocked by rememberUpdatedState(isTtsScreenLocked)
+    val latestTtsController by rememberUpdatedState(ttsController)
 
     val boundaryPullRef = remember { BoundaryPullRef() }
     var gestureStartedAtBottom by remember { mutableStateOf(false) }
@@ -1009,7 +1031,7 @@ fun OmniReaderScreen(
     val chapterSwitchNestedScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || latestSelection != null) {
+                if (source != NestedScrollSource.UserInput || latestSelection != null || latestTtsActive) {
                     return Offset.Zero
                 }
                 val s = latestSession ?: return Offset.Zero
@@ -1244,11 +1266,18 @@ fun OmniReaderScreen(
                                 var lockMode = 0 // 0=undecided, 1=horizontal_chapter, 2=vertical_passthrough
                                 var dragX = 0f
                                 var crossedSwipeThreshold = false
+                                val stepThresholdPx = with(densityLocal) { 44.dp.toPx() }
+                                var lastStepY = firstDown.position.y
+                                var steppedTts = false
                                 velocityTracker.resetTracking()
                                 velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
 
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (latestTtsLocked) {
+                                        if (event.changes.none { it.pressed }) break
+                                        continue
+                                    }
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.size > maxPointers) maxPointers = pressed.size
 
@@ -1275,6 +1304,24 @@ fun OmniReaderScreen(
                                                 liveReaderSettings = latestSettings.copy(fontSizeSp = curSize.toFloat())
                                             }
                                             event.changes.forEach { it.consume() }
+                                        }
+                                    } else if (latestTtsActive && maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null) {
+                                        val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
+                                        if (change.changedToUpIgnoreConsumed()) {
+                                            if (steppedTts) change.consume()
+                                            break
+                                        }
+                                        val deltaY = change.position.y - lastStepY
+                                        if (abs(deltaY) >= stepThresholdPx) {
+                                            change.consume()
+                                            steppedTts = true
+                                            if (deltaY < 0f) {
+                                                latestTtsController.nextSentence()
+                                            } else {
+                                                latestTtsController.prevSentence()
+                                            }
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastStepY = change.position.y
                                         }
                                     } else if (maxPointers == 1 && !gestureBlockedBySelection && latestSelection == null && latestSettings.chapterSwipeToSwitch) {
                                         val change = event.changes.firstOrNull { it.id == firstDown.id } ?: break
@@ -1399,6 +1446,7 @@ fun OmniReaderScreen(
                     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                         LazyColumn(
                             state = listState,
+                            userScrollEnabled = !ttsState.isActive,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -1408,7 +1456,7 @@ fun OmniReaderScreen(
                                 .statusBarsPadding()
                                 .padding(
                                     bottom = when {
-                                        ttsState.isActive && !showOverlay -> 216.dp
+                                        ttsState.isActive && showTtsControls && !isTtsScreenLocked -> 216.dp
                                         activeJumpSession != null -> 86.dp
                                         else -> 34.dp
                                     }
@@ -1474,7 +1522,19 @@ fun OmniReaderScreen(
                                         compactPrevImage = isImg && prevIsImg,
                                         compactNextImage = isImg && nextIsImg,
                                         onToggleOverlayOrStopScroll = {
-                                            if (isAutoScrolling) isAutoScrolling = false else showOverlay = !showOverlay
+                                            when {
+                                                isTtsScreenLocked -> Unit
+                                                ttsState.isActive -> {
+                                                    if (!showTtsControls) {
+                                                        if (ttsState.isPlaying) ttsController.pause()
+                                                        showTtsControls = true
+                                                    } else {
+                                                        showTtsControls = false
+                                                    }
+                                                }
+                                                isAutoScrolling -> isAutoScrolling = false
+                                                else -> showOverlay = !showOverlay
+                                            }
                                         },
                                         onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
                                         onTapHighlight = { hl, paraText, anchor ->
@@ -1629,7 +1689,7 @@ fun OmniReaderScreen(
                     val chMinsLeft = max(1, ((activeChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
                     val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
 
-                    if (!ttsState.isActive) {
+                    if (!(ttsState.isActive && showTtsControls) && !isTtsScreenLocked) {
                         ReaderBottomStatusFooter(
                             chapterTitle = activeChapter.title,
                             chMinsLeft = chMinsLeft,
@@ -1642,26 +1702,11 @@ fun OmniReaderScreen(
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
-
-                    // Docked Read Aloud Host (extracted to keep OmniReaderScreen under ART's 16k DEX limit)
-                    ReaderTtsDockHost(
-                        ttsController = ttsController,
-                        ttsState = ttsState,
-                        listState = listState,
-                        liveReaderSettings = liveReaderSettings,
-                        showOverlay = showOverlay,
-                        prefManager = prefManager,
-                        scope = scope,
-                        onUpdateLiveSettings = { liveReaderSettings = it },
-                        onOpenVoicePicker = { showTtsVoicePicker = true },
-                        onOpenOptions = { showTtsOptions = true },
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
                 }
 
-                // Top Header Bar
+                // Top Header Bar (never shown while Read Aloud is active)
                 ReaderTopBarOverlay(
-                    visible = showOverlay,
+                    visible = showOverlay && !ttsState.isActive,
                     bookTitle = activeSession.title,
                     keepScreenAwake = liveReaderSettings.keepScreenAwake,
                     showOverflowMenu = showTopOverflowMenu,
@@ -1680,9 +1725,9 @@ fun OmniReaderScreen(
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
-                // Edge-to-Edge Bottom Controls
+                // Edge-to-Edge Bottom Controls (never shown while Read Aloud is active)
                 ReaderBottomControlsOverlay(
-                    visible = showOverlay,
+                    visible = showOverlay && !ttsState.isActive,
                     overallProgressFraction = overallProgressFraction,
                     chapters = activeSession.chapters,
                     currentChapterIndex = currentChapterIndex,
@@ -1721,6 +1766,8 @@ fun OmniReaderScreen(
                     onOpenSearch = { showOverlay = false; searchInitialQuery = ""; showSearch = true },
                     onSpeak = {
                         showOverlay = false
+                        showTtsControls = false
+                        isTtsScreenLocked = false
                         isAutoScrolling = false
                         if (liveReaderSettings.ttsConfirmBeforeSpeak) {
                             showTtsConfirmDialog = true
@@ -1748,6 +1795,31 @@ fun OmniReaderScreen(
                     onOpenBookmarks = { showOverlay = false; navOverlayInitialTab = 1 },
                     onOpenContents = { showOverlay = false; navOverlayInitialTab = 0 },
                     modifier = Modifier.align(Alignment.BottomCenter)
+                )
+
+                // Docked Read Aloud Host & Screen Lock Overlay (outside canvas gesture box so sliders never trigger swipe-step, and lock absorbs all touches!)
+                ReaderTtsDockHost(
+                    ttsController = ttsController,
+                    ttsState = ttsState,
+                    listState = listState,
+                    liveReaderSettings = liveReaderSettings,
+                    showTtsControls = showTtsControls,
+                    isScreenLocked = isTtsScreenLocked,
+                    prefManager = prefManager,
+                    scope = scope,
+                    onUpdateLiveSettings = { liveReaderSettings = it },
+                    onOpenVoicePicker = { showTtsVoicePicker = true },
+                    onOpenOptions = { showTtsOptions = true },
+                    onLockScreen = {
+                        isTtsScreenLocked = true
+                        showTtsControls = false
+                    },
+                    onUnlockScreen = { isTtsScreenLocked = false },
+                    onStopCleanup = {
+                        showTtsControls = false
+                        isTtsScreenLocked = false
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // Extracted Overlays Host (keeps OmniReaderScreen well below ART's 16,384 DEX instruction limit!)
@@ -1972,6 +2044,9 @@ fun OmniReaderScreen(
                     showTtsConfirmDialog = showTtsConfirmDialog,
                     onShowTtsConfirmDialogChange = { showTtsConfirmDialog = it },
                     onConfirmStartTts = {
+                        showOverlay = false
+                        showTtsControls = false
+                        isTtsScreenLocked = false
                         ttsController.startFromBlock(
                             blocks = blocks,
                             startBlockIndex = listState.firstVisibleItemIndex,

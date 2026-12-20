@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Focused Read Aloud Controls, Swipe-to-Step & Screen Lock:**
+  - Free page scrolling is now paused while Read Aloud is active so you never lose your place: swiping up or down moves Read Aloud forward or back sentence by sentence while the page follows along automatically. Free scrolling returns as soon as you tap **Stop**.
+  - Added a **Lock** icon in the top strip of the Read Aloud bar. While locked, all page taps, swipes, and long-presses are blocked behind an unobtrusive **Unlock** button at the bottom of the screen so accidental touches never interrupt listening.
+  - Tapping the page while listening pauses Read Aloud and brings up the Read Aloud bar; tapping the page again hides it so the text stays distraction-free. Regular reader top and bottom menus now only appear after Read Aloud is completely stopped.
+  - Press **Back** once while listening to pause and show the Read Aloud bar, and press **Back** a second time while paused to stop Read Aloud completely (pressing **Back** while screen-locked simply reminds you to tap **Unlock**).
 - **Much Faster, Buffer-Free Read Aloud:**
   - Switched the default built-in voice to **Andrew (US)** (the exact same Andrew voice on the fast standard server, responding in ~1 second instead of dropping/stalling on the Multilingual server) and kept **Andrew Multilingual** pinned right in your Favorites for 1-tap switching. Existing installs automatically migrate once — any voice you pick manually afterward is always kept.
   - Added dedicated fast retries and a longer timeout for Multilingual voices (plus 4-way parallel lookahead buffering) so **Andrew Multilingual** stays as smooth and reliable as the server allows, with a subtle `"Slower server"` note next to Multilingual voices in the picker.
@@ -34,6 +39,11 @@
 
 ## Technical Details
 
+- **Read Aloud Scroll Lock, Swipe-to-Step, Screen Lock & 2-Step Back (`ReaderTtsController`, `ReaderTtsOverlayDock`, `OmniReaderScreen`):**
+  - Added public `ReaderTtsController.pause()` wrapping `pauseInternal(releaseFocus = true)`.
+  - Replaced `collectIsDraggedAsState()` swipe pause/resume in `ReaderTtsDockHost` with `userScrollEnabled = !ttsState.isActive` on `LazyColumn`, disabled `chapterSwitchNestedScroll` and horizontal chapter swipe during active TTS, and routed single-finger vertical drags (44dp step threshold) in the canvas `pointerInput` directly to `nextSentence()` / `prevSentence()` with haptic feedback.
+  - Added `onLockScreen` padlock button (`Icons.Filled.LockOpen`) in the `ReaderTtsOverlayDock` top strip and moved `ReaderTtsDockHost` outside the canvas gesture `Box` so dock sliders never trigger swipe-stepping and the locked full-screen touch absorber (`pointerInput` consuming all events beneath a bottom-center `Unlock` button) blocks every page gesture cleanly.
+  - Added `showTtsControls` and `isTtsScreenLocked` state in `OmniReaderScreen`, updated page-tap handling to pause/toggle the TTS dock only, guarded `ReaderTopBarOverlay` and `ReaderBottomControlsOverlay` with `!ttsState.isActive`, and relocated the unified `BackHandler` below `ttsState` with lock reminder and 2-step pause-then-stop handling.
 - **Read Aloud Buffering, Underrun & JIT Fixes (`PreferenceManager`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsController`, `ReaderTtsScreens`, `ReaderTtsOverlayDock`, `ReaderJumpNavigatorBar`, `OmniReaderScreen`):**
   - Changed default Edge-TTS voice from `en-US-AndrewMultilingualNeural` to `en-US-AndrewNeural` (`Andrew (US)`, ~1.0s reliable response) with a one-time `ttsVoiceMigratedV2` migration in `PreferenceManager.readerThemeSettings`, keeping `en-US-AndrewMultilingualNeural` pinned in `ttsFavoriteVoices` and labeled `" · Slower server"` in `ReaderTtsScreens`.
   - Replaced sequential prefetch + duplicate consumer fetch in `ReaderTtsController.beginEdgePlayback` with deduplicated `inFlightChunks: ConcurrentHashMap<Int, Deferred<DecodedEdgeChunk?>>`, `Semaphore(4)` true 4-way parallel fetching, and a 6-chunk lookahead window (`Buffered x/6`).

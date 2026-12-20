@@ -4,13 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,8 +81,9 @@ fun openAndroidTtsSettings(context: Context) {
 }
 
 /**
- * Hosts Read Aloud side-effects (auto-scroll, drag-to-pause/resume, debounced slider persistence)
- * outside `OmniReaderScreen` so the main reader stays well below ART's 16,384 DEX instruction limit.
+ * Hosts Read Aloud side-effects (auto-scroll, debounced slider persistence), the bottom dock,
+ * and the optional screen-lock touch absorber outside `OmniReaderScreen` so the main reader
+ * stays well below ART's 16,384 DEX instruction limit.
  */
 @Composable
 fun ReaderTtsDockHost(
@@ -86,12 +91,16 @@ fun ReaderTtsDockHost(
     ttsState: ReaderTtsUiState,
     listState: LazyListState,
     liveReaderSettings: ReaderThemeSettings,
-    showOverlay: Boolean,
+    showTtsControls: Boolean,
+    isScreenLocked: Boolean,
     prefManager: PreferenceManager,
     scope: CoroutineScope,
     onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
     onOpenVoicePicker: () -> Unit,
     onOpenOptions: () -> Unit,
+    onLockScreen: () -> Unit,
+    onUnlockScreen: () -> Unit,
+    onStopCleanup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -101,71 +110,114 @@ fun ReaderTtsDockHost(
         ttsController.updateSettings(liveReaderSettings)
     }
 
-    LaunchedEffect(ttsState.isActive, ttsState.currentSegment?.blockIndex, ttsState.currentSegment?.index) {
+    LaunchedEffect(
+        ttsState.isActive,
+        ttsState.currentSegment?.blockIndex,
+        ttsState.currentSegment?.index,
+        showTtsControls
+    ) {
         if (!ttsState.isActive) return@LaunchedEffect
         val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height
+        val bottomMargin = if (showTtsControls && !isScreenLocked) 220 else 90
         val targetInfo = visible.firstOrNull { it.index == blkIdx }
         val comfortablyVisible = targetInfo != null &&
             targetInfo.offset >= 0 &&
-            (targetInfo.offset + minOf(targetInfo.size, viewportH / 3)) < (viewportH - 220).coerceAtLeast(180)
+            (targetInfo.offset + minOf(targetInfo.size, viewportH / 3)) < (viewportH - bottomMargin).coerceAtLeast(180)
         if (!comfortablyVisible) {
             runCatching { listState.animateScrollToItem(blkIdx, 0) }
         }
     }
 
-    val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(isUserDraggingList) {
-        if (ttsState.isActive && liveReaderSettings.ttsSwipePauseResume) {
-            if (isUserDraggingList) {
-                ttsController.pauseForSwipe()
-            } else {
-                ttsController.resumeAfterSwipe(listState.firstVisibleItemIndex)
+    if (ttsState.isActive && isScreenLocked) {
+        Box(modifier = modifier.fillMaxSize()) {
+            // Absorb all taps, swipes, pinches, and long-presses across the reader
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+            )
+            // Bottom-center Unlock control sitting above the touch absorber
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xDD101012))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onUnlockScreen)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "Unlock screen",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Unlock",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
-    }
-
-    if (ttsState.isActive && !showOverlay) {
-        ReaderTtsOverlayDock(
-            ttsState = ttsState,
-            settings = liveReaderSettings,
-            onVolumeChange = { v ->
-                val next = liveReaderSettings.copy(ttsVolume = v)
-                onUpdateLiveSettings(next)
-                ttsController.updateSettings(next)
-                ttsSettingsSaveJob?.cancel()
-                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
-            },
-            onPitchChange = { p ->
-                val next = liveReaderSettings.copy(ttsPitch = p)
-                onUpdateLiveSettings(next)
-                ttsController.updateSettings(next)
-                ttsSettingsSaveJob?.cancel()
-                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
-            },
-            onSpeedChange = { sp ->
-                val next = liveReaderSettings.copy(ttsSpeed = sp)
-                onUpdateLiveSettings(next)
-                ttsController.updateSettings(next)
-                ttsSettingsSaveJob?.cancel()
-                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
-            },
-            onStop = { ttsController.stop() },
-            onPrevPage = { ttsController.prevPage(listState.firstVisibleItemIndex) },
-            onPrevSentence = { ttsController.prevSentence() },
-            onPlayOrPause = { ttsController.playOrPause() },
-            onNextSentence = { ttsController.nextSentence() },
-            onNextPage = {
-                val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
-                    ?: listState.firstVisibleItemIndex
-                ttsController.nextPage(lastVis)
-            },
-            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
-            onOpenVoicePicker = onOpenVoicePicker,
-            onOpenOptions = onOpenOptions,
-            modifier = modifier
-        )
+    } else if (ttsState.isActive && showTtsControls) {
+        Box(modifier = modifier.fillMaxSize()) {
+            ReaderTtsOverlayDock(
+                ttsState = ttsState,
+                settings = liveReaderSettings,
+                onVolumeChange = { v ->
+                    val next = liveReaderSettings.copy(ttsVolume = v)
+                    onUpdateLiveSettings(next)
+                    ttsController.updateSettings(next)
+                    ttsSettingsSaveJob?.cancel()
+                    ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                },
+                onPitchChange = { p ->
+                    val next = liveReaderSettings.copy(ttsPitch = p)
+                    onUpdateLiveSettings(next)
+                    ttsController.updateSettings(next)
+                    ttsSettingsSaveJob?.cancel()
+                    ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                },
+                onSpeedChange = { sp ->
+                    val next = liveReaderSettings.copy(ttsSpeed = sp)
+                    onUpdateLiveSettings(next)
+                    ttsController.updateSettings(next)
+                    ttsSettingsSaveJob?.cancel()
+                    ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                },
+                onStop = {
+                    ttsController.stop()
+                    onStopCleanup()
+                },
+                onPrevPage = { ttsController.prevPage(listState.firstVisibleItemIndex) },
+                onPrevSentence = { ttsController.prevSentence() },
+                onPlayOrPause = { ttsController.playOrPause() },
+                onNextSentence = { ttsController.nextSentence() },
+                onNextPage = {
+                    val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                        ?: listState.firstVisibleItemIndex
+                    ttsController.nextPage(lastVis)
+                },
+                onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+                onOpenVoicePicker = onOpenVoicePicker,
+                onOpenOptions = onOpenOptions,
+                onLockScreen = onLockScreen,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
     }
 }
 
@@ -191,6 +243,7 @@ fun ReaderTtsOverlayDock(
     onOpenSystemTtsSettings: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onOpenOptions: () -> Unit,
+    onLockScreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val engineLabel = if (settings.ttsEngine == "SYSTEM") {
@@ -261,15 +314,29 @@ fun ReaderTtsOverlayDock(
                     modifier = Modifier.size(16.dp)
                 )
             }
-            if (statusBadge.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = statusBadge,
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (statusBadge.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = statusBadge,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = onLockScreen,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LockOpen,
+                        contentDescription = "Lock screen",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
