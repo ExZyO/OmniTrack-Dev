@@ -221,19 +221,71 @@ object ReaderTtsSegmenter {
         return (currentSegIdx + 5).coerceAtMost(segments.lastIndex)
     }
 
+    private fun normalizeChar1to1(c: Char): Char = when (c) {
+        '\u2019', '\u2018', '\u02BC' -> '\''
+        '\u201C', '\u201D' -> '"'
+        '\u00A0' -> ' '
+        else -> c.lowercaseChar()
+    }
+
+    private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit()
+
+    private fun findWordBoundaryMatch(
+        normHaystack: String,
+        normNeedle: String,
+        startIdx: Int,
+        endExclusive: Int
+    ): Int {
+        val maxStart = (endExclusive - normNeedle.length).coerceAtMost(normHaystack.length - normNeedle.length)
+        var i = startIdx.coerceAtLeast(0)
+        while (i <= maxStart) {
+            val found = normHaystack.indexOf(normNeedle, startIndex = i)
+            if (found < 0 || found > maxStart) return -1
+            val matchEnd = found + normNeedle.length
+            val leftOk = found == 0 || !isWordChar(normHaystack[found - 1])
+            val rightOk = matchEnd >= normHaystack.length || !isWordChar(normHaystack[matchEnd])
+            if (leftOk && rightOk) return found
+            i = found + 1
+        }
+        return -1
+    }
+
+    /**
+     * Forward-only, word-boundary-safe word matcher for Read Aloud highlights.
+     * - Normalizes curly quotes/apostrophes & NBSP 1:1 (exact UTF-16 offset parity).
+     * - Strips leading/trailing punctuation from `wordText`.
+     * - Treats any non-alphanumeric char as a boundary (`"well"` matches `"well-known"`, `"in"` never matches `"think"`).
+     * - Never rewinds to index `0`: returns `null` when unmatched so `wordCursor` stays put and the next word recovers.
+     */
     fun matchWordRangeInSegment(
         segmentDisplayText: String,
         wordText: String,
         searchFrom: Int
     ): IntRange? {
-        val needle = wordText.trim()
-        if (needle.isEmpty() || segmentDisplayText.isEmpty()) return null
-        val safeFrom = searchFrom.coerceIn(0, segmentDisplayText.length)
-        val idx = segmentDisplayText.indexOf(needle, startIndex = safeFrom, ignoreCase = true)
+        if (wordText.isBlank() || segmentDisplayText.isEmpty()) return null
+        var ns = 0
+        var ne = wordText.length
+        while (ns < ne && !isWordChar(wordText[ns])) ns++
+        while (ne > ns && !isWordChar(wordText[ne - 1])) ne--
+        val trimmedRaw = if (ne > ns) wordText.substring(ns, ne) else wordText.trim()
+        if (trimmedRaw.isEmpty()) return null
+
+        val normNeedle = buildString(trimmedRaw.length) {
+            for (c in trimmedRaw) append(normalizeChar1to1(c))
+        }
+        if (normNeedle.isEmpty() || normNeedle.length > segmentDisplayText.length) return null
+
+        val normHaystack = buildString(segmentDisplayText.length) {
+            for (c in segmentDisplayText) append(normalizeChar1to1(c))
+        }
+        val safeFrom = searchFrom.coerceIn(0, normHaystack.length)
+        val tightEnd = (safeFrom + maxOf(normNeedle.length * 4, 48)).coerceAtMost(normHaystack.length)
+
+        val idx = findWordBoundaryMatch(normHaystack, normNeedle, safeFrom, tightEnd)
             .takeIf { it >= 0 }
-            ?: segmentDisplayText.indexOf(needle, startIndex = 0, ignoreCase = true)
+            ?: findWordBoundaryMatch(normHaystack, normNeedle, safeFrom, normHaystack.length)
         return if (idx >= 0) {
-            idx until (idx + needle.length).coerceAtMost(segmentDisplayText.length)
+            idx until (idx + normNeedle.length).coerceAtMost(segmentDisplayText.length)
         } else null
     }
 }

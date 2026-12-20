@@ -2,6 +2,7 @@ package com.omnitrack.app.data.reader.tts
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaDataSource
@@ -23,6 +24,83 @@ data class TrimmedPcmResult(
     val samples: ShortArray,
     val leadingTrimmedMs: Long
 )
+
+data class QueuedTtsTimelineEntry(
+    val segIndex: Int,
+    val startFrame: Long,
+    val endAudioFrame: Long,
+    val endWithSilenceFrame: Long,
+    val sampleRate: Int,
+    val leadingTrimmedMs: Long,
+    val wordTimings: List<TtsWordTiming>
+)
+
+data class TtsTimelineSnapshot(
+    val entry: QueuedTtsTimelineEntry,
+    val activeWordIndex: Int
+)
+
+/**
+ * Pure JVM-testable math for frame-accurate Read Aloud word & sentence synchronization.
+ */
+object TtsTimelineMath {
+
+    /**
+     * Converts an untrimmed MP3 `WordBoundary` timestamp into trimmed-PCM elapsed time.
+     * Example: 500ms dead-air trimmed + word originally at 520ms => plays at 20ms in trimmed PCM.
+     */
+    fun effectiveWordMs(timingOffsetMs: Long, leadingTrimmedMs: Long): Long {
+        return (timingOffsetMs - leadingTrimmedMs).coerceAtLeast(0L)
+    }
+
+    /**
+     * Resolves the currently audible entry and active word index from a queued timeline.
+     * Uses `0L` ms lead bias so highlights stay locked to actual acoustic output.
+     */
+    fun resolveSnapshot(
+        entries: List<QueuedTtsTimelineEntry>,
+        audibleFrame: Long
+    ): TtsTimelineSnapshot? {
+        if (entries.isEmpty()) return null
+        val activeEntry = entries.lastOrNull { audibleFrame >= it.startFrame } ?: return null
+        val playedFrames = (audibleFrame - activeEntry.startFrame).coerceAtLeast(0L)
+        val sr = activeEntry.sampleRate.coerceAtLeast(8000)
+        val elapsedMs = (playedFrames * 1000L) / sr
+        var wordIdx = -1
+        for (i in activeEntry.wordTimings.indices) {
+            val wordMs = effectiveWordMs(activeEntry.wordTimings[i].offsetMs, activeEntry.leadingTrimmedMs)
+            if (wordMs <= elapsedMs) {
+                wordIdx = i
+            } else {
+                break
+            }
+        }
+        return TtsTimelineSnapshot(activeEntry, wordIdx)
+    }
+
+    /**
+     * Smoothly interpolates `AudioTrack.getTimestamp()` with `System.nanoTime()`, falling back to
+     * `playbackHeadPosition` when the HAL timestamp isn't locked yet, and clamping monotonically.
+     */
+    fun interpolateAudibleFrame(
+        hasTimestamp: Boolean,
+        tsFramePosition: Long,
+        tsNanoTime: Long,
+        nowNanoTime: Long,
+        sampleRate: Int,
+        fallbackHeadFrame: Long,
+        lastMonotonicFrame: Long
+    ): Long {
+        val rawFrame = if (hasTimestamp && tsNanoTime > 0L && sampleRate > 0) {
+            val deltaNs = (nowNanoTime - tsNanoTime).coerceIn(0L, 500_000_000L)
+            val interpFrames = (deltaNs * sampleRate.toLong()) / 1_000_000_000L
+            tsFramePosition + interpFrames
+        } else {
+            fallbackHeadFrame
+        }
+        return maxOf(rawFrame, lastMonotonicFrame)
+    }
+}
 
 /**
  * Zero-gap PCM decoding, leading/trailing dead-air silence trimming, and persistent
@@ -194,6 +272,9 @@ class PcmAudioPlayer {
     private var currentSampleRate = 0
     private var currentChannels = 0
     private var currentVolume = 1f
+    private var expectedNextChunkStartFrame = 0L
+    private var lastMonotonicAudibleFrame = 0L
+    private val audioTimestamp = AudioTimestamp()
 
     private fun ensureTrack(sampleRate: Int, channels: Int): AudioTrack? = synchronized(lock) {
         val existing = track
@@ -206,6 +287,8 @@ class PcmAudioPlayer {
         }
         runCatching { existing?.stop() }
         runCatching { existing?.release() }
+        expectedNextChunkStartFrame = 0L
+        lastMonotonicAudibleFrame = 0L
 
         val channelMask = if (channels > 1) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
@@ -274,6 +357,9 @@ class PcmAudioPlayer {
             track?.flush()
             track?.play()
         }
+        val head = track?.let { it.playbackHeadPosition.toLong() and 0xFFFFFFFFL } ?: 0L
+        expectedNextChunkStartFrame = head
+        lastMonotonicAudibleFrame = head
     }
 
     fun release() = synchronized(lock) {
@@ -282,6 +368,140 @@ class PcmAudioPlayer {
         track = null
         currentSampleRate = 0
         currentChannels = 0
+        expectedNextChunkStartFrame = 0L
+        lastMonotonicAudibleFrame = 0L
+    }
+
+    /**
+     * Returns the best estimate of the acoustic frame currently leaving the speaker/Bluetooth sink.
+     * Uses `AudioTrack.getTimestamp()` interpolated with `System.nanoTime()` and clamped
+     * monotonically, falling back to `playbackHeadPosition` until the HAL timestamp locks.
+     */
+    fun getAudibleHeadFrame(): Long = synchronized(lock) {
+        val t = track ?: return@synchronized 0L
+        val fallbackHead = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+        val hasTs = runCatching { t.getTimestamp(audioTimestamp) }.getOrDefault(false)
+        val tsFrame = if (hasTs) audioTimestamp.framePosition.coerceAtLeast(0L) else 0L
+        val tsNano = if (hasTs) audioTimestamp.nanoTime else 0L
+        val result = TtsTimelineMath.interpolateAudibleFrame(
+            hasTimestamp = hasTs,
+            tsFramePosition = tsFrame,
+            tsNanoTime = tsNano,
+            nowNanoTime = System.nanoTime(),
+            sampleRate = currentSampleRate,
+            fallbackHeadFrame = fallbackHead,
+            lastMonotonicFrame = lastMonotonicAudibleFrame
+        )
+        lastMonotonicAudibleFrame = result
+        result
+    }
+
+    /**
+     * Queues a decoded PCM chunk (+ configured silence gap) into the continuous `AudioTrack`
+     * without waiting for drain (0ms hardware gap), returning its exact timeline entry based on
+     * *actually written* frames so mid-chunk cancellations can never skew frame tracking.
+     */
+    fun queueChunkContinuous(
+        segIndex: Int,
+        pcm: ShortArray,
+        sampleRate: Int,
+        channelCount: Int,
+        wordTimings: List<TtsWordTiming>,
+        leadingTrimmedMs: Long,
+        speakingIntervalMs: Int,
+        onChunkStartAssigned: (QueuedTtsTimelineEntry) -> Unit,
+        isPaused: () -> Boolean,
+        isCancelled: () -> Boolean
+    ): QueuedTtsTimelineEntry? {
+        if (pcm.isEmpty() || isCancelled()) return null
+        val audioTrack = ensureTrack(sampleRate, channelCount) ?: return null
+        resume()
+
+        val safeChannels = channelCount.coerceAtLeast(1)
+        val chunkStartFrame = synchronized(lock) {
+            val head = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            val start = maxOf(expectedNextChunkStartFrame, head)
+            expectedNextChunkStartFrame = start
+            start
+        }
+        val estimatedAudioFrames = (pcm.size / safeChannels).toLong()
+        val silenceSamplesCount = ((sampleRate * speakingIntervalMs.coerceIn(0, 2000)) / 1000) * safeChannels
+        val estimatedSilenceFrames = (silenceSamplesCount / safeChannels).toLong()
+        // Publish the timeline entry immediately at startFrame so words/sentences activate right as
+        // playback reaches sample 0 even while longer chunks are still being streamed into the ring buffer.
+        val provisionalEntry = QueuedTtsTimelineEntry(
+            segIndex = segIndex,
+            startFrame = chunkStartFrame,
+            endAudioFrame = chunkStartFrame + estimatedAudioFrames,
+            endWithSilenceFrame = chunkStartFrame + estimatedAudioFrames + estimatedSilenceFrames,
+            sampleRate = sampleRate,
+            leadingTrimmedMs = leadingTrimmedMs,
+            wordTimings = wordTimings
+        )
+        onChunkStartAssigned(provisionalEntry)
+
+        val sliceFrames = ((sampleRate * 40) / 1000).coerceAtLeast(256)
+        val sliceSamples = sliceFrames * safeChannels
+        var offset = 0
+        var writtenAudioSamples = 0L
+
+        while (offset < pcm.size && !isCancelled()) {
+            while (isPaused() && !isCancelled()) {
+                pause()
+                try {
+                    Thread.sleep(25L)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+            if (isCancelled()) return null
+            resume()
+            val toWrite = minOf(sliceSamples, pcm.size - offset)
+            val written = audioTrack.write(pcm, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+            if (written < 0) return null
+            offset += written
+            writtenAudioSamples += written.toLong()
+            synchronized(lock) {
+                expectedNextChunkStartFrame = chunkStartFrame + (writtenAudioSamples / safeChannels)
+            }
+        }
+        if (isCancelled()) return null
+
+        val actualAudioFrames = writtenAudioSamples / safeChannels
+        var writtenSilenceSamples = 0L
+        if (silenceSamplesCount > 0) {
+            val silenceBuf = ShortArray(minOf(sliceSamples, silenceSamplesCount))
+            while (writtenSilenceSamples < silenceSamplesCount && !isCancelled()) {
+                if (isPaused()) {
+                    pause()
+                    try {
+                        Thread.sleep(25L)
+                    } catch (_: InterruptedException) {
+                        return null
+                    }
+                    continue
+                }
+                resume()
+                val batch = minOf(silenceBuf.size, (silenceSamplesCount - writtenSilenceSamples).toInt())
+                val w = audioTrack.write(silenceBuf, 0, batch, AudioTrack.WRITE_BLOCKING)
+                if (w < 0) break
+                writtenSilenceSamples += w.toLong()
+                synchronized(lock) {
+                    expectedNextChunkStartFrame = chunkStartFrame + actualAudioFrames + (writtenSilenceSamples / safeChannels)
+                }
+            }
+        }
+
+        val actualSilenceFrames = writtenSilenceSamples / safeChannels
+        return QueuedTtsTimelineEntry(
+            segIndex = segIndex,
+            startFrame = chunkStartFrame,
+            endAudioFrame = chunkStartFrame + actualAudioFrames,
+            endWithSilenceFrame = chunkStartFrame + actualAudioFrames + actualSilenceFrames,
+            sampleRate = sampleRate,
+            leadingTrimmedMs = leadingTrimmedMs,
+            wordTimings = wordTimings
+        )
     }
 
     fun writeChunkAndTrackWords(

@@ -190,7 +190,10 @@ class ReaderTtsController(
     private var settings: ReaderThemeSettings = ReaderThemeSettings()
 
     @Volatile
-    private var currentSegIndex = 0
+    private var currentSegIndex = 0 // audibleSegIndex — updated ONLY by the 16ms timeline tracker (or explicit seek/start)
+    @Volatile
+    private var writerSegIndex = 0 // internal ring-buffer writer cursor (may lead audibleSegIndex by 0..1 chunk)
+    private val timelineEntries = java.util.concurrent.CopyOnWriteArrayList<QueuedTtsTimelineEntry>()
     private val playbackGeneration = AtomicInteger(0)
     private val fetchGeneration = AtomicInteger(0)
     private val pausedFlag = AtomicBoolean(false)
@@ -215,6 +218,7 @@ class ReaderTtsController(
     private var prosodyDebounceJob: Job? = null
     private var edgePlaybackJob: Job? = null
     private var edgePrefetchJob: Job? = null
+    private var edgeTimelineJob: Job? = null
     private var previewJob: Job? = null
     private val previewGeneration = AtomicInteger(0)
 
@@ -692,6 +696,9 @@ class ReaderTtsController(
         edgePlaybackJob = null
         edgePrefetchJob?.cancel()
         edgePrefetchJob = null
+        edgeTimelineJob?.cancel()
+        edgeTimelineJob = null
+        timelineEntries.clear()
         if (cancelAllFetches) {
             fetchGeneration.incrementAndGet()
             inFlightMp3.values.forEach { it.cancel() }
@@ -718,6 +725,7 @@ class ReaderTtsController(
         val fGen = fetchGeneration.get()
         if (segments.isEmpty()) return
         currentSegIndex = currentSegIndex.coerceIn(0, segments.lastIndex)
+        writerSegIndex = currentSegIndex
         requestAudioFocusIfNeeded()
         acquireWakeLock()
 
@@ -956,7 +964,7 @@ class ReaderTtsController(
             val workerJobs = List(2) { workerId ->
                 launch {
                     while (isActive && playbackGeneration.get() == playGen && fetchGeneration.get() == fGen) {
-                        val playIdx = currentSegIndex
+                        val playIdx = writerSegIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
                         val lens = segmentLengthsArray()
                         val winEnd = ReaderTtsBufferPolicy.computeAheadWindowEnd(playIdx, lens)
                         val prevStart = ReaderTtsBufferPolicy.computePrevWindowStart(playIdx, lens)
@@ -1016,22 +1024,85 @@ class ReaderTtsController(
             workerJobs.forEach { it.join() }
         }
 
-        // Consumer: stream decoded PCM chunks continuously into ONE persistent AudioTrack
+        // 16ms acoustic timeline tracker: owns audible `currentSegIndex` (`uiState.currentSegment`)
+        // AND word-level highlights so buffered-ahead writes never jump sentence/word highlights early.
+        edgeTimelineJob = scope.launch(Dispatchers.IO) {
+            var lastAudibleSeg = -1
+            var lastWordIdx = -1
+            var wordCursor = 0
+            while (isActive && playbackGeneration.get() == playGen) {
+                if (pausedFlag.get()) {
+                    delay(25L)
+                    continue
+                }
+                val audibleFrame = pcmPlayer.getAudibleHeadFrame()
+                val snap = TtsTimelineMath.resolveSnapshot(timelineEntries, audibleFrame)
+                if (snap != null) {
+                    val entry = snap.entry
+                    val seg = segments.getOrNull(entry.segIndex)
+                    if (seg != null) {
+                        if (entry.segIndex != lastAudibleSeg) {
+                            lastAudibleSeg = entry.segIndex
+                            lastWordIdx = -1
+                            wordCursor = 0
+                            currentSegIndex = entry.segIndex
+                            refreshBufferTelemetry(currentSegIndex)
+                            _uiState.value = _uiState.value.copy(
+                                isBuffering = false,
+                                isPlaying = !pausedFlag.get(),
+                                currentSegment = seg,
+                                activeWordStartInBlock = -1,
+                                activeWordEndInBlock = -1,
+                                statusNote = null
+                            )
+                        }
+                        if (snap.activeWordIndex > lastWordIdx && snap.activeWordIndex in entry.wordTimings.indices) {
+                            var resolvedRange: IntRange? = null
+                            // Advance cursor sequentially through any intermediate due words
+                            for (w in (lastWordIdx + 1)..snap.activeWordIndex) {
+                                val timing = entry.wordTimings[w]
+                                val r = ReaderTtsSegmenter.matchWordRangeInSegment(seg.displayText, timing.text, wordCursor)
+                                if (r != null) {
+                                    wordCursor = (r.last + 1).coerceAtMost(seg.displayText.length)
+                                    resolvedRange = r
+                                }
+                            }
+                            lastWordIdx = snap.activeWordIndex
+                            if (resolvedRange != null && playbackGeneration.get() == playGen) {
+                                _uiState.value = _uiState.value.copy(
+                                    activeWordStartInBlock = seg.startOffsetInBlock + resolvedRange.first,
+                                    activeWordEndInBlock = seg.startOffsetInBlock + resolvedRange.last + 1
+                                )
+                            }
+                        }
+                    }
+                    // Prune entries that ended well behind the audible head
+                    val pruneBefore = audibleFrame - entry.sampleRate.toLong()
+                    timelineEntries.removeAll { it.endWithSilenceFrame < pruneBefore }
+                }
+                delay(16L)
+            }
+        }
+
+        // Consumer/writer: stream decoded PCM chunks continuously into ONE persistent AudioTrack
+        // (0ms gap) while `edgeTimelineJob` drives visible sentence & word transitions.
         edgePlaybackJob = scope.launch(Dispatchers.IO) {
             while (isActive && playbackGeneration.get() == playGen) {
-                val idx = currentSegIndex
+                val idx = writerSegIndex
                 val seg = segments.getOrNull(idx) ?: break
                 var chunk = edgePcmCache[idx]
                 if (chunk != null) {
                     AppLogger.d("ReaderTTS", "TTS chunk #$idx PCM cache HIT")
                 } else {
                     AppLogger.d("ReaderTTS", "TTS chunk #$idx PCM cache WAIT")
-                    _uiState.value = _uiState.value.copy(
-                        isBuffering = !edgeMp3Cache.containsKey(idx),
-                        currentSegment = seg,
-                        activeWordStartInBlock = -1,
-                        activeWordEndInBlock = -1
-                    )
+                    if (timelineEntries.none { it.segIndex >= currentSegIndex && it.endWithSilenceFrame > pcmPlayer.getAudibleHeadFrame() }) {
+                        _uiState.value = _uiState.value.copy(
+                            isBuffering = !edgeMp3Cache.containsKey(idx),
+                            currentSegment = seg,
+                            activeWordStartInBlock = -1,
+                            activeWordEndInBlock = -1
+                        )
+                    }
                     chunk = getOrStartDecode(idx, fGen, targetVoice, targetSpeed, targetPitch, isPriority = true).await()
                     if (playbackGeneration.get() != playGen || !isActive) break
                     if (chunk == null) {
@@ -1047,46 +1118,52 @@ class ReaderTtsController(
                 }
 
                 if (playbackGeneration.get() != playGen || !isActive) break
-                var wordCursor = 0
-                refreshBufferTelemetry(idx)
-                _uiState.value = _uiState.value.copy(
-                    isBuffering = false,
-                    isPlaying = !pausedFlag.get(),
-                    currentSegment = seg,
-                    activeWordStartInBlock = -1,
-                    activeWordEndInBlock = -1,
-                    statusNote = null
-                )
+                refreshBufferTelemetry(currentSegIndex)
+                if (timelineEntries.isEmpty()) {
+                    _uiState.value = _uiState.value.copy(
+                        isBuffering = false,
+                        isPlaying = !pausedFlag.get(),
+                        statusNote = null
+                    )
+                }
 
-                val ok = pcmPlayer.writeChunkAndTrackWords(
+                val finalEntry = pcmPlayer.queueChunkContinuous(
+                    segIndex = idx,
                     pcm = chunk.pcm,
                     sampleRate = chunk.sampleRate,
                     channelCount = chunk.channelCount,
                     wordTimings = chunk.wordTimings,
                     leadingTrimmedMs = chunk.leadingTrimmedMs,
                     speakingIntervalMs = settings.ttsSpeakingIntervalMs,
-                    onWordActive = { timing ->
-                        if (playbackGeneration.get() != playGen) return@writeChunkAndTrackWords
-                        val range = ReaderTtsSegmenter.matchWordRangeInSegment(seg.displayText, timing.text, wordCursor)
-                        if (range != null) {
-                            wordCursor = (range.last + 1).coerceAtMost(seg.displayText.length)
-                            _uiState.value = _uiState.value.copy(
-                                activeWordStartInBlock = seg.startOffsetInBlock + range.first,
-                                activeWordEndInBlock = seg.startOffsetInBlock + range.last + 1
-                            )
-                        }
+                    onChunkStartAssigned = { provisional ->
+                        timelineEntries.removeAll { it.segIndex == provisional.segIndex }
+                        timelineEntries.add(provisional)
                     },
                     isPaused = { pausedFlag.get() },
                     isCancelled = { !isActive || playbackGeneration.get() != playGen }
                 )
 
-                if (!ok || playbackGeneration.get() != playGen || !isActive) break
+                if (finalEntry == null || playbackGeneration.get() != playGen || !isActive) break
+                // Replace provisional entry with exact actually-written frame bounds
+                timelineEntries.removeAll { it.segIndex == finalEntry.segIndex }
+                timelineEntries.add(finalEntry)
+
                 if (idx < segments.lastIndex) {
-                    currentSegIndex = idx + 1
+                    writerSegIndex = idx + 1
                     refreshBufferTelemetry(currentSegIndex)
                 } else {
-                    refreshBufferTelemetry(idx)
-                    scope.launch(Dispatchers.Main.immediate) { onChapterFinished() }
+                    // Final chunk of the chapter: wait for the acoustic timeline to finish draining
+                    // before advancing to the next chapter so the last sentence never gets cut off!
+                    while (isActive && playbackGeneration.get() == playGen) {
+                        if (!pausedFlag.get() && pcmPlayer.getAudibleHeadFrame() >= finalEntry.endAudioFrame) {
+                            break
+                        }
+                        delay(25L)
+                    }
+                    if (playbackGeneration.get() == playGen && isActive) {
+                        refreshBufferTelemetry(idx)
+                        scope.launch(Dispatchers.Main.immediate) { onChapterFinished() }
+                    }
                     break
                 }
             }
