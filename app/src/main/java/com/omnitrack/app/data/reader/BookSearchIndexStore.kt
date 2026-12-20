@@ -247,13 +247,13 @@ class BookSearchIndexStore(private val dbFile: File) : AutoCloseable {
             val normalized = ReaderSearchEngine.normalizeForSearch(rawQuery.trim())
             if (normalized.isEmpty()) return null
             val tokens = TOKEN_REGEX.findAll(normalized)
-                .map { it.value }
+                .map { it.value.lowercase(java.util.Locale.ROOT) }
                 .filter { it.length >= 2 }
                 .take(8)
                 .toList()
             if (tokens.isEmpty()) return null
-            // Skip FTS4 if tokens contain non-spacing CJK ideographs (unicode61 doesn't bigram CJK)
-            if (tokens.any { tok -> tok.any { ch -> ch.code in 0x3040..0x9FFF } }) return null
+            // Skip FTS4 if tokens contain CJK/Hangul (unicode61 doesn't bigram CJK/Hangul)
+            if (tokens.any { tok -> tok.any { ch -> ch.code in 0x3040..0x9FFF || ch.code in 0xAC00..0xD7AF } }) return null
             return tokens.joinToString(" ") { "\"$it\"*" }
         }
     }
