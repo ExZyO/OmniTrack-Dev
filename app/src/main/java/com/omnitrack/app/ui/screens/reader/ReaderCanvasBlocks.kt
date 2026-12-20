@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -240,7 +241,7 @@ class ReaderSelectionLayoutRegistry {
     }
 }
 
-private data class ResolvedBlockHighlight(
+internal data class ResolvedBlockHighlight(
     val entity: ReaderHighlightEntity,
     val startOffset: Int,
     val endOffset: Int
@@ -300,21 +301,22 @@ private fun resolveBlockHighlightsForText(
     )
 }
 
-private fun findExactHighlightAt(
+internal fun findExactHighlightAt(
     highlights: List<ResolvedBlockHighlight>,
     rawCharIdx: Int
 ): ResolvedBlockHighlight? {
     if (highlights.isEmpty()) return null
+    // Innermost/shortest first so nested highlights are always independently tappable;
+    // when two spans have identical length, prioritize the one carrying a note/image.
     return highlights
         .filter { rawCharIdx >= it.startOffset && rawCharIdx < it.endOffset }
         .minWithOrNull(
-            compareByDescending<ResolvedBlockHighlight> {
-                !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank()
-            }.thenBy { it.endOffset - it.startOffset }
+            compareBy<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
+                .thenByDescending { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
         )
 }
 
-private fun findHighlightHitAt(
+internal fun findHighlightHitAt(
     highlights: List<ResolvedBlockHighlight>,
     layout: TextLayoutResult,
     tapPos: Offset,
@@ -339,9 +341,8 @@ private fun findHighlightHitAt(
             rawCharIdx in (hl.startOffset - 2)..(hl.endOffset + 2)
         nearStart || nearEnd || nearChar
     }.minWithOrNull(
-        compareByDescending<ResolvedBlockHighlight> {
-            !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank()
-        }.thenBy { it.endOffset - it.startOffset }
+        compareBy<ResolvedBlockHighlight> { it.endOffset - it.startOffset }
+            .thenByDescending { !it.entity.noteText.isNullOrBlank() || !it.entity.imagePath.isNullOrBlank() }
     )
 }
 
@@ -360,6 +361,7 @@ fun ReaderChapterBlockItem(
     blockHighlights: List<ReaderHighlightEntity>,
     bookWideHighlights: List<ReaderHighlightEntity> = emptyList(),
     activeSelection: ActiveInPlaceSelection? = null,
+    selectionProvider: () -> ActiveInPlaceSelection? = { activeSelection },
     selectionRegistry: ReaderSelectionLayoutRegistry? = null,
     activeSearchHighlightQuery: String? = null,
     activeSearchCaseSensitive: Boolean = false,
@@ -367,6 +369,8 @@ fun ReaderChapterBlockItem(
     activeSearchPrimaryRange: IntRange? = null,
     activeTtsSentenceRange: IntRange? = null,
     activeTtsWordRange: IntRange? = null,
+    ttsSentenceRangeProvider: () -> IntRange? = { activeTtsSentenceRange },
+    ttsWordRangeProvider: () -> IntRange? = { activeTtsWordRange },
     ttsHighlightColor: Color = Color(0xFF0E5E5D),
     projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>? = null,
     allBlocks: List<EpubBlock> = emptyList(),
@@ -396,23 +400,13 @@ fun ReaderChapterBlockItem(
             val resolvedHeadingHighlights = remember(headingText, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
                 resolveBlockHighlightsForText(headingText, blockHighlights, projectedBlockHighlights, bookWideHighlights)
             }
-            val headingSelection = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
-            val headingSelStart = headingSelection?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
-            val headingSelEnd = headingSelection?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else headingText.length } ?: 0
             val headingAnnotated = remember(
                 headingText,
                 block.spans,
-                resolvedHeadingHighlights,
-                headingSelection,
-                headingSelStart,
-                headingSelEnd,
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
-                activeSearchPrimaryRange,
-                activeTtsSentenceRange,
-                activeTtsWordRange,
-                ttsHighlightColor
+                activeSearchPrimaryRange
             ) {
                 buildAnnotatedString {
                     append(headingText)
@@ -426,26 +420,6 @@ fun ReaderChapterBlockItem(
                                 end = e
                             )
                             addStringAnnotation("EPUB_LINK", sp.linkHref!!, s, e)
-                        }
-                    }
-                    resolvedHeadingHighlights.forEach { hl ->
-                        val s = hl.startOffset.coerceIn(0, headingText.length)
-                        val e = hl.endOffset.coerceIn(s, headingText.length)
-                        if (e > s) {
-                            val hlColor = Color(hl.entity.colorArgb)
-                            val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
-                            val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
-                            val spanStyle = when {
-                                style == "UNDERLINE" || style == "WAVY" ->
-                                    SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor)
-                                style == "STRIKE" ->
-                                    SpanStyle(textDecoration = TextDecoration.LineThrough, color = hlColor)
-                                hasNote ->
-                                    SpanStyle(background = hlColor.copy(alpha = 0.42f), textDecoration = TextDecoration.Underline)
-                                else ->
-                                    SpanStyle(background = hlColor.copy(alpha = 0.44f))
-                            }
-                            addStyle(spanStyle, s, e)
                         }
                     }
                     val sq = activeSearchHighlightQuery?.trim().orEmpty()
@@ -476,40 +450,13 @@ fun ReaderChapterBlockItem(
                             }
                         }
                     }
-                    if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
-                        val ts = activeTtsSentenceRange.first.coerceIn(0, headingText.length)
-                        val te = (activeTtsSentenceRange.last + 1).coerceIn(ts, headingText.length)
-                        if (te > ts) {
-                            addStyle(SpanStyle(background = ttsHighlightColor), ts, te)
-                        }
-                    }
-                    if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
-                        val ws = activeTtsWordRange.first.coerceIn(0, headingText.length)
-                        val we = (activeTtsWordRange.last + 1).coerceIn(ws, headingText.length)
-                        if (we > ws) {
-                            addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), ws, we)
-                        }
-                    }
-                    if (headingSelection != null) {
-                        val s = headingSelStart.coerceIn(0, headingText.length)
-                        val e = headingSelEnd.coerceIn(s, headingText.length)
-                        if (e > s) {
-                            val selColor = Color(headingSelection.colorArgb)
-                            val selStyle = if (headingSelection.style == "SOLID") "HIGHLIGHT" else headingSelection.style
-                            val spanStyle = when (selStyle) {
-                                "UNDERLINE" -> SpanStyle(textDecoration = TextDecoration.Underline, color = selColor, background = selColor.copy(alpha = 0.14f))
-                                "WAVY" -> SpanStyle(color = selColor, background = selColor.copy(alpha = 0.12f))
-                                "STRIKE" -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = selColor, background = selColor.copy(alpha = 0.14f))
-                                else -> SpanStyle(background = selColor.copy(alpha = 0.78f), color = Color.White)
-                            }
-                            addStyle(spanStyle, s, e)
-                        }
-                    }
                 }
             }
             var headingLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             var headingRootPos by remember { mutableStateOf(Offset.Zero) }
-            val latestHeadingSelection by rememberUpdatedState(activeSelection)
+            val latestHeadingSelectionProvider by rememberUpdatedState(selectionProvider)
+            val latestHeadingTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
+            val latestHeadingTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
             val latestHeadingHighlights by rememberUpdatedState(resolvedHeadingHighlights)
             val latestHeadingOnTapHl by rememberUpdatedState(onTapHighlight)
             val latestHeadingOnSelectHl by rememberUpdatedState(onSelectExistingHighlight)
@@ -566,26 +513,24 @@ fun ReaderChapterBlockItem(
                     }
                     .drawBehind {
                         val layout = headingLayout ?: return@drawBehind
-                        val len = headingAnnotated.length
-                        if (len <= 0) return@drawBehind
-                        resolvedHeadingHighlights.forEach { hl ->
-                            if (hl.entity.style == "WAVY") {
-                                val s = hl.startOffset.coerceIn(0, len)
-                                val e = hl.endOffset.coerceIn(s, len)
-                                if (e > s) drawWavyUnderline(layout, s, e, Color(hl.entity.colorArgb))
-                            }
-                        }
-                        if (headingSelection != null && headingSelection.style == "WAVY") {
-                            val s = headingSelStart.coerceIn(0, len)
-                            val e = headingSelEnd.coerceIn(s, len)
-                            if (e > s) drawWavyUnderline(layout, s, e, Color(headingSelection.colorArgb))
-                        }
+                        drawHighlightsSelectionAndTts(
+                            layout = layout,
+                            textLength = headingAnnotated.length,
+                            rawTextLength = headingText.length,
+                            offsetShift = 0,
+                            blockIndex = blockIndex,
+                            resolvedHighlights = resolvedHeadingHighlights,
+                            activeSelection = latestHeadingSelectionProvider(),
+                            ttsSentenceRange = latestHeadingTtsSentenceProvider(),
+                            ttsWordRange = latestHeadingTtsWordProvider(),
+                            ttsHighlightColor = ttsHighlightColor
+                        )
                     }
                     .pointerInput(blockIndex, headingAnnotated) {
                         val highlightHitPadPx = 18.dp.toPx()
                         detectTapGestures(
                             onTap = { tapPos ->
-                                if (latestHeadingSelection != null) {
+                                if (latestHeadingSelectionProvider() != null) {
                                     onClearSelection()
                                     return@detectTapGestures
                                 }
@@ -672,39 +617,21 @@ fun ReaderChapterBlockItem(
                 resolveBlockHighlightsForText(effectiveBlock.text, blockHighlights, projectedBlockHighlights, bookWideHighlights)
             }
 
-            val selectionForThisBlock = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
-            val selectionStartForBlock = selectionForThisBlock?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
-            val selectionEndForBlock = selectionForThisBlock?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else effectiveBlock.text.length } ?: 0
-
             val annotated = remember(
                 effectiveBlock,
-                resolvedHighlights,
                 effectivePrefix,
-                selectionForThisBlock,
-                selectionStartForBlock,
-                selectionEndForBlock,
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
-                activeSearchPrimaryRange,
-                activeTtsSentenceRange,
-                activeTtsWordRange,
-                ttsHighlightColor
+                activeSearchPrimaryRange
             ) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
                     indentPrefix = effectivePrefix,
-                    highlights = resolvedHighlights,
-                    activeSelection = selectionForThisBlock,
-                    selectionStartOverride = selectionStartForBlock,
-                    selectionEndOverride = selectionEndForBlock,
                     searchHighlightQuery = activeSearchHighlightQuery,
                     searchCaseSensitive = activeSearchCaseSensitive,
                     searchWholeWord = activeSearchWholeWord,
-                    searchPrimaryRange = activeSearchPrimaryRange,
-                    activeTtsSentenceRange = activeTtsSentenceRange,
-                    activeTtsWordRange = activeTtsWordRange,
-                    ttsHighlightColor = ttsHighlightColor
+                    searchPrimaryRange = activeSearchPrimaryRange
                 )
             }
 
@@ -733,7 +660,9 @@ fun ReaderChapterBlockItem(
 
             var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
             var textRootPos by remember { mutableStateOf(Offset.Zero) }
-            val latestSelection by rememberUpdatedState(activeSelection)
+            val latestSelectionProvider by rememberUpdatedState(selectionProvider)
+            val latestTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
+            val latestTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
             val latestResolvedHighlights by rememberUpdatedState(resolvedHighlights)
             val latestAnnotated by rememberUpdatedState(annotated)
             val latestAllBlocks by rememberUpdatedState(allBlocks)
@@ -820,20 +749,18 @@ fun ReaderChapterBlockItem(
                         }
                         .drawBehind {
                             val layout = textLayoutResult ?: return@drawBehind
-                            val len = annotated.length
-                            if (len <= 0) return@drawBehind
-                            resolvedHighlights.forEach { hl ->
-                                if (hl.entity.style == "WAVY") {
-                                    val s = (hl.startOffset + offsetShift).coerceIn(0, len)
-                                    val e = (hl.endOffset + offsetShift).coerceIn(s, len)
-                                    if (e > s) drawWavyUnderline(layout, s, e, Color(hl.entity.colorArgb))
-                                }
-                            }
-                            if (selectionForThisBlock != null && selectionForThisBlock.style == "WAVY") {
-                                val s = (selectionStartForBlock + offsetShift).coerceIn(0, len)
-                                val e = (selectionEndForBlock + offsetShift).coerceIn(s, len)
-                                if (e > s) drawWavyUnderline(layout, s, e, Color(selectionForThisBlock.colorArgb))
-                            }
+                            drawHighlightsSelectionAndTts(
+                                layout = layout,
+                                textLength = annotated.length,
+                                rawTextLength = effectiveBlock.text.length,
+                                offsetShift = offsetShift,
+                                blockIndex = blockIndex,
+                                resolvedHighlights = resolvedHighlights,
+                                activeSelection = latestSelectionProvider(),
+                                ttsSentenceRange = latestTtsSentenceProvider(),
+                                ttsWordRange = latestTtsWordProvider(),
+                                ttsHighlightColor = ttsHighlightColor
+                            )
                         }
                         .pointerInput(blockIndex, effectiveBlock.text, offsetShift) {
                             val touchSlop = viewConfiguration.touchSlop
@@ -865,7 +792,7 @@ fun ReaderChapterBlockItem(
                                     // Finger lifted or moved past slop before long-press timeout -> check tap
                                     val tapPos = upEventPos
                                     if (!cancelledOrDragged && tapPos != null) {
-                                        if (latestSelection != null) {
+                                        if (latestSelectionProvider() != null) {
                                             latestOnClearSelection()
                                             return@awaitEachGesture
                                         }
@@ -950,7 +877,7 @@ fun ReaderChapterBlockItem(
                                         val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!change.pressed) break
                                         change.consume()
-                                        val curSel = latestSelection ?: continue
+                                        val curSel = latestSelectionProvider() ?: continue
                                         val rootTouch = textRootPos + change.position
                                         latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                                         val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)
@@ -1015,6 +942,7 @@ fun ReaderChapterBlockItem(
                 bookWideHighlights = bookWideHighlights,
                 projectedBlockHighlights = projectedBlockHighlights,
                 activeSelection = activeSelection,
+                selectionProvider = selectionProvider,
                 selectionRegistry = selectionRegistry,
                 activeSearchHighlightQuery = activeSearchHighlightQuery,
                 activeSearchCaseSensitive = activeSearchCaseSensitive,
@@ -1022,6 +950,8 @@ fun ReaderChapterBlockItem(
                 activeSearchPrimaryRange = activeSearchPrimaryRange,
                 activeTtsSentenceRange = activeTtsSentenceRange,
                 activeTtsWordRange = activeTtsWordRange,
+                ttsSentenceRangeProvider = ttsSentenceRangeProvider,
+                ttsWordRangeProvider = ttsWordRangeProvider,
                 ttsHighlightColor = ttsHighlightColor,
                 allBlocks = allBlocks,
                 isJumpFlashTarget = isJumpFlashTarget,
@@ -1109,7 +1039,7 @@ fun ReaderChapterBlockItem(
                         .clip(RoundedCornerShape(if (compactPrevImage || compactNextImage) 0.dp else 4.dp))
                         .combinedClickable(
                             onClick = {
-                                if (activeSelection != null) onClearSelection() else onToggleOverlayOrStopScroll()
+                                if (selectionProvider() != null) onClearSelection() else onToggleOverlayOrStopScroll()
                             },
                             onLongClick = { onOpenIllustration(block.filePath) }
                         )
@@ -1409,6 +1339,176 @@ private fun resolveCharIndexFromTouch(
     return layout.getOffsetForPosition(Offset(pos.x, midY)).coerceIn(0, textLength)
 }
 
+/**
+ * Zero-allocation per-line rounded pill highlight renderer executed inside `drawBehind`.
+ * Draws saved highlights, TTS sentence/word bands, and active selection without rebuilding
+ * `AnnotatedString` or triggering text relayouts during 120Hz handle dragging or Read Aloud.
+ */
+private fun DrawScope.drawHighlightsSelectionAndTts(
+    layout: TextLayoutResult,
+    textLength: Int,
+    rawTextLength: Int,
+    offsetShift: Int,
+    blockIndex: Int,
+    resolvedHighlights: List<ResolvedBlockHighlight>,
+    activeSelection: ActiveInPlaceSelection?,
+    ttsSentenceRange: IntRange?,
+    ttsWordRange: IntRange?,
+    ttsHighlightColor: Color
+) {
+    if (textLength <= 0 || layout.lineCount <= 0) return
+    val cornerRadiusPx = 4.dp.toPx()
+    val padHPx = 1.5.dp.toPx()
+    val padVPx = 1.dp.toPx()
+    val lineStrokePx = 1.5.dp.toPx()
+
+    // 1. Saved highlights (sorted longest-first, notes above plain highlights of equal length).
+    // Translucent alpha causes overlapping same-color nested highlights to composite brighter naturally.
+    for (i in resolvedHighlights.indices) {
+        val hl = resolvedHighlights[i]
+        val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
+        val e = (hl.endOffset + offsetShift).coerceIn(s, textLength)
+        if (e <= s) continue
+        val hlColor = Color(hl.entity.colorArgb)
+        val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+        val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
+        when (style) {
+            "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            "WAVY" -> drawWavyUnderline(layout, s, e, hlColor)
+            "STRIKE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
+            else -> {
+                val fillAlpha = if (hasNote) 0.42f else 0.44f
+                drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
+                if (hasNote) {
+                    drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = 1.2.dp.toPx())
+                }
+            }
+        }
+    }
+
+    // 2. Active TTS sentence background
+    if (ttsSentenceRange != null && !ttsSentenceRange.isEmpty()) {
+        val ts = (ttsSentenceRange.first + offsetShift).coerceIn(0, textLength)
+        val te = (ttsSentenceRange.last + 1 + offsetShift).coerceIn(ts, textLength)
+        if (te > ts) {
+            drawPerLineRoundedHighlight(layout, ts, te, ttsHighlightColor, cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+
+    // 3. Active TTS spoken word background
+    if (ttsWordRange != null && !ttsWordRange.isEmpty()) {
+        val ws = (ttsWordRange.first + offsetShift).coerceIn(0, textLength)
+        val we = (ttsWordRange.last + 1 + offsetShift).coerceIn(ws, textLength)
+        if (we > ws) {
+            drawPerLineRoundedHighlight(layout, ws, we, TTS_WORD_ACTIVE_TEAL, cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+
+    // 4. Active selection (on top of saved highlights & TTS)
+    val sel = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex } ?: return
+    val rawS = if (blockIndex == sel.blockIndex) sel.startOffset else 0
+    val rawE = if (blockIndex == sel.endBlockIndex) sel.endBlockOffset else rawTextLength
+    val s = (rawS + offsetShift).coerceIn(0, textLength)
+    val e = (rawE + offsetShift).coerceIn(s, textLength)
+    if (e <= s) return
+    val selColor = Color(sel.colorArgb)
+    val selStyle = if (sel.style == "SOLID") "HIGHLIGHT" else sel.style
+    when (selStyle) {
+        "UNDERLINE" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
+            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = false, strokeWidthPx = 2.dp.toPx())
+        }
+        "WAVY" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.14f), cornerRadiusPx, padHPx, padVPx)
+            drawWavyUnderline(layout, s, e, selColor)
+        }
+        "STRIKE" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
+            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = true, strokeWidthPx = 2.dp.toPx())
+        }
+        else -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.78f), cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+}
+
+private fun DrawScope.drawPerLineRoundedHighlight(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color,
+    cornerRadiusPx: Float,
+    padHPx: Float,
+    padVPx: Float
+) {
+    val len = layout.layoutInput.text.length
+    if (len <= 0 || startOffset >= endOffset || layout.lineCount <= 0) return
+    val s = startOffset.coerceIn(0, len - 1)
+    val e = (endOffset - 1).coerceIn(s, len - 1)
+    val sLine = layout.getLineForOffset(s)
+    val eLine = layout.getLineForOffset(e)
+    val corner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+    for (line in sLine..eLine) {
+        val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
+        val lineEnd = (layout.getLineEnd(line, visibleEnd = false) - 1).coerceIn(lineStart, len - 1)
+        val segStart = if (line == sLine) s else lineStart
+        val segEnd = if (line == eLine) e else lineEnd
+        if (segEnd < segStart) continue
+        val sBox = layout.getBoundingBox(segStart)
+        val eBox = layout.getBoundingBox(segEnd)
+        val minX = minOf(sBox.left, eBox.left) - padHPx
+        val maxX = maxOf(sBox.right, eBox.right) + padHPx
+        if (maxX <= minX) continue
+        val top = layout.getLineTop(line) + padVPx
+        val bottom = layout.getLineBottom(line) - padVPx
+        if (bottom <= top) continue
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(minX, top),
+            size = Size(maxX - minX, bottom - top),
+            cornerRadius = corner
+        )
+    }
+}
+
+private fun DrawScope.drawPerLineUnderlineOrStrike(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color,
+    isStrike: Boolean,
+    strokeWidthPx: Float
+) {
+    val len = layout.layoutInput.text.length
+    if (len <= 0 || startOffset >= endOffset || layout.lineCount <= 0) return
+    val s = startOffset.coerceIn(0, len - 1)
+    val e = (endOffset - 1).coerceIn(s, len - 1)
+    val sLine = layout.getLineForOffset(s)
+    val eLine = layout.getLineForOffset(e)
+    for (line in sLine..eLine) {
+        val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
+        val lineEnd = (layout.getLineEnd(line, visibleEnd = true) - 1).coerceIn(lineStart, len - 1)
+        val segStart = if (line == sLine) s else lineStart
+        val segEnd = if (line == eLine) e else lineEnd
+        if (segEnd < segStart) continue
+        val sBox = layout.getBoundingBox(segStart)
+        val eBox = layout.getBoundingBox(segEnd)
+        val minX = minOf(sBox.left, eBox.left)
+        val maxX = maxOf(sBox.right, eBox.right)
+        if (maxX <= minX) continue
+        val lineTop = layout.getLineTop(line)
+        val lineBottom = layout.getLineBottom(line)
+        val y = if (isStrike) (lineTop + lineBottom) * 0.52f else lineBottom - strokeWidthPx
+        drawLine(
+            color = color,
+            start = Offset(minX, y),
+            end = Offset(maxX, y),
+            strokeWidth = strokeWidthPx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 private fun DrawScope.drawWavyUnderline(
     layout: TextLayoutResult,
     startOffset: Int,
@@ -1539,17 +1639,10 @@ private fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {
 private fun buildParagraphAnnotatedString(
     block: EpubBlock.Paragraph,
     indentPrefix: String,
-    highlights: List<ResolvedBlockHighlight>,
-    activeSelection: ActiveInPlaceSelection?,
-    selectionStartOverride: Int = activeSelection?.startOffset ?: 0,
-    selectionEndOverride: Int = activeSelection?.endOffset ?: 0,
     searchHighlightQuery: String? = null,
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
-    searchPrimaryRange: IntRange? = null,
-    activeTtsSentenceRange: IntRange? = null,
-    activeTtsWordRange: IntRange? = null,
-    ttsHighlightColor: Color = Color(0xFF0E5E5D)
+    searchPrimaryRange: IntRange? = null
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val fullText = indentPrefix + block.text
@@ -1604,40 +1697,6 @@ private fun buildParagraphAnnotatedString(
             }
         }
 
-        highlights.forEach { hl ->
-            val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
-            val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
-            if (e > s) {
-                val hlColor = Color(hl.entity.colorArgb)
-                val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
-                when {
-                    hl.entity.style == "UNDERLINE" || hl.entity.style == "WAVY" -> addStyle(
-                        SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor),
-                        start = s,
-                        end = e
-                    )
-                    hl.entity.style == "STRIKE" -> addStyle(
-                        SpanStyle(textDecoration = TextDecoration.LineThrough),
-                        start = s,
-                        end = e
-                    )
-                    hasNote -> addStyle(
-                        SpanStyle(
-                            background = hlColor.copy(alpha = 0.42f),
-                            textDecoration = TextDecoration.Underline
-                        ),
-                        start = s,
-                        end = e
-                    )
-                    else -> addStyle(
-                        SpanStyle(background = hlColor.copy(alpha = 0.44f)),
-                        start = s,
-                        end = e
-                    )
-                }
-            }
-        }
-
         val sq = searchHighlightQuery?.trim().orEmpty()
         if (sq.isNotEmpty()) {
             val bodyStart = offsetShift
@@ -1667,51 +1726,6 @@ private fun buildParagraphAnnotatedString(
                 }
             }
         }
-
-        if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
-            val ts = (activeTtsSentenceRange.first + offsetShift).coerceIn(0, fullText.length)
-            val te = (activeTtsSentenceRange.last + 1 + offsetShift).coerceIn(ts, fullText.length)
-            if (te > ts) {
-                addStyle(SpanStyle(background = ttsHighlightColor), start = ts, end = te)
-            }
-        }
-        if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
-            val ws = (activeTtsWordRange.first + offsetShift).coerceIn(0, fullText.length)
-            val we = (activeTtsWordRange.last + 1 + offsetShift).coerceIn(ws, fullText.length)
-            if (we > ws) {
-                addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), start = ws, end = we)
-            }
-        }
-
-        if (activeSelection != null) {
-            val s = (selectionStartOverride + offsetShift).coerceIn(0, fullText.length)
-            val e = (selectionEndOverride + offsetShift).coerceIn(s, fullText.length)
-            if (e > s) {
-                val selColor = Color(activeSelection.colorArgb)
-                val selStyle = if (activeSelection.style == "SOLID") "HIGHLIGHT" else activeSelection.style
-                val selSpan = when (selStyle) {
-                    "UNDERLINE" -> SpanStyle(
-                        textDecoration = TextDecoration.Underline,
-                        color = selColor,
-                        background = selColor.copy(alpha = 0.14f)
-                    )
-                    "WAVY" -> SpanStyle(
-                        color = selColor,
-                        background = selColor.copy(alpha = 0.12f)
-                    )
-                    "STRIKE" -> SpanStyle(
-                        textDecoration = TextDecoration.LineThrough,
-                        color = selColor,
-                        background = selColor.copy(alpha = 0.14f)
-                    )
-                    else -> SpanStyle(
-                        background = selColor.copy(alpha = 0.78f),
-                        color = Color.White
-                    )
-                }
-                addStyle(selSpan, start = s, end = e)
-            }
-        }
     }
 }
 
@@ -1727,6 +1741,7 @@ private fun ReaderStyledBoxBlock(
     bookWideHighlights: List<ReaderHighlightEntity>,
     projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>?,
     activeSelection: ActiveInPlaceSelection?,
+    selectionProvider: () -> ActiveInPlaceSelection? = { activeSelection },
     selectionRegistry: ReaderSelectionLayoutRegistry?,
     activeSearchHighlightQuery: String?,
     activeSearchCaseSensitive: Boolean,
@@ -1734,6 +1749,8 @@ private fun ReaderStyledBoxBlock(
     activeSearchPrimaryRange: IntRange?,
     activeTtsSentenceRange: IntRange? = null,
     activeTtsWordRange: IntRange? = null,
+    ttsSentenceRangeProvider: () -> IntRange? = { activeTtsSentenceRange },
+    ttsWordRangeProvider: () -> IntRange? = { activeTtsWordRange },
     ttsHighlightColor: Color = Color(0xFF0E5E5D),
     allBlocks: List<EpubBlock>,
     isJumpFlashTarget: Boolean,
@@ -1767,27 +1784,16 @@ private fun ReaderStyledBoxBlock(
         resolveBlockHighlightsForText(combinedText, blockHighlights, projectedBlockHighlights, bookWideHighlights)
     }
 
-    val selectionForThisBlock = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex }
-    val selStart = selectionForThisBlock?.let { if (blockIndex == it.blockIndex) it.startOffset else 0 } ?: 0
-    val selEnd = selectionForThisBlock?.let { if (blockIndex == it.endBlockIndex) it.endBlockOffset else combinedText.length } ?: 0
-
     val annotated = remember(
         effTitle,
         effLines,
         combinedText,
         block.isCentered,
         canvasTextColor,
-        resolvedHighlights,
-        selectionForThisBlock,
-        selStart,
-        selEnd,
         activeSearchHighlightQuery,
         activeSearchCaseSensitive,
         activeSearchWholeWord,
-        activeSearchPrimaryRange,
-        activeTtsSentenceRange,
-        activeTtsWordRange,
-        ttsHighlightColor
+        activeSearchPrimaryRange
     ) {
         buildAnnotatedString {
             var cursor = 0
@@ -1890,25 +1896,6 @@ private fun ReaderStyledBoxBlock(
                 cursor = lEnd
             }
 
-            resolvedHighlights.forEach { hl ->
-                val s = hl.startOffset.coerceIn(0, combinedText.length)
-                val e = hl.endOffset.coerceIn(s, combinedText.length)
-                if (e > s) {
-                    val hlColor = Color(hl.entity.colorArgb)
-                    val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
-                    when {
-                        hl.entity.style == "UNDERLINE" || hl.entity.style == "WAVY" ->
-                            addStyle(SpanStyle(textDecoration = TextDecoration.Underline, color = hlColor), s, e)
-                        hl.entity.style == "STRIKE" ->
-                            addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
-                        hasNote ->
-                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.42f), textDecoration = TextDecoration.Underline), s, e)
-                        else ->
-                            addStyle(SpanStyle(background = hlColor.copy(alpha = 0.44f)), s, e)
-                    }
-                }
-            }
-
             val sq = activeSearchHighlightQuery?.trim().orEmpty()
             if (sq.isNotEmpty()) {
                 ReaderAnnotationLocator.findSearchMatchesInText(
@@ -1935,37 +1922,6 @@ private fun ReaderStyledBoxBlock(
                     }
                 }
             }
-
-            if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
-                val ts = activeTtsSentenceRange.first.coerceIn(0, combinedText.length)
-                val te = (activeTtsSentenceRange.last + 1).coerceIn(ts, combinedText.length)
-                if (te > ts) {
-                    addStyle(SpanStyle(background = ttsHighlightColor), ts, te)
-                }
-            }
-            if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
-                val ws = activeTtsWordRange.first.coerceIn(0, combinedText.length)
-                val we = (activeTtsWordRange.last + 1).coerceIn(ws, combinedText.length)
-                if (we > ws) {
-                    addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), ws, we)
-                }
-            }
-
-            if (selectionForThisBlock != null) {
-                val s = selStart.coerceIn(0, combinedText.length)
-                val e = selEnd.coerceIn(s, combinedText.length)
-                if (e > s) {
-                    val selColor = Color(selectionForThisBlock.colorArgb)
-                    val selStyle = if (selectionForThisBlock.style == "SOLID") "HIGHLIGHT" else selectionForThisBlock.style
-                    val selSpan = when (selStyle) {
-                        "UNDERLINE" -> SpanStyle(textDecoration = TextDecoration.Underline, color = selColor, background = selColor.copy(alpha = 0.14f))
-                        "WAVY" -> SpanStyle(color = selColor, background = selColor.copy(alpha = 0.12f))
-                        "STRIKE" -> SpanStyle(textDecoration = TextDecoration.LineThrough, color = selColor, background = selColor.copy(alpha = 0.14f))
-                        else -> SpanStyle(background = selColor.copy(alpha = 0.78f), color = Color.White)
-                    }
-                    addStyle(selSpan, s, e)
-                }
-            }
         }
     }
 
@@ -1986,7 +1942,9 @@ private fun ReaderStyledBoxBlock(
 
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var textRootPos by remember { mutableStateOf(Offset.Zero) }
-    val latestSelection by rememberUpdatedState(activeSelection)
+    val latestSelectionProvider by rememberUpdatedState(selectionProvider)
+    val latestTtsSentenceProvider by rememberUpdatedState(ttsSentenceRangeProvider)
+    val latestTtsWordProvider by rememberUpdatedState(ttsWordRangeProvider)
     val latestResolvedHighlights by rememberUpdatedState(resolvedHighlights)
     val latestAnnotated by rememberUpdatedState(annotated)
     val latestAllBlocks by rememberUpdatedState(allBlocks)
@@ -2081,20 +2039,18 @@ private fun ReaderStyledBoxBlock(
                 }
                 .drawBehind {
                     val layout = textLayoutResult ?: return@drawBehind
-                    val len = annotated.length
-                    if (len <= 0) return@drawBehind
-                    resolvedHighlights.forEach { hl ->
-                        if (hl.entity.style == "WAVY") {
-                            val s = hl.startOffset.coerceIn(0, len)
-                            val e = hl.endOffset.coerceIn(s, len)
-                            if (e > s) drawWavyUnderline(layout, s, e, Color(hl.entity.colorArgb))
-                        }
-                    }
-                    if (selectionForThisBlock != null && selectionForThisBlock.style == "WAVY") {
-                        val s = selStart.coerceIn(0, len)
-                        val e = selEnd.coerceIn(s, len)
-                        if (e > s) drawWavyUnderline(layout, s, e, Color(selectionForThisBlock.colorArgb))
-                    }
+                    drawHighlightsSelectionAndTts(
+                        layout = layout,
+                        textLength = annotated.length,
+                        rawTextLength = combinedText.length,
+                        offsetShift = 0,
+                        blockIndex = blockIndex,
+                        resolvedHighlights = resolvedHighlights,
+                        activeSelection = latestSelectionProvider(),
+                        ttsSentenceRange = latestTtsSentenceProvider(),
+                        ttsWordRange = latestTtsWordProvider(),
+                        ttsHighlightColor = ttsHighlightColor
+                    )
                 }
                 .pointerInput(blockIndex, combinedText) {
                     val touchSlop = viewConfiguration.touchSlop
@@ -2124,7 +2080,7 @@ private fun ReaderStyledBoxBlock(
                         if (longPressResult != null) {
                             val tapPos = upEventPos
                             if (!cancelledOrDragged && tapPos != null) {
-                                if (latestSelection != null) {
+                                if (latestSelectionProvider() != null) {
                                     latestOnClearSelection()
                                     return@awaitEachGesture
                                 }
@@ -2189,7 +2145,7 @@ private fun ReaderStyledBoxBlock(
                                 val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
                                 change.consume()
-                                val curSel = latestSelection ?: continue
+                                val curSel = latestSelectionProvider() ?: continue
                                 val rootTouch = textRootPos + change.position
                                 latestOnLongPressDragStateChange?.invoke(true, rootTouch)
                                 val crossHit = selectionRegistry?.resolveCharAtRootPos(rootTouch, blockIndex)

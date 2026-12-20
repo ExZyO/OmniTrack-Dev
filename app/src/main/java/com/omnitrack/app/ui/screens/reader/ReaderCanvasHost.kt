@@ -178,6 +178,7 @@ fun ReaderCanvasHost(
     val latestSession by rememberUpdatedState(activeSession)
     val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
     val latestSelection by rememberUpdatedState(activeSelection)
+    val latestTtsState by rememberUpdatedState(ttsState)
     val latestTtsActive by rememberUpdatedState(ttsState.isActive)
     val latestTtsLocked by rememberUpdatedState(isTtsScreenLocked)
     val latestBeginTtsScrub by rememberUpdatedState(onBeginTtsFingerScrub)
@@ -458,23 +459,30 @@ fun ReaderCanvasHost(
                             blockHighlights = blockHls,
                             projectedBlockHighlights = projectedHls,
                             bookWideHighlights = bookWideHighlights,
-                            activeSelection = activeSelection,
+                            activeSelection = null,
+                            selectionProvider = { latestSelection },
                             selectionRegistry = selectionRegistry,
                             activeSearchHighlightQuery = activeSearchQuery,
                             activeSearchCaseSensitive = activeSearchCaseSens,
                             activeSearchWholeWord = activeSearchWholeWord,
                             activeSearchPrimaryRange = if (activeSearchBlockIdx == idx) activeSearchPrimary else null,
-                            activeTtsSentenceRange = ttsState.currentSegment
-                                ?.takeIf { ttsState.isActive && it.blockIndex == idx }
-                                ?.let { it.startOffsetInBlock until it.endOffsetInBlock },
-                            activeTtsWordRange = ttsState.currentSegment
-                                ?.takeIf {
-                                    ttsState.isActive &&
-                                        it.blockIndex == idx &&
-                                        ttsState.activeWordStartInBlock >= 0 &&
-                                        ttsState.activeWordEndInBlock > ttsState.activeWordStartInBlock
-                                }
-                                ?.let { ttsState.activeWordStartInBlock until ttsState.activeWordEndInBlock },
+                            ttsSentenceRangeProvider = {
+                                val st = latestTtsState
+                                st.currentSegment
+                                    ?.takeIf { st.isActive && it.blockIndex == idx }
+                                    ?.let { it.startOffsetInBlock until it.endOffsetInBlock }
+                            },
+                            ttsWordRangeProvider = {
+                                val st = latestTtsState
+                                st.currentSegment
+                                    ?.takeIf {
+                                        st.isActive &&
+                                            it.blockIndex == idx &&
+                                            st.activeWordStartInBlock >= 0 &&
+                                            st.activeWordEndInBlock > st.activeWordStartInBlock
+                                    }
+                                    ?.let { st.activeWordStartInBlock until st.activeWordEndInBlock }
+                            },
                             ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
                             allBlocks = blocks,
                             isJumpFlashTarget = activeSearchSession == null &&

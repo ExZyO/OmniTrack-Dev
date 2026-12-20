@@ -92,6 +92,10 @@ val PRESET_HIGHLIGHT_COLORS = listOf(
 
 /**
  * Active in-place text selection on a paragraph in the reading canvas.
+ *
+ * Keeps immutable provenance (`sourceHighlight` + `source*` bounds) so dragging handles away
+ * from and back to an existing highlight's original bounds still updates in-place, while saving
+ * resized bounds inserts a new nested highlight row without overwriting the original.
  */
 data class ActiveInPlaceSelection(
     val blockIndex: Int,
@@ -104,10 +108,28 @@ data class ActiveInPlaceSelection(
     val anchorOffset: Offset? = null,
     val endBlockIndex: Int = blockIndex,
     val endBlockOffset: Int = endOffset,
-    val multiParagraphText: String? = null
+    val multiParagraphText: String? = null,
+    val sourceHighlight: ReaderHighlightEntity? = existingHighlight,
+    val sourceStartBlockIndex: Int = blockIndex,
+    val sourceStartOffset: Int = startOffset,
+    val sourceEndBlockIndex: Int = endBlockIndex,
+    val sourceEndBlockOffset: Int = endBlockOffset
 ) {
     val isMultiParagraph: Boolean
         get() = endBlockIndex != blockIndex && !multiParagraphText.isNullOrBlank()
+
+    /**
+     * Returns true only when the current selection still matches the exact bounds of the
+     * originally tapped/loaded [sourceHighlight] (handles single- and multi-paragraph spans).
+     */
+    fun matchesSourceHighlightBounds(): Boolean {
+        val src = sourceHighlight ?: return false
+        if (src.id <= 0L) return false
+        return blockIndex == sourceStartBlockIndex &&
+            startOffset == sourceStartOffset &&
+            endBlockIndex == sourceEndBlockIndex &&
+            endBlockOffset == sourceEndBlockOffset
+    }
 
     val selectedText: String
         get() {
@@ -118,6 +140,58 @@ data class ActiveInPlaceSelection(
             val e = endOffset.coerceIn(s, paragraphText.length)
             return paragraphText.substring(s, e)
         }
+}
+
+/**
+ * Pure save-time decision for creating a new layered highlight vs updating an existing highlight
+ * in place. Shared by color/style pills and the explicit "Highlight" action button.
+ */
+data class ResolvedHighlightSave(
+    val entity: ReaderHighlightEntity,
+    val isUpdatingExisting: Boolean
+)
+
+fun resolveSelectionHighlightSave(
+    selection: ActiveInPlaceSelection,
+    epubUri: String,
+    chapterIndex: Int,
+    chapterTitle: String,
+    overallProgressFraction: Float,
+    style: String,
+    colorArgb: Int,
+    startOffsetOverride: Int = selection.startOffset,
+    endOffsetOverride: Int = if (selection.isMultiParagraph) selection.endBlockOffset else selection.endOffset,
+    sliceOverride: String = selection.selectedText
+): ResolvedHighlightSave {
+    val normStyle = if (style == "SOLID") "HIGHLIGHT" else style
+    val effectiveSel = if (!selection.isMultiParagraph &&
+        (startOffsetOverride != selection.startOffset || endOffsetOverride != selection.endOffset)
+    ) {
+        selection.copy(startOffset = startOffsetOverride, endOffset = endOffsetOverride, endBlockOffset = endOffsetOverride)
+    } else {
+        selection
+    }
+    val updateExisting = effectiveSel.matchesSourceHighlightBounds()
+    val src = if (updateExisting) effectiveSel.sourceHighlight else null
+    val savedSlice = if (effectiveSel.isMultiParagraph) effectiveSel.selectedText else sliceOverride
+    val entity = ReaderHighlightEntity(
+        id = src?.id ?: 0L,
+        epubUri = epubUri,
+        chapterIndex = chapterIndex,
+        blockIndex = effectiveSel.blockIndex,
+        startOffset = if (effectiveSel.isMultiParagraph) effectiveSel.startOffset else startOffsetOverride,
+        endOffset = if (effectiveSel.isMultiParagraph) effectiveSel.endBlockOffset else endOffsetOverride,
+        selectedText = savedSlice,
+        noteText = src?.noteText,
+        imagePath = src?.imagePath,
+        applyToEntireBook = src?.applyToEntireBook ?: false,
+        colorArgb = colorArgb,
+        style = normStyle,
+        progressPercent = src?.progressPercent ?: (overallProgressFraction * 100f),
+        chapterTitle = src?.chapterTitle ?: chapterTitle
+    )
+    return ResolvedHighlightSave(entity = entity, isUpdatingExisting = updateExisting)
+}
 }
 
 /**

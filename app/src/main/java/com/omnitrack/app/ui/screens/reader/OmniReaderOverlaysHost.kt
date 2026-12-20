@@ -126,48 +126,73 @@ fun OmniReaderOverlaysHost(
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
     if (activeSelection != null && !hideSelectionToolbar) {
         val curSel = activeSelection
-        val existingHl = curSel.existingHighlight
-        ReaderSelectionToolbar(
-            selection = curSel,
-            onStyleColorChange = { newStyle, newColor ->
-                val normStyle = if (newStyle == "SOLID") "HIGHLIGHT" else newStyle
-                val targetEntity = ReaderHighlightEntity(
-                    id = existingHl?.id ?: 0L,
-                    epubUri = epubUri,
-                    chapterIndex = currentChapterIndex,
-                    blockIndex = curSel.blockIndex,
-                    startOffset = curSel.startOffset,
-                    endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else curSel.endOffset,
-                    selectedText = curSel.selectedText,
-                    noteText = existingHl?.noteText,
-                    imagePath = existingHl?.imagePath,
-                    applyToEntireBook = existingHl?.applyToEntireBook ?: false,
-                    colorArgb = newColor,
+        val matchedSourceHl = if (curSel.matchesSourceHighlightBounds()) curSel.sourceHighlight else null
+
+        fun saveSelectionHighlight(
+            startOff: Int,
+            endOff: Int,
+            slice: String,
+            style: String,
+            colorArgb: Int,
+            showToast: Boolean
+        ) {
+            val resolved = resolveSelectionHighlightSave(
+                selection = curSel,
+                epubUri = epubUri,
+                chapterIndex = currentChapterIndex,
+                chapterTitle = activeChapter.title,
+                overallProgressFraction = overallProgressFraction,
+                style = style,
+                colorArgb = colorArgb,
+                startOffsetOverride = startOff,
+                endOffsetOverride = endOff,
+                sliceOverride = slice
+            )
+            val normStyle = resolved.entity.style
+            val pendingExisting = if (resolved.isUpdatingExisting) resolved.entity else null
+            onActiveSelectionChange(
+                curSel.copy(
                     style = normStyle,
-                    progressPercent = existingHl?.progressPercent ?: (overallProgressFraction * 100f),
-                    chapterTitle = existingHl?.chapterTitle ?: activeChapter.title
+                    colorArgb = colorArgb,
+                    existingHighlight = pendingExisting
                 )
+            )
+            scope.launch {
+                val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
+                onUpdateLiveSettings(updatedSettings)
+                prefManager.setReaderThemeSettings(updatedSettings)
+                val savedId = repository.upsertReaderHighlight(resolved.entity)
+                val finalId = if (resolved.isUpdatingExisting && resolved.entity.id > 0L) resolved.entity.id else savedId
+                val savedEntity = resolved.entity.copy(id = finalId)
                 onActiveSelectionChange(
                     curSel.copy(
                         style = normStyle,
-                        colorArgb = newColor,
-                        existingHighlight = existingHl
+                        colorArgb = colorArgb,
+                        existingHighlight = savedEntity,
+                        sourceHighlight = savedEntity,
+                        sourceStartBlockIndex = curSel.blockIndex,
+                        sourceStartOffset = curSel.startOffset,
+                        sourceEndBlockIndex = curSel.endBlockIndex,
+                        sourceEndBlockOffset = curSel.endBlockOffset
                     )
                 )
-                scope.launch {
-                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = newColor)
-                    onUpdateLiveSettings(updatedSettings)
-                    prefManager.setReaderThemeSettings(updatedSettings)
-                    val savedId = repository.upsertReaderHighlight(targetEntity)
-                    val savedEntity = targetEntity.copy(id = if (existingHl != null && existingHl.id > 0L) existingHl.id else savedId)
-                    onActiveSelectionChange(
-                        curSel.copy(
-                            style = normStyle,
-                            colorArgb = newColor,
-                            existingHighlight = savedEntity
-                        )
-                    )
+                if (showToast) {
+                    Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+
+        ReaderSelectionToolbar(
+            selection = curSel,
+            onStyleColorChange = { newStyle, newColor ->
+                saveSelectionHighlight(
+                    startOff = curSel.startOffset,
+                    endOff = if (curSel.isMultiParagraph) curSel.endBlockOffset else curSel.endOffset,
+                    slice = curSel.selectedText,
+                    style = newStyle,
+                    colorArgb = newColor,
+                    showToast = false
+                )
             },
             onCopy = { slice ->
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -175,31 +200,14 @@ fun OmniReaderOverlaysHost(
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
             },
             onHighlight = { startOff, endOff, slice, style, colorArgb ->
-                val savedSlice = if (curSel.isMultiParagraph) curSel.selectedText else slice
-                scope.launch {
-                    val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
-                    onUpdateLiveSettings(updatedSettings)
-                    prefManager.setReaderThemeSettings(updatedSettings)
-                    repository.upsertReaderHighlight(
-                        ReaderHighlightEntity(
-                            id = existingHl?.id ?: 0L,
-                            epubUri = epubUri,
-                            chapterIndex = currentChapterIndex,
-                            blockIndex = curSel.blockIndex,
-                            startOffset = if (curSel.isMultiParagraph) curSel.startOffset else startOff,
-                            endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else endOff,
-                            selectedText = savedSlice,
-                            noteText = existingHl?.noteText,
-                            imagePath = existingHl?.imagePath,
-                            applyToEntireBook = existingHl?.applyToEntireBook ?: false,
-                            colorArgb = colorArgb,
-                            style = if (style == "SOLID") "HIGHLIGHT" else style,
-                            progressPercent = overallProgressFraction * 100f,
-                            chapterTitle = activeChapter.title
-                        )
-                    )
-                    Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
-                }
+                saveSelectionHighlight(
+                    startOff = startOff,
+                    endOff = endOff,
+                    slice = slice,
+                    style = style,
+                    colorArgb = colorArgb,
+                    showToast = true
+                )
             },
             onDictionary = { slice ->
                 val word = slice.trim().substringBefore(' ')
@@ -208,27 +216,27 @@ fun OmniReaderOverlaysHost(
                 }
             },
             onSaveNote = { startOff, endOff, slice, style, colorArgb, noteText, imagePath, applyEverywhere ->
-                val savedSlice = if (curSel.isMultiParagraph) curSel.selectedText else slice
+                val resolved = resolveSelectionHighlightSave(
+                    selection = curSel,
+                    epubUri = epubUri,
+                    chapterIndex = currentChapterIndex,
+                    chapterTitle = activeChapter.title,
+                    overallProgressFraction = overallProgressFraction,
+                    style = style,
+                    colorArgb = colorArgb,
+                    startOffsetOverride = startOff,
+                    endOffsetOverride = endOff,
+                    sliceOverride = slice
+                )
                 scope.launch {
                     val updatedSettings = liveReaderSettings.copy(customHighlightColorArgb = colorArgb)
                     onUpdateLiveSettings(updatedSettings)
                     prefManager.setReaderThemeSettings(updatedSettings)
                     repository.upsertReaderHighlight(
-                        ReaderHighlightEntity(
-                            id = existingHl?.id ?: 0L,
-                            epubUri = epubUri,
-                            chapterIndex = currentChapterIndex,
-                            blockIndex = curSel.blockIndex,
-                            startOffset = if (curSel.isMultiParagraph) curSel.startOffset else startOff,
-                            endOffset = if (curSel.isMultiParagraph) curSel.endBlockOffset else endOff,
-                            selectedText = savedSlice,
+                        resolved.entity.copy(
                             noteText = noteText.takeIf { it.isNotBlank() },
                             imagePath = imagePath,
-                            applyToEntireBook = applyEverywhere,
-                            colorArgb = colorArgb,
-                            style = if (style == "SOLID") "HIGHLIGHT" else style,
-                            progressPercent = overallProgressFraction * 100f,
-                            chapterTitle = activeChapter.title
+                            applyToEntireBook = applyEverywhere
                         )
                     )
                 }
@@ -267,7 +275,7 @@ fun OmniReaderOverlaysHost(
                     )
                 )
             },
-            onDelete = existingHl?.let { hl ->
+            onDelete = matchedSourceHl?.let { hl ->
                 { scope.launch { repository.deleteReaderHighlight(hl.id) } }
             },
             onDismiss = { onActiveSelectionChange(null) }

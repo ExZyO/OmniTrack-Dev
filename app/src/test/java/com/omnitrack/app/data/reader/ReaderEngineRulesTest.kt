@@ -984,4 +984,114 @@ class ReaderEngineRulesTest {
         assertNull(index.projectedByBlock[2])
         assertEquals(1, index.projectedByBlock[3]?.size)
     }
+
+    @Test
+    fun nestedHighlight_saveSemanticsAndInnermostHitTesting() {
+        val original = ReaderHighlightEntity(
+            id = 42L,
+            epubUri = "content://book.epub",
+            chapterIndex = 1,
+            blockIndex = 3,
+            startOffset = 0,
+            endOffset = 50,
+            selectedText = "The quick brown fox jumps over the lazy sleeping.",
+            noteText = "Original note",
+            imagePath = "/img/note.jpg",
+            applyToEntireBook = false,
+            colorArgb = 0xFFAD9654.toInt(),
+            style = "HIGHLIGHT",
+            progressPercent = 12.5f,
+            chapterTitle = "Ch 1"
+        )
+        val baseSel = com.omnitrack.app.ui.screens.reader.ActiveInPlaceSelection(
+            blockIndex = 3,
+            paragraphText = original.selectedText,
+            startOffset = 0,
+            endOffset = 50,
+            style = original.style,
+            colorArgb = original.colorArgb,
+            existingHighlight = original
+        )
+
+        // 1. Shrinking handles creates a NEW layered row (id = 0L) without inheriting note/image
+        val shrunk = baseSel.copy(startOffset = 10, endOffset = 19, endBlockOffset = 19)
+        assertFalse(shrunk.matchesSourceHighlightBounds())
+        val saveShrunk = com.omnitrack.app.ui.screens.reader.resolveSelectionHighlightSave(
+            selection = shrunk,
+            epubUri = original.epubUri,
+            chapterIndex = 1,
+            chapterTitle = "Ch 1 Updated",
+            overallProgressFraction = 0.25f,
+            style = "HIGHLIGHT",
+            colorArgb = 0xFF4A90A4.toInt()
+        )
+        assertFalse(saveShrunk.isUpdatingExisting)
+        assertEquals(0L, saveShrunk.entity.id)
+        assertNull(saveShrunk.entity.noteText)
+        assertNull(saveShrunk.entity.imagePath)
+        assertFalse(saveShrunk.entity.applyToEntireBook)
+        assertEquals("brown fox", saveShrunk.entity.selectedText)
+
+        // 2. Dragging out and BACK to exact original bounds STILL updates original in-place!
+        val backToOriginal = shrunk.copy(startOffset = 0, endOffset = 50, endBlockOffset = 50)
+        assertTrue(backToOriginal.matchesSourceHighlightBounds())
+        val saveBack = com.omnitrack.app.ui.screens.reader.resolveSelectionHighlightSave(
+            selection = backToOriginal,
+            epubUri = original.epubUri,
+            chapterIndex = 1,
+            chapterTitle = "Ch 1 Updated",
+            overallProgressFraction = 0.25f,
+            style = "UNDERLINE",
+            colorArgb = 0xFF5C946E.toInt()
+        )
+        assertTrue(saveBack.isUpdatingExisting)
+        assertEquals(42L, saveBack.entity.id)
+        assertEquals("Original note", saveBack.entity.noteText)
+        assertEquals("/img/note.jpg", saveBack.entity.imagePath)
+        assertEquals(12.5f, saveBack.entity.progressPercent, 0.001f)
+        assertEquals("Ch 1", saveBack.entity.chapterTitle)
+
+        // 3. Multi-paragraph highlight shrunk to single paragraph creates NEW row (id = 0L)
+        val multiOrig = original.copy(id = 55L, blockIndex = 2, startOffset = 5, endOffset = 20, selectedText = "Alpha\n\nBeta")
+        val multiSel = com.omnitrack.app.ui.screens.reader.ActiveInPlaceSelection(
+            blockIndex = 2,
+            paragraphText = "01234Alpha",
+            startOffset = 5,
+            endOffset = 10,
+            endBlockIndex = 4,
+            endBlockOffset = 20,
+            multiParagraphText = "Alpha\n\nBeta",
+            existingHighlight = multiOrig
+        )
+        val multiShrunk = multiSel.copy(endBlockIndex = 2, endOffset = 8, endBlockOffset = 8, multiParagraphText = null)
+        assertFalse(multiShrunk.matchesSourceHighlightBounds())
+        val multiSave = com.omnitrack.app.ui.screens.reader.resolveSelectionHighlightSave(
+            selection = multiShrunk,
+            epubUri = original.epubUri,
+            chapterIndex = 1,
+            chapterTitle = "Ch 1",
+            overallProgressFraction = 0.5f,
+            style = "HIGHLIGHT",
+            colorArgb = 0xFFA65C9C.toInt()
+        )
+        assertFalse(multiSave.isUpdatingExisting)
+        assertEquals(0L, multiSave.entity.id)
+
+        // 4. Innermost-first tap hit-testing picks shorter nested highlight over outer note,
+        // and note wins when spans have identical length
+        val outerNote = com.omnitrack.app.ui.screens.reader.ResolvedBlockHighlight(original, 0, 50)
+        val innerPlain = com.omnitrack.app.ui.screens.reader.ResolvedBlockHighlight(
+            original.copy(id = 99L, startOffset = 10, endOffset = 20, noteText = null, imagePath = null),
+            10,
+            20
+        )
+        val sameSpanNote = com.omnitrack.app.ui.screens.reader.ResolvedBlockHighlight(
+            original.copy(id = 100L, startOffset = 10, endOffset = 20, noteText = "Inner note"),
+            10,
+            20
+        )
+        assertEquals(99L, com.omnitrack.app.ui.screens.reader.findExactHighlightAt(listOf(outerNote, innerPlain), 15)?.entity?.id)
+        assertEquals(42L, com.omnitrack.app.ui.screens.reader.findExactHighlightAt(listOf(outerNote, innerPlain), 2)?.entity?.id)
+        assertEquals(100L, com.omnitrack.app.ui.screens.reader.findExactHighlightAt(listOf(outerNote, innerPlain, sameSpanNote), 15)?.entity?.id)
+    }
 }
