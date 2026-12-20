@@ -1,0 +1,380 @@
+package com.omnitrack.app.data.reader.tts
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaDataSource
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+
+data class DecodedPcmAudio(
+    val samples: ShortArray,
+    val sampleRate: Int,
+    val channelCount: Int
+)
+
+data class TrimmedPcmResult(
+    val samples: ShortArray,
+    val leadingTrimmedMs: Long
+)
+
+/**
+ * Zero-gap PCM decoding, leading/trailing dead-air silence trimming, and persistent
+ * continuous `AudioTrack` output so chunk transitions have 0ms hardware pause.
+ */
+object PcmAudioPipeline {
+
+    /**
+     * Pure JVM-testable silence trimmer. Strips dead air below ~`-42 dB` (`thresholdAmplitude = 260`)
+     * from both ends while keeping a tiny smooth fade margin so cuts never click.
+     */
+    fun trimSilencePcm(
+        samples: ShortArray,
+        sampleRate: Int,
+        thresholdAmplitude: Int = 260,
+        fadeMs: Int = 10
+    ): TrimmedPcmResult {
+        if (samples.isEmpty() || sampleRate <= 0) {
+            return TrimmedPcmResult(samples, 0L)
+        }
+        var first = -1
+        for (i in samples.indices) {
+            if (abs(samples[i].toInt()) >= thresholdAmplitude) {
+                first = i
+                break
+            }
+        }
+        if (first < 0) {
+            return TrimmedPcmResult(ShortArray(0), (samples.size * 1000L) / sampleRate)
+        }
+        var last = samples.lastIndex
+        while (last > first && abs(samples[last].toInt()) < thresholdAmplitude) {
+            last--
+        }
+        val marginSamples = ((sampleRate * fadeMs) / 1000).coerceAtLeast(1)
+        val keepStart = (first - marginSamples).coerceAtLeast(0)
+        val keepEnd = (last + marginSamples + 1).coerceAtMost(samples.size)
+        val out = samples.copyOfRange(keepStart, keepEnd)
+
+        val fadeLen = minOf(marginSamples, out.size / 4)
+        for (i in 0 until fadeLen) {
+            val gain = i.toFloat() / fadeLen.toFloat()
+            out[i] = (out[i] * gain).toInt().toShort()
+            val tailIdx = out.lastIndex - i
+            out[tailIdx] = (out[tailIdx] * gain).toInt().toShort()
+        }
+        val leadingTrimmedMs = (keepStart * 1000L) / sampleRate
+        return TrimmedPcmResult(out, leadingTrimmedMs)
+    }
+
+    /**
+     * Decodes an in-memory MP3 byte array to 16-bit PCM using Android's hardware/system MediaCodec.
+     */
+    fun decodeMp3ToPcm(mp3Bytes: ByteArray): DecodedPcmAudio? {
+        if (mp3Bytes.isEmpty()) return null
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return try {
+            val dataSource = object : MediaDataSource() {
+                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                    if (position >= mp3Bytes.size) return -1
+                    val avail = (mp3Bytes.size - position).toInt()
+                    val toRead = minOf(avail, size)
+                    System.arraycopy(mp3Bytes, position.toInt(), buffer, offset, toRead)
+                    return toRead
+                }
+
+                override fun getSize(): Long = mp3Bytes.size.toLong()
+                override fun close() = Unit
+            }
+            extractor.setDataSource(dataSource)
+
+            var audioTrackIndex = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    format = f
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || format == null) return null
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+            extractor.selectTrack(audioTrackIndex)
+
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val pcmOut = ByteArrayOutputStream(mp3Bytes.size * 8)
+            val info = MediaCodec.BufferInfo()
+            var sawInputEos = false
+            var sawOutputEos = false
+            val timeoutUs = 10_000L
+
+            while (!sawOutputEos) {
+                if (!sawInputEos) {
+                    val inIdx = codec.dequeueInputBuffer(timeoutUs)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                sawInputEos = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+                val outIdx = codec.dequeueOutputBuffer(info, timeoutUs)
+                when {
+                    outIdx >= 0 -> {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && info.size > 0) {
+                            outBuf.position(info.offset)
+                            outBuf.limit(info.offset + info.size)
+                            val chunk = ByteArray(info.size)
+                            outBuf.get(chunk)
+                            pcmOut.write(chunk)
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            sawOutputEos = true
+                        }
+                    }
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = codec.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                    }
+                }
+            }
+
+            val rawBytes = pcmOut.toByteArray()
+            val sampleCount = rawBytes.size / 2
+            val shorts = ShortArray(sampleCount)
+            ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+            DecodedPcmAudio(shorts, sampleRate, channels.coerceAtLeast(1))
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+}
+
+/**
+ * Persistent single `AudioTrack` wrapper that keeps the audio sink open continuously
+ * across consecutive chunks so inter-sentence transitions have 0ms hardware delay.
+ */
+class PcmAudioPlayer {
+
+    private val lock = Any()
+    private var track: AudioTrack? = null
+    private var currentSampleRate = 0
+    private var currentChannels = 0
+    private var currentVolume = 1f
+
+    private fun ensureTrack(sampleRate: Int, channels: Int): AudioTrack? = synchronized(lock) {
+        val existing = track
+        if (existing != null &&
+            existing.state == AudioTrack.STATE_INITIALIZED &&
+            currentSampleRate == sampleRate &&
+            currentChannels == channels
+        ) {
+            return@synchronized existing
+        }
+        runCatching { existing?.stop() }
+        runCatching { existing?.release() }
+
+        val channelMask = if (channels > 1) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+        val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+            .coerceAtLeast(sampleRate / 4)
+        val built = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(channelMask)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        if (built.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { built.release() }
+            track = null
+            return@synchronized null
+        }
+        built.setVolume(currentVolume)
+        built.play()
+        track = built
+        currentSampleRate = sampleRate
+        currentChannels = channels
+        built
+    }
+
+    fun setVolume(gain: Float) = synchronized(lock) {
+        currentVolume = gain.coerceIn(0f, 1f)
+        runCatching { track?.setVolume(currentVolume) }
+    }
+
+    fun pause() = synchronized(lock) {
+        runCatching {
+            if (track?.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                track?.pause()
+            }
+        }
+    }
+
+    fun resume() = synchronized(lock) {
+        runCatching {
+            if (track?.state == AudioTrack.STATE_INITIALIZED &&
+                track?.playState != AudioTrack.PLAYSTATE_PLAYING
+            ) {
+                track?.play()
+            }
+        }
+    }
+
+    fun flush() = synchronized(lock) {
+        runCatching {
+            track?.pause()
+            track?.flush()
+            track?.play()
+        }
+    }
+
+    fun release() = synchronized(lock) {
+        runCatching { track?.stop() }
+        runCatching { track?.release() }
+        track = null
+        currentSampleRate = 0
+        currentChannels = 0
+    }
+
+    fun writeChunkAndTrackWords(
+        pcm: ShortArray,
+        sampleRate: Int,
+        channelCount: Int,
+        wordTimings: List<TtsWordTiming>,
+        leadingTrimmedMs: Long,
+        speakingIntervalMs: Int,
+        onWordActive: (TtsWordTiming) -> Unit,
+        isPaused: () -> Boolean,
+        isCancelled: () -> Boolean
+    ): Boolean {
+        if (pcm.isEmpty() || isCancelled()) return false
+        val audioTrack = ensureTrack(sampleRate, channelCount) ?: return false
+        resume()
+
+        val startFrame = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+        var wordCursor = 0
+        val sliceFrames = ((sampleRate * 40) / 1000).coerceAtLeast(256)
+        val sliceSamples = sliceFrames * channelCount
+        var offset = 0
+
+        fun emitDueWords() {
+            if (wordTimings.isEmpty()) return
+            val nowFrame = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            val playedFrames = (nowFrame - startFrame).coerceAtLeast(0L)
+            val elapsedMs = (playedFrames * 1000L) / sampleRate
+            val adjustedMs = elapsedMs + leadingTrimmedMs
+            while (wordCursor < wordTimings.size && wordTimings[wordCursor].offsetMs <= adjustedMs + 25L) {
+                onWordActive(wordTimings[wordCursor])
+                wordCursor++
+            }
+        }
+
+        while (offset < pcm.size && !isCancelled()) {
+            while (isPaused() && !isCancelled()) {
+                pause()
+                try {
+                    Thread.sleep(25L)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+            if (isCancelled()) return false
+            resume()
+            emitDueWords()
+            val toWrite = minOf(sliceSamples, pcm.size - offset)
+            val written = audioTrack.write(pcm, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+            if (written < 0) return false
+            offset += written
+        }
+
+        if (isCancelled()) return false
+
+        // Append exact configured silence gap into the SAME continuous AudioTrack
+        val silenceSamplesCount = ((sampleRate * speakingIntervalMs.coerceIn(0, 2000)) / 1000) * channelCount
+        if (silenceSamplesCount > 0) {
+            val silenceBuf = ShortArray(minOf(sliceSamples, silenceSamplesCount))
+            var writtenSilence = 0
+            while (writtenSilence < silenceSamplesCount && !isCancelled()) {
+                if (isPaused()) {
+                    pause()
+                    try {
+                        Thread.sleep(25L)
+                    } catch (_: InterruptedException) {
+                        return false
+                    }
+                    continue
+                }
+                resume()
+                emitDueWords()
+                val batch = minOf(silenceBuf.size, silenceSamplesCount - writtenSilence)
+                val w = audioTrack.write(silenceBuf, 0, batch, AudioTrack.WRITE_BLOCKING)
+                if (w < 0) break
+                writtenSilence += w
+            }
+        }
+
+        // Briefly drain word callbacks for the trailing words of this chunk
+        val totalFrames = (pcm.size / channelCount).toLong()
+        while (!isCancelled() && wordCursor < wordTimings.size) {
+            if (isPaused()) {
+                pause()
+                try {
+                    Thread.sleep(25L)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+                continue
+            }
+            emitDueWords()
+            val nowFrame = audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            if (nowFrame - startFrame >= totalFrames) break
+            try {
+                Thread.sleep(20L)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return !isCancelled()
+    }
+}

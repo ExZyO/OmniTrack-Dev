@@ -1,0 +1,316 @@
+package com.omnitrack.app.ui.screens.reader
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import com.omnitrack.app.ui.components.TappableSlider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
+import kotlin.math.roundToInt
+
+private val TTS_SLIDER_BLUE = Color(0xFF3EA6FF)
+private val TTS_BUFFER_GREEN = Color(0xFF22D37C)
+
+fun openAndroidTtsSettings(context: Context) {
+    val primary = Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val launched = runCatching { context.startActivity(primary); true }.getOrDefault(false)
+    if (!launched) {
+        val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+/**
+ * Overlaid semi-transparent pure-black Read Aloud dock matching the user-approved layout:
+ * live Volume, Pitch(Tone), and Speed sliders with `-` / `+` / Reset right on the main bar,
+ * and an exact 8-icon edge-to-edge transport row (Stop, Prev Page, Prev Sentence, Pause/Play,
+ * Next Sentence, Next Page, Android TTS Settings gear, More `...` options).
+ */
+@Composable
+fun ReaderTtsOverlayDock(
+    ttsState: ReaderTtsUiState,
+    settings: ReaderThemeSettings,
+    onVolumeChange: (Int) -> Unit,
+    onPitchChange: (Int) -> Unit,
+    onSpeedChange: (Int) -> Unit,
+    onStop: () -> Unit,
+    onPrevPage: () -> Unit,
+    onPrevSentence: () -> Unit,
+    onPlayOrPause: () -> Unit,
+    onNextSentence: () -> Unit,
+    onNextPage: () -> Unit,
+    onOpenSystemTtsSettings: () -> Unit,
+    onOpenVoicePicker: () -> Unit,
+    onOpenOptions: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val engineLabel = if (settings.ttsEngine == "SYSTEM") {
+        "Android System TTS"
+    } else {
+        "Edge-TTS · ${settings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }}"
+    }
+    val statusBadge = when {
+        !ttsState.statusNote.isNullOrBlank() -> ttsState.statusNote
+        ttsState.isBuffering -> "Buffering…"
+        ttsState.sleepTimerRemainingSec > 0 -> {
+            val mins = (ttsState.sleepTimerRemainingSec + 59) / 60
+            "${mins}m timer"
+        }
+        settings.ttsEngine == "EDGE" && ttsState.bufferedAhead > 0 -> "Buffered ${ttsState.bufferedAhead}/5"
+        else -> ""
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xE8000000))
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        // Compact tappable voice strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenVoicePicker)
+                    .padding(vertical = 2.dp, horizontal = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                !ttsState.statusNote.isNullOrBlank() -> Color(0xFFEF5350)
+                                ttsState.isBuffering -> Color(0xFFE2B747)
+                                else -> TTS_BUFFER_GREEN
+                            }
+                        )
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = engineLabel,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Choose voice",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (statusBadge.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = statusBadge,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        Spacer(Modifier.height(2.dp))
+
+        // Live Volume Slider
+        TtsDockSliderRow(
+            label = "Volume",
+            value = settings.ttsVolume,
+            min = 0,
+            max = 15,
+            showReset = false,
+            onReset = {},
+            onValueChange = onVolumeChange
+        )
+
+        // Live Pitch(Tone) Slider
+        TtsDockSliderRow(
+            label = "Pitch(Tone)",
+            value = settings.ttsPitch,
+            min = 0,
+            max = 20,
+            showReset = false,
+            onReset = {},
+            onValueChange = onPitchChange
+        )
+
+        // Live Speed Slider (with Reset icon -> 10 = 1.0x)
+        TtsDockSliderRow(
+            label = "Speed",
+            value = settings.ttsSpeed,
+            min = 5,
+            max = 35,
+            showReset = true,
+            onReset = { onSpeedChange(10) },
+            onValueChange = onSpeedChange
+        )
+
+        // Exact 8-icon edge-to-edge transport & utility row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(onClick = onStop, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onPrevPage, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous page", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = onPrevSentence, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.FastRewind, contentDescription = "Previous sentence", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = onPlayOrPause, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(
+                    imageVector = if (ttsState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (ttsState.isPlaying) "Pause" else "Resume",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            IconButton(onClick = onNextSentence, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.FastForward, contentDescription = "Next sentence", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = onNextPage, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next page", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = onOpenSystemTtsSettings, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.Settings, contentDescription = "Android TTS settings", tint = Color.White, modifier = Modifier.size(19.dp))
+            }
+            IconButton(onClick = onOpenOptions, modifier = Modifier.weight(1f).height(40.dp)) {
+                Icon(Icons.Filled.MoreHoriz, contentDescription = "Read Aloud options", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TtsDockSliderRow(
+    label: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    showReset: Boolean,
+    onReset: () -> Unit,
+    onValueChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 12.sp,
+            maxLines = 1,
+            modifier = Modifier.width(72.dp)
+        )
+        Text(
+            text = value.toString(),
+            color = Color.White,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(24.dp)
+        )
+        TappableSlider(
+            value = value.toFloat().coerceIn(min.toFloat(), max.toFloat()),
+            onValueChange = { onValueChange(it.roundToInt().coerceIn(min, max)) },
+            valueRange = min.toFloat()..max.toFloat(),
+            steps = (max - min - 1).coerceAtLeast(0),
+            thumbColor = Color.White,
+            activeTrackColor = TTS_SLIDER_BLUE,
+            inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+            modifier = Modifier.weight(1f).height(32.dp)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.width(if (showReset) 84.dp else 56.dp)
+        ) {
+            if (showReset) {
+                IconButton(onClick = onReset, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Replay,
+                        contentDescription = "Reset speed",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = { onValueChange((value - 1).coerceIn(min, max)) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(Icons.Filled.Remove, contentDescription = "Decrease $label", tint = Color.White, modifier = Modifier.size(17.dp))
+            }
+            IconButton(
+                onClick = { onValueChange((value + 1).coerceIn(min, max)) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Increase $label", tint = Color.White, modifier = Modifier.size(17.dp))
+            }
+        }
+    }
+}

@@ -6,9 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
@@ -101,7 +105,19 @@ fun OmniReaderOverlaysHost(
     onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String, caseSensitive: Boolean, wholeWord: Boolean) -> Unit,
     onJumpToBookmarkWithContext: (bm: ReaderBookmarkEntity, allBookmarks: List<ReaderBookmarkEntity>) -> Unit,
     onJumpToHighlightWithContext: (hl: ReaderHighlightEntity, allItems: List<ReaderHighlightEntity>, isNotesTab: Boolean) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    ttsFilterCount: Int = 0,
+    showTtsVoicePicker: Boolean = false,
+    onShowTtsVoicePickerChange: (Boolean) -> Unit = {},
+    showTtsOptions: Boolean = false,
+    onShowTtsOptionsChange: (Boolean) -> Unit = {},
+    showTtsCharFilters: Boolean = false,
+    onShowTtsCharFiltersChange: (Boolean) -> Unit = {},
+    showTtsConfirmDialog: Boolean = false,
+    onShowTtsConfirmDialogChange: (Boolean) -> Unit = {},
+    onConfirmStartTts: () -> Unit = {},
+    onPreviewTtsVoice: (String) -> Unit = {},
+    onOpenSystemTtsSettings: () -> Unit = {}
 ) {
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
     if (activeSelection != null && !hideSelectionToolbar) {
@@ -557,6 +573,81 @@ fun OmniReaderOverlaysHost(
             initialIndex = if (foundIdx >= 0) foundIdx else 0,
             onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
             onDismiss = { onViewerIllustrationPathChange(null) }
+        )
+    }
+
+    // Read Aloud Options Screen
+    if (showTtsOptions) {
+        ReaderTtsOptionsScreen(
+            coverModel = activeSession.coverPath,
+            settings = liveReaderSettings,
+            ttsFilterCount = ttsFilterCount,
+            onUpdateSettings = { next ->
+                onUpdateLiveSettings(next)
+                scope.launch { prefManager.setReaderThemeSettings(next) }
+            },
+            onOpenVoicePicker = {
+                onShowTtsOptionsChange(false)
+                onShowTtsVoicePickerChange(true)
+            },
+            onOpenCharFilters = { onShowTtsCharFiltersChange(true) },
+            onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+            onDismiss = { onShowTtsOptionsChange(false) }
+        )
+    }
+
+    // Read Aloud Voice & Engine Picker Screen
+    if (showTtsVoicePicker) {
+        ReaderTtsVoicePickerScreen(
+            coverModel = activeSession.coverPath,
+            settings = liveReaderSettings,
+            onUpdateSettings = { next ->
+                onUpdateLiveSettings(next)
+                scope.launch { prefManager.setReaderThemeSettings(next) }
+            },
+            onPreviewVoice = onPreviewTtsVoice,
+            onOpenSystemTtsSettings = onOpenSystemTtsSettings,
+            onDismiss = { onShowTtsVoicePickerChange(false) }
+        )
+    }
+
+    // TTS Character Filters Modal Dialog
+    if (showTtsCharFilters) {
+        ReaderTtsCharFiltersDialog(
+            repository = repository,
+            onDismiss = { onShowTtsCharFiltersChange(false) }
+        )
+    }
+
+    // Confirm before speaking dialog
+    if (showTtsConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { onShowTtsConfirmDialogChange(false) },
+            containerColor = Color(0xFF141416),
+            title = { Text("Start Read Aloud?", color = Color.White) },
+            text = {
+                val engineName = if (liveReaderSettings.ttsEngine == "SYSTEM") {
+                    "Android System TTS"
+                } else {
+                    "Built-in Edge-TTS (${liveReaderSettings.ttsEdgeVoiceDisplay.ifBlank { "Andrew (US)" }})"
+                }
+                Text("Begin reading aloud from here using $engineName?", color = Color.White.copy(alpha = 0.85f))
+            },
+            dismissButton = {
+                TextButton(onClick = { onShowTtsConfirmDialogChange(false) }) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.78f))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onShowTtsConfirmDialogChange(false)
+                        onConfirmStartTts()
+                    }
+                ) {
+                    Text("Start", color = Color(0xFFE2B747))
+                }
+            }
         )
     }
 }

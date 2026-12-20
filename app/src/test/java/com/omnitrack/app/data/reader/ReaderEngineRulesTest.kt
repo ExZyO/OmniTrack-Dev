@@ -822,4 +822,99 @@ class ReaderEngineRulesTest {
         assertEquals(0, filtered.first().matchOccurrenceInChapter)
         assertTrue(filtered.first().snippet.contains("DOKJA"))
     }
+
+    @Test
+    fun edgeTtsDrm_generateSecMsGecV2_matchesExactReferenceVectors() {
+        val v1 = com.omnitrack.app.data.reader.tts.EdgeTtsDrm.generateSecMsGecV2(1700000000.0)
+        val v2 = com.omnitrack.app.data.reader.tts.EdgeTtsDrm.generateSecMsGecV2(1760000000.0)
+        assertEquals(
+            "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2",
+            v1
+        )
+        assertEquals(
+            "6D50DDDB91812C33-DD68EFB01898B0750C9797D51A5FF93471DFDAE6888A1039D532CBDCCE54545D",
+            v2
+        )
+    }
+
+    @Test
+    fun pcmAudioPipeline_trimSilencePcm_stripsLeadingAndTrailingDeadAirAndReportsLeadingMs() {
+        val sampleRate = 24000
+        val leadSilence = 4800 // 200ms
+        val activeLen = 2400 // 100ms
+        val tailSilence = 4800 // 200ms
+        val total = leadSilence + activeLen + tailSilence
+        val pcm = ShortArray(total) { idx ->
+            if (idx in leadSilence until (leadSilence + activeLen)) 2000 else 20
+        }
+        val trimmed = com.omnitrack.app.data.reader.tts.PcmAudioPipeline.trimSilencePcm(
+            samples = pcm,
+            sampleRate = sampleRate,
+            thresholdAmplitude = 260,
+            fadeMs = 10
+        )
+        // Expected keep margin = 240 samples (10ms) on each side -> leadingTrimmedMs ~ 190ms
+        assertEquals(190L, trimmed.leadingTrimmedMs)
+        assertEquals(activeLen + 480, trimmed.samples.size)
+        // Fade edges must start/end at 0
+        assertEquals(0, trimmed.samples.first().toInt())
+        assertEquals(0, trimmed.samples.last().toInt())
+    }
+
+    @Test
+    fun readerTtsSegmenter_respectsDivideModesAbbreviationsAndTtsCharFilters() {
+        val blocks = listOf(
+            EpubBlock.Paragraph(
+                text = "Dr. Kim arrived early. Wait, I think he smiled! Yes."
+            )
+        )
+        val ttsRules = ReaderTextReplacer.compile(
+            listOf(
+                com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity(
+                    scopeKey = ReaderTextReplacer.GLOBAL_SCOPE,
+                    originalText = "Kim",
+                    replacementText = "Keem",
+                    isRegex = false,
+                    isTtsFilter = true,
+                    sortOrder = 0
+                )
+            )
+        )
+
+        val fullStop = com.omnitrack.app.data.reader.tts.ReaderTtsSegmenter.buildSegments(
+            blocks = blocks,
+            divideMode = com.omnitrack.app.data.reader.tts.TtsDivideMode.FULL_STOP,
+            compiledTtsFilters = ttsRules
+        )
+        assertEquals(3, fullStop.size)
+        assertEquals("Dr. Kim arrived early.", fullStop[0].displayText)
+        assertEquals("Dr. Keem arrived early.", fullStop[0].speakText)
+        assertEquals(0, fullStop[0].startOffsetInBlock)
+        assertEquals("Wait, I think he smiled!", fullStop[1].displayText)
+        assertEquals("Yes.", fullStop[2].displayText)
+
+        val comma = com.omnitrack.app.data.reader.tts.ReaderTtsSegmenter.buildSegments(
+            blocks = blocks,
+            divideMode = com.omnitrack.app.data.reader.tts.TtsDivideMode.COMMA,
+            compiledTtsFilters = ttsRules
+        )
+        assertEquals(3, comma.size) // "Wait," is only 5 chars (< 12 min comma threshold), so it stays attached
+
+        val paragraph = com.omnitrack.app.data.reader.tts.ReaderTtsSegmenter.buildSegments(
+            blocks = blocks,
+            divideMode = com.omnitrack.app.data.reader.tts.TtsDivideMode.PARAGRAPH,
+            compiledTtsFilters = ttsRules
+        )
+        assertEquals(1, paragraph.size)
+        assertTrue(paragraph[0].speakText.contains("Keem"))
+        assertTrue(paragraph[0].displayText.contains("Kim"))
+
+        val wordRange = com.omnitrack.app.data.reader.tts.ReaderTtsSegmenter.matchWordRangeInSegment(
+            segmentDisplayText = fullStop[0].displayText,
+            wordText = "arrived",
+            searchFrom = 0
+        )
+        assertNotNull(wordRange)
+        assertEquals("arrived", fullStop[0].displayText.substring(wordRange!!.first, wordRange.last + 1))
+    }
 }

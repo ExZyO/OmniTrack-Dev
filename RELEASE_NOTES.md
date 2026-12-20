@@ -4,6 +4,14 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Built-in Read Aloud (Zero-Delay Voices + System Voices):**
+  - Tap **Speak** in the bottom reader bar to start listening right from where you are reading.
+  - Switch anytime between **Built-in Edge-TTS** (natural voices with background buffering ahead so playback flows smoothly from sentence to sentence without awkward pauses) and **Android System TTS** (such as Google Speech Services or any voice pack installed on your phone).
+  - Live **Volume**, **Pitch(Tone)**, and **Speed** sliders (with `-`, `+`, and a quick Speed reset button) sit directly in the bottom Read Aloud bar so you can adjust them while listening without reopening another menu.
+  - Full 8-button control row along the bottom: **Stop**, **Previous Page**, **Previous Sentence**, **Pause/Play**, **Next Sentence**, **Next Page**, **Android TTS Settings**, and **More (`...`)**.
+  - Active sentences highlight in deep teal with a brighter teal highlight tracking the active word, and the page gently scrolls along as you listen.
+  - Open **Voices & Engine** by tapping the voice name at the top of the bar (search voices, filter by language/gender, preview, and star favorites) or **Read Aloud Options** (`...`) for chunk splitting (Paragraph, Comma, Full Stop, Page), Speaking Interval, Sleep Timer, Confirm Before Speaking, Disable AudioFocus, Swipe Pauses & Resumes, and **TTS Character Filters** (search, add/delete, regex option, import/export, and apply across both voice engines).
+  - All Read Aloud settings and Character Filters are also available inside **Built-in Reader Settings** and are included in full app backups.
 - **Full Multi-Volume Table of Contents (e.g. COTE):**
   - Merged multi-volume books that contain individual volume tables alongside a master table now automatically pick the full master Table of Contents showing every volume and chapter in hierarchy instead of stopping at a single volume.
 - **Active Chapter Indicator in Table of Contents (Expanded & Collapsed):**
@@ -18,6 +26,13 @@
   - Stepping through Bookmarks, Highlights, Notes, and Search results with the bottom jump bar arrows is now much faster and smoother: unpositioned imported items are resolved in the background once the index loads, same-chapter search steps reuse cached positions, repaired bookmarks and highlights are remembered, and rapid taps no longer skip or repeat.
 
 ## Technical Details
+
+- **Built-in Read Aloud / Dual-Engine TTS (`EdgeTtsDrm`, `EdgeTtsClient`, `PcmAudioPipeline`, `ReaderTtsSegmenter`, `ReaderTtsController`, `ReaderTtsOverlayDock`, `ReaderTtsScreens`, `PreferenceManager`, `AndroidManifest.xml`, `ReaderCanvasBlocks`, `OmniReaderOverlaysHost`, `OmniReaderScreen`, `ReaderSettingsScreen`):**
+  - Implemented pure JVM-testable `EdgeTtsDrm` (`Sec-MS-GEC` v2 CS64 + SHA-256 token generation, HTTP `Date` clock-skew correction, MUID, SSML builder), `EdgeTtsClient` (OkHttp WebSocket synthesis with `WordBoundary` timings and 7-day cached voice list + fallback voices), `PcmAudioPipeline` (leading/trailing dead-air PCM trimming with fade margins, in-memory `MediaExtractor` + `MediaCodec` MP3→PCM decoding, and persistent single `AudioTrack` output for 0ms chunk transitions and live volume updates).
+  - Implemented `ReaderTtsSegmenter` (`PARAGRAPH`, `COMMA`, `FULL_STOP`, `PAGE` modes, abbreviation handling, 1:1 `displayText` offsets with `speakText`-only pronunciation filters) and `ReaderTtsController` (rolling 4-chunk RAM lookahead buffer with `Semaphore(2)`, Android System `TextToSpeech` with `UtteranceProgressListener`, AudioFocus toggle, `PARTIAL_WAKE_LOCK`, Sleep Timer, swipe-to-pause/resume via `interactionSource.collectIsDraggedAsState()`, voice preview, and auto chapter advance).
+  - Added 14 default-valued TTS fields to `ReaderThemeSettings` (automatically persisted and backed up via `OmniBackupManager`), `WAKE_LOCK` permission and `TTS_SERVICE` `<queries>` intent in `AndroidManifest.xml`.
+  - Added `ReaderTtsOverlayDock` (live Volume/Pitch(Tone)/Speed sliders with `-`/`+`/Reset and 8-icon edge-to-edge transport row), `ReaderTtsVoicePickerScreen`, `ReaderTtsOptionsScreen`, `ReaderTtsCharFiltersDialog` (reusing `ReaderReplaceRuleEntity` with `isTtsFilter = true`), deep teal (`#0E5E5D`) sentence + `#1B8F8C` word highlighting across `Heading`, `Paragraph`, and `ReaderStyledBoxBlock`, and full `READ ALOUD (TTS)` section in `ReaderSettingsScreen`.
+  - Added JVM unit tests covering `EdgeTtsDrm.generateSecMsGecV2` reference vectors, `PcmAudioPipeline.trimSilencePcm`, and `ReaderTtsSegmenter` modes/abbreviations/filters.
 
 - **Master NCX Selection & Active TOC Path (`NativeEpubParser`, `EpubBookSession`, `ReaderNavigationScreen`):**
   - Added `NativeEpubParser.countTocNodes`, `resolvePreferredNcxHref`, and `resolveCandidateNcxHrefs` so `buildFromZip` and `extractChapterTitlesFast` inspect `<spine toc="...">` first (selecting `OEBPS/toc.ncx` with 1,049 navPoints over per-volume `b*_toc.ncx` files in merged Calibre EPUBs) and compare total node counts between EPUB3 `nav` and NCX to pick the fuller hierarchy.

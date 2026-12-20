@@ -857,7 +857,21 @@ data class ReaderThemeSettings(
     val rsvpWpm: Int = 300,
     val rsvpWordsPerChunk: Int = 1,
     val keepScreenAwake: Boolean = true,
-    val customHighlightColorArgb: Int = 0xFFA65C9C.toInt()
+    val customHighlightColorArgb: Int = 0xFFA65C9C.toInt(),
+    val ttsEngine: String = "EDGE",
+    val ttsEdgeVoiceName: String = "en-US-AndrewMultilingualNeural",
+    val ttsEdgeVoiceDisplay: String = "Andrew Multilingual (US)",
+    val ttsFavoriteVoices: List<String> = listOf("en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural"),
+    val ttsVolume: Int = 10,
+    val ttsPitch: Int = 10,
+    val ttsSpeed: Int = 15,
+    val ttsDivideBy: String = "FULL_STOP",
+    val ttsSpeakingIntervalMs: Int = 300,
+    val ttsSleepTimerMinutes: Int = 0,
+    val ttsConfirmBeforeSpeak: Boolean = false,
+    val ttsDisableAudioFocus: Boolean = false,
+    val ttsSwipePauseResume: Boolean = true,
+    val ttsHighlightColorArgb: Int = 0xFF0E5E5D.toInt()
 )
 
 class PreferenceManager(private val context: Context) {

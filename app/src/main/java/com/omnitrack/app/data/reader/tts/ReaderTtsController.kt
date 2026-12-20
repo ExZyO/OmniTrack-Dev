@@ -1,0 +1,718 @@
+package com.omnitrack.app.data.reader.tts
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.CompiledReplaceRule
+import com.omnitrack.app.data.reader.EpubBlock
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+data class ReaderTtsUiState(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val bufferedAhead: Int = 0,
+    val currentSegment: TtsSegment? = null,
+    val activeWordStartInBlock: Int = -1,
+    val activeWordEndInBlock: Int = -1,
+    val sleepTimerRemainingSec: Int = 0,
+    val statusNote: String? = null
+)
+
+private data class DecodedEdgeChunk(
+    val pcm: ShortArray,
+    val sampleRate: Int,
+    val channelCount: Int,
+    val wordTimings: List<TtsWordTiming>,
+    val leadingTrimmedMs: Long
+)
+
+/**
+ * Unified Read Aloud controller orchestrating both Built-in Zero-Delay Edge-TTS
+ * (rolling 4-chunk RAM lookahead buffer + dead-air silence trimming + continuous `AudioTrack`)
+ * and Android System TTS, with shared Character Filters, live word/sentence highlight,
+ * Sleep Timer, AudioFocus toggle, WakeLock, and swipe-to-pause/resume.
+ */
+class ReaderTtsController(
+    context: Context,
+    private val onChapterFinished: () -> Unit
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _uiState = MutableStateFlow(ReaderTtsUiState())
+    val uiState: StateFlow<ReaderTtsUiState> = _uiState.asStateFlow()
+
+    private var segments: List<TtsSegment> = emptyList()
+    private var currentBlocks: List<EpubBlock> = emptyList()
+    private var currentReplaceRules: List<CompiledReplaceRule> = emptyList()
+    private var currentTtsFilters: List<CompiledReplaceRule> = emptyList()
+    private var settings: ReaderThemeSettings = ReaderThemeSettings()
+
+    private var currentSegIndex = 0
+    private val generation = AtomicInteger(0)
+    private val pausedFlag = AtomicBoolean(false)
+    private var pausedBySwipe = false
+    private var wasPlayingBeforeSwipe = false
+
+    // Edge-TTS zero-gap pipeline
+    private val pcmPlayer = PcmAudioPlayer()
+    private val edgeChunkCache = ConcurrentHashMap<Int, DecodedEdgeChunk>()
+    private val prefetchSemaphore = Semaphore(2)
+    private var edgePlaybackJob: Job? = null
+    private var edgePrefetchJob: Job? = null
+    private var previewJob: Job? = null
+
+    // Android System TTS pipeline
+    private var systemTts: TextToSpeech? = null
+    @Volatile
+    private var systemTtsReady = false
+    private var systemTtsInitRequested = false
+    private var pendingSystemSpeakAfterInit = false
+    private var systemNextJob: Job? = null
+    private var systemWordSearchCursor = 0
+
+    // AudioFocus, WakeLock & Sleep Timer
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var sleepTimerJob: Job? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (_uiState.value.isPlaying && !settings.ttsDisableAudioFocus) {
+                    pauseInternal(releaseFocus = false)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                pcmPlayer.setVolume((settings.ttsVolume / 15f) * 0.3f)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                pcmPlayer.setVolume(settings.ttsVolume / 15f)
+            }
+        }
+    }
+
+    fun startFromBlock(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        initialSettings: ReaderThemeSettings,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>
+    ) {
+        currentBlocks = blocks
+        currentReplaceRules = replaceRules
+        currentTtsFilters = ttsFilters
+        settings = initialSettings
+        val mode = TtsDivideMode.fromKey(settings.ttsDivideBy)
+        segments = ReaderTtsSegmenter.buildSegments(blocks, mode, replaceRules, ttsFilters)
+        if (segments.isEmpty()) {
+            _uiState.value = ReaderTtsUiState(isActive = false, statusNote = "Nothing to read in this chapter")
+            return
+        }
+        currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, startBlockIndex)
+        pcmPlayer.setVolume(settings.ttsVolume / 15f)
+        pausedFlag.set(false)
+        pausedBySwipe = false
+        startSleepTimerIfConfigured()
+        beginPlaybackAtCurrentSegment()
+    }
+
+    fun updateChapterBlocks(
+        blocks: List<EpubBlock>,
+        startBlockIndex: Int,
+        replaceRules: List<CompiledReplaceRule>,
+        ttsFilters: List<CompiledReplaceRule>,
+        autoContinueIfActive: Boolean
+    ) {
+        currentBlocks = blocks
+        currentReplaceRules = replaceRules
+        currentTtsFilters = ttsFilters
+        val mode = TtsDivideMode.fromKey(settings.ttsDivideBy)
+        val built = ReaderTtsSegmenter.buildSegments(blocks, mode, replaceRules, ttsFilters)
+        segments = built
+        edgeChunkCache.clear()
+        if (autoContinueIfActive && _uiState.value.isActive && built.isNotEmpty()) {
+            currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(built, startBlockIndex)
+            pausedFlag.set(false)
+            beginPlaybackAtCurrentSegment()
+        }
+    }
+
+    fun updateSettings(nextSettings: ReaderThemeSettings) {
+        val prev = settings
+        settings = nextSettings
+        pcmPlayer.setVolume(nextSettings.ttsVolume / 15f)
+
+        if (!_uiState.value.isActive) return
+
+        val engineChanged = prev.ttsEngine != nextSettings.ttsEngine
+        val voiceChanged = prev.ttsEdgeVoiceName != nextSettings.ttsEdgeVoiceName
+        val prosodyChanged = prev.ttsSpeed != nextSettings.ttsSpeed || prev.ttsPitch != nextSettings.ttsPitch
+        val divideChanged = prev.ttsDivideBy != nextSettings.ttsDivideBy
+        val timerChanged = prev.ttsSleepTimerMinutes != nextSettings.ttsSleepTimerMinutes
+
+        if (timerChanged) startSleepTimerIfConfigured()
+
+        if (divideChanged) {
+            val anchorBlock = _uiState.value.currentSegment?.blockIndex ?: 0
+            segments = ReaderTtsSegmenter.buildSegments(
+                currentBlocks,
+                TtsDivideMode.fromKey(nextSettings.ttsDivideBy),
+                currentReplaceRules,
+                currentTtsFilters
+            )
+            currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, anchorBlock)
+            edgeChunkCache.clear()
+            if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment()
+            return
+        }
+
+        if (engineChanged) {
+            stopActiveEngineOnly()
+            edgeChunkCache.clear()
+            if (_uiState.value.isPlaying) beginPlaybackAtCurrentSegment()
+            return
+        }
+
+        if (nextSettings.ttsEngine == "EDGE" && (voiceChanged || prosodyChanged)) {
+            edgeChunkCache.clear()
+            if (_uiState.value.isPlaying) {
+                beginPlaybackAtCurrentSegment()
+            }
+        } else if (nextSettings.ttsEngine == "SYSTEM" && prosodyChanged) {
+            applySystemTtsProsody()
+        }
+    }
+
+    fun playOrPause() {
+        if (!_uiState.value.isActive) return
+        if (_uiState.value.isPlaying) {
+            pauseInternal(releaseFocus = true)
+        } else {
+            resumeInternal()
+        }
+    }
+
+    fun pauseForSwipe() {
+        if (!_uiState.value.isActive || !settings.ttsSwipePauseResume || pausedBySwipe) return
+        wasPlayingBeforeSwipe = _uiState.value.isPlaying
+        if (wasPlayingBeforeSwipe) {
+            pausedBySwipe = true
+            pauseInternal(releaseFocus = false)
+        }
+    }
+
+    fun resumeAfterSwipe(firstVisibleBlockIndex: Int) {
+        if (!pausedBySwipe) return
+        pausedBySwipe = false
+        if (!wasPlayingBeforeSwipe || !_uiState.value.isActive) return
+        val targetSeg = ReaderTtsSegmenter.findSegmentForBlock(segments, firstVisibleBlockIndex)
+        if (targetSeg != currentSegIndex) {
+            currentSegIndex = targetSeg
+            pausedFlag.set(false)
+            beginPlaybackAtCurrentSegment()
+        } else {
+            resumeInternal()
+        }
+    }
+
+    fun nextSentence() {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        if (currentSegIndex < segments.lastIndex) {
+            currentSegIndex++
+            pausedFlag.set(false)
+            beginPlaybackAtCurrentSegment()
+        } else {
+            onChapterFinished()
+        }
+    }
+
+    fun prevSentence() {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        currentSegIndex = (currentSegIndex - 1).coerceAtLeast(0)
+        pausedFlag.set(false)
+        beginPlaybackAtCurrentSegment()
+    }
+
+    fun nextPage(lastVisibleBlockIndex: Int) {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        val target = ReaderTtsSegmenter.findNextPageSegmentIndex(segments, lastVisibleBlockIndex, currentSegIndex)
+        currentSegIndex = target
+        pausedFlag.set(false)
+        beginPlaybackAtCurrentSegment()
+    }
+
+    fun prevPage(firstVisibleBlockIndex: Int) {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        val target = ReaderTtsSegmenter.findPrevPageSegmentIndex(segments, firstVisibleBlockIndex, currentSegIndex)
+        currentSegIndex = target
+        pausedFlag.set(false)
+        beginPlaybackAtCurrentSegment()
+    }
+
+    fun seekToBlock(blockIndex: Int) {
+        if (!_uiState.value.isActive || segments.isEmpty()) return
+        currentSegIndex = ReaderTtsSegmenter.findSegmentForBlock(segments, blockIndex)
+        pausedFlag.set(false)
+        beginPlaybackAtCurrentSegment()
+    }
+
+    fun stop() {
+        generation.incrementAndGet()
+        stopActiveEngineOnly()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        releaseAudioFocus()
+        releaseWakeLock()
+        edgeChunkCache.clear()
+        pausedFlag.set(false)
+        pausedBySwipe = false
+        _uiState.value = ReaderTtsUiState(isActive = false)
+    }
+
+    fun previewEdgeVoice(voiceShortName: String) {
+        previewJob?.cancel()
+        val prevGen = generation.get()
+        previewJob = scope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                EdgeTtsClient.synthesize(
+                    text = "Hello! This is a voice preview for OmniTrack Read Aloud.",
+                    voiceShortName = voiceShortName,
+                    speedInt = settings.ttsSpeed,
+                    pitchInt = settings.ttsPitch
+                )
+            }.getOrNull() ?: return@launch
+            val decoded = PcmAudioPipeline.decodeMp3ToPcm(res.mp3Bytes) ?: return@launch
+            val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
+            val previewPlayer = PcmAudioPlayer()
+            try {
+                previewPlayer.setVolume(settings.ttsVolume / 15f)
+                previewPlayer.writeChunkAndTrackWords(
+                    pcm = trimmed.samples,
+                    sampleRate = decoded.sampleRate,
+                    channelCount = decoded.channelCount,
+                    wordTimings = emptyList(),
+                    leadingTrimmedMs = 0L,
+                    speakingIntervalMs = 0,
+                    onWordActive = {},
+                    isPaused = { false },
+                    isCancelled = { !isActive || generation.get() != prevGen && _uiState.value.isPlaying }
+                )
+            } finally {
+                previewPlayer.release()
+            }
+        }
+    }
+
+    fun release() {
+        stop()
+        runCatching { pcmPlayer.release() }
+        runCatching {
+            systemTts?.stop()
+            systemTts?.shutdown()
+        }
+        systemTts = null
+        scope.cancel()
+    }
+
+    private fun pauseInternal(releaseFocus: Boolean) {
+        pausedFlag.set(true)
+        if (settings.ttsEngine == "SYSTEM") {
+            systemNextJob?.cancel()
+            runCatching { systemTts?.stop() }
+        } else {
+            pcmPlayer.pause()
+        }
+        if (releaseFocus) releaseAudioFocus()
+        releaseWakeLock()
+        _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
+    }
+
+    private fun resumeInternal() {
+        pausedFlag.set(false)
+        requestAudioFocusIfNeeded()
+        acquireWakeLock()
+        if (settings.ttsEngine == "SYSTEM") {
+            beginSystemPlaybackAtCurrentSegment()
+        } else if (edgePlaybackJob?.isActive == true) {
+            pcmPlayer.resume()
+            _uiState.value = _uiState.value.copy(isPlaying = true)
+        } else {
+            beginPlaybackAtCurrentSegment()
+        }
+    }
+
+    private fun stopActiveEngineOnly() {
+        edgePlaybackJob?.cancel()
+        edgePlaybackJob = null
+        edgePrefetchJob?.cancel()
+        edgePrefetchJob = null
+        systemNextJob?.cancel()
+        systemNextJob = null
+        pcmPlayer.flush()
+        runCatching { systemTts?.stop() }
+    }
+
+    private fun beginPlaybackAtCurrentSegment() {
+        val gen = generation.incrementAndGet()
+        stopActiveEngineOnly()
+        if (segments.isEmpty()) return
+        currentSegIndex = currentSegIndex.coerceIn(0, segments.lastIndex)
+        requestAudioFocusIfNeeded()
+        acquireWakeLock()
+
+        val seg = segments[currentSegIndex]
+        _uiState.value = _uiState.value.copy(
+            isActive = true,
+            isPlaying = true,
+            isBuffering = settings.ttsEngine == "EDGE",
+            currentSegment = seg,
+            activeWordStartInBlock = -1,
+            activeWordEndInBlock = -1,
+            statusNote = null
+        )
+
+        if (settings.ttsEngine == "SYSTEM") {
+            beginSystemPlaybackAtCurrentSegment()
+        } else {
+            beginEdgePlayback(gen)
+        }
+    }
+
+    private fun beginEdgePlayback(gen: Int) {
+        val targetVoice = settings.ttsEdgeVoiceName
+        val targetSpeed = settings.ttsSpeed
+        val targetPitch = settings.ttsPitch
+
+        // Producer: keep 4 chunks ahead buffered in RAM as decoded, silence-trimmed PCM
+        edgePrefetchJob = scope.launch(Dispatchers.IO) {
+            while (isActive && generation.get() == gen) {
+                val playIdx = currentSegIndex
+                // Prune old chunks behind playback cursor
+                edgeChunkCache.keys.forEach { k ->
+                    if (k < playIdx - 1) edgeChunkCache.remove(k)
+                }
+                val windowEnd = (playIdx + 4).coerceAtMost(segments.lastIndex)
+                var launchedAny = false
+                for (i in playIdx..windowEnd) {
+                    if (generation.get() != gen || !isActive) break
+                    if (edgeChunkCache.containsKey(i)) continue
+                    val seg = segments.getOrNull(i) ?: continue
+                    launchedAny = true
+                    prefetchSemaphore.withPermit {
+                        if (generation.get() != gen || edgeChunkCache.containsKey(i)) return@withPermit
+                        val synth = runCatching {
+                            EdgeTtsClient.synthesize(
+                                text = seg.speakText,
+                                voiceShortName = targetVoice,
+                                speedInt = targetSpeed,
+                                pitchInt = targetPitch
+                            )
+                        }.getOrNull() ?: return@withPermit
+                        val decoded = PcmAudioPipeline.decodeMp3ToPcm(synth.mp3Bytes) ?: return@withPermit
+                        val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
+                        if (generation.get() == gen) {
+                            edgeChunkCache[i] = DecodedEdgeChunk(
+                                pcm = trimmed.samples,
+                                sampleRate = decoded.sampleRate,
+                                channelCount = decoded.channelCount,
+                                wordTimings = synth.wordTimings,
+                                leadingTrimmedMs = trimmed.leadingTrimmedMs
+                            )
+                            val countAhead = ((playIdx + 1)..windowEnd).count { edgeChunkCache.containsKey(it) }
+                            _uiState.value = _uiState.value.copy(bufferedAhead = countAhead)
+                        }
+                    }
+                }
+                if (!launchedAny) delay(120L)
+            }
+        }
+
+        // Consumer: stream decoded PCM chunks continuously into ONE persistent AudioTrack
+        edgePlaybackJob = scope.launch(Dispatchers.IO) {
+            while (isActive && generation.get() == gen) {
+                val idx = currentSegIndex
+                val seg = segments.getOrNull(idx) ?: break
+                var chunk = edgeChunkCache[idx]
+                if (chunk == null) {
+                    _uiState.value = _uiState.value.copy(
+                        isBuffering = true,
+                        currentSegment = seg,
+                        activeWordStartInBlock = -1,
+                        activeWordEndInBlock = -1
+                    )
+                    // Wait for prefetch worker or synthesize directly if it's the immediate chunk
+                    val waited = runCatching {
+                        EdgeTtsClient.synthesize(
+                            text = seg.speakText,
+                            voiceShortName = targetVoice,
+                            speedInt = targetSpeed,
+                            pitchInt = targetPitch
+                        )
+                    }.getOrNull()
+                    if (generation.get() != gen || !isActive) break
+                    if (waited == null) {
+                        _uiState.value = _uiState.value.copy(
+                            isBuffering = false,
+                            isPlaying = false,
+                            statusNote = "Connection dropped — tap Play to retry or switch to Android System TTS"
+                        )
+                        releaseWakeLock()
+                        break
+                    }
+                    val decoded = PcmAudioPipeline.decodeMp3ToPcm(waited.mp3Bytes)
+                    if (decoded == null) {
+                        if (idx < segments.lastIndex) {
+                            currentSegIndex = idx + 1
+                            continue
+                        } else break
+                    }
+                    val trimmed = PcmAudioPipeline.trimSilencePcm(decoded.samples, decoded.sampleRate)
+                    chunk = DecodedEdgeChunk(
+                        pcm = trimmed.samples,
+                        sampleRate = decoded.sampleRate,
+                        channelCount = decoded.channelCount,
+                        wordTimings = waited.wordTimings,
+                        leadingTrimmedMs = trimmed.leadingTrimmedMs
+                    )
+                    edgeChunkCache[idx] = chunk
+                }
+
+                if (generation.get() != gen || !isActive) break
+                var wordCursor = 0
+                val aheadCount = ((idx + 1)..(idx + 4).coerceAtMost(segments.lastIndex)).count { edgeChunkCache.containsKey(it) }
+                _uiState.value = _uiState.value.copy(
+                    isBuffering = false,
+                    isPlaying = !pausedFlag.get(),
+                    bufferedAhead = aheadCount,
+                    currentSegment = seg,
+                    activeWordStartInBlock = -1,
+                    activeWordEndInBlock = -1,
+                    statusNote = null
+                )
+
+                val ok = pcmPlayer.writeChunkAndTrackWords(
+                    pcm = chunk.pcm,
+                    sampleRate = chunk.sampleRate,
+                    channelCount = chunk.channelCount,
+                    wordTimings = chunk.wordTimings,
+                    leadingTrimmedMs = chunk.leadingTrimmedMs,
+                    speakingIntervalMs = settings.ttsSpeakingIntervalMs,
+                    onWordActive = { timing ->
+                        val range = ReaderTtsSegmenter.matchWordRangeInSegment(seg.displayText, timing.text, wordCursor)
+                        if (range != null) {
+                            wordCursor = (range.last + 1).coerceAtMost(seg.displayText.length)
+                            _uiState.value = _uiState.value.copy(
+                                activeWordStartInBlock = seg.startOffsetInBlock + range.first,
+                                activeWordEndInBlock = seg.startOffsetInBlock + range.last + 1
+                            )
+                        }
+                    },
+                    isPaused = { pausedFlag.get() },
+                    isCancelled = { !isActive || generation.get() != gen }
+                )
+
+                if (!ok || generation.get() != gen || !isActive) break
+                edgeChunkCache.remove(idx)
+                if (idx < segments.lastIndex) {
+                    currentSegIndex = idx + 1
+                } else {
+                    scope.launch(Dispatchers.Main.immediate) { onChapterFinished() }
+                    break
+                }
+            }
+        }
+    }
+
+    private fun ensureSystemTtsInitialized() {
+        if (systemTtsInitRequested) return
+        systemTtsInitRequested = true
+        systemTts = TextToSpeech(appContext) { status ->
+            systemTtsReady = status == TextToSpeech.SUCCESS
+            if (systemTtsReady) {
+                systemTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        systemWordSearchCursor = 0
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        val parts = utteranceId?.split(':') ?: return
+                        val gen = parts.getOrNull(1)?.toIntOrNull() ?: return
+                        if (gen != generation.get() || pausedFlag.get()) return
+                        systemNextJob?.cancel()
+                        systemNextJob = scope.launch {
+                            val gap = settings.ttsSpeakingIntervalMs.coerceIn(0, 2000).toLong()
+                            if (gap > 0L) delay(gap)
+                            if (gen != generation.get() || pausedFlag.get() || !_uiState.value.isActive) return@launch
+                            if (currentSegIndex < segments.lastIndex) {
+                                currentSegIndex++
+                                beginSystemPlaybackAtCurrentSegment()
+                            } else {
+                                onChapterFinished()
+                            }
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        _uiState.value = _uiState.value.copy(isPlaying = false, statusNote = "System TTS error")
+                    }
+
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                        val seg = _uiState.value.currentSegment ?: return
+                        val speak = seg.speakText
+                        if (start in speak.indices && end in (start + 1)..speak.length) {
+                            val word = speak.substring(start, end)
+                            val matched = ReaderTtsSegmenter.matchWordRangeInSegment(seg.displayText, word, systemWordSearchCursor)
+                            if (matched != null) {
+                                systemWordSearchCursor = (matched.last + 1).coerceAtMost(seg.displayText.length)
+                                _uiState.value = _uiState.value.copy(
+                                    activeWordStartInBlock = seg.startOffsetInBlock + matched.first,
+                                    activeWordEndInBlock = seg.startOffsetInBlock + matched.last + 1
+                                )
+                            }
+                        }
+                    }
+                })
+                applySystemTtsProsody()
+                if (pendingSystemSpeakAfterInit && _uiState.value.isActive && !pausedFlag.get()) {
+                    pendingSystemSpeakAfterInit = false
+                    scope.launch { beginSystemPlaybackAtCurrentSegment() }
+                }
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    isPlaying = false,
+                    statusNote = "Android System TTS unavailable — check device TTS settings"
+                )
+            }
+        }
+    }
+
+    private fun applySystemTtsProsody() {
+        val tts = systemTts ?: return
+        if (!systemTtsReady) return
+        val rate = (settings.ttsSpeed.coerceIn(5, 35) / 10f).coerceIn(0.4f, 3.5f)
+        val pitch = (0.5f + (settings.ttsPitch.coerceIn(0, 20) / 20f)).coerceIn(0.5f, 1.5f)
+        tts.setSpeechRate(rate)
+        tts.setPitch(pitch)
+    }
+
+    private fun beginSystemPlaybackAtCurrentSegment() {
+        if (!systemTtsReady) {
+            pendingSystemSpeakAfterInit = true
+            ensureSystemTtsInitialized()
+            _uiState.value = _uiState.value.copy(isBuffering = true, statusNote = "Starting System TTS…")
+            return
+        }
+        val tts = systemTts ?: return
+        val seg = segments.getOrNull(currentSegIndex) ?: return
+        applySystemTtsProsody()
+        val gen = generation.get()
+        systemWordSearchCursor = 0
+        _uiState.value = _uiState.value.copy(
+            isActive = true,
+            isPlaying = true,
+            isBuffering = false,
+            bufferedAhead = 0,
+            currentSegment = seg,
+            activeWordStartInBlock = -1,
+            activeWordEndInBlock = -1,
+            statusNote = null
+        )
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (settings.ttsVolume / 15f).coerceIn(0f, 1f))
+        }
+        tts.speak(seg.speakText, TextToSpeech.QUEUE_FLUSH, params, "seg:$gen:${seg.index}")
+    }
+
+    private fun startSleepTimerIfConfigured() {
+        sleepTimerJob?.cancel()
+        val mins = settings.ttsSleepTimerMinutes
+        if (mins <= 0) {
+            _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = 0)
+            return
+        }
+        var remaining = mins * 60
+        _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remaining)
+        sleepTimerJob = scope.launch {
+            while (remaining > 0 && isActive) {
+                delay(1000L)
+                if (_uiState.value.isPlaying) {
+                    remaining--
+                    _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remaining)
+                }
+            }
+            if (remaining <= 0 && _uiState.value.isActive) {
+                stop()
+            }
+        }
+    }
+
+    private fun requestAudioFocusIfNeeded() {
+        if (settings.ttsDisableAudioFocus) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+            focusRequest = req
+            runCatching { audioManager.requestAudioFocus(req) }
+        }
+    }
+
+    private fun releaseAudioFocus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        }
+        focusRequest = null
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            if (wakeLock == null) {
+                wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OmniTrack:ReadAloud")
+                    .apply { setReferenceCounted(false) }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+}

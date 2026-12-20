@@ -93,6 +93,7 @@ private val SELECTION_HANDLE_BLUE = Color(0xFF2196F3)
 private val SEARCH_MATCH_ACTIVE_GOLD = Color(0xFFF3C64F)
 private val SEARCH_MATCH_SECONDARY_GOLD = Color(0x45F3C64F)
 private val SEARCH_MATCH_GOLD = Color(0x99F3C64F)
+private val TTS_WORD_ACTIVE_TEAL = Color(0xFF1B8F8C)
 
 data class BlockLayoutSnapshot(
     val blockIndex: Int,
@@ -265,6 +266,9 @@ fun ReaderChapterBlockItem(
     activeSearchCaseSensitive: Boolean = false,
     activeSearchWholeWord: Boolean = false,
     activeSearchPrimaryRange: IntRange? = null,
+    activeTtsSentenceRange: IntRange? = null,
+    activeTtsWordRange: IntRange? = null,
+    ttsHighlightColor: Color = Color(0xFF0E5E5D),
     projectedBlockHighlights: List<Pair<ReaderHighlightEntity, IntRange>>? = null,
     allBlocks: List<EpubBlock> = emptyList(),
     isJumpFlashTarget: Boolean = false,
@@ -298,7 +302,10 @@ fun ReaderChapterBlockItem(
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
-                activeSearchPrimaryRange
+                activeSearchPrimaryRange,
+                activeTtsSentenceRange,
+                activeTtsWordRange,
+                ttsHighlightColor
             ) {
                 buildAnnotatedString {
                     append(headingText)
@@ -354,6 +361,20 @@ fun ReaderChapterBlockItem(
                                     e
                                 )
                             }
+                        }
+                    }
+                    if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
+                        val ts = activeTtsSentenceRange.first.coerceIn(0, headingText.length)
+                        val te = (activeTtsSentenceRange.last + 1).coerceIn(ts, headingText.length)
+                        if (te > ts) {
+                            addStyle(SpanStyle(background = ttsHighlightColor), ts, te)
+                        }
+                    }
+                    if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
+                        val ws = activeTtsWordRange.first.coerceIn(0, headingText.length)
+                        val we = (activeTtsWordRange.last + 1).coerceIn(ws, headingText.length)
+                        if (we > ws) {
+                            addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), ws, we)
                         }
                     }
                     if (headingSelection != null) {
@@ -552,7 +573,10 @@ fun ReaderChapterBlockItem(
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
-                activeSearchPrimaryRange
+                activeSearchPrimaryRange,
+                activeTtsSentenceRange,
+                activeTtsWordRange,
+                ttsHighlightColor
             ) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
@@ -564,7 +588,10 @@ fun ReaderChapterBlockItem(
                     searchHighlightQuery = activeSearchHighlightQuery,
                     searchCaseSensitive = activeSearchCaseSensitive,
                     searchWholeWord = activeSearchWholeWord,
-                    searchPrimaryRange = activeSearchPrimaryRange
+                    searchPrimaryRange = activeSearchPrimaryRange,
+                    activeTtsSentenceRange = activeTtsSentenceRange,
+                    activeTtsWordRange = activeTtsWordRange,
+                    ttsHighlightColor = ttsHighlightColor
                 )
             }
 
@@ -896,6 +923,9 @@ fun ReaderChapterBlockItem(
                 activeSearchCaseSensitive = activeSearchCaseSensitive,
                 activeSearchWholeWord = activeSearchWholeWord,
                 activeSearchPrimaryRange = activeSearchPrimaryRange,
+                activeTtsSentenceRange = activeTtsSentenceRange,
+                activeTtsWordRange = activeTtsWordRange,
+                ttsHighlightColor = ttsHighlightColor,
                 allBlocks = allBlocks,
                 isJumpFlashTarget = isJumpFlashTarget,
                 onLongPressDragStateChange = onLongPressDragStateChange,
@@ -1418,7 +1448,10 @@ private fun buildParagraphAnnotatedString(
     searchHighlightQuery: String? = null,
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
-    searchPrimaryRange: IntRange? = null
+    searchPrimaryRange: IntRange? = null,
+    activeTtsSentenceRange: IntRange? = null,
+    activeTtsWordRange: IntRange? = null,
+    ttsHighlightColor: Color = Color(0xFF0E5E5D)
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val fullText = indentPrefix + block.text
@@ -1537,6 +1570,21 @@ private fun buildParagraphAnnotatedString(
             }
         }
 
+        if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
+            val ts = (activeTtsSentenceRange.first + offsetShift).coerceIn(0, fullText.length)
+            val te = (activeTtsSentenceRange.last + 1 + offsetShift).coerceIn(ts, fullText.length)
+            if (te > ts) {
+                addStyle(SpanStyle(background = ttsHighlightColor), start = ts, end = te)
+            }
+        }
+        if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
+            val ws = (activeTtsWordRange.first + offsetShift).coerceIn(0, fullText.length)
+            val we = (activeTtsWordRange.last + 1 + offsetShift).coerceIn(ws, fullText.length)
+            if (we > ws) {
+                addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), start = ws, end = we)
+            }
+        }
+
         if (activeSelection != null) {
             val s = (selectionStartOverride + offsetShift).coerceIn(0, fullText.length)
             val e = (selectionEndOverride + offsetShift).coerceIn(s, fullText.length)
@@ -1586,6 +1634,9 @@ private fun ReaderStyledBoxBlock(
     activeSearchCaseSensitive: Boolean,
     activeSearchWholeWord: Boolean,
     activeSearchPrimaryRange: IntRange?,
+    activeTtsSentenceRange: IntRange? = null,
+    activeTtsWordRange: IntRange? = null,
+    ttsHighlightColor: Color = Color(0xFF0E5E5D),
     allBlocks: List<EpubBlock>,
     isJumpFlashTarget: Boolean,
     onLongPressDragStateChange: ((Boolean, Offset?) -> Unit)?,
@@ -1669,7 +1720,10 @@ private fun ReaderStyledBoxBlock(
         activeSearchHighlightQuery,
         activeSearchCaseSensitive,
         activeSearchWholeWord,
-        activeSearchPrimaryRange
+        activeSearchPrimaryRange,
+        activeTtsSentenceRange,
+        activeTtsWordRange,
+        ttsHighlightColor
     ) {
         buildAnnotatedString {
             var cursor = 0
@@ -1815,6 +1869,21 @@ private fun ReaderStyledBoxBlock(
                             e
                         )
                     }
+                }
+            }
+
+            if (activeTtsSentenceRange != null && !activeTtsSentenceRange.isEmpty()) {
+                val ts = activeTtsSentenceRange.first.coerceIn(0, combinedText.length)
+                val te = (activeTtsSentenceRange.last + 1).coerceIn(ts, combinedText.length)
+                if (te > ts) {
+                    addStyle(SpanStyle(background = ttsHighlightColor), ts, te)
+                }
+            }
+            if (activeTtsWordRange != null && !activeTtsWordRange.isEmpty()) {
+                val ws = activeTtsWordRange.first.coerceIn(0, combinedText.length)
+                val we = (activeTtsWordRange.last + 1).coerceIn(ws, combinedText.length)
+                if (we > ws) {
+                    addStyle(SpanStyle(background = TTS_WORD_ACTIVE_TEAL, color = Color.White), ws, we)
                 }
             }
 

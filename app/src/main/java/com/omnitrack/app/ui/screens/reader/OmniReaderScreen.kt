@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +107,7 @@ import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.util.AppLogger
 import java.io.File
 import kotlin.math.abs
@@ -185,6 +187,12 @@ fun OmniReaderScreen(
     var showNameReplacement by remember { mutableStateOf(false) }
     var showTypographySheet by remember { mutableStateOf(false) }
     var showAutoScrollSheet by remember { mutableStateOf(false) }
+    var showTtsVoicePicker by remember { mutableStateOf(false) }
+    var showTtsOptions by remember { mutableStateOf(false) }
+    var showTtsCharFilters by remember { mutableStateOf(false) }
+    var showTtsConfirmDialog by remember { mutableStateOf(false) }
+    var pendingTtsAutoContinue by remember { mutableStateOf(false) }
+    var ttsSettingsSaveJob by remember { mutableStateOf<Job?>(null) }
     var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
     var viewerNoteImagePath by remember { mutableStateOf<String?>(null) }
     var activeJumpSession by remember { mutableStateOf<ReaderJumpSession?>(null) }
@@ -231,6 +239,10 @@ fun OmniReaderScreen(
     val hasAnyOverlayOpen = viewerNoteImagePath != null ||
         viewerIllustrationPath != null ||
         showRsvpOverlay ||
+        showTtsCharFilters ||
+        showTtsConfirmDialog ||
+        showTtsVoicePicker ||
+        showTtsOptions ||
         editingNoteHighlight != null ||
         activeSelection != null ||
         activeNotePopup != null ||
@@ -250,6 +262,10 @@ fun OmniReaderScreen(
             viewerNoteImagePath != null -> viewerNoteImagePath = null
             viewerIllustrationPath != null -> viewerIllustrationPath = null
             showRsvpOverlay -> showRsvpOverlay = false
+            showTtsCharFilters -> showTtsCharFilters = false
+            showTtsConfirmDialog -> showTtsConfirmDialog = false
+            showTtsVoicePicker -> showTtsVoicePicker = false
+            showTtsOptions -> showTtsOptions = false
             editingNoteHighlight != null -> editingNoteHighlight = null
             activeSelection != null -> activeSelection = null
             activeNotePopup != null -> activeNotePopup = null
@@ -613,6 +629,16 @@ fun OmniReaderScreen(
         }
     }
 
+    ttsOnChapterFinishedRef.set {
+        val s = session
+        if (s != null && currentChapterIndex < s.chapters.lastIndex) {
+            pendingTtsAutoContinue = true
+            navigateToChapter(currentChapterIndex + 1, 0)
+        } else {
+            ttsController.stop()
+        }
+    }
+
     fun navigateToTocNode(node: EpubTocNode) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
@@ -860,6 +886,58 @@ fun OmniReaderScreen(
         repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
     }.collectAsState(initial = emptyList())
     val compiledReplaceRules = remember(activeReplaceRules) { ReaderTextReplacer.compile(activeReplaceRules) }
+    val ttsFilterRules by remember(repository) {
+        repository.observeReaderReplaceRulesForScope(ReaderTextReplacer.GLOBAL_SCOPE, isTtsFilter = true)
+    }.collectAsState(initial = emptyList())
+    val compiledTtsFilters = remember(ttsFilterRules) { ReaderTextReplacer.compile(ttsFilterRules) }
+
+    // Unified Read Aloud controller (zero-gap Edge-TTS + Android System TTS)
+    val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
+    val ttsController = remember(epubUri) {
+        ReaderTtsController(context) { ttsOnChapterFinishedRef.get().invoke() }
+    }
+    DisposableEffect(ttsController) {
+        onDispose { ttsController.release() }
+    }
+    val ttsState by ttsController.uiState.collectAsState()
+    LaunchedEffect(liveReaderSettings) {
+        ttsController.updateSettings(liveReaderSettings)
+    }
+    LaunchedEffect(currentChapter, compiledReplaceRules, compiledTtsFilters) {
+        val ch = currentChapter ?: return@LaunchedEffect
+        val autoCont = pendingTtsAutoContinue
+        pendingTtsAutoContinue = false
+        ttsController.updateChapterBlocks(
+            blocks = ch.blocks,
+            startBlockIndex = 0,
+            replaceRules = compiledReplaceRules,
+            ttsFilters = compiledTtsFilters,
+            autoContinueIfActive = autoCont
+        )
+    }
+    LaunchedEffect(ttsState.isActive, ttsState.currentSegment?.blockIndex, ttsState.currentSegment?.index) {
+        if (!ttsState.isActive) return@LaunchedEffect
+        val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val viewportH = listState.layoutInfo.viewportSize.height
+        val targetInfo = visible.firstOrNull { it.index == blkIdx }
+        val comfortablyVisible = targetInfo != null &&
+            targetInfo.offset >= 0 &&
+            (targetInfo.offset + minOf(targetInfo.size, viewportH / 3)) < (viewportH - 220).coerceAtLeast(180)
+        if (!comfortablyVisible) {
+            runCatching { listState.animateScrollToItem(blkIdx, 0) }
+        }
+    }
+    val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isUserDraggingList) {
+        if (ttsState.isActive && liveReaderSettings.ttsSwipePauseResume) {
+            if (isUserDraggingList) {
+                ttsController.pauseForSwipe()
+            } else {
+                ttsController.resumeAfterSwipe(listState.firstVisibleItemIndex)
+            }
+        }
+    }
     val currentChapterHighlights = remember(highlights, currentChapterIndex) {
         highlights.filter { it.chapterIndex == currentChapterIndex }
     }
@@ -1357,7 +1435,13 @@ fun OmniReaderScreen(
                                     alpha = swipeAlpha.value
                                 }
                                 .statusBarsPadding()
-                                .padding(bottom = if (activeJumpSession != null) 86.dp else 34.dp),
+                                .padding(
+                                    bottom = when {
+                                        ttsState.isActive && !showOverlay -> 216.dp
+                                        activeJumpSession != null -> 86.dp
+                                        else -> 34.dp
+                                    }
+                                ),
                             contentPadding = PaddingValues(
                                 start = liveReaderSettings.horizontalMarginDp.dp,
                                 end = liveReaderSettings.horizontalMarginDp.dp,
@@ -1397,6 +1481,18 @@ fun OmniReaderScreen(
                                         activeSearchCaseSensitive = activeSearchCaseSens,
                                         activeSearchWholeWord = activeSearchWholeWord,
                                         activeSearchPrimaryRange = if (activeSearchBlockIdx == idx) activeSearchPrimary else null,
+                                        activeTtsSentenceRange = ttsState.currentSegment
+                                            ?.takeIf { ttsState.isActive && it.blockIndex == idx }
+                                            ?.let { it.startOffsetInBlock until it.endOffsetInBlock },
+                                        activeTtsWordRange = ttsState.currentSegment
+                                            ?.takeIf {
+                                                ttsState.isActive &&
+                                                    it.blockIndex == idx &&
+                                                    ttsState.activeWordStartInBlock >= 0 &&
+                                                    ttsState.activeWordEndInBlock > ttsState.activeWordStartInBlock
+                                            }
+                                            ?.let { ttsState.activeWordStartInBlock until ttsState.activeWordEndInBlock },
+                                        ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
                                         allBlocks = blocks,
                                         isJumpFlashTarget = activeSearchSession == null &&
                                             flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
@@ -1748,17 +1844,62 @@ fun OmniReaderScreen(
                     val chMinsLeft = max(1, ((activeChapter.wordCount * (1f - chFrac)) / 260.0).roundToInt())
                     val bookMinsLeft = max(1, ((totalWords * (1f - overallProgressFraction)) / 260.0).roundToInt())
 
-                    ReaderBottomStatusFooter(
-                        chapterTitle = activeChapter.title,
-                        chMinsLeft = chMinsLeft,
-                        bookMinsLeft = bookMinsLeft,
-                        curChPage = curChPage,
-                        chPages = chPages,
-                        currentPage = currentPage,
-                        totalPages = totalPages,
-                        backgroundColor = effectiveCanvasBg,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    if (!ttsState.isActive) {
+                        ReaderBottomStatusFooter(
+                            chapterTitle = activeChapter.title,
+                            chMinsLeft = chMinsLeft,
+                            bookMinsLeft = bookMinsLeft,
+                            curChPage = curChPage,
+                            chPages = chPages,
+                            currentPage = currentPage,
+                            totalPages = totalPages,
+                            backgroundColor = effectiveCanvasBg,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+
+                    // Docked Read Aloud Overlay Bar (live Volume / Pitch(Tone) / Speed + 8-icon transport row)
+                    if (ttsState.isActive && !showOverlay) {
+                        ReaderTtsOverlayDock(
+                            ttsState = ttsState,
+                            settings = liveReaderSettings,
+                            onVolumeChange = { v ->
+                                val next = liveReaderSettings.copy(ttsVolume = v)
+                                liveReaderSettings = next
+                                ttsController.updateSettings(next)
+                                ttsSettingsSaveJob?.cancel()
+                                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                            },
+                            onPitchChange = { p ->
+                                val next = liveReaderSettings.copy(ttsPitch = p)
+                                liveReaderSettings = next
+                                ttsController.updateSettings(next)
+                                ttsSettingsSaveJob?.cancel()
+                                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                            },
+                            onSpeedChange = { sp ->
+                                val next = liveReaderSettings.copy(ttsSpeed = sp)
+                                liveReaderSettings = next
+                                ttsController.updateSettings(next)
+                                ttsSettingsSaveJob?.cancel()
+                                ttsSettingsSaveJob = scope.launch { delay(220L); prefManager.setReaderThemeSettings(next) }
+                            },
+                            onStop = { ttsController.stop() },
+                            onPrevPage = { ttsController.prevPage(listState.firstVisibleItemIndex) },
+                            onPrevSentence = { ttsController.prevSentence() },
+                            onPlayOrPause = { ttsController.playOrPause() },
+                            onNextSentence = { ttsController.nextSentence() },
+                            onNextPage = {
+                                val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                                    ?: listState.firstVisibleItemIndex
+                                ttsController.nextPage(lastVis)
+                            },
+                            onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+                            onOpenVoicePicker = { showTtsVoicePicker = true },
+                            onOpenOptions = { showTtsOptions = true },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
 
                 // Top Header Bar
@@ -1821,7 +1962,21 @@ fun OmniReaderScreen(
                     onOpenArt = { showOverlay = false; navOverlayInitialTab = 4 },
                     onOpenFont = { showOverlay = false; showTypographySheet = true },
                     onOpenSearch = { showOverlay = false; searchInitialQuery = ""; showSearch = true },
-                    onSpeak = { Toast.makeText(context, "Read Aloud is coming in the next milestone", Toast.LENGTH_SHORT).show() },
+                    onSpeak = {
+                        showOverlay = false
+                        isAutoScrolling = false
+                        if (liveReaderSettings.ttsConfirmBeforeSpeak) {
+                            showTtsConfirmDialog = true
+                        } else {
+                            ttsController.startFromBlock(
+                                blocks = blocks,
+                                startBlockIndex = listState.firstVisibleItemIndex,
+                                initialSettings = liveReaderSettings,
+                                replaceRules = compiledReplaceRules,
+                                ttsFilters = compiledTtsFilters
+                            )
+                        }
+                    },
                     onCycleTheme = {
                         val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
                             "#000000" -> "#121212"
@@ -2049,7 +2204,27 @@ fun OmniReaderScreen(
                             )
                         }
                     },
-                    onBack = onBack
+                    onBack = onBack,
+                    ttsFilterCount = ttsFilterRules.size,
+                    showTtsVoicePicker = showTtsVoicePicker,
+                    onShowTtsVoicePickerChange = { showTtsVoicePicker = it },
+                    showTtsOptions = showTtsOptions,
+                    onShowTtsOptionsChange = { showTtsOptions = it },
+                    showTtsCharFilters = showTtsCharFilters,
+                    onShowTtsCharFiltersChange = { showTtsCharFilters = it },
+                    showTtsConfirmDialog = showTtsConfirmDialog,
+                    onShowTtsConfirmDialogChange = { showTtsConfirmDialog = it },
+                    onConfirmStartTts = {
+                        ttsController.startFromBlock(
+                            blocks = blocks,
+                            startBlockIndex = listState.firstVisibleItemIndex,
+                            initialSettings = liveReaderSettings,
+                            replaceRules = compiledReplaceRules,
+                            ttsFilters = compiledTtsFilters
+                        )
+                    },
+                    onPreviewTtsVoice = { voiceShortName -> ttsController.previewEdgeVoice(voiceShortName) },
+                    onOpenSystemTtsSettings = { openAndroidTtsSettings(context) }
                 )
             }
         }
