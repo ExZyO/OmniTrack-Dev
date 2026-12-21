@@ -45,6 +45,9 @@ interface ReaderReplaceRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rules: List<ReaderReplaceRuleEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: ReaderReplaceRuleEntity): Long
+
     @Query("DELETE FROM reader_replace_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
 
