@@ -60,6 +60,12 @@ interface ReaderReplaceRuleDao {
     @Query("DELETE FROM reader_replace_rules")
     suspend fun deleteAll()
 
+    @Query("UPDATE reader_replace_rules SET scopeKey = :targetScopeKey WHERE scopeKey = :pendingScopeKey")
+    suspend fun reassignScopeKey(pendingScopeKey: String, targetScopeKey: String): Int
+
+    @Query("SELECT DISTINCT scopeKey FROM reader_replace_rules WHERE scopeKey LIKE 'pending://%'")
+    suspend fun getDistinctPendingScopeKeys(): List<String>
+
     @Transaction
     suspend fun replaceScopeRules(
         scopeKey: String,

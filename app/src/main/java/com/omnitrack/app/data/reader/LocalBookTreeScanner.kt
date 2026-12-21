@@ -527,7 +527,9 @@ object LocalBookTreeScanner {
                         epubUri = entity.uri,
                         fileName = entity.fileName,
                         displayTitle = entity.displayTitle,
-                        mediaTitle = entity.seriesTitle
+                        // Series title is not a book identity: every volume would match
+                        // the same pending key. Only filename/display/media titles claim.
+                        mediaTitle = null
                     )
                 }
                 runCatching {
@@ -599,7 +601,10 @@ object LocalBookTreeScanner {
                     }
                     if (missing.isNotEmpty()) {
                         AppLogger.d("LocalBookCover", "Healing ${missing.size} local EPUB cover(s)")
-                        extractCoversBatch(appContext, missing, repository)
+                        runCatching { extractCoversBatch(appContext, missing, repository) }
+                            .onFailure { err ->
+                                AppLogger.w("LocalBookCover", "Cover heal failed (claim still runs): ${err.message}")
+                            }
                     }
                     val claimTargets = allEpubs.map { epub ->
                         val media = allMedia[epub.mediaId]
@@ -607,7 +612,7 @@ object LocalBookTreeScanner {
                             epubUri = epub.uri,
                             fileName = epub.fileName,
                             displayTitle = epub.displayTitle,
-                            mediaTitle = media?.title ?: epub.seriesTitle
+                            mediaTitle = media?.title
                         )
                     }
                     runCatching { repository.claimPendingReaderDataBatch(claimTargets) }

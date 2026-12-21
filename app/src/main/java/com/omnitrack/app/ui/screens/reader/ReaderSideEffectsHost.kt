@@ -126,8 +126,21 @@ fun ReaderSideEffectsHost(
         onIndexProgressChange(0 to 0)
         runCatching {
             val opened = EpubSessionOpener.openSession(context, epubUri)
-            runCatching { repository.claimPendingReaderDataForBook(epubUri, opened.displayFileName) }
             val saved = repository.getLocalEpubByUri(epubUri)
+            // Opening a book is the explicit disambiguation for duplicate copies, so
+            // claim with every identity we have: file name, display title, media title.
+            val mediaTitle = saved?.mediaId?.takeIf { it > 0L }
+                ?.let { runCatching { repository.getMediaByIdOnce(it)?.title }.getOrNull() }
+            runCatching {
+                repository.claimPendingReaderDataForBook(
+                    epubUri = epubUri,
+                    fileName = saved?.fileName?.takeIf { it.isNotBlank() } ?: opened.displayFileName,
+                    displayTitle = saved?.displayTitle,
+                    mediaTitle = mediaTitle
+                )
+            }.onFailure { err ->
+                AppLogger.w("ReaderClaim", "Reader-open claim failed: ${err.message}")
+            }
             onSessionChange(opened)
             val savedChapter = (saved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
             onCurrentChapterIndexChange(savedChapter)

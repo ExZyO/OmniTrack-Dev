@@ -556,7 +556,7 @@ object LocalEpubScanner {
                     epubUri = entity.uri,
                     fileName = entity.fileName,
                     displayTitle = entity.displayTitle,
-                    mediaTitle = entity.seriesTitle
+                    mediaTitle = null
                 )
             }
         }

@@ -14,6 +14,7 @@ import com.omnitrack.app.BuildConfig
 import com.omnitrack.app.data.cache.CoverCache
 import com.omnitrack.app.data.db.OmniTrackDatabase
 import com.omnitrack.app.data.preferences.PreferenceManager
+import com.omnitrack.app.data.repository.MediaRepository
 import com.omnitrack.app.data.preferences.dataStore
 import com.omnitrack.app.data.sync.TrackerAccountVerifier
 import com.omnitrack.app.data.sync.TrackerTokenManager
@@ -811,37 +812,66 @@ object OmniBackupManager {
                 fun canReadUri(rawUri: String): Boolean = runCatching {
                     context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(rawUri), "r")?.use { true } ?: false
                 }.getOrDefault(false)
+                val duplicateTargetFileNames = targetEpubsBeforeRestore
+                    .groupBy {
+                        com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(it.fileName)
+                    }
+                    .filterValues { it.size > 1 }
+                    .keys
+                val duplicateBackupFileNames = backupEpubs
+                    .groupBy {
+                        com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(it.fileName)
+                    }
+                    .filterValues { it.size > 1 }
+                    .keys
                 fun resolveReadableEpubInGrantedTrees(source: LocalEpubFileEntity): Pair<String, String>? {
                     if (source.uri.startsWith("content://", ignoreCase = true) && canReadUri(source.uri)) {
                         return source.uri to source.folderId
                     }
-                    val candidates = LinkedHashSet<String>()
-                    source.readablePath?.replace('\\', '/')?.trim('/')?.takeIf { it.isNotBlank() }?.let(candidates::add)
+                    val exactCandidates = LinkedHashSet<String>()
+                    source.readablePath?.replace('\\', '/')?.trim('/')?.takeIf { it.isNotBlank() }?.let(exactCandidates::add)
                     val documentSuffix = runCatching {
                         android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(source.uri))
                     }.getOrNull()?.substringAfter(':', "")?.trim('/')
-                    documentSuffix?.takeIf { it.isNotBlank() }?.let(candidates::add)
-                    candidates.add(source.fileName.substringAfterLast('/'))
+                    documentSuffix?.takeIf { it.isNotBlank() }?.let(exactCandidates::add)
+                    val bareFileName = source.fileName.substringAfterLast('/')
+                    val normalizedBare = com.omnitrack.app.data.reader.ReaderBackupLineParsers
+                        .normalizeFileNameKey(bareFileName)
+                    // A bare filename is only safe when it is unique on both sides; with
+                    // duplicates (e.g. two RI.epub copies) stage as pending:// instead of
+                    // binding annotations to whichever copy is readable first.
+                    val bareCandidates = if (
+                        normalizedBare.isNotBlank() &&
+                        normalizedBare !in duplicateTargetFileNames &&
+                        normalizedBare !in duplicateBackupFileNames
+                    ) {
+                        listOf(bareFileName)
+                    } else {
+                        emptyList()
+                    }
                     val permissions = runCatching { context.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
-                    for (permission in permissions) {
-                        if (!permission.isReadPermission || !android.provider.DocumentsContract.isTreeUri(permission.uri)) continue
-                        val candidate = runCatching {
-                            val treeId = android.provider.DocumentsContract.getTreeDocumentId(permission.uri)
-                            val volume = treeId.substringBefore(':', "primary")
-                            val treeRelative = android.net.Uri.decode(treeId.substringAfter(':', "")).replace('\\', '/').trim('/')
-                            for (rawPath in candidates) {
-                                val relative = android.net.Uri.decode(rawPath).replace('\\', '/').trim('/')
-                                val suffix = if (treeRelative.isNotBlank() && relative.startsWith("$treeRelative/", ignoreCase = true)) {
-                                    relative.substring(treeRelative.length + 1)
-                                } else relative
-                                if (suffix.isBlank()) continue
-                                val docId = if (treeRelative.isBlank()) "$volume:$suffix" else "$volume:$treeRelative/$suffix"
-                                val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(permission.uri, docId)
-                                if (canReadUri(uri.toString())) return@runCatching uri.toString() to permission.uri.toString()
+                        .filter { it.isReadPermission && android.provider.DocumentsContract.isTreeUri(it.uri) }
+                    // Exact relative paths in every granted tree win over a bare filename
+                    // at the root of an earlier tree.
+                    for (candidates in listOf(exactCandidates.toList(), bareCandidates)) {
+                        for (rawPath in candidates) {
+                            for (permission in permissions) {
+                                val candidate = runCatching {
+                                    val treeId = android.provider.DocumentsContract.getTreeDocumentId(permission.uri)
+                                    val volume = treeId.substringBefore(':', "primary")
+                                    val treeRelative = android.net.Uri.decode(treeId.substringAfter(':', "")).replace('\\', '/').trim('/')
+                                    val relative = android.net.Uri.decode(rawPath).replace('\\', '/').trim('/')
+                                    val suffix = if (treeRelative.isNotBlank() && relative.startsWith("$treeRelative/", ignoreCase = true)) {
+                                        relative.substring(treeRelative.length + 1)
+                                    } else relative
+                                    if (suffix.isBlank()) return@runCatching null
+                                    val docId = if (treeRelative.isBlank()) "$volume:$suffix" else "$volume:$treeRelative/$suffix"
+                                    val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(permission.uri, docId)
+                                    if (canReadUri(uri.toString())) uri.toString() to permission.uri.toString() else null
+                                }.getOrNull()
+                                if (candidate != null) return candidate
                             }
-                            null
-                        }.getOrNull()
-                        if (candidate != null) return candidate
+                        }
                     }
                     return null
                 }
@@ -859,11 +889,16 @@ object OmniBackupManager {
                     backupEpubUriToTargetUri[uri]?.let { return it }
                     if (restoreMode == BackupRestoreMode.REPLACE || uri.startsWith("pending://", ignoreCase = true)) return uri
                     if (uri.startsWith("content://", ignoreCase = true) && targetEpubByUri.containsKey(uri)) return uri
-                    val fileName = backupEpubByUri[uri]?.fileName
+                    val backupEpub = backupEpubByUri[uri]
+                    val fileName = backupEpub?.fileName?.takeIf { it.isNotBlank() }
+                        ?: backupEpub?.displayTitle?.takeIf { it.isNotBlank() }
                         ?: android.net.Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
                     val pendingKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(fileName)
                     if (pendingKey.isNotBlank()) return "pending://$pendingKey"
-                    return uri
+                    // Never leave rows under a dead cross-install URI: a pending key at
+                    // least stays visible/countable and claimable if the book appears.
+                    AppLogger.w("BackupManager", "Reader data staged under fallback pending key for unmapped uri=$uri")
+                    return "pending://unmatched-${uri.hashCode().toUInt().toString(16)}"
                 }
                 val batchSize = 500
                 database.withTransaction {
@@ -1331,7 +1366,19 @@ object OmniBackupManager {
                                     }
                                     val source = json.decodeFromString(ReaderReplaceRuleEntity.serializer(), rawElem)
                                     val mappedScope = if (source.scopeKey.startsWith("content://", ignoreCase = true)) {
-                                        mappedReaderUri(source.scopeKey) ?: source.scopeKey
+                                        val mapped = mappedReaderUri(source.scopeKey)
+                                        when {
+                                            mapped == null -> source.scopeKey
+                                            mapped.startsWith("pending://", ignoreCase = true) -> mapped
+                                            else -> {
+                                                val targetFileName = targetEpubByUri[mapped]?.fileName
+                                                    ?: backupEpubByUri[source.scopeKey]?.fileName
+                                                if (!targetFileName.isNullOrBlank()) {
+                                                    com.omnitrack.app.data.reader.ReaderTextReplacer
+                                                        .normalizeBookRuleKey(targetFileName)
+                                                } else mapped
+                                            }
+                                        }
                                     } else source.scopeKey
                                     val row = source.copy(scopeKey = mappedScope)
                                     if (restoreMode == BackupRestoreMode.MERGE) {
@@ -1463,6 +1510,27 @@ object OmniBackupManager {
 
             coverCache.refreshIndex()
             com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
+
+            if (hasRestoredDb) {
+                // Attach reader data staged as pending:// during the merge to scanned
+                // books immediately (filename/title/stem), instead of waiting for a
+                // rescan, reader open, or the next app-start heal pass. Ambiguous
+                // duplicate matches stay staged until the right copy is opened.
+                runCatching {
+                    MediaRepository(
+                        mediaDao = database.mediaDao(),
+                        categoryDao = database.categoryDao(),
+                        localEpubDao = database.localEpubDao(),
+                        readerBookmarkDao = database.readerBookmarkDao(),
+                        readerHighlightDao = database.readerHighlightDao(),
+                        readerSessionDao = database.readerSessionDao(),
+                        readerReplaceRuleDao = database.readerReplaceRuleDao(),
+                        readerPendingPositionDao = database.readerPendingPositionDao()
+                    ).claimPendingReaderDataForAllLocalBooks()
+                }.onFailure { err ->
+                    AppLogger.w("BackupManager", "Post-restore pending claim failed: ${err.message}")
+                }
+            }
 
             val prefsDump = if (prefsBytes != null) {
                 runCatching {

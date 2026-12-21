@@ -397,6 +397,67 @@ class ReaderEngineRulesTest {
     }
 
     @Test
+    fun pendingKeyMatcher_matchesFilenameTitleAndStemForms() {
+        val candidates = listOf("AB.epub", "Alpha Beta", "Alpha Beta")
+        // Moon+ stored the full filename; the scanned file was renamed to initials.
+        assertTrue(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "alpha beta.epub",
+                candidates
+            )
+        )
+        // Title-fallback pending key (Moon+ filename blank).
+        assertTrue(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "alpha beta",
+                candidates
+            )
+        )
+        // Exact filename key.
+        assertTrue(ReaderBackupLineParsers.pendingKeyMatchesCandidates("ab.epub", candidates))
+        // Bracket-tag variant of the same book.
+        assertTrue(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "alpha beta [EN].epub",
+                candidates
+            )
+        )
+        // A different book must not match.
+        assertFalse(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "gamma delta.epub",
+                candidates
+            )
+        )
+        // Filename drops "the" but the media title keeps it:
+        // Moon+ key with "the" must still match via the media-title candidate.
+        assertTrue(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "the silent harbor.epub",
+                listOf("Silent Harbor.epub", "Silent Harbor", "The Silent Harbor")
+            )
+        )
+        // The sequel must not match the first book's pending key.
+        assertFalse(
+            ReaderBackupLineParsers.pendingKeyMatchesCandidates(
+                "silent harbor.epub",
+                listOf("Silent Harbor 2.epub", "Silent Harbor 2", "Silent Harbor 2")
+            )
+        )
+        assertFalse(ReaderBackupLineParsers.pendingKeyMatchesCandidates("ab.epub", emptyList()))
+        assertFalse(ReaderBackupLineParsers.pendingKeyMatchesCandidates("", candidates))
+    }
+
+    @Test
+    fun uniqueByKey_dropsAmbiguousDuplicatesInsteadOfLastWins() {
+        val copies = listOf("content://a/RI.epub", "content://b/RI.epub", "content://c/Other.epub")
+        val unique = ReaderBackupLineParsers.uniqueByKey(copies) { uri ->
+            ReaderBackupLineParsers.normalizeFileNameKey(uri)
+        }
+        assertEquals(mapOf("other.epub" to "content://c/Other.epub"), unique)
+    }
+
+    @Test
     fun backupLineParsers_normalizeMoonMultilineText_preservesParagraphs() {
         val raw = "First paragraph<BR>Second paragraph<br/>Third paragraph<br>Fourth\r\nFifth\rSixth"
         val normalized = ReaderBackupLineParsers.normalizeMoonMultilineText(raw)

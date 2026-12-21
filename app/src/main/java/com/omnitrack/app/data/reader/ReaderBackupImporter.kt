@@ -202,6 +202,80 @@ object ReaderBackupLineParsers {
         val stripped = BRACKET_TAG_REGEX.replace(noTail, " ")
         return NON_ALNUM_REGEX.replace(stripped, "")
     }
+
+    /** Normalized forms of a staged `pending://` key, computed once for batch matching. */
+    data class PendingKeyForms(
+        val exact: String,
+        val stem: String,
+        val bracketStrippedStem: String,
+        val authorStrippedStem: String
+    )
+
+    fun pendingKeyForms(pendingKey: String): PendingKeyForms = PendingKeyForms(
+        exact = normalizeFileNameKey(pendingKey),
+        stem = normalizeAlphanumericStem(pendingKey),
+        bracketStrippedStem = normalizeBracketStrippedStem(pendingKey),
+        authorStrippedStem = normalizeAuthorStrippedStem(pendingKey)
+    )
+
+    /**
+     * Precomputed candidate keys for one book (file name, display title, media title).
+     * A staged `pending://` key matches when any normalized form agrees, so import, restore,
+     * scan and reader-open all share one definition of "same book".
+     */
+    class PendingKeyMatcher(candidates: List<String>) {
+        private val rawCandidates = candidates.map { it.trim() }.filter { it.isNotBlank() }
+        private val exactKeys = rawCandidates.mapTo(HashSet()) { normalizeFileNameKey(it) }
+        private val stemKeys = rawCandidates.mapTo(HashSet()) { normalizeAlphanumericStem(it) }
+            .filterTo(HashSet()) { it.length >= 2 }
+        private val strippedKeys = rawCandidates.mapTo(HashSet()) { normalizeBracketStrippedStem(it) }
+            .filterTo(HashSet()) { it.length >= 2 }
+        private val authorKeys = rawCandidates.mapTo(HashSet()) { normalizeAuthorStrippedStem(it) }
+            .filterTo(HashSet()) { it.length >= 2 }
+
+        fun matches(pendingKey: String): Boolean =
+            pendingKey.isNotBlank() && matches(pendingKeyForms(pendingKey))
+
+        fun matches(forms: PendingKeyForms): Boolean {
+            if (rawCandidates.isEmpty()) return false
+            if (forms.exact in exactKeys) return true
+            if (forms.stem.length >= 2 && forms.stem in stemKeys) return true
+            if (forms.bracketStrippedStem.length >= 2 && forms.bracketStrippedStem in strippedKeys) return true
+            if (forms.authorStrippedStem.length >= 2 && forms.authorStrippedStem in authorKeys) return true
+            if (forms.authorStrippedStem.length >= 6) {
+                val pendingDigits = forms.authorStrippedStem.filter { it.isDigit() }
+                return authorKeys.any { cand ->
+                    cand.length >= 6 &&
+                        cand.filter { it.isDigit() } == pendingDigits &&
+                        (cand.startsWith(forms.authorStrippedStem) || forms.authorStrippedStem.startsWith(cand))
+                }
+            }
+            return false
+        }
+    }
+
+    fun pendingKeyMatchesCandidates(pendingKey: String, candidates: List<String>): Boolean =
+        PendingKeyMatcher(candidates).matches(pendingKey)
+
+    /**
+     * Index [items] by [keyOf], keeping only keys that map to exactly one distinct item.
+     * Duplicate filenames/stems are deliberately dropped instead of last-wins, so annotations
+     * stage as `pending://` (claimable by explicitly opening the right copy) rather than
+     * silently attaching to an arbitrary duplicate.
+     */
+    fun <T> uniqueByKey(items: List<T>, keyOf: (T) -> String): Map<String, T> {
+        val grouped = HashMap<String, MutableSet<T>>()
+        for (item in items) {
+            val key = keyOf(item)
+            if (key.isBlank()) continue
+            grouped.getOrPut(key) { LinkedHashSet() }.add(item)
+        }
+        val out = HashMap<String, T>()
+        for ((key, values) in grouped) {
+            if (values.size == 1) out[key] = values.first()
+        }
+        return out
+    }
 }
 
 /**
@@ -216,6 +290,7 @@ object ReaderBackupImporter {
     private data class RawBackupPayload(
         val fileName: String,
         val distinctBookKeys: Set<String>,
+        val primaryBookKeys: Set<String>,
         val bookTitlesByKey: Map<String, String>,
         val bookmarks: List<Pair<String, ReaderBookmarkEntity>>,
         val highlights: List<Pair<String, ReaderHighlightEntity>>,
@@ -225,6 +300,81 @@ object ReaderBackupImporter {
         val ttsFilters: List<ReaderReplaceRuleEntity>,
         val noteImageRefsCount: Int = 0
     )
+
+    /**
+     * Matches a Moon+ book key to a scanned local EPUB. Filename exact/stem/bracket/author
+     * forms first, then the Moon+ book title against display/media titles (covers renamed
+     * files like `RI.epub`). Every index keeps only unambiguous keys: duplicate copies stage
+     * as `pending://` instead of attaching to an arbitrary duplicate.
+     */
+    private class LocalEpubMatcher(
+        localEpubs: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+        mediaTitleById: Map<Long, String>,
+        private val bookTitlesByKey: Map<String, String>
+    ) {
+        private val parsers = ReaderBackupLineParsers
+
+        private fun uniqueEpubBy(
+            localEpubs: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>,
+            keysOf: (com.omnitrack.app.data.db.entity.LocalEpubFileEntity) -> List<String>
+        ): Map<String, com.omnitrack.app.data.db.entity.LocalEpubFileEntity> {
+            val grouped = HashMap<String, MutableSet<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>>()
+            for (epub in localEpubs) {
+                for (key in keysOf(epub)) {
+                    if (key.isBlank()) continue
+                    grouped.getOrPut(key) { LinkedHashSet() }.add(epub)
+                }
+            }
+            val out = HashMap<String, com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
+            for ((key, values) in grouped) {
+                if (values.size == 1) out[key] = values.first()
+            }
+            return out
+        }
+
+        private val byExactFileName = uniqueEpubBy(localEpubs) {
+            listOf(parsers.normalizeFileNameKey(it.fileName))
+        }
+        private val byStem = uniqueEpubBy(localEpubs) {
+            listOf(parsers.normalizeAlphanumericStem(it.fileName).takeIf { stem -> stem.length >= 2 }.orEmpty())
+        }
+        private val byBracketStrippedStem = uniqueEpubBy(localEpubs) {
+            listOf(parsers.normalizeBracketStrippedStem(it.fileName).takeIf { stem -> stem.length >= 2 }.orEmpty())
+        }
+        private val byAuthorStrippedStem = uniqueEpubBy(localEpubs) {
+            listOf(parsers.normalizeAuthorStrippedStem(it.fileName).takeIf { stem -> stem.length >= 2 }.orEmpty())
+        }
+        private val byTitleExact = uniqueEpubBy(localEpubs) { epub ->
+            listOfNotNull(epub.displayTitle, epub.mediaId?.let { mediaTitleById[it] })
+                .map { parsers.normalizeFileNameKey(it) }
+        }
+        private val byTitleStem = uniqueEpubBy(localEpubs) { epub ->
+            listOfNotNull(epub.displayTitle, epub.mediaId?.let { mediaTitleById[it] })
+                .map { parsers.normalizeAlphanumericStem(it) }
+                .filter { it.length >= 4 }
+        }
+
+        fun resolve(normFileName: String): com.omnitrack.app.data.db.entity.LocalEpubFileEntity? {
+            byExactFileName[normFileName]?.let { return it }
+            val stem = parsers.normalizeAlphanumericStem(normFileName)
+            if (stem.length >= 2) {
+                byStem[stem]?.let { return it }
+                byBracketStrippedStem[parsers.normalizeBracketStrippedStem(normFileName)]?.let { return it }
+                byAuthorStrippedStem[parsers.normalizeAuthorStrippedStem(normFileName)]?.let { return it }
+            }
+            val moonTitle = bookTitlesByKey[normFileName]
+                ?: if (stem.isNotBlank()) bookTitlesByKey[stem] else null
+            if (!moonTitle.isNullOrBlank()) {
+                byTitleExact[parsers.normalizeFileNameKey(moonTitle)]?.let { return it }
+                val titleStem = parsers.normalizeAlphanumericStem(moonTitle)
+                if (titleStem.length >= 4) byTitleStem[titleStem]?.let { return it }
+            }
+            // Title-fallback key (Moon+ filename was blank): the key itself is the title.
+            byTitleExact[normFileName]?.let { return it }
+            if (stem.length >= 4) byTitleStem[stem]?.let { return it }
+            return null
+        }
+    }
 
     suspend fun inspectMrproBackup(
         context: Context,
@@ -240,16 +390,13 @@ object ReaderBackupImporter {
             runCatching { prefs?.setImportedBackupBookTitles(payload.bookTitlesByKey) }
         }
         val localEpubs = repository.getAllLocalEpubsOnce()
-        val exactMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeFileNameKey(it.fileName) }
-        val stemMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeAlphanumericStem(it.fileName) }
-
-        val matchedCount = payload.distinctBookKeys.count { bk ->
-            exactMap.containsKey(bk) || stemMap.containsKey(ReaderBackupLineParsers.normalizeAlphanumericStem(bk))
-        }
+        val mediaTitleById = repository.getAllMediaOnce().associate { it.id to it.title }
+        val matcher = LocalEpubMatcher(localEpubs, mediaTitleById, payload.bookTitlesByKey)
+        val matchedCount = payload.primaryBookKeys.count { bk -> matcher.resolve(bk) != null }
 
         BackupScanSummary(
             fileName = payload.fileName,
-            totalBooksInBackup = payload.distinctBookKeys.size,
+            totalBooksInBackup = payload.primaryBookKeys.size,
             matchedBooksInLibrary = matchedCount,
             bookmarksCount = payload.bookmarks.size,
             highlightsCount = payload.highlights.size,
@@ -280,8 +427,8 @@ object ReaderBackupImporter {
 
         onProgress("Matching books with your Library…", 0.40f)
         val localEpubs = repository.getAllLocalEpubsOnce()
-        val exactMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeFileNameKey(it.fileName) }
-        val stemMap = localEpubs.associateBy { ReaderBackupLineParsers.normalizeAlphanumericStem(it.fileName) }
+        val mediaTitleById = repository.getAllMediaOnce().associate { it.id to it.title }
+        val matcher = LocalEpubMatcher(localEpubs, mediaTitleById, payload.bookTitlesByKey)
 
         // Apply Moon+ Reader custom/renamed display titles to already-imported local books immediately
         if (payload.bookTitlesByKey.isNotEmpty() && localEpubs.isNotEmpty()) {
@@ -290,6 +437,7 @@ object ReaderBackupImporter {
             val epubUpdates = ArrayList<com.omnitrack.app.data.db.entity.LocalEpubFileEntity>()
             for (epub in localEpubs) {
                 val exactKey = ReaderBackupLineParsers.normalizeFileNameKey(epub.fileName)
+                if (matcher.resolve(exactKey)?.uri != epub.uri) continue
                 val stemKey = ReaderBackupLineParsers.normalizeAlphanumericStem(epub.fileName)
                 val moonTitle = payload.bookTitlesByKey[exactKey] ?: payload.bookTitlesByKey[stemKey] ?: continue
                 if (epub.displayTitle != moonTitle) {
@@ -314,8 +462,7 @@ object ReaderBackupImporter {
         val pendingBookKeys = HashSet<String>()
 
         fun resolveTargetUri(normFileName: String): String {
-            val matched = exactMap[normFileName]
-                ?: stemMap[ReaderBackupLineParsers.normalizeAlphanumericStem(normFileName)]
+            val matched = matcher.resolve(normFileName)
             return if (matched != null) {
                 matchedBookKeys.add(normFileName)
                 matched.uri
@@ -327,10 +474,9 @@ object ReaderBackupImporter {
 
         val finalBookmarks = if (options.importBookmarks) {
             payload.bookmarks.map { (bk, entity) ->
+                val matched = matcher.resolve(bk)
                 val targetUri = resolveTargetUri(bk)
-                val matchedMediaId = exactMap[bk]?.mediaId
-                    ?: stemMap[ReaderBackupLineParsers.normalizeAlphanumericStem(bk)]?.mediaId
-                entity.copy(epubUri = targetUri, mediaId = matchedMediaId)
+                entity.copy(epubUri = targetUri, mediaId = matched?.mediaId)
             }
         } else emptyList()
 
@@ -351,7 +497,7 @@ object ReaderBackupImporter {
         var updatedPositionsCount = 0
         if (options.importPositions) {
             for ((bk, pos) in payload.positions) {
-                val matched = exactMap[bk] ?: stemMap[ReaderBackupLineParsers.normalizeAlphanumericStem(bk)]
+                val matched = matcher.resolve(bk)
                 if (matched != null) {
                     matchedBookKeys.add(bk)
                     val shouldUpdate = !options.onlyUpdateIfFurtherAhead ||
@@ -394,6 +540,16 @@ object ReaderBackupImporter {
             pendingPositions = pendingPositions,
             replaceRules = finalRules
         )
+        // Attach anything staged as pending:// that matches a scanned book by title/stem
+        // right away, instead of waiting for a rescan or reader open.
+        runCatching { repository.claimPendingReaderDataForAllLocalBooks() }
+            .onFailure { err ->
+                AppLogger.w("ReaderBackupImporter", "Post-import pending claim failed: ${err.message}")
+            }
+        AppLogger.i(
+            "ReaderBackupImporter",
+            "Import matchedBooks=${matchedBookKeys.size} pendingBooks=${pendingBookKeys.size} pendingSample=${pendingBookKeys.take(5)}"
+        )
 
         onProgress("Import complete", 1.0f)
         BackupImportResult(
@@ -422,6 +578,7 @@ object ReaderBackupImporter {
             } ?: throw IllegalStateException("Cannot read selected backup file")
 
             val distinctBooks = HashSet<String>()
+            val primaryBooks = HashSet<String>()
             val bookTitlesByKey = LinkedHashMap<String, String>()
             val bookmarks = ArrayList<Pair<String, ReaderBookmarkEntity>>()
             val highlights = ArrayList<Pair<String, ReaderHighlightEntity>>()
@@ -452,6 +609,12 @@ object ReaderBackupImporter {
 
                 // 1. SQLite mrbooks.db (+ any WAL/SHM/journal sidecars) -> books, notes (bookmarks + highlights), statistics
                 val dbEntry = findEntryBySuffix("databases/mrbooks.db")
+                if (dbEntry == null) {
+                    AppLogger.e(
+                        "ReaderBackupImporter",
+                        "mrbooks.db not found in .mrpro (namesList=${namesEntry != null} mappedPaths=${pathToZipEntryName.size}); books/notes/statistics will be empty"
+                    )
+                }
                 if (dbEntry != null) {
                     val dbFile = File(tempDir, "mrbooks.db")
                     zip.getInputStream(dbEntry).use { inp ->
@@ -475,6 +638,7 @@ object ReaderBackupImporter {
                         pathToZipEntryName = pathToZipEntryName,
                         copyNoteImages = copyNoteImages,
                         distinctBooks = distinctBooks,
+                        primaryBooks = primaryBooks,
                         bookTitleByKey = bookTitlesByKey,
                         bookmarks = bookmarks,
                         highlights = highlights,
@@ -495,6 +659,7 @@ object ReaderBackupImporter {
                             val normKey = ReaderBackupLineParsers.normalizeFileNameKey(rawKey)
                             if (normKey.isNotBlank()) {
                                 distinctBooks.add(normKey)
+                                primaryBooks.add(normKey)
                                 positions[normKey] = parsed
                             }
                         }
@@ -552,6 +717,7 @@ object ReaderBackupImporter {
             return RawBackupPayload(
                 fileName = displayName,
                 distinctBookKeys = distinctBooks,
+                primaryBookKeys = primaryBooks,
                 bookTitlesByKey = bookTitlesByKey,
                 bookmarks = bookmarks,
                 highlights = highlights,
@@ -767,6 +933,7 @@ object ReaderBackupImporter {
         pathToZipEntryName: Map<String, String>,
         copyNoteImages: Boolean,
         distinctBooks: MutableSet<String>,
+        primaryBooks: MutableSet<String>,
         bookTitleByKey: MutableMap<String, String>,
         bookmarks: MutableList<Pair<String, ReaderBookmarkEntity>>,
         highlights: MutableList<Pair<String, ReaderHighlightEntity>>,
@@ -782,7 +949,10 @@ object ReaderBackupImporter {
             runCatching {
                 SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
             }.getOrNull()
-        } ?: return 0
+        } ?: run {
+            AppLogger.e("ReaderBackupImporter", "Could not open extracted mrbooks.db; no books/notes imported")
+            return 0
+        }
 
         val seenBookmarkKeys = HashSet<String>()
         val seenHighlightKeys = HashSet<String>()
@@ -803,6 +973,7 @@ object ReaderBackupImporter {
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { lfn })
                         if (key.isNotBlank()) {
                             distinctBooks.add(key)
+                            primaryBooks.add(key)
                             if (title.isNotBlank()) {
                                 bookTitleByKey[key] = title
                                 bookTitleByKey[ReaderBackupLineParsers.normalizeAlphanumericStem(key)] = title
@@ -812,6 +983,8 @@ object ReaderBackupImporter {
                         }
                     }
                 }
+            }.onFailure { err ->
+                AppLogger.e("ReaderBackupImporter", "Reading Moon+ books table failed: ${err.message}", err)
             }
 
             // Notes table (Bookmarks + Highlights + Notes) — resilient across all Moon+ schema versions
@@ -845,6 +1018,7 @@ object ReaderBackupImporter {
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { resolvedBookTitle })
                         if (key.isBlank()) continue
                         distinctBooks.add(key)
+                        primaryBooks.add(key)
                         if (resolvedBookTitle.isNotBlank()) {
                             val titleKey = ReaderBackupLineParsers.normalizeFileNameKey(resolvedBookTitle)
                             if (titleKey.isNotBlank()) distinctBooks.add(titleKey)
@@ -939,6 +1113,8 @@ object ReaderBackupImporter {
                         }
                     }
                 }
+            }.onFailure { err ->
+                AppLogger.e("ReaderBackupImporter", "Reading Moon+ notes table failed: ${err.message}", err)
             }
 
             // Statistics table (Daily Reading History)
@@ -949,6 +1125,7 @@ object ReaderBackupImporter {
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn)
                         if (key.isBlank()) continue
                         distinctBooks.add(key)
+                        primaryBooks.add(key)
 
                         val datesRaw = c.getString(1).orEmpty()
                         datesRaw.lineSequence().forEach { line ->
@@ -967,6 +1144,8 @@ object ReaderBackupImporter {
                         }
                     }
                 }
+            }.onFailure { err ->
+                AppLogger.e("ReaderBackupImporter", "Reading Moon+ statistics table failed: ${err.message}", err)
             }
         } finally {
             runCatching { db.close() }
