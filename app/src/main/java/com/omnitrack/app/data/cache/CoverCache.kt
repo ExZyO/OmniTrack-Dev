@@ -45,6 +45,23 @@ class CoverCache(private val context: Context) {
     }
 
     /**
+     * Refreshes the in-memory index of permanently cached cover files after a backup restore
+     * writes new files directly into [cacheDir].
+     */
+    fun refreshIndex() {
+        val fresh = HashSet<String>()
+        try {
+            cacheDir.list()?.forEach { name ->
+                fresh.add(name)
+            }
+        } catch (_: Exception) {
+        }
+        knownCoverHashes.clear()
+        knownCoverHashes.addAll(fresh)
+        indexInitialized = true
+    }
+
+    /**
      * Returns the permanent cover cache file for a given thumbnail URL.
      */
     fun getCoverFile(thumbnailUrl: String?): File? {

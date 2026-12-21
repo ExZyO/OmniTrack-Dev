@@ -1056,6 +1056,7 @@ object OmniBackupManager {
             }
 
             if (options.includeCachedCovers) {
+                coverCache.refreshIndex()
                 com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
 
