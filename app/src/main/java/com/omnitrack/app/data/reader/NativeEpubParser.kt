@@ -489,10 +489,29 @@ object NativeEpubParser {
         }.getOrElse { srcFile.absolutePath }
     }
 
-    fun hasConfirmedNoCoverSentinel(context: Context, uriString: String): Boolean {
+    fun hasConfirmedNoCoverSentinel(
+        context: Context,
+        uriString: String,
+        expectedFingerprint: String? = null
+    ): Boolean {
         val cacheKey = sha256(uriString).take(20)
         val coverDir = File(context.filesDir, "covers/epub")
-        return File(coverDir, "$cacheKey.nocover").exists()
+        val sentinel = File(coverDir, "$cacheKey.nocover")
+        if (!sentinel.exists()) return false
+        if (expectedFingerprint.isNullOrBlank()) return true
+        val saved = runCatching { sentinel.readText().trim() }.getOrDefault("")
+        // Empty sentinel written by older builds counts as checked until file changes
+        return saved.isEmpty() || saved == expectedFingerprint
+    }
+
+    fun markNoCoverSentinel(context: Context, uriString: String, fingerprint: String = "") {
+        val cacheKey = sha256(uriString).take(20)
+        val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
+        val sentinel = File(coverDir, "$cacheKey.nocover")
+        runCatching {
+            if (fingerprint.isNotBlank()) sentinel.writeText(fingerprint)
+            else sentinel.createNewFile()
+        }
     }
 
     suspend fun extractOpfMetaAndCoverFast(
@@ -537,6 +556,10 @@ object NativeEpubParser {
             return@withContext fast
         }
         val fallbackCover = existingCover ?: extractCoverOnlyFast(context, uriString)
+        if (fallbackCover == null && existingCover == null) {
+            // Persist sentinel so unreadable / coverless EPUBs don't re-open on every cold launch
+            runCatching { noCoverSentinel.createNewFile() }
+        }
         FastOpfMeta(coverPath = fallbackCover)
     }
 

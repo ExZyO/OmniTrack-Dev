@@ -559,7 +559,8 @@ object LocalBookTreeScanner {
                     val media = allMedia[epub.mediaId] ?: continue
                     val needsCover = (media.coverUrl.isBlank() && media.customCoverPath.isNullOrBlank()) ||
                         epub.coverPath.isNullOrBlank()
-                    if (needsCover && !NativeEpubParser.hasConfirmedNoCoverSentinel(appContext, epub.uri)) {
+                    val fp = "${epub.fileSizeBytes}"
+                    if (needsCover && !NativeEpubParser.hasConfirmedNoCoverSentinel(appContext, epub.uri, fp)) {
                         missing.add(media.id to epub.uri)
                     }
                 }
@@ -599,7 +600,9 @@ object LocalBookTreeScanner {
         repository: MediaRepository,
         onEachDone: (suspend () -> Unit)? = null
     ) = coroutineScope {
-        val sem = Semaphore(8)
+        // Strictly serialize background cover extraction (1 at a time) to prevent parallel
+        // Inflater / native bitmap LOS storms and yield cleanly while Reader or Backup runs.
+        val sem = Semaphore(1)
         val batchLock = Any()
         val pendingMediaUpdates = ArrayList<MediaItemEntity>(8)
         val pendingEpubUpdates = ArrayList<LocalEpubFileEntity>(8)
@@ -632,13 +635,16 @@ object LocalBookTreeScanner {
         targets.map { (mediaId, epubUri) ->
             async(Dispatchers.IO) {
                 sem.withPermit {
+                    com.omnitrack.app.util.BackgroundWorkGate.awaitClear()
                     runCatching {
                         val meta = NativeEpubParser.extractOpfMetaAndCoverFast(appContext, epubUri)
                         val coverPath = meta.coverPath
                         if (!coverPath.isNullOrBlank()) {
                             com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(coverPath)
                         } else {
-                            AppLogger.w("LocalBookCover", "No cover extracted for $epubUri")
+                            val fp = epubByUri[epubUri]?.fileSizeBytes?.toString().orEmpty()
+                            NativeEpubParser.markNoCoverSentinel(appContext, epubUri, fp)
+                            AppLogger.w("LocalBookCover", "No cover extracted for $epubUri (marked checked)")
                         }
                         val current = mediaById[mediaId]
                         val epubRow = epubByUri[epubUri]
@@ -696,7 +702,9 @@ object LocalBookTreeScanner {
                             flushBatches()
                         }
                     }.onFailure { err ->
-                        AppLogger.w("LocalBookCover", "Cover extract failed for $epubUri: ${err.message}")
+                        val fp = epubByUri[epubUri]?.fileSizeBytes?.toString().orEmpty()
+                        NativeEpubParser.markNoCoverSentinel(appContext, epubUri, fp)
+                        AppLogger.w("LocalBookCover", "Cover extract failed for $epubUri (marked checked): ${err.message}")
                     }
                     if (onEachDone != null) {
                         withContext(Dispatchers.Main.immediate) { onEachDone() }

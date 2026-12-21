@@ -109,9 +109,13 @@ fun ReaderSideEffectsHost(
     val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
 
     DisposableEffect(liveReaderSettings.keepScreenAwake) {
+        com.omnitrack.app.util.BackgroundWorkGate.isReaderActive = true
         val window = (context as? Activity)?.window
         if (liveReaderSettings.keepScreenAwake) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        onDispose {
+            com.omnitrack.app.util.BackgroundWorkGate.isReaderActive = false
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     // Open session (< 150ms), log to History, build fast text index, then extract illustrations
