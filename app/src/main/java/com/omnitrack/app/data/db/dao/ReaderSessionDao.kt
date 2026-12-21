@@ -37,6 +37,9 @@ interface ReaderSessionDao {
     @Query("DELETE FROM reader_sessions WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
 
+    @Query("DELETE FROM reader_sessions WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM reader_sessions")
     suspend fun deleteAll()
 

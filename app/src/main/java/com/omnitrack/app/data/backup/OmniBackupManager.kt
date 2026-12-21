@@ -765,6 +765,7 @@ object OmniBackupManager {
                         database.readerHighlightDao().deleteAll()
                         database.readerSessionDao().deleteAll()
                         database.readerPendingPositionDao().deleteAll()
+                        database.readerReplaceRuleDao().deleteAll()
                     }
                     if (options.includeSubEntries) {
                         database.episodeProgressDao().deleteAllProgress()
@@ -800,7 +801,7 @@ object OmniBackupManager {
                     var clearedHighlightsForSubOnly = options.includeLibrary
                     var clearedSessionsForSubOnly = options.includeLibrary
                     var clearedPendingPosForSubOnly = options.includeLibrary
-                    var clearedReplaceRules = false
+                    var clearedReplaceRules = options.includeLibrary
 
                     suspend fun <T> flushIfFull(buf: ArrayList<T>, force: Boolean = false, writer: suspend (List<T>) -> Unit) {
                         if (buf.isNotEmpty() && (force || buf.size >= batchSize)) {

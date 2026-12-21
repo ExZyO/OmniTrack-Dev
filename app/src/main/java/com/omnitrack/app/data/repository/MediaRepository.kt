@@ -493,6 +493,139 @@ class MediaRepository(
         return toDelete.size
     }
 
+    data class ReaderDeduplicationResult(
+        val highlightsRemoved: Int = 0,
+        val bookmarksRemoved: Int = 0,
+        val sessionsRemoved: Int = 0,
+        val replaceRulesRemoved: Int = 0
+    ) {
+        val totalRemoved: Int
+            get() = highlightsRemoved + bookmarksRemoved + sessionsRemoved + replaceRulesRemoved
+    }
+
+    /**
+     * Opt-in cleanup of exact duplicate rows across reader_highlights, reader_bookmarks,
+     * reader_sessions, and reader_replace_rules. Uses keyset pagination for large tables.
+     */
+    suspend fun deduplicateAllReaderData(): ReaderDeduplicationResult {
+        val hlRemoved = deduplicateReaderHighlights()
+        val bmRemoved = deduplicateReaderBookmarks()
+        val ssRemoved = deduplicateReaderSessions()
+        val rrRemoved = deduplicateReaderReplaceRules()
+        return ReaderDeduplicationResult(
+            highlightsRemoved = hlRemoved,
+            bookmarksRemoved = bmRemoved,
+            sessionsRemoved = ssRemoved,
+            replaceRulesRemoved = rrRemoved
+        )
+    }
+
+    private suspend fun deduplicateReaderBookmarks(): Int {
+        val dao = readerBookmarkDao ?: return 0
+        val toDelete = ArrayList<Long>()
+        val bestByKey = HashMap<String, ReaderBookmarkEntity>()
+        var afterId = Long.MIN_VALUE
+        val pageSize = 500
+        while (true) {
+            val page = dao.getPageAfterId(afterId, pageSize)
+            if (page.isEmpty()) break
+            for (bm in page) {
+                val key = "${bm.epubUri}|${bm.chapterIndex}|${bm.blockIndex}|${bm.scrollOffsetPx}|${bm.snippet.trim().lowercase()}"
+                val prev = bestByKey[key]
+                if (prev == null) {
+                    bestByKey[key] = bm
+                } else if (bm.id > prev.id) {
+                    toDelete.add(prev.id)
+                    bestByKey[key] = bm
+                } else {
+                    toDelete.add(bm.id)
+                }
+            }
+            val lastId = page.last().id
+            if (page.size < pageSize || lastId <= afterId) break
+            afterId = lastId
+        }
+        toDelete.chunked(400).forEach { dao.deleteByIds(it) }
+        return toDelete.size
+    }
+
+    private suspend fun deduplicateReaderSessions(): Int {
+        val dao = readerSessionDao ?: return 0
+        val toDelete = ArrayList<Long>()
+        val bestByKey = HashMap<String, ReaderSessionEntity>()
+        val mergedUpdates = HashMap<Long, ReaderSessionEntity>()
+        var afterId = Long.MIN_VALUE
+        val pageSize = 500
+        while (true) {
+            val page = dao.getPageAfterId(afterId, pageSize)
+            if (page.isEmpty()) break
+            for (ss in page) {
+                val key = "${ss.epubUri}|${ss.dateEpochDay}"
+                val prev = bestByKey[key]
+                if (prev == null) {
+                    bestByKey[key] = ss
+                } else {
+                    val keep = if (ss.id > prev.id) ss else prev
+                    val drop = if (ss.id > prev.id) prev else ss
+                    val currentKeep = mergedUpdates[keep.id] ?: keep
+                    val currentDrop = mergedUpdates.remove(drop.id) ?: drop
+                    val maxDur = maxOf(currentKeep.durationSeconds, currentDrop.durationSeconds)
+                    val maxWords = maxOf(currentKeep.wordsRead, currentDrop.wordsRead)
+                    val maxPct = maxOf(currentKeep.progressPercent, currentDrop.progressPercent)
+                    val avgWpm = if (maxDur >= 10 && maxWords > 0) {
+                        ((maxWords.toDouble() / maxDur.toDouble()) * 60.0).toInt().coerceIn(40, 1500)
+                    } else maxOf(currentKeep.avgWpm, currentDrop.avgWpm)
+                    mergedUpdates[keep.id] = currentKeep.copy(
+                        durationSeconds = maxDur,
+                        wordsRead = maxWords,
+                        avgWpm = avgWpm,
+                        progressPercent = maxPct,
+                        updatedAtMs = maxOf(currentKeep.updatedAtMs, currentDrop.updatedAtMs)
+                    )
+                    bestByKey[key] = keep
+                    toDelete.add(drop.id)
+                }
+            }
+            val lastId = page.last().id
+            if (page.size < pageSize || lastId <= afterId) break
+            afterId = lastId
+        }
+        if (mergedUpdates.isNotEmpty()) {
+            mergedUpdates.values.chunked(250).forEach { dao.upsertAll(it) }
+        }
+        toDelete.chunked(400).forEach { dao.deleteByIds(it) }
+        return toDelete.size
+    }
+
+    private suspend fun deduplicateReaderReplaceRules(): Int {
+        val dao = readerReplaceRuleDao ?: return 0
+        val rules = dao.getAllOnce()
+        if (rules.isEmpty()) return 0
+        val toDelete = ArrayList<Long>()
+        val bestByKey = HashMap<String, ReaderReplaceRuleEntity>(rules.size)
+        for (rule in rules) {
+            val key = "${rule.scopeKey}|${rule.isTtsFilter}|${rule.isRegex}|${rule.caseSensitive}|${rule.originalText}|${rule.replacementText}"
+            val prev = bestByKey[key]
+            if (prev == null) {
+                bestByKey[key] = rule
+            } else {
+                val keepNew = when {
+                    rule.isEnabled && !prev.isEnabled -> true
+                    !rule.isEnabled && prev.isEnabled -> false
+                    else -> rule.id < prev.id
+                }
+                if (keepNew) {
+                    toDelete.add(prev.id)
+                    bestByKey[key] = rule
+                } else {
+                    toDelete.add(rule.id)
+                }
+            }
+        }
+        toDelete.chunked(400).forEach { dao.deleteByIds(it) }
+        return toDelete.size
+    }
+
     fun observeReaderSessions(epubUri: String): Flow<List<ReaderSessionEntity>> =
         (readerSessionDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
 

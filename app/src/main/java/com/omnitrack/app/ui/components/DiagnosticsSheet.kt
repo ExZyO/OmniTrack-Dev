@@ -659,17 +659,17 @@ fun DiagnosticsSheet(
                     if (repo == null) return@TextButton
                     isDeduplicating = true
                     scope.launch {
-                        val removed = withContext(Dispatchers.IO) {
-                            runCatching { repo.deduplicateReaderHighlights() }.getOrDefault(-1)
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching { repo.deduplicateAllReaderData() }.getOrNull()
                         }
                         isDeduplicating = false
                         val msg = when {
-                            removed < 0 -> "Could not clean duplicate highlights"
-                            removed == 0 -> "No duplicate highlights found"
-                            else -> "Removed $removed duplicate highlight${if (removed == 1) "" else "s"}"
+                            res == null -> "Could not clean duplicate reader data"
+                            res.totalRemoved == 0 -> "No duplicate reader rows found"
+                            else -> "Removed ${res.totalRemoved} duplicates (${res.highlightsRemoved} highlights, ${res.bookmarksRemoved} bookmarks, ${res.sessionsRemoved} sessions, ${res.replaceRulesRemoved} rules)"
                         }
                         AppLogger.i("Diagnostics", msg)
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
                 },
                 modifier = Modifier
@@ -679,7 +679,7 @@ fun DiagnosticsSheet(
                 colors = ButtonDefaults.textButtonColors(contentColor = TextPrimary)
             ) {
                 Text(
-                    text = if (isDeduplicating) "Cleaning duplicate highlights…" else "Clean Duplicate Highlights",
+                    text = if (isDeduplicating) "Cleaning duplicate reader data…" else "Clean Duplicate Reader Data",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )

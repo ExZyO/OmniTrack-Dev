@@ -33,6 +33,9 @@ interface ReaderBookmarkDao {
     @Query("DELETE FROM reader_bookmarks WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM reader_bookmarks WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM reader_bookmarks WHERE epubUri = :epubUri")
     suspend fun deleteForEpub(epubUri: String)
 

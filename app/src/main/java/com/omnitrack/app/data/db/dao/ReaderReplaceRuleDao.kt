@@ -48,6 +48,9 @@ interface ReaderReplaceRuleDao {
     @Query("DELETE FROM reader_replace_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM reader_replace_rules WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM reader_replace_rules WHERE scopeKey = :scopeKey AND isTtsFilter = :isTtsFilter")
     suspend fun deleteScope(scopeKey: String, isTtsFilter: Boolean = false)
 
