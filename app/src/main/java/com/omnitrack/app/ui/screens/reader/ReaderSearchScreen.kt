@@ -143,8 +143,14 @@ fun ReaderSearchScreen(
             kotlinx.coroutines.delay(if (q.length == 1) 120L else 80L)
             if (textMmapStore != null && idx != null && idx.totalChars > 0) {
                 val effectiveSearchRules = ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, q)
-                val foundTable = withContext(Dispatchers.Default) {
-                    runCatching {
+                val searchStartMs = System.currentTimeMillis()
+                var finalStats: com.omnitrack.app.data.reader.ReaderSearchStats? = null
+                var finalHits = 0
+                var finalTotal = 0
+                var usedFts = false
+                var wasCancelled = false
+                val foundTable = try {
+                    withContext(Dispatchers.Default) {
                         val ftsCandidates = if (
                             wholeWord &&
                             effectiveSearchRules.isEmpty() &&
@@ -153,7 +159,7 @@ fun ReaderSearchScreen(
                         ) {
                             onQueryFtsCandidates(q)
                         } else null
-                        var finalStats: com.omnitrack.app.data.reader.ReaderSearchStats? = null
+                        usedFts = ftsCandidates != null
                         val tbl = ReaderSearchEngine.searchMapped(
                             store = textMmapStore,
                             query = q,
@@ -178,16 +184,24 @@ fun ReaderSearchScreen(
                             },
                             onDetailedStats = { finalStats = it }
                         )
-                        val st = finalStats
-                        AppLogger.d(
-                            "ReaderSearch",
-                            "engine=${st?.engine ?: "unknown"} mapped=true qLen=${q.length} rules=${effectiveSearchRules.size}/${compiledReplaceRules.size} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=${st?.totalMs ?: -1}"
-                        )
+                        finalHits = tbl.size
+                        finalTotal = tbl.totalMatchCount
+                        if (!coroutineContext.isActive) wasCancelled = true
                         tbl
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        AppLogger.w("ReaderSearch", "mapped search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
-                    }.getOrDefault(SearchHitTable(16))
+                    }
+                } catch (err: CancellationException) {
+                    wasCancelled = true
+                    throw err
+                } catch (err: Exception) {
+                    AppLogger.w("ReaderSearch", "mapped search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
+                    SearchHitTable(16)
+                } finally {
+                    val st = finalStats
+                    val elapsed = st?.totalMs ?: (System.currentTimeMillis() - searchStartMs)
+                    AppLogger.d(
+                        "ReaderSearch",
+                        "engine=${st?.engine ?: "cancelled"} mapped=true qLen=${q.length} rules=${effectiveSearchRules.size}/${compiledReplaceRules.size} hits=$finalHits total=$finalTotal fts=$usedFts cancelled=$wasCancelled skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=$elapsed"
+                    )
                 }
                 if (coroutineContext.isActive) {
                     hitTable = foundTable
@@ -238,8 +252,11 @@ fun ReaderSearchScreen(
                 fallbackMatches = emptyList()
                 return@LaunchedEffect
             }
-            val found = withContext(Dispatchers.Default) {
-                runCatching {
+            val fbStartMs = System.currentTimeMillis()
+            var fbHits = 0
+            var fbCancelled = false
+            val found = try {
+                withContext(Dispatchers.Default) {
                     val ftsCandidates = if (
                         wholeWord &&
                         compiledReplaceRules.isEmpty() &&
@@ -250,7 +267,7 @@ fun ReaderSearchScreen(
                         onQueryFtsCandidates(q)
                     } else null
 
-                    val found = ReaderSearchEngine.searchFast(
+                    val res = ReaderSearchEngine.searchFast(
                         chapters = baseChapters,
                         query = q,
                         currentChapterIndex = currentChapterIndex,
@@ -262,15 +279,21 @@ fun ReaderSearchScreen(
                         candidateChapterIndices = ftsCandidates,
                         isCancelled = { !coroutineContext.isActive }
                     )
-                    AppLogger.d(
-                        "ReaderSearch",
-                        "engine=fallback mapped=false qLen=${q.length} hits=${found.size} chapters=${baseChapters.size} mmapNull=${textMmapStore == null}"
-                    )
-                    found
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                    AppLogger.w("ReaderSearch", "fallback search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
-                }.getOrDefault(emptyList())
+                    fbHits = res.size
+                    if (!coroutineContext.isActive) fbCancelled = true
+                    res
+                }
+            } catch (err: CancellationException) {
+                fbCancelled = true
+                throw err
+            } catch (err: Exception) {
+                AppLogger.w("ReaderSearch", "fallback search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
+                emptyList()
+            } finally {
+                AppLogger.d(
+                    "ReaderSearch",
+                    "engine=fallback mapped=false qLen=${q.length} rules=${compiledReplaceRules.size} hits=$fbHits chapters=${baseChapters.size} mmapNull=${textMmapStore == null} cancelled=$fbCancelled totalMs=${System.currentTimeMillis() - fbStartMs}"
+                )
             }
             if (coroutineContext.isActive) {
                 hitTable = null

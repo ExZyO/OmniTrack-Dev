@@ -144,6 +144,13 @@ class BookTextMmapStore private constructor(
      * For chapters larger than 2 MB, callers should pass `isCancelled` checks between chapters;
      * this decoder resets cleanly per call and never retains memory inside the store.
      */
+    private val threadLocalDecoder = object : ThreadLocal<java.nio.charset.CharsetDecoder>() {
+        override fun initialValue(): java.nio.charset.CharsetDecoder =
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    }
+
     fun decodeChapterInto(
         chapterIndex: Int,
         scratchChars: CharArray
@@ -151,9 +158,9 @@ class BookTextMmapStore private constructor(
         val slice = duplicateChapterBytes(chapterIndex) ?: return scratchChars to 0
         val expectedChars = charLengths[chapterIndex].coerceAtLeast(1)
         val out = if (scratchChars.size >= expectedChars) scratchChars else CharArray(maxOf(expectedChars, scratchChars.size * 2))
-        val decoder = StandardCharsets.UTF_8.newDecoder()
+        val decoder = (threadLocalDecoder.get() ?: StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
-            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)).apply { reset() }
         val cb = CharBuffer.wrap(out)
         val res = decoder.decode(slice, cb, true)
         if (res.isOverflow) {

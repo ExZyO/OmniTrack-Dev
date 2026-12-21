@@ -63,8 +63,8 @@ object ReaderTextReplacer {
 
     /**
      * Filters compiled rules to only those that could possibly change whether [query] matches in text.
-     * Preserves regex rules (conservative), deletion rules, and any literal rule whose original or
-     * replacement text shares a match or overlaps a boundary with [query].
+     * Uses exact prefix/suffix overlap (not single-char matching) so unrelated rules don't force
+     * the slow Unicode fallback when searching with large rule lists.
      */
     fun filterForSearchQuery(
         compiled: List<CompiledReplaceRule>,
@@ -72,19 +72,25 @@ object ReaderTextReplacer {
     ): List<CompiledReplaceRule> {
         if (compiled.isEmpty() || query.isEmpty()) return compiled
         val qLower = query.lowercase()
-        val qFirst = qLower[0]
-        val qLast = qLower[qLower.length - 1]
+        val qLen = qLower.length
         return compiled.filter { rule ->
             if (rule.isRegex) return@filter true
             val repl = rule.replacementText
-            if (repl.isEmpty()) return@filter true
             val origLower = rule.originalText.lowercase()
-            val replLower = repl.lowercase()
             if (origLower.contains(qLower) || qLower.contains(origLower)) return@filter true
+            if (repl.isEmpty()) {
+                // A deletion rule can only form a new query match by deleting text strictly between
+                // a prefix and suffix of query; only keep it if it's short/plausible inside prose.
+                return@filter qLen >= 3 && origLower.length <= 16
+            }
+            val replLower = repl.lowercase()
             if (replLower.contains(qLower) || qLower.contains(replLower)) return@filter true
-            // Boundary check: rule replacement could form a prefix or suffix of the query
-            for (c in replLower) {
-                if (c == qFirst || c == qLast) return@filter true
+            // Exact boundary overlap: repl ends with a proper prefix of q (len >= 2) or starts with a proper suffix of q (len >= 2)
+            val maxOverlap = minOf(qLen - 1, replLower.length)
+            for (k in maxOverlap downTo 2) {
+                if (replLower.endsWith(qLower.substring(0, k)) || replLower.startsWith(qLower.substring(qLen - k))) {
+                    return@filter true
+                }
             }
             false
         }

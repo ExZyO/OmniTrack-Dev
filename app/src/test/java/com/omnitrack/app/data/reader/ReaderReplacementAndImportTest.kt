@@ -60,6 +60,11 @@ class ReaderReplacementAndImportTest {
         assertEquals(0, filtered.size)
         val kept = ReaderTextReplacer.filterForSearchQuery(compiled, "bar")
         assertEquals(1, kept.size)
+        // Verify single-char overlap ("t") no longer pulls in unrelated rules
+        val unrelated = ReaderTextReplacer.compile(
+            listOf(ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "abc", replacementText = "xyz_t"))
+        )
+        assertEquals(0, ReaderTextReplacer.filterForSearchQuery(unrelated, "test").size)
     }
 
     @Test
