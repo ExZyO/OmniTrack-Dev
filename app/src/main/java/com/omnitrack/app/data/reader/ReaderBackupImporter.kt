@@ -13,6 +13,7 @@ import com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity
 import com.omnitrack.app.data.db.entity.ReaderReplaceRuleEntity
 import com.omnitrack.app.data.db.entity.ReaderSessionEntity
 import com.omnitrack.app.data.repository.MediaRepository
+import com.omnitrack.app.util.AppLogger
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
@@ -574,7 +575,8 @@ object ReaderBackupImporter {
         context: Context,
         rawSrc: String,
         zip: ZipFile? = null,
-        pathToZipEntryName: Map<String, String> = emptyMap()
+        pathToZipEntryName: Map<String, String> = emptyMap(),
+        lookupFailures: MutableList<String>? = null
     ): String? {
         val cleaned = rawSrc.trim()
         if (cleaned.isBlank()) return null
@@ -625,6 +627,7 @@ object ReaderBackupImporter {
                 commitStream { out -> f.inputStream().use { inp -> inp.copyTo(out, 32 * 1024) } }?.let { return it }
             }
         }
+        lookupFailures?.add("file:no readable file candidate")
 
         // 2. Embedded inside the .mrpro zip archive
         if (zip != null) {
@@ -638,7 +641,12 @@ object ReaderBackupImporter {
                 }
             if (entry != null) {
                 commitStream { out -> zip.getInputStream(entry).use { inp -> inp.copyTo(out, 32 * 1024) } }?.let { return it }
+                lookupFailures?.add("zip:matching entry could not be copied")
+            } else {
+                lookupFailures?.add("zip:no matching entry")
             }
+        } else {
+            lookupFailures?.add("zip:archive unavailable")
         }
 
         // 3. Android MediaStore query (works on Android 13-15 with READ_MEDIA_IMAGES)
@@ -679,6 +687,9 @@ object ReaderBackupImporter {
             commitStream { out ->
                 context.contentResolver.openInputStream(mediaUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
             }?.let { return it }
+            lookupFailures?.add("mediaStore:matched item could not be copied")
+        } else {
+            lookupFailures?.add("mediaStore:no matching image")
         }
 
         // 4. Persisted SAF tree permissions fallback
@@ -687,8 +698,10 @@ object ReaderBackupImporter {
             .replaceFirst(Regex("^/sdcard/", RegexOption.IGNORE_CASE), "")
             .trimStart('/')
         if (relAfterRoot.isNotBlank()) {
+            var attemptedSafLookup = false
             for (perm in context.contentResolver.persistedUriPermissions) {
                 if (!perm.isReadPermission) continue
+                attemptedSafLookup = true
                 val foundUri = runCatching {
                     val treeId = DocumentsContract.getTreeDocumentId(perm.uri)
                     val treeRel = treeId.substringAfter(':', "").replace('\\', '/').trim('/')
@@ -708,6 +721,9 @@ object ReaderBackupImporter {
                 }.getOrNull()
                 if (foundUri != null) return foundUri
             }
+            lookupFailures?.add(if (attemptedSafLookup) "saf:no readable matching document" else "saf:no readable persisted tree")
+        } else {
+            lookupFailures?.add("saf:source path is empty")
         }
         return null
     }
@@ -757,6 +773,9 @@ object ReaderBackupImporter {
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
     ): Int {
         var noteImageRefsCount = 0
+        var noteImagesCopiedCount = 0
+        var noteImagesFailedCount = 0
+        val noteImageFailureSamples = ArrayList<String>(5)
         val db = runCatching {
             SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         }.getOrElse {
@@ -768,6 +787,7 @@ object ReaderBackupImporter {
         val seenBookmarkKeys = HashSet<String>()
         val seenHighlightKeys = HashSet<String>()
         val resolvedImageCache = HashMap<String, String?>()
+        val imageFailureCache = HashMap<String, List<String>>()
 
         try {
             // Books table for accurate book count and filename -> title lookup
@@ -842,9 +862,28 @@ object ReaderBackupImporter {
                         val resolvedNoteImagePath = if (!noteImageSrc.isNullOrBlank()) {
                             noteImageRefsCount++
                             if (copyNoteImages) {
-                                resolvedImageCache.getOrPut(noteImageSrc.lowercase()) {
-                                    resolveAndCopyNoteImage(context, noteImageSrc, zip, pathToZipEntryName)
+                                val imageKey = noteImageSrc.lowercase()
+                                val resolved = if (resolvedImageCache.containsKey(imageKey)) {
+                                    resolvedImageCache[imageKey]
+                                } else {
+                                    val lookupFailures = ArrayList<String>(4)
+                                    resolveAndCopyNoteImage(context, noteImageSrc, zip, pathToZipEntryName, lookupFailures)
+                                        .also { path ->
+                                            resolvedImageCache[imageKey] = path
+                                            if (path == null) imageFailureCache[imageKey] = lookupFailures
+                                        }
                                 }
+                                if (resolved.isNullOrBlank()) {
+                                    noteImagesFailedCount++
+                                    if (noteImageFailureSamples.size < 5 && noteImageFailureSamples.none { it.startsWith("src=$noteImageSrc ") }) {
+                                        noteImageFailureSamples.add(
+                                            "src=$noteImageSrc failed=${imageFailureCache[imageKey].orEmpty().joinToString(",")}"
+                                        )
+                                    }
+                                } else {
+                                    noteImagesCopiedCount++
+                                }
+                                resolved
                             } else null
                         } else null
                         val effectiveNoteText = when {
@@ -931,6 +970,13 @@ object ReaderBackupImporter {
             }
         } finally {
             runCatching { db.close() }
+        }
+        if (copyNoteImages) {
+            AppLogger.i(
+                "ReaderBackupImporter",
+                "noteImagesFound=$noteImageRefsCount noteImagesCopied=$noteImagesCopiedCount noteImagesFailed=$noteImagesFailedCount"
+            )
+            noteImageFailureSamples.forEach { AppLogger.w("ReaderBackupImporter", "note image lookup failed: $it") }
         }
         return noteImageRefsCount
     }

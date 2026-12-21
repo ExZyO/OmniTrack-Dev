@@ -424,37 +424,39 @@ object ReaderAnnotationLocator {
         if (blocks.isEmpty()) return null
         val startBlkHint = highlight.blockIndex.coerceIn(0, blocks.lastIndex)
         if (!highlight.selectedText.contains('\n')) {
-            val blk = blocks.getOrNull(startBlkHint) ?: return null
-            val blockText = blockPlainText(blk, compiledReplaceRules) ?: return null
-            if (blockText.isEmpty()) return null
             val needle = highlight.selectedText.trim()
-            val sRaw = highlight.startOffset.coerceIn(0, blockText.length)
-            val eRaw = highlight.endOffset.coerceIn(sRaw, blockText.length)
-            val rawSlice = if (eRaw > sRaw) blockText.substring(sRaw, eRaw) else ""
-            val rawMatches = eRaw > sRaw && (
-                needle.isEmpty() ||
-                    rawSlice.equals(needle, ignoreCase = true) ||
-                    normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
+            val blockOrder = sequenceOf(startBlkHint) + (blocks.indices.asSequence().filter { it != startBlkHint })
+            for (blockIndex in blockOrder) {
+                val blockText = blockPlainText(blocks[blockIndex], compiledReplaceRules) ?: continue
+                if (blockText.isEmpty()) continue
+                val sRaw = if (blockIndex == startBlkHint) highlight.startOffset.coerceIn(0, blockText.length) else 0
+                val eRaw = if (blockIndex == startBlkHint) highlight.endOffset.coerceIn(sRaw, blockText.length) else 0
+                val rawSlice = if (eRaw > sRaw) blockText.substring(sRaw, eRaw) else ""
+                val rawMatches = blockIndex == startBlkHint && eRaw > sRaw && (
+                    needle.isEmpty() ||
+                        rawSlice.equals(needle, ignoreCase = true) ||
+                        normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
+                    )
+                val resolvedRange = when {
+                    rawMatches -> sRaw until eRaw
+                    needle.isNotEmpty() -> findRangeInBlockText(blockText, needle, sRaw)
+                    blockIndex == startBlkHint && eRaw > sRaw -> sRaw until eRaw
+                    else -> null
+                } ?: continue
+                val s = resolvedRange.first.coerceIn(0, blockText.length)
+                val e = (resolvedRange.last + 1).coerceIn(s, blockText.length)
+                if (e <= s) continue
+                return ResolvedHighlightSpan(
+                    highlight = highlight,
+                    startBlockIndex = blockIndex,
+                    startOffset = s,
+                    endBlockIndex = blockIndex,
+                    endOffset = e,
+                    fullText = blockText.substring(s, e),
+                    perBlockRanges = mapOf(blockIndex to (s until e))
                 )
-            val resolvedRange = when {
-                rawMatches -> sRaw until eRaw
-                needle.isNotEmpty() -> findRangeInBlockText(blockText, needle, sRaw)
-                    ?: if (eRaw > sRaw) sRaw until eRaw else null
-                eRaw > sRaw -> sRaw until eRaw
-                else -> null
-            } ?: return null
-            val s = resolvedRange.first.coerceIn(0, blockText.length)
-            val e = (resolvedRange.last + 1).coerceIn(s, blockText.length)
-            if (e <= s) return null
-            return ResolvedHighlightSpan(
-                highlight = highlight,
-                startBlockIndex = startBlkHint,
-                startOffset = s,
-                endBlockIndex = startBlkHint,
-                endOffset = e,
-                fullText = blockText.substring(s, e),
-                perBlockRanges = mapOf(startBlkHint to (s until e))
-            )
+            }
+            return null
         }
 
         val segments = highlight.selectedText.split('\n')
@@ -476,9 +478,12 @@ object ReaderAnnotationLocator {
             val range = when (matchedSegs) {
                 0 -> {
                     val clampedStart = highlight.startOffset.coerceIn(0, blockText.length)
-                    findRangeInBlockText(blockText, seg, clampedStart)
-                        ?: if (blockText.length > clampedStart) clampedStart until blockText.length
-                        else 0 until blockText.length
+                    val foundRange = findRangeInBlockText(blockText, seg, clampedStart)
+                    if (foundRange == null) {
+                        cursorBlk++
+                        continue
+                    }
+                    foundRange
                 }
                 segments.lastIndex -> {
                     findRangeInBlockText(blockText, seg, 0)
@@ -526,7 +531,8 @@ object ReaderAnnotationLocator {
         val byBlock = HashMap<Int, MutableList<ReaderHighlightEntity>>()
         for (hl in chapterHighlights) {
             byBlock.getOrPut(hl.blockIndex) { ArrayList(2) }.add(hl)
-            val span = resolveHighlightSpan(blocks, hl, compiledReplaceRules) ?: continue
+            val span = resolveHighlightSpan(blocks, hl, compiledReplaceRules)
+            if (span == null) continue
             if (hl.id > 0L) spanById[hl.id] = span
             for ((blkIdx, range) in span.perBlockRanges) {
                 projected.getOrPut(blkIdx) { ArrayList(2) }.add(hl to range)

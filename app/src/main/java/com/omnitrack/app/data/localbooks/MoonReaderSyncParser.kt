@@ -913,7 +913,7 @@ object MoonReaderSyncParser {
                                 val rawVal = runCatching { c.getString(bak2Idx) }.getOrNull().orEmpty().trim()
                                 if (rawVal.isNotBlank()) {
                                     val parsedGroups = LinkedHashSet<String>()
-                                    rawVal.split('\n', '|', ';').forEach { part ->
+                                    rawVal.split('\n', '|', ';', ',').forEach { part ->
                                         val clean = part.trim().trim('#', '"', '\'').trim()
                                         if (isLikelyMoonGroupLabel(clean, ignoredShelves)) {
                                             parsedGroups.add(clean)

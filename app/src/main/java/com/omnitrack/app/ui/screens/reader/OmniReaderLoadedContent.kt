@@ -34,6 +34,7 @@ import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.LocatedAnnotation
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
+import com.omnitrack.app.util.AppLogger
 import com.omnitrack.app.data.reader.ReaderSearchMatch
 import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
@@ -420,7 +421,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
 ) {
     val blocks = activeChapter.blocks
     val chapterHighlightIndex = remember(blocks, currentChapterHighlights, compiledReplaceRules) {
-        ReaderAnnotationLocator.buildChapterHighlightIndex(blocks, currentChapterHighlights, compiledReplaceRules)
+        val index = ReaderAnnotationLocator.buildChapterHighlightIndex(blocks, currentChapterHighlights, compiledReplaceRules)
+        val unresolved = currentChapterHighlights.filter { it.id !in index.spanById }
+        AppLogger.d(
+            "ReaderHighlights",
+            "chapterIndex=$currentChapterIndex totalForBook=${highlights.size} chapterHighlights=${currentChapterHighlights.size} resolved=${currentChapterHighlights.size - unresolved.size} unresolved=${unresolved.size}" +
+                (unresolved.firstOrNull()?.selectedText?.let { " sampleUnresolved=${it.replace('\n', ' ').take(80)}" } ?: "")
+        )
+        index
     }
 
     ReaderCanvasHost(
