@@ -413,18 +413,9 @@ object LocalEpubScanner {
             )
         }
 
-        // Group either by seriesTitle (Combined Series) or per-file (Separate Books)
-        val groups: Map<String, List<LocalEpubFileEntity>> = if (folder.combineSeries) {
-            scannedEntities
-                .sortedWith(
-                    compareBy<LocalEpubFileEntity> { it.volumeSortKey ?: Float.MAX_VALUE }
-                        .thenBy { it.volumeNumber ?: Int.MAX_VALUE }
-                        .thenBy { it.displayTitle.lowercase() }
-                )
-                .groupBy { normalizeMatchKey(it.seriesTitle).ifBlank { it.uri } }
-        } else {
+        // Group strictly per-file so each EPUB stays in its own entry unless manually linked.
+        val groups: Map<String, List<LocalEpubFileEntity>> =
             scannedEntities.associate { it.uri to listOf(it) }
-        }
 
         onProgress("Organizing ${groups.size} book series...")
         val allLibrary = repository.getAllMediaOnce().toMutableList()
@@ -459,7 +450,7 @@ object LocalEpubScanner {
             val singleFileChapters = if (groupFiles.size == 1) primaryFile.chapterCount?.takeIf { it >= 15 } else null
             val isMultiVol = folder.combineSeries && (groupFiles.size > 1 || groupFiles.any { it.volumeNumber != null })
             val isCompiledWebNovel = !isMultiVol && singleFileChapters != null
-            val entryTitle = if (folder.combineSeries) primaryFile.seriesTitle else primaryFile.displayTitle
+            val entryTitle = primaryFile.displayTitle
             val targetMediaType = if (isMultiVol || isCompiledWebNovel) MediaType.NOVEL else MediaType.BOOK
             val targetPlatform = if (isCompiledWebNovel) "WEB_NOVEL" else "Local EPUB"
             val inferredTotalProgress = when {

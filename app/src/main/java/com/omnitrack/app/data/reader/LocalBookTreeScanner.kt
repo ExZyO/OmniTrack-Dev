@@ -240,25 +240,24 @@ object LocalBookTreeScanner {
             val allExistingMedia = repository.getAllMediaOnce()
             val existingById = allExistingMedia.associateBy { it.id }
             val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
-            val existingBySingleTitle = HashMap<String, MediaItemEntity>().apply {
-                allExistingMedia.forEach { item ->
-                    putIfAbsent(item.title.trim().lowercase(), item)
-                }
-            }
-            val existingByFolderAndTitle = HashMap<String, MediaItemEntity>().apply {
+            val existingByExactPath = HashMap<String, MediaItemEntity>().apply {
                 existingEpubsByUri.values.forEach { epub ->
                     val media = existingById[epub.mediaId] ?: return@forEach
-                    val seriesKey = epub.seriesTitle?.trim()?.lowercase().orEmpty()
-                    val titleKey = epub.displayTitle.trim().lowercase()
-                    if (seriesKey.isNotBlank() && titleKey.isNotBlank()) {
-                        putIfAbsent("$seriesKey|$titleKey", media)
+                    val pathKey = epub.readablePath?.trim()?.lowercase().orEmpty()
+                    if (pathKey.isNotBlank()) {
+                        putIfAbsent(pathKey, media)
                     }
-                    val mediaTitleKey = media.title.trim().lowercase()
-                    if (seriesKey.isNotBlank() && mediaTitleKey.isNotBlank()) {
-                        putIfAbsent("$seriesKey|$mediaTitleKey", media)
+                    val seriesKey = epub.seriesTitle?.trim()?.lowercase().orEmpty()
+                    val subKey = epub.subfolderGroup?.trim()?.lowercase().orEmpty()
+                    val fileKey = epub.fileName.trim().lowercase()
+                    if (seriesKey.isNotBlank() && fileKey.isNotBlank()) {
+                        putIfAbsent("$seriesKey|$subKey|$fileKey", media)
                     }
                 }
             }
+            // Track which mediaIds already own an EPUB in this import pass so two distinct files
+            // (e.g. main folder + subfolder + fanfic subfolder) NEVER auto-merge onto one entry.
+            val claimedMediaIds = HashSet<Long>()
 
             val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
             var createdEntries = 0
@@ -280,11 +279,17 @@ object LocalBookTreeScanner {
                     val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
                     val cleanDisplay = moonRenamedTitle ?: fileStemTitle
                     val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
-                    val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
-                        ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${cleanDisplay.lowercase()}"]
-                        ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${fileStemTitle.lowercase()}"]
-                        ?: existingBySingleTitle[folderTitle.trim().lowercase()]
+                    val exactPathKey = file.relativePath.trim().lowercase()
+                    val strictFileKey = "${folderTitle.trim().lowercase()}||${file.fileName.trim().lowercase()}"
+                    val existingByUri = existingEpubsByUri[file.uri]
+                    val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
+                        ?: existingByExactPath[exactPathKey]
+                        ?: existingByExactPath[strictFileKey]
+                    // Preserve manual volume links (isPinned / manualSortOrder != null); otherwise enforce 1 EPUB = 1 entry.
+                    val isManuallyLinked = existingByUri != null && (existingByUri.isPinned || existingByUri.manualSortOrder != null)
+                    val existing = candidateExisting?.takeIf { isManuallyLinked || it.id !in claimedMediaIds }
                     val mediaId: Long = if (existing != null) {
+                        claimedMediaIds.add(existing.id)
                         val updatedTitle = if (moonRenamedTitle != null && existing.isCustomEntry && existing.title != moonRenamedTitle) {
                             moonRenamedTitle
                         } else existing.title
@@ -315,9 +320,10 @@ object LocalBookTreeScanner {
                         )
                         createdEntries++
                         val insertedId = repository.insertMedia(newItem)
+                        claimedMediaIds.add(insertedId)
                         val saved = newItem.copy(id = insertedId)
-                        existingBySingleTitle[folderTitle.trim().lowercase()] = saved
-                        existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${cleanDisplay.lowercase()}"] = saved
+                        if (exactPathKey.isNotBlank()) existingByExactPath[exactPathKey] = saved
+                        existingByExactPath[strictFileKey] = saved
                         if (file.extension == "epub") {
                             coversToExtract.add(insertedId to file.uri)
                         }
@@ -371,12 +377,19 @@ object LocalBookTreeScanner {
                         val moonRenamedTitle = resolveMoonRenamedTitle(file.fileName)
                         val cleanDisplay = moonRenamedTitle ?: fileStemTitle
                         val volToken = com.omnitrack.app.data.localbooks.LocalEpubScanner.extractVolumeToken(fileStemTitle)
-                        val scopedKey = "${folderTitle.trim().lowercase()}|${cleanDisplay.trim().lowercase()}"
-                        // NEVER collide identically-named files (e.g. "Volume 01.epub") across different series folders!
-                        val existing = existingEpubsByUri[file.uri]?.mediaId?.let { existingById[it] }
-                            ?: existingByFolderAndTitle[scopedKey]
-                            ?: existingByFolderAndTitle["${folderTitle.trim().lowercase()}|${fileStemTitle.lowercase()}"]
+                        val exactPathKey = file.relativePath.trim().lowercase()
+                        val subKey = file.subfolderGroup?.trim()?.lowercase().orEmpty()
+                        val strictFileKey = "${folderTitle.trim().lowercase()}|$subKey|${file.fileName.trim().lowercase()}"
+                        val existingByUri = existingEpubsByUri[file.uri]
+                        // STRICT 1-EPUB-per-entry: match only by exact URI or exact folder+subfolder+filename path.
+                        // Never auto-merge separate EPUBs across main folder, subfolders, or fanfiction subfolders.
+                        val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
+                            ?: existingByExactPath[exactPathKey]
+                            ?: existingByExactPath[strictFileKey]
+                        val isManuallyLinked = existingByUri != null && (existingByUri.isPinned || existingByUri.manualSortOrder != null)
+                        val existing = candidateExisting?.takeIf { isManuallyLinked || it.id !in claimedMediaIds }
                         val mediaId: Long = if (existing != null) {
+                            claimedMediaIds.add(existing.id)
                             if (existing.localEpubUri.isNullOrBlank()) {
                                 repository.updateMedia(
                                     existing.copy(
@@ -403,7 +416,10 @@ object LocalBookTreeScanner {
                             )
                             createdEntries++
                             val insertedId = repository.insertMedia(newItem)
-                            existingByFolderAndTitle[scopedKey] = newItem.copy(id = insertedId)
+                            claimedMediaIds.add(insertedId)
+                            val saved = newItem.copy(id = insertedId)
+                            if (exactPathKey.isNotBlank()) existingByExactPath[exactPathKey] = saved
+                            existingByExactPath[strictFileKey] = saved
                             if (file.extension == "epub") {
                                 coversToExtract.add(insertedId to file.uri)
                             }
