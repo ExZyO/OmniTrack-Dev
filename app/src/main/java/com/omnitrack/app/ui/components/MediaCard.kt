@@ -322,7 +322,12 @@ fun MediaCard(
             com.omnitrack.app.data.poster.CustomPosterUrlResolver.resolveForSummary(item, inheritedPattern, isLandscape)
         } else null
     }
-    var customPosterFailed by remember(customPosterUrl) { mutableStateOf(false) }
+    var customPosterFailed by remember(customPosterUrl) {
+        mutableStateOf(
+            customPosterUrl != null &&
+                com.omnitrack.app.data.network.NetworkClient.isPosterHostPaused(customPosterUrl)
+        )
+    }
 
     // In landscape mode, prioritize bannerUrl (16:9 backdrop) over portrait cover
     // CONTRACT: Manual customBannerPath / customCoverPath strictly takes top priority
