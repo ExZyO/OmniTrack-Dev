@@ -530,12 +530,12 @@ object ReaderAnnotationLocator {
         val projected = HashMap<Int, MutableList<Pair<ReaderHighlightEntity, IntRange>>>()
         val byBlock = HashMap<Int, MutableList<ReaderHighlightEntity>>()
         for (hl in chapterHighlights) {
-            byBlock.getOrPut(hl.blockIndex) { ArrayList(2) }.add(hl)
             val span = resolveHighlightSpan(blocks, hl, compiledReplaceRules)
             if (span == null) continue
             if (hl.id > 0L) spanById[hl.id] = span
             for ((blkIdx, range) in span.perBlockRanges) {
                 projected.getOrPut(blkIdx) { ArrayList(2) }.add(hl to range)
+                byBlock.getOrPut(blkIdx) { ArrayList(2) }.add(hl)
             }
         }
         return ChapterHighlightIndex(spanById, projected, byBlock)
