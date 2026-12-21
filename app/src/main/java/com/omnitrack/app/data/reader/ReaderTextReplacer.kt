@@ -27,14 +27,17 @@ object ReaderTextReplacer {
     fun compile(rules: List<ReaderReplaceRuleEntity>): List<CompiledReplaceRule> {
         if (rules.isEmpty()) return emptyList()
         val ordered = rules
-            .filter { it.isEnabled && it.originalText.isNotEmpty() }
+            .filter { it.isEnabled && it.originalText.isNotEmpty() && (it.isRegex || it.originalText != it.replacementText) }
             .sortedWith(
                 compareBy<ReaderReplaceRuleEntity> { if (it.scopeKey == GLOBAL_SCOPE) 1 else 0 }
                     .thenBy { it.sortOrder }
                     .thenBy { it.id }
             )
 
+        val seen = HashSet<String>(ordered.size)
         return ordered.mapNotNull { rule ->
+            val dedupKey = "${if (rule.isRegex) 'R' else 'L'}|${if (rule.caseSensitive) 'S' else 'I'}|${rule.originalText}|${rule.replacementText}"
+            if (!seen.add(dedupKey)) return@mapNotNull null
             if (rule.isRegex) {
                 val opts = if (rule.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
                 val compiled = runCatching { Regex(rule.originalText, opts) }.getOrNull()
@@ -58,15 +61,52 @@ object ReaderTextReplacer {
         }
     }
 
+    /**
+     * Filters compiled rules to only those that could possibly change whether [query] matches in text.
+     * Preserves regex rules (conservative), deletion rules, and any literal rule whose original or
+     * replacement text shares a match or overlaps a boundary with [query].
+     */
+    fun filterForSearchQuery(
+        compiled: List<CompiledReplaceRule>,
+        query: String
+    ): List<CompiledReplaceRule> {
+        if (compiled.isEmpty() || query.isEmpty()) return compiled
+        val qLower = query.lowercase()
+        val qFirst = qLower[0]
+        val qLast = qLower[qLower.length - 1]
+        return compiled.filter { rule ->
+            if (rule.isRegex) return@filter true
+            val repl = rule.replacementText
+            if (repl.isEmpty()) return@filter true
+            val origLower = rule.originalText.lowercase()
+            val replLower = repl.lowercase()
+            if (origLower.contains(qLower) || qLower.contains(origLower)) return@filter true
+            if (replLower.contains(qLower) || qLower.contains(replLower)) return@filter true
+            // Boundary check: rule replacement could form a prefix or suffix of the query
+            for (c in replLower) {
+                if (c == qFirst || c == qLast) return@filter true
+            }
+            false
+        }
+    }
+
     fun apply(text: String, compiled: List<CompiledReplaceRule>): String {
         if (compiled.isEmpty() || text.isEmpty()) return text
         var current = text
         for (rule in compiled) {
             if (current.isEmpty()) break
             current = if (rule.isRegex && rule.regex != null) {
-                runCatching { rule.regex.replace(current, rule.replacementText) }.getOrDefault(current)
+                runCatching {
+                    if (rule.regex.containsMatchIn(current)) rule.regex.replace(current, rule.replacementText)
+                    else current
+                }.getOrDefault(current)
             } else {
-                current.replace(rule.originalText, rule.replacementText, ignoreCase = !rule.caseSensitive)
+                val ignoreCase = !rule.caseSensitive
+                if (current.indexOf(rule.originalText, ignoreCase = ignoreCase) < 0) {
+                    current
+                } else {
+                    current.replace(rule.originalText, rule.replacementText, ignoreCase = ignoreCase)
+                }
             }
         }
         return current

@@ -47,6 +47,22 @@ class ReaderReplacementAndImportTest {
     }
 
     @Test
+    fun textReplacer_deduplicatesAndSkipsNoOpsAndFiltersForSearch() {
+        val rules = listOf(
+            ReaderReplaceRuleEntity(scopeKey = "book.epub", originalText = "foo", replacementText = "bar"),
+            ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "foo", replacementText = "bar"),
+            ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "same", replacementText = "same"),
+            ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "zzx", replacementText = "qyw")
+        )
+        val compiled = ReaderTextReplacer.compile(rules)
+        assertEquals(2, compiled.size) // duplicate + no-op dropped
+        val filtered = ReaderTextReplacer.filterForSearchQuery(compiled, "hello")
+        assertEquals(0, filtered.size)
+        val kept = ReaderTextReplacer.filterForSearchQuery(compiled, "bar")
+        assertEquals(1, kept.size)
+    }
+
+    @Test
     fun hashArrowFormat_roundTripsIncludingBlankDeletions() {
         val raw = """
             -ssi#->#

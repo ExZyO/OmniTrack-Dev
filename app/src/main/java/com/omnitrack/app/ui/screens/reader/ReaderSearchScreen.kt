@@ -70,6 +70,7 @@ import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.SearchableChapter
 import com.omnitrack.app.data.reader.SearchableChapterBlock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -141,11 +142,12 @@ fun ReaderSearchScreen(
         try {
             kotlinx.coroutines.delay(if (q.length == 1) 120L else 80L)
             if (textMmapStore != null && idx != null && idx.totalChars > 0) {
+                val effectiveSearchRules = ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, q)
                 val foundTable = withContext(Dispatchers.Default) {
                     runCatching {
                         val ftsCandidates = if (
                             wholeWord &&
-                            compiledReplaceRules.isEmpty() &&
+                            effectiveSearchRules.isEmpty() &&
                             onQueryFtsCandidates != null &&
                             q.length >= 2
                         ) {
@@ -159,7 +161,7 @@ fun ReaderSearchScreen(
                             direction = direction,
                             caseSensitive = caseSensitive,
                             wholeWord = wholeWord,
-                            compiledReplaceRules = compiledReplaceRules,
+                            compiledReplaceRules = effectiveSearchRules,
                             candidateChapterIndices = ftsCandidates,
                             maxStoredHits = SearchHitTable.MAX_STORED_HITS,
                             isCancelled = { !coroutineContext.isActive },
@@ -179,10 +181,11 @@ fun ReaderSearchScreen(
                         val st = finalStats
                         AppLogger.d(
                             "ReaderSearch",
-                            "engine=${st?.engine ?: "unknown"} mapped=true qLen=${q.length} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=${st?.totalMs ?: -1}"
+                            "engine=${st?.engine ?: "unknown"} mapped=true qLen=${q.length} rules=${effectiveSearchRules.size}/${compiledReplaceRules.size} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=${st?.totalMs ?: -1}"
                         )
                         tbl
                     }.onFailure { err ->
+                        if (err is CancellationException) throw err
                         AppLogger.w("ReaderSearch", "mapped search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
                     }.getOrDefault(SearchHitTable(16))
                 }
@@ -264,6 +267,9 @@ fun ReaderSearchScreen(
                         "engine=fallback mapped=false qLen=${q.length} hits=${found.size} chapters=${baseChapters.size} mmapNull=${textMmapStore == null}"
                     )
                     found
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    AppLogger.w("ReaderSearch", "fallback search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
                 }.getOrDefault(emptyList())
             }
             if (coroutineContext.isActive) {
@@ -281,7 +287,14 @@ fun ReaderSearchScreen(
     val activeHitTable = hitTable
     val totalStoredRows = activeHitTable?.size ?: fallbackMatches.size
     val totalDisplayMatches = activeHitTable?.totalMatchCount ?: fallbackMatches.size
-    LaunchedEffect(activeHitTable, resultsListState.firstVisibleItemIndex, resultsListState.layoutInfo.visibleItemsInfo.size, compiledReplaceRules) {
+    val activeEffectiveRules = remember(compiledReplaceRules, query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) emptyList() else ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, trimmed)
+    }
+    LaunchedEffect(activeEffectiveRules) {
+        chapterTextCache.evictAll()
+    }
+    LaunchedEffect(activeHitTable, resultsListState.firstVisibleItemIndex, resultsListState.layoutInfo.visibleItemsInfo.size, activeEffectiveRules) {
         val tbl = activeHitTable ?: return@LaunchedEffect
         val store = textMmapStore ?: return@LaunchedEffect
         if (tbl.size == 0) return@LaunchedEffect
@@ -299,7 +312,7 @@ fun ReaderSearchScreen(
                 var chText = chapterTextCache.get(chIdx)
                 if (chText == null) {
                     val raw = store.readChapterText(chIdx)
-                    chText = if (compiledReplaceRules.isNotEmpty()) ReaderTextReplacer.apply(raw, compiledReplaceRules) else raw
+                    chText = if (activeEffectiveRules.isNotEmpty()) ReaderTextReplacer.apply(raw, activeEffectiveRules) else raw
                     chapterTextCache.put(chIdx, chText)
                 }
                 val title = titles.getOrNull(chIdx)?.takeIf { it.isNotBlank() } ?: "Chapter ${chIdx + 1}"
