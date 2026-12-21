@@ -794,6 +794,7 @@ object OmniBackupManager {
                     "${android.net.Uri.decode(it.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${it.fileSizeBytes}"
                 }
                 val targetEpubByUri = targetEpubsBeforeRestore.associateBy { it.uri }
+                val backupEpubByUri = backupEpubs.associateBy { it.uri }
                 val backupLocalBookMediaIds = backupEpubs.mapNotNullTo(HashSet()) { it.mediaId }
                 val backupEpubUriToTargetUri = backupEpubs.mapNotNull { source ->
                     val exact = targetEpubsByPath[epubPathKey(source)].orEmpty().singleOrNull()
@@ -802,10 +803,66 @@ object OmniBackupManager {
                     } else null
                     (exact ?: fallback)?.let { target -> source.uri to target.uri }
                 }.toMap()
+                val backupEpubUriToTargetFolderId = backupEpubs.mapNotNull { source ->
+                    val target = targetEpubsByPath[epubPathKey(source)].orEmpty().singleOrNull()
+                        ?: targetEpubsByNameSize["${android.net.Uri.decode(source.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${source.fileSizeBytes}"].orEmpty().singleOrNull()
+                    target?.let { source.uri to it.folderId }
+                }.toMap().toMutableMap()
+                fun canReadUri(rawUri: String): Boolean = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(rawUri), "r")?.use { true } ?: false
+                }.getOrDefault(false)
+                fun resolveReadableEpubInGrantedTrees(source: LocalEpubFileEntity): Pair<String, String>? {
+                    if (source.uri.startsWith("content://", ignoreCase = true) && canReadUri(source.uri)) {
+                        return source.uri to source.folderId
+                    }
+                    val candidates = LinkedHashSet<String>()
+                    source.readablePath?.replace('\\', '/')?.trim('/')?.takeIf { it.isNotBlank() }?.let(candidates::add)
+                    val documentSuffix = runCatching {
+                        android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(source.uri))
+                    }.getOrNull()?.substringAfter(':', "")?.trim('/')
+                    documentSuffix?.takeIf { it.isNotBlank() }?.let(candidates::add)
+                    candidates.add(source.fileName.substringAfterLast('/'))
+                    val permissions = runCatching { context.contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
+                    for (permission in permissions) {
+                        if (!permission.isReadPermission || !android.provider.DocumentsContract.isTreeUri(permission.uri)) continue
+                        val candidate = runCatching {
+                            val treeId = android.provider.DocumentsContract.getTreeDocumentId(permission.uri)
+                            val volume = treeId.substringBefore(':', "primary")
+                            val treeRelative = android.net.Uri.decode(treeId.substringAfter(':', "")).replace('\\', '/').trim('/')
+                            for (rawPath in candidates) {
+                                val relative = android.net.Uri.decode(rawPath).replace('\\', '/').trim('/')
+                                val suffix = if (treeRelative.isNotBlank() && relative.startsWith("$treeRelative/", ignoreCase = true)) {
+                                    relative.substring(treeRelative.length + 1)
+                                } else relative
+                                if (suffix.isBlank()) continue
+                                val docId = if (treeRelative.isBlank()) "$volume:$suffix" else "$volume:$treeRelative/$suffix"
+                                val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(permission.uri, docId)
+                                if (canReadUri(uri.toString())) return@runCatching uri.toString() to permission.uri.toString()
+                            }
+                            null
+                        }.getOrNull()
+                        if (candidate != null) return candidate
+                    }
+                    return null
+                }
+                if (restoreMode == BackupRestoreMode.MERGE) {
+                    backupEpubs.forEach { source ->
+                        if (source.uri !in backupEpubUriToTargetUri) {
+                            resolveReadableEpubInGrantedTrees(source)?.let { (readableUri, folderId) ->
+                                backupEpubUriToTargetUri[source.uri] = readableUri
+                                backupEpubUriToTargetFolderId[source.uri] = folderId
+                            }
+                        }
+                    }
+                }
                 fun mappedReaderUri(uri: String): String? {
                     backupEpubUriToTargetUri[uri]?.let { return it }
                     if (restoreMode == BackupRestoreMode.REPLACE || uri.startsWith("pending://", ignoreCase = true)) return uri
-                    if (uri.startsWith("content://", ignoreCase = true)) return uri.takeIf { targetEpubByUri.containsKey(it) }
+                    if (uri.startsWith("content://", ignoreCase = true) && targetEpubByUri.containsKey(uri)) return uri
+                    val fileName = backupEpubByUri[uri]?.fileName
+                        ?: android.net.Uri.decode(uri).substringAfterLast('/').substringAfterLast(':')
+                    val pendingKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(fileName)
+                    if (pendingKey.isNotBlank()) return "pending://$pendingKey"
                     return uri
                 }
                 val batchSize = 500
@@ -991,6 +1048,7 @@ object OmniBackupManager {
                                 }
                                 "mediaItems" -> if (options.includeLibrary || options.includeSubEntries) {
                                     val source = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
+                                    val isLocalBook = source.localEpubUri != null || source.id in backupLocalBookMediaIds
                                     val mappedEpubUri = source.localEpubUri?.let { rawUri ->
                                         if (restoreMode == BackupRestoreMode.REPLACE) rawUri
                                         else backupEpubUriToTargetUri[rawUri] ?: rawUri.takeIf { targetByLocalUri.containsKey(it) }
@@ -1033,11 +1091,13 @@ object OmniBackupManager {
                                         )
                                         if (matched != null) database.mediaDao().updateMedia(imported)
                                         else if (restoreMode == BackupRestoreMode.REPLACE) database.mediaDao().insertMedia(imported)
-                                        targetMediaForLookup.removeAll { it.id == targetId }
-                                        targetMediaForLookup.add(imported)
-                                        imported.localEpubUri?.let { targetByLocalUri[it] = imported }
-                                        if (imported.localEpubUri == null) {
-                                            targetByIdentity["${imported.mediaType}|${imported.title.trim().lowercase(Locale.ROOT)}"] = imported
+                                        if (restoreMode == BackupRestoreMode.MERGE) {
+                                            targetMediaForLookup.removeAll { it.id == targetId }
+                                            targetMediaForLookup.add(imported)
+                                            imported.localEpubUri?.let { targetByLocalUri[it] = imported }
+                                            if (!isLocalBook) {
+                                                targetByIdentity["${imported.mediaType}|${imported.title.trim().lowercase(Locale.ROOT)}"] = imported
+                                            }
                                         }
                                     }
                                     if (options.includeLibrary || matched != null) backupMediaIdToTargetId[source.id] = targetId
@@ -1176,7 +1236,7 @@ object OmniBackupManager {
                                     val targetEpub = targetEpubByUri[targetUri]
                                     epubBuf.add(source.copy(
                                         uri = targetUri,
-                                        folderId = targetEpub?.folderId ?: source.folderId,
+                                        folderId = targetEpub?.folderId ?: backupEpubUriToTargetFolderId[source.uri] ?: source.folderId,
                                         readablePath = targetEpub?.readablePath ?: source.readablePath,
                                         mediaId = source.mediaId?.let { backupMediaIdToTargetId[it] ?: if (restoreMode == BackupRestoreMode.REPLACE) it else null }
                                     ))
@@ -1270,7 +1330,9 @@ object OmniBackupManager {
                                         clearedReplaceRules = true
                                     }
                                     val source = json.decodeFromString(ReaderReplaceRuleEntity.serializer(), rawElem)
-                                    val mappedScope = backupEpubUriToTargetUri[source.scopeKey] ?: source.scopeKey
+                                    val mappedScope = if (source.scopeKey.startsWith("content://", ignoreCase = true)) {
+                                        mappedReaderUri(source.scopeKey) ?: source.scopeKey
+                                    } else source.scopeKey
                                     val row = source.copy(scopeKey = mappedScope)
                                     if (restoreMode == BackupRestoreMode.MERGE) {
                                         val key = "${row.scopeKey}|${row.originalText}|${row.isTtsFilter}|${row.isRegex}|${row.caseSensitive}"
