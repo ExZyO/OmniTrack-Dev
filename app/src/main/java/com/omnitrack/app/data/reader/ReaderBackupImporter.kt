@@ -572,9 +572,16 @@ object ReaderBackupImporter {
             .onFailure { err ->
                 AppLogger.w("ReaderBackupImporter", "Post-import pending claim failed: ${err.message}")
             }
+        fun matchedOf(uris: List<String>) = uris.count { !it.startsWith("pending://") }
         AppLogger.i(
             "ReaderBackupImporter",
-            "Import matchedBooks=${matchedBookKeys.size} pendingBooks=${pendingBookKeys.size} pendingSample=${pendingBookKeys.take(5)}"
+            "Import matchedBooks=${matchedBookKeys.size} pendingBooks=${pendingBookKeys.size} pendingSample=${pendingBookKeys.take(5)} " +
+                "options(bookmarks=${options.importBookmarks},highlights=${options.importHighlights}) " +
+                "bookmarks(payload=${payload.bookmarks.size},saved=${finalBookmarks.size},matched=${matchedOf(finalBookmarks.map { it.epubUri })}) " +
+                "highlights(payload=${payload.highlights.size},saved=${finalHighlights.size},matched=${matchedOf(finalHighlights.map { it.epubUri })}) " +
+                "notes(payload=${payload.highlights.count { !it.second.noteText.isNullOrBlank() || !it.second.imagePath.isNullOrBlank() }}," +
+                "saved=${finalHighlights.count { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() }}," +
+                "matched=${finalHighlights.count { !it.epubUri.startsWith("pending://") && (!it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank()) }})"
         )
 
         onProgress("Import complete", 1.0f)
@@ -966,6 +973,15 @@ object ReaderBackupImporter {
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
     ): Int {
         var noteImageRefsCount = 0
+        // Counts-only annotation breakdown, so a missing notes/bookmarks tab can be
+        // diagnosed from an on-phone diagnostics export (no note/bookmark text logged).
+        var notesRowsTotal = 0
+        var bookmarkNonEmpty = 0
+        var originalNonEmpty = 0
+        var noteNonEmpty = 0
+        var highlightWithNote = 0
+        var bookmarkOnlyRows = 0
+        var notesColumns = ""
         var noteImagesCopiedCount = 0
         var noteImagesFailedCount = 0
         val noteImageFailureSamples = ArrayList<String>(5)
@@ -1020,6 +1036,7 @@ object ReaderBackupImporter {
                     for (i in 0 until c.columnCount) {
                         colMap[c.getColumnName(i).lowercase()] = i
                     }
+                    notesColumns = colMap.keys.sorted().joinToString(",")
                     fun getStr(name: String): String {
                         val idx = colMap[name.lowercase()] ?: return ""
                         return if (c.isNull(idx)) "" else c.getString(idx).orEmpty()
@@ -1091,6 +1108,12 @@ object ReaderBackupImporter {
                             else -> rawNoteText
                         }
                         val origText = ReaderBackupLineParsers.normalizeMoonMultilineText(getStr("original"))
+                        notesRowsTotal++
+                        if (bmText.isNotEmpty()) bookmarkNonEmpty++
+                        if (origText.isNotEmpty()) originalNonEmpty++
+                        if (rawNoteText.isNotEmpty()) noteNonEmpty++
+                        if (origText.isNotEmpty() && effectiveNoteText.isNotEmpty()) highlightWithNote++
+                        if (bmText.isNotEmpty() && origText.isEmpty() && effectiveNoteText.isEmpty()) bookmarkOnlyRows++
                         val underline = getIntOrZero("underline")
                         val strike = getIntOrZero("strikethrough")
 
@@ -1176,6 +1199,15 @@ object ReaderBackupImporter {
         } finally {
             runCatching { db.close() }
         }
+        AppLogger.i(
+            "ReaderBackupImporter",
+            "notesTable rows=$notesRowsTotal bookmarkNonEmpty=$bookmarkNonEmpty " +
+                "originalNonEmpty=$originalNonEmpty noteNonEmpty=$noteNonEmpty " +
+                "highlightWithNote=$highlightWithNote bookmarkOnly=$bookmarkOnlyRows " +
+                "parsedBookmarks=${bookmarks.size} parsedHighlights=${highlights.size} " +
+                "parsedNotes=${highlights.count { !it.second.noteText.isNullOrBlank() || !it.second.imagePath.isNullOrBlank() }} " +
+                "columns=$notesColumns"
+        )
         if (copyNoteImages) {
             AppLogger.i(
                 "ReaderBackupImporter",

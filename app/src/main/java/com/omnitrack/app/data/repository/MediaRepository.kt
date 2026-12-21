@@ -600,11 +600,13 @@ class MediaRepository(
             val claimable = strengthsByBook.map { strengths ->
                 strengths.filter { (key, strength) ->
                     when (strength) {
-                        exact -> exactOwners[key]?.size == 1 && key !in externalExact
-                        prefix -> exactOwners[key].isNullOrEmpty() &&
-                            prefixOwners[key]?.size == 1 &&
-                            key !in externalAny
-                        none -> false
+                        com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT ->
+                            exactOwners[key]?.size == 1 && key !in externalExact
+                        com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.PREFIX ->
+                            exactOwners[key].isNullOrEmpty() &&
+                                prefixOwners[key]?.size == 1 &&
+                                key !in externalAny
+                        com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE -> false
                     }
                 }.keys
             }
