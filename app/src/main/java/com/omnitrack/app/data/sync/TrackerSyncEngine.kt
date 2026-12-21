@@ -3955,22 +3955,53 @@ class TrackerSyncEngine(
         var updated = 0
         var skipped = 0
         var httpError: Int? = null
+        val bangumiImportClient = client.newBuilder()
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+        suspend fun <T> withBangumiImportRetry(operation: String, block: suspend () -> T): T {
+            var attempt = 1
+            while (true) {
+                val startedAt = System.nanoTime()
+                AppLogger.i("TrackerSync", "service=BANGUMI op=import request=$operation attempt=$attempt start")
+                try {
+                    val result = block()
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                    AppLogger.i("TrackerSync", "service=BANGUMI op=import request=$operation attempt=$attempt finish elapsedMs=$elapsedMs")
+                    return result
+                } catch (e: java.io.IOException) {
+                    val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                    AppLogger.w(
+                        "TrackerSync",
+                        "service=BANGUMI op=import request=$operation attempt=$attempt failed elapsedMs=$elapsedMs ex=${e.javaClass.simpleName}",
+                        e
+                    )
+                    if (attempt >= 2) throw e
+                    attempt++
+                    onStatus("Bangumi: request failed; retrying $operation...")
+                    kotlinx.coroutines.delay(750L)
+                }
+            }
+        }
         try {
-            val username = NetworkPacer.withBangumiPacing {
-                val meReq = Request.Builder()
-                    .url("https://api.bgm.tv/v0/me")
-                    .header("Authorization", "Bearer $token")
-                    .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
-                    .get()
-                    .build()
-                client.newCall(meReq).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        httpError = resp.code
-                        AppLogger.w("TrackerSync", "service=BANGUMI op=me http=${resp.code}")
-                        return@withBangumiPacing null
+            val username = withBangumiImportRetry("profile") {
+                NetworkPacer.withBangumiPacing {
+                    val meReq = Request.Builder()
+                        .url("https://api.bgm.tv/v0/me")
+                        .header("Authorization", "Bearer $token")
+                        .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
+                        .get()
+                        .build()
+                    bangumiImportClient.newCall(meReq).execute().use { resp ->
+                        AppLogger.i("TrackerSync", "service=BANGUMI op=import request=profile responseHttp=${resp.code}")
+                        if (!resp.isSuccessful) {
+                            httpError = resp.code
+                            AppLogger.w("TrackerSync", "service=BANGUMI op=me http=${resp.code}")
+                            return@withBangumiPacing null
+                        }
+                        val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeObj()
+                        obj?.get("username").asSafeStr() ?: obj?.get("id").asSafeStr()
                     }
-                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeObj()
-                    obj?.get("username").asSafeStr() ?: obj?.get("id").asSafeStr()
                 }
             } ?: return@withContext TrackerImportResult(
                 0,
@@ -3981,25 +4012,34 @@ class TrackerSyncEngine(
 
             var offset = 0
             while (offset < 1000) {
-                val dataArr = NetworkPacer.withBangumiPacing {
-                    val colReq = Request.Builder()
-                        .url("https://api.bgm.tv/v0/users/$username/collections?limit=50&offset=$offset")
-                        .header("Authorization", "Bearer $token")
-                        .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
-                        .get()
-                        .build()
-                    client.newCall(colReq).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            httpError = resp.code
-                            AppLogger.w("TrackerSync", "service=BANGUMI op=import http=${resp.code}")
-                            return@withBangumiPacing null
+                val dataArr = withBangumiImportRetry("collections offset=$offset") {
+                    NetworkPacer.withBangumiPacing {
+                        val colReq = Request.Builder()
+                            .url("https://api.bgm.tv/v0/users/$username/collections?limit=50&offset=$offset")
+                            .header("Authorization", "Bearer $token")
+                            .header("User-Agent", "ExZyO/OmniTrack/1.0 (Android)")
+                            .get()
+                            .build()
+                        bangumiImportClient.newCall(colReq).execute().use { resp ->
+                            AppLogger.i("TrackerSync", "service=BANGUMI op=import request=collections offset=$offset responseHttp=${resp.code}")
+                            if (!resp.isSuccessful) {
+                                httpError = resp.code
+                                AppLogger.w("TrackerSync", "service=BANGUMI op=import offset=$offset http=${resp.code}")
+                                return@withBangumiPacing null
+                            }
+                            json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeObj()?.get("data").asSafeArr()
                         }
-                        json.parseToJsonElement(resp.body?.string().orEmpty()).asSafeObj()?.get("data").asSafeArr()
                     }
                 } ?: break
                 if (dataArr.isEmpty()) break
 
+                onStatus("Bangumi: processing page ${offset / 50 + 1} (${dataArr.size} items)...")
+                var processedOnPage = 0
                 for (el in dataArr) {
+                    processedOnPage++
+                    if (processedOnPage == 1 || processedOnPage % 10 == 0) {
+                        onStatus("Bangumi: page ${offset / 50 + 1}, item $processedOnPage of ${dataArr.size}...")
+                    }
                     val obj = el.asSafeObj() ?: continue
                     val subj = obj["subject"].asSafeObj() ?: continue
                     val bgmId = (obj["subject_id"].asSafeLong() ?: subj["id"].asSafeLong()) ?: continue

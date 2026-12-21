@@ -1227,11 +1227,17 @@ private fun TrackerAccountDetailView(
                             scope.launch {
                                 isImporting = true
                                 try {
-                                    lastImportResult = onImportLibrary()
+                                    val result = onImportLibrary()
+                                    lastImportResult = result
+                                    result?.error?.let { error ->
+                                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
-                                    lastImportResult = TrackerImportResult(0, 0, 0, e.message ?: "Import failed")
+                                    val result = TrackerImportResult(0, 0, 0, e.message ?: "Import failed")
+                                    lastImportResult = result
+                                    Toast.makeText(context, result.error ?: "Import failed", Toast.LENGTH_LONG).show()
                                 } finally {
                                     isImporting = false
                                 }
