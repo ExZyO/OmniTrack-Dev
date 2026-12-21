@@ -27,4 +27,17 @@ class CrashRedactorTest {
         assertTrue(cleaned.contains("OmniReaderScreen.kt:42"))
         assertTrue(cleaned.contains("IllegalStateException"))
     }
+
+    @Test
+    fun redactWebhookUrls_masksDiscordWebhookIdAndToken() {
+        val url = "https://discord.com/api/webhooks/123456789012345678/abcDEF_123-secretToken?wait=true"
+        val cleaned = CrashRedactor.redactWebhookUrls(url)
+        assertFalse(cleaned.contains("123456789012345678"))
+        assertFalse(cleaned.contains("abcDEF_123-secretToken"))
+        assertTrue(cleaned.contains("https://discord.com/api/webhooks/[REDACTED]"))
+
+        val ptb = CrashRedactor.redact("POST https://ptb.discordapp.com/api/v10/webhooks/999/xyz")
+        assertFalse(ptb.contains("999/xyz"))
+        assertTrue(ptb.contains("https://discord.com/api/webhooks/[REDACTED]"))
+    }
 }

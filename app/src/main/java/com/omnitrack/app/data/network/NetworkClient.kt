@@ -144,8 +144,10 @@ object NetworkClient {
                                     ub.setQueryParameter(name, "REDACTED")
                                 }
                             }
-                            ub.build().toString()
-                        }.getOrElse { "${req.url.scheme}://${req.url.host}${req.url.encodedPath}" }
+                            com.omnitrack.app.crash.CrashRedactor.redactWebhookUrls(ub.build().toString())
+                        }.getOrElse {
+                            com.omnitrack.app.crash.CrashRedactor.redactWebhookUrls("${req.url.scheme}://${req.url.host}${req.url.encodedPath}")
+                        }
 
                         val startNs = System.nanoTime()
                         com.omnitrack.app.util.AppLogger.d("HTTP", "--> ${req.method} $safeUrl")
