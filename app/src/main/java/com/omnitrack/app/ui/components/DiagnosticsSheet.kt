@@ -649,6 +649,42 @@ fun DiagnosticsSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+
+            var isDeduplicating by remember { mutableStateOf(false) }
+            TextButton(
+                enabled = !isDeduplicating,
+                onClick = {
+                    val repo = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.repository
+                    if (repo == null) return@TextButton
+                    isDeduplicating = true
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) {
+                            runCatching { repo.deduplicateReaderHighlights() }.getOrDefault(-1)
+                        }
+                        isDeduplicating = false
+                        val msg = when {
+                            removed < 0 -> "Could not clean duplicate highlights"
+                            removed == 0 -> "No duplicate highlights found"
+                            else -> "Removed $removed duplicate highlight${if (removed == 1) "" else "s"}"
+                        }
+                        AppLogger.i("Diagnostics", msg)
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.05f)),
+                colors = ButtonDefaults.textButtonColors(contentColor = TextPrimary)
+            ) {
+                Text(
+                    text = if (isDeduplicating) "Cleaning duplicate highlights…" else "Clean Duplicate Highlights",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
