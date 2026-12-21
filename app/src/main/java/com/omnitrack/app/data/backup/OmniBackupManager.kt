@@ -614,6 +614,7 @@ object OmniBackupManager {
             var prefsBytes: ByteArray? = null
             var tokensBytes: ByteArray? = null
             var restoredArtworkCount = 0
+            val restoredCustomArtworkByArchiveName = HashMap<String, File>()
             val customDir = coverCache.customCoverDir
             val epubCoverDir = File(context.filesDir, "covers/epub")
             val readerNoteImagesDir = File(context.filesDir, "reader_note_images")
@@ -673,9 +674,13 @@ object OmniBackupManager {
                             if (options.includeCustomArtwork) {
                                 val fileName = File(name.substringAfter("artwork/custom/")).name
                                 if (fileName.isNotBlank()) {
-                                    val target = File(customDir, fileName)
-                                    if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
-                                    else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
+                                    val requested = File(customDir, fileName)
+                                    val target = if (restoreMode == BackupRestoreMode.MERGE && requested.exists()) {
+                                        val ext = requested.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+                                        File(customDir, "${requested.nameWithoutExtension}_restore_${System.currentTimeMillis()}$ext")
+                                    } else requested
+                                    writeStreamToFile(target)
+                                    restoredCustomArtworkByArchiveName[fileName] = target
                                     restoredArtworkCount++
                                 }
                             }
@@ -777,6 +782,7 @@ object OmniBackupManager {
                 val targetEpubsBeforeRestore = database.localEpubDao().getAllOnce()
                 val targetEpubByPath = targetEpubsBeforeRestore.associateBy(::epubPathKey)
                 val targetEpubByUri = targetEpubsBeforeRestore.associateBy { it.uri }
+                val backupLocalBookMediaIds = backupEpubs.mapNotNullTo(HashSet()) { it.mediaId }
                 val backupEpubUriToTargetUri = backupEpubs.mapNotNull { source ->
                     targetEpubByPath[epubPathKey(source)]?.let { target -> source.uri to target.uri }
                 }.toMap()
@@ -929,7 +935,7 @@ object OmniBackupManager {
                                     val source = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
                                     val mappedEpubUri = source.localEpubUri?.let { backupEpubUriToTargetUri[it] ?: it }
                                     val matched = mappedEpubUri?.let(targetByLocalUri::get)
-                                        ?: if (source.localEpubUri == null) {
+                                        ?: if (source.localEpubUri == null && source.id !in backupLocalBookMediaIds) {
                                             targetMedia.firstOrNull { target ->
                                                 target.mediaType == source.mediaType && (
                                                     (source.anilistId != null && target.anilistId == source.anilistId) ||
@@ -1146,7 +1152,7 @@ object OmniBackupManager {
             }
 
             if (options.includeLibrary && hasRestoredDb) {
-                fun remapOrClearLocalArt(rawPath: String?): String? {
+                fun remapOrClearLocalArt(rawPath: String?, targetMediaId: Long? = null): String? {
                     val raw = rawPath?.trim()?.takeIf { it.isNotBlank() } ?: return rawPath
                     if (raw == "NONE" ||
                         raw.startsWith("http://", ignoreCase = true) ||
@@ -1161,10 +1167,11 @@ object OmniBackupManager {
                         raw
                     }
                     val originalFile = File(stripped)
-                    val existing = originalFile.takeIf { it.exists() } ?: File(customDir, originalFile.name)
+                    val extractedCustomFile = restoredCustomArtworkByArchiveName[originalFile.name]
+                    val existing = extractedCustomFile ?: originalFile.takeIf { it.exists() } ?: File(customDir, originalFile.name)
                     val prefixId = existing.name.substringBefore('_').toLongOrNull()
                     val mappedId = prefixId?.let { backupToTargetMediaIds[it] }
-                    if (mappedId != null && mappedId != prefixId && existing.exists() && existing.parentFile?.absoluteFile == customDir.absoluteFile) {
+                    if (extractedCustomFile != null && targetMediaId != null && mappedId == targetMediaId && mappedId != prefixId && existing.exists()) {
                         val renamedName = "${mappedId}_${existing.name.substringAfter('_')}"
                         var mappedFile = File(customDir, renamedName)
                         if (mappedFile.exists()) {
@@ -1175,7 +1182,9 @@ object OmniBackupManager {
                         existing.delete()
                         return mappedFile.absolutePath
                     }
-                    if (existing.exists() && existing.length() > 0L) return if (existing == originalFile) rawPath else existing.absolutePath
+                    if (existing.exists() && existing.length() > 0L) {
+                        return if (existing == originalFile) rawPath else existing.absolutePath
+                    }
                     val customCandidate = File(customDir, existing.name)
                     if (customCandidate.exists() && customCandidate.length() > 0L) {
                         return customCandidate.absolutePath
@@ -1188,14 +1197,14 @@ object OmniBackupManager {
                     }
                 }
                 for (mediaItem in database.mediaDao().getAllMediaOnce()) {
-                    val nextCover = remapOrClearLocalArt(mediaItem.customCoverPath)
-                    val nextBanner = remapOrClearLocalArt(mediaItem.customBannerPath)
+                    val nextCover = remapOrClearLocalArt(mediaItem.customCoverPath, mediaItem.id)
+                    val nextBanner = remapOrClearLocalArt(mediaItem.customBannerPath, mediaItem.id)
                     val nextMainCover = if (mediaItem.coverUrl.isNotBlank() &&
                         !mediaItem.coverUrl.startsWith("http://", ignoreCase = true) &&
                         !mediaItem.coverUrl.startsWith("https://", ignoreCase = true) &&
                         !mediaItem.coverUrl.startsWith("content://", ignoreCase = true)
                     ) {
-                        remapOrClearLocalArt(mediaItem.coverUrl).orEmpty()
+                        remapOrClearLocalArt(mediaItem.coverUrl, mediaItem.id).orEmpty()
                     } else {
                         mediaItem.coverUrl
                     }
@@ -1213,7 +1222,7 @@ object OmniBackupManager {
                     }
                 }
                 val remappedEpubs = database.localEpubDao().getAllOnce().mapNotNull { epub ->
-                    val nextPath = remapOrClearLocalArt(epub.coverPath)
+                    val nextPath = remapOrClearLocalArt(epub.coverPath, epub.mediaId)
                     if (nextPath != epub.coverPath) epub.copy(coverPath = nextPath) else null
                 }
                 if (remappedEpubs.isNotEmpty()) {
