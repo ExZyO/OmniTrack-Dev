@@ -507,6 +507,38 @@ class MediaRepository(
      * Opt-in cleanup of exact duplicate rows across reader_highlights, reader_bookmarks,
      * reader_sessions, and reader_replace_rules. Uses keyset pagination for large tables.
      */
+    data class ReaderDataCounts(
+        val highlightsCount: Int = 0,
+        val bookmarksCount: Int = 0,
+        val sessionsCount: Int = 0,
+        val replaceRulesCount: Int = 0,
+        val pendingPositionsCount: Int = 0
+    )
+
+    suspend fun getReaderDataCounts(): ReaderDataCounts {
+        return ReaderDataCounts(
+            highlightsCount = readerHighlightDao?.countAll() ?: 0,
+            bookmarksCount = readerBookmarkDao?.countAll() ?: 0,
+            sessionsCount = readerSessionDao?.countAll() ?: 0,
+            replaceRulesCount = readerReplaceRuleDao?.getAllOnce()?.size ?: 0,
+            pendingPositionsCount = readerPendingPositionDao?.getAllOnce()?.size ?: 0
+        )
+    }
+
+    suspend fun clearReaderData(
+        clearHighlightsAndNotes: Boolean,
+        clearBookmarks: Boolean,
+        clearSessions: Boolean,
+        clearReplaceRules: Boolean,
+        clearPendingPositions: Boolean
+    ) {
+        if (clearHighlightsAndNotes) readerHighlightDao?.deleteAll()
+        if (clearBookmarks) readerBookmarkDao?.deleteAll()
+        if (clearSessions) readerSessionDao?.deleteAll()
+        if (clearReplaceRules) readerReplaceRuleDao?.deleteAll()
+        if (clearPendingPositions) readerPendingPositionDao?.deleteAll()
+    }
+
     suspend fun deduplicateAllReaderData(): ReaderDeduplicationResult {
         val hlRemoved = deduplicateReaderHighlights()
         val bmRemoved = deduplicateReaderBookmarks()

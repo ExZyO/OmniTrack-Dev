@@ -32,12 +32,16 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +55,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -277,6 +282,16 @@ fun BackupRestoreSheet(
     val errorMessage = localErrorMessage ?: if (!taskState.isRunning) taskState.errorMessage else null
     var repairReport by remember { mutableStateOf<LibraryRepairReport?>(null) }
     var isScanningRepair by remember { mutableStateOf(false) }
+    var readerCounts by remember { mutableStateOf<com.omnitrack.app.data.repository.MediaRepository.ReaderDataCounts?>(null) }
+    var noteImageCount by remember { mutableIntStateOf(0) }
+    var clearHighlights by remember { mutableStateOf(true) }
+    var clearBookmarks by remember { mutableStateOf(true) }
+    var clearSessions by remember { mutableStateOf(true) }
+    var clearRules by remember { mutableStateOf(true) }
+    var clearPending by remember { mutableStateOf(true) }
+    var clearNoteImages by remember { mutableStateOf(true) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var isClearingReaderData by remember { mutableStateOf(false) }
     val initialRestoreCompletedAtMs = remember { taskState.lastRestoreCompletedAtMs }
 
     LaunchedEffect(taskState.lastRestoreCompletedAtMs) {
@@ -288,13 +303,28 @@ fun BackupRestoreSheet(
         taskState.lastRepairOutcome?.let { repairReport = it.postScan }
     }
 
+    suspend fun refreshReaderDataCounts() {
+        val counts = withContext(Dispatchers.IO) {
+            runCatching { app.repository.getReaderDataCounts() }.getOrNull()
+        }
+        val imgCount = withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "reader_note_images")
+            if (dir.exists()) dir.listFiles()?.count { it.isFile } ?: 0 else 0
+        }
+        readerCounts = counts
+        noteImageCount = imgCount
+    }
+
     LaunchedEffect(selectedTab) {
-        if (selectedTab == 2 && repairReport == null && !isScanningRepair) {
-            isScanningRepair = true
-            repairReport = runCatching {
-                LibraryRepairEngine.scan(context, app.database)
-            }.getOrNull()
-            isScanningRepair = false
+        if (selectedTab == 2) {
+            if (repairReport == null && !isScanningRepair) {
+                isScanningRepair = true
+                repairReport = runCatching {
+                    LibraryRepairEngine.scan(context, app.database)
+                }.getOrNull()
+                isScanningRepair = false
+            }
+            refreshReaderDataCounts()
         }
     }
 
@@ -946,11 +976,200 @@ fun BackupRestoreSheet(
                             Text("Run Safe Repair", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                    Text(
+                        text = "CLEAR READER DATA",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFF87171),
+                        letterSpacing = 1.1.sp
+                    )
+                    Text(
+                        text = "Deleting books or groups keeps reader data separate. Use this to wipe selected reader data (for example before a clean re-import).",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        lineHeight = 16.sp
+                    )
+                    val counts = readerCounts
+                    val allClearSelected = clearHighlights && clearBookmarks && clearSessions && clearRules && clearPending && clearNoteImages
+                    val anyClearSelected = clearHighlights || clearBookmarks || clearSessions || clearRules || clearPending || clearNoteImages
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val next = !allClearSelected
+                                clearHighlights = next
+                                clearBookmarks = next
+                                clearSessions = next
+                                clearRules = next
+                                clearPending = next
+                                clearNoteImages = next
+                            }
+                        ) {
+                            Text(
+                                text = if (allClearSelected) "Unselect All" else "Select All",
+                                fontSize = 12.sp,
+                                color = AccentGold
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DarkSurfaceElevated)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        ClearReaderCheckRow("Highlights & Notes", counts?.highlightsCount, clearHighlights) { clearHighlights = it }
+                        ClearReaderCheckRow("Bookmarks", counts?.bookmarksCount, clearBookmarks) { clearBookmarks = it }
+                        ClearReaderCheckRow("Reading Sessions & History", counts?.sessionsCount, clearSessions) { clearSessions = it }
+                        ClearReaderCheckRow("Text-Replacement Rules", counts?.replaceRulesCount, clearRules) { clearRules = it }
+                        ClearReaderCheckRow("Pending Reading Positions", counts?.pendingPositionsCount, clearPending) { clearPending = it }
+                        ClearReaderCheckRow("Attached Note Images", noteImageCount, clearNoteImages) { clearNoteImages = it }
+                    }
+
+                    Button(
+                        onClick = { showClearConfirm = true },
+                        enabled = anyClearSelected && !isClearingReaderData && !isProcessing,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isClearingReaderData) "Deleting…" else "Delete Selected Reader Data",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
         }
+    }
+
+    if (showClearConfirm) {
+        val selectedLabels = buildList {
+            if (clearHighlights) add("highlights & notes")
+            if (clearBookmarks) add("bookmarks")
+            if (clearSessions) add("reading sessions")
+            if (clearRules) add("text-replacement rules")
+            if (clearPending) add("pending positions")
+            if (clearNoteImages) add("note images")
+        }
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = DarkSurfaceCard,
+            title = {
+                Text(
+                    text = "Delete Reader Data?",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes all ${selectedLabels.joinToString(", ")}. Your library entries, groups, and local EPUB files will not be deleted.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        isClearingReaderData = true
+                        localErrorMessage = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.repository.clearReaderData(
+                                        clearHighlightsAndNotes = clearHighlights,
+                                        clearBookmarks = clearBookmarks,
+                                        clearSessions = clearSessions,
+                                        clearReplaceRules = clearRules,
+                                        clearPendingPositions = clearPending
+                                    )
+                                    if (clearNoteImages) {
+                                        val dir = File(context.filesDir, "reader_note_images")
+                                        if (dir.exists()) dir.listFiles()?.forEach { runCatching { it.delete() } }
+                                    }
+                                }
+                                refreshReaderDataCounts()
+                                localStatusMessage = "Deleted selected reader data (${selectedLabels.joinToString(", ")})"
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                localErrorMessage = e.message ?: "Could not delete reader data"
+                            } finally {
+                                isClearingReaderData = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White)
+                ) {
+                    Text("Delete Permanently", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ClearReaderCheckRow(
+    label: String,
+    count: Int?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = Color(0xFFDC2626),
+                uncheckedColor = TextSecondary,
+                checkmarkColor = Color.White
+            )
+        )
+        Text(
+            text = label,
+            color = TextPrimary,
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = count?.toString() ?: "—",
+            color = TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(end = 8.dp)
+        )
     }
 }
 
