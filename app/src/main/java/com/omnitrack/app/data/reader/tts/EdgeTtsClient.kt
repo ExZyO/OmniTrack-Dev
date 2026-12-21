@@ -111,6 +111,7 @@ object EdgeTtsClient {
     @Volatile private var sessionMuid: String = EdgeTtsDrm.generateMuid()
     @Volatile private var activeTurnHandler: TurnHandler? = null
     @Volatile private var wsConsecutiveEofs = 0
+    @Volatile private var isIntentionalClose = false
 
     private interface TurnHandler {
         fun onText(textMsg: String)
@@ -121,6 +122,7 @@ object EdgeTtsClient {
 
     fun closePersistentSession() {
         val ws = activeWs
+        if (ws != null) isIntentionalClose = true
         activeWs = null
         activeWsConfigSent = false
         activeTurnHandler = null
@@ -295,6 +297,7 @@ object EdgeTtsClient {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         val openMs = System.currentTimeMillis() - startMs
+                        isIntentionalClose = false
                         activeWs = webSocket
                         activeWsConfigSent = false
                         if (openFinished.compareAndSet(false, true) && cont.isActive) {
@@ -329,10 +332,12 @@ object EdgeTtsClient {
                             refreshMuid()
                         }
                         if (openFinished.compareAndSet(false, true) && cont.isActive) {
-                            AppLogger.w(
-                                "ReaderTTS",
-                                "Edge WS open failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms): ${describeError(t)}"
-                            )
+                            if (!isIntentionalClose) {
+                                AppLogger.w(
+                                    "ReaderTTS",
+                                    "Edge WS open failure (opened=false, http=${response?.code}, openMs=${System.currentTimeMillis() - startMs}): ${describeError(t)}"
+                                )
+                            }
                             cont.resumeWithException(t)
                         } else {
                             activeTurnHandler?.onFailure(t, response)
@@ -359,6 +364,7 @@ object EdgeTtsClient {
         val (ws, wsOpenMs) = ensurePersistentWebSocketOpen(startMs)
         val reusedSocket = wsOpenMs == 0L
         var firstAudioMs = -1L
+        var rxFrames = 0
         val audioBuffer = ByteArrayOutputStream(32 * 1024)
         val wordTimings = ArrayList<TtsWordTiming>(32)
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -431,6 +437,7 @@ object EdgeTtsClient {
                     if (payloadStart > raw.size) return
                     val headerStr = String(raw, 2, headerLen, Charsets.UTF_8)
                     if (headerStr.contains("Path:audio") && payloadStart < raw.size) {
+                        rxFrames++
                         if (firstAudioMs < 0L) firstAudioMs = System.currentTimeMillis() - startMs
                         audioBuffer.write(raw, payloadStart, raw.size - payloadStart)
                     }
@@ -442,10 +449,15 @@ object EdgeTtsClient {
                 }
 
                 override fun onFailure(err: Throwable, response: Response?) {
-                    AppLogger.w(
-                        "ReaderTTS",
-                        "Edge WS failure (http=${response?.code}, reused=$reusedSocket, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, audio=${audioBuffer.size()}B, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${describeError(err)}"
-                    )
+                    val isAbort = isIntentionalClose ||
+                        err.message?.contains("Canceled", ignoreCase = true) == true ||
+                        err.message?.contains("Socket closed", ignoreCase = true) == true
+                    if (!isAbort) {
+                        AppLogger.w(
+                            "ReaderTTS",
+                            "Edge WS failure (opened=true, reused=$reusedSocket, openMs=$wsOpenMs, rxFrames=$rxFrames, rxBytes=${audioBuffer.size()}, http=${response?.code}, first=$firstAudioMs, elapsedMs=${System.currentTimeMillis() - startMs}, $voiceShortName): ${describeError(err)}"
+                        )
+                    }
                     finishErr(err)
                 }
             }

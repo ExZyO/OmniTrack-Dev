@@ -220,6 +220,7 @@ class ReaderTtsController(
     private var edgePrefetchJob: Job? = null
     private var edgeTimelineJob: Job? = null
     private var previewJob: Job? = null
+    private var idleCloseJob: Job? = null
     private val previewGeneration = AtomicInteger(0)
 
     // Android System TTS pipeline
@@ -680,6 +681,13 @@ class ReaderTtsController(
             runCatching { systemTts?.stop() }
         } else {
             pcmPlayer.pause()
+            idleCloseJob?.cancel()
+            idleCloseJob = scope.launch {
+                delay(25_000L)
+                if (pausedFlag.get()) {
+                    EdgeTtsClient.closePersistentSession()
+                }
+            }
         }
         if (releaseFocus) releaseAudioFocus()
         releaseWakeLock()
@@ -687,6 +695,8 @@ class ReaderTtsController(
     }
 
     private fun resumeInternal() {
+        idleCloseJob?.cancel()
+        idleCloseJob = null
         stopPreview()
         pausedFlag.set(false)
         requestAudioFocusIfNeeded()
@@ -704,6 +714,8 @@ class ReaderTtsController(
     private fun stopActiveEngineOnly(cancelAllFetches: Boolean = false) {
         prosodyDebounceJob?.cancel()
         prosodyDebounceJob = null
+        idleCloseJob?.cancel()
+        idleCloseJob = null
         edgePlaybackJob?.cancel()
         edgePlaybackJob = null
         edgePrefetchJob?.cancel()
@@ -712,6 +724,7 @@ class ReaderTtsController(
         edgeTimelineJob = null
         timelineEntries.clear()
         if (cancelAllFetches) {
+            EdgeTtsClient.closePersistentSession()
             fetchGeneration.incrementAndGet()
             inFlightMp3.values.forEach { it.cancel() }
             inFlightMp3.clear()
