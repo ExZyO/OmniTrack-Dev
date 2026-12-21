@@ -796,6 +796,9 @@ object OmniBackupManager {
                     val sessionBuf = ArrayList<ReaderSessionEntity>(batchSize)
                     val pendingPosBuf = ArrayList<ReaderPendingPositionEntity>(batchSize)
                     val replaceRuleBuf = ArrayList<ReaderReplaceRuleEntity>(batchSize)
+                    val restoredMediaIds = HashSet<Long>(4096)
+                    val restoredGroupIds = HashSet<Long>(256)
+                    var skippedOrphanGroupItems = 0
                     var clearedLocalEpubsForSubOnly = options.includeLibrary
                     var clearedBookmarksForSubOnly = options.includeLibrary
                     var clearedHighlightsForSubOnly = options.includeLibrary
@@ -810,8 +813,49 @@ object OmniBackupManager {
                         }
                     }
 
+                    suspend fun flushGroupItemsFiltered(force: Boolean = false) {
+                        if (groupItemBuf.isNotEmpty() && (force || groupItemBuf.size >= batchSize)) {
+                            // Ensure parent tables are always committed before inserting FK children
+                            flushIfFull(mediaBuf, force = true) { database.mediaDao().insertAll(it) }
+                            flushIfFull(groupBuf, force = true) { database.libraryGroupDao().insertAllGroups(it) }
+                            val valid = groupItemBuf.filter { item ->
+                                val ok = item.groupId in restoredGroupIds && item.mediaId in restoredMediaIds
+                                if (!ok) skippedOrphanGroupItems++
+                                ok
+                            }
+                            if (valid.isNotEmpty()) {
+                                database.libraryGroupDao().upsertMemberships(valid)
+                            }
+                            groupItemBuf.clear()
+                        }
+                    }
+
                     BufferedReader(InputStreamReader(FileInputStream(dbFileToRestore), StandardCharsets.UTF_8), 32 * 1024).use { reader ->
-                        OmniDatabaseJsonStreamReader.streamObjectOfArrays(reader) { field, rawElem ->
+                        OmniDatabaseJsonStreamReader.streamObjectOfArrays(
+                            reader = reader,
+                            onArrayEnd = { finishedField ->
+                                when (finishedField) {
+                                    "categories" -> flushIfFull(categoryBuf, force = true) { database.categoryDao().insertAll(it) }
+                                    "libraryGroups" -> flushIfFull(groupBuf, force = true) { database.libraryGroupDao().insertAllGroups(it) }
+                                    "mediaItems" -> flushIfFull(mediaBuf, force = true) { database.mediaDao().insertAll(it) }
+                                    "libraryGroupItems" -> flushGroupItemsFiltered(force = true)
+                                    "episodeProgress" -> flushIfFull(epProgressBuf, force = true) { database.episodeProgressDao().insertOrUpdateAll(it) }
+                                    "comicIssues" -> flushIfFull(comicBuf, force = true) { database.comicIssueDao().insertIssues(it) }
+                                    "fanficChapters" -> flushIfFull(fanficBuf, force = true) { database.fanficChapterDao().insertChapters(it) }
+                                    "vnRoutes" -> flushIfFull(vnBuf, force = true) { database.vnRouteDao().insertRoutes(it) }
+                                    "gameEntries" -> flushIfFull(gameBuf, force = true) { database.gameEntryDao().insertEntries(it) }
+                                    "bookEntries" -> flushIfFull(bookBuf, force = true) { database.bookEntryDao().insertEntries(it) }
+                                    "bookQuotes" -> flushIfFull(quoteBuf, force = true) { database.bookQuoteDao().insertQuotes(it) }
+                                    "seasonMeta" -> flushIfFull(seasonBuf, force = true) { database.seasonMetaDao().upsertAll(it) }
+                                    "localEpubFiles" -> flushIfFull(epubBuf, force = true) { database.localEpubDao().upsertAll(it) }
+                                    "readerBookmarks" -> flushIfFull(bookmarkBuf, force = true) { database.readerBookmarkDao().upsertAll(it) }
+                                    "readerHighlights" -> flushIfFull(highlightBuf, force = true) { database.readerHighlightDao().upsertAll(it) }
+                                    "readerSessions" -> flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
+                                    "readerPendingPositions" -> flushIfFull(pendingPosBuf, force = true) { database.readerPendingPositionDao().upsertAll(it) }
+                                    "readerReplaceRules" -> flushIfFull(replaceRuleBuf, force = true) { database.readerReplaceRuleDao().upsertAll(it) }
+                                }
+                            }
+                        ) { field, rawElem ->
                             when (field) {
                                 "categories" -> if (options.includeLibrary) {
                                     categoryBuf.add(json.decodeFromString(CategoryEntity.serializer(), rawElem))
@@ -819,17 +863,21 @@ object OmniBackupManager {
                                     flushIfFull(categoryBuf) { database.categoryDao().insertAll(it) }
                                 }
                                 "libraryGroups" -> if (options.includeLibrary) {
-                                    groupBuf.add(json.decodeFromString(LibraryGroupEntity.serializer(), rawElem))
+                                    val g = json.decodeFromString(LibraryGroupEntity.serializer(), rawElem)
+                                    restoredGroupIds.add(g.id)
+                                    groupBuf.add(g)
                                     flushIfFull(groupBuf) { database.libraryGroupDao().insertAllGroups(it) }
                                 }
                                 "mediaItems" -> if (options.includeLibrary) {
-                                    mediaBuf.add(json.decodeFromString(MediaItemEntity.serializer(), rawElem))
+                                    val m = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
+                                    restoredMediaIds.add(m.id)
+                                    mediaBuf.add(m)
                                     restoredMediaCount++
                                     flushIfFull(mediaBuf) { database.mediaDao().insertAll(it) }
                                 }
                                 "libraryGroupItems" -> if (options.includeLibrary) {
                                     groupItemBuf.add(json.decodeFromString(LibraryGroupItemEntity.serializer(), rawElem))
-                                    flushIfFull(groupItemBuf) { database.libraryGroupDao().upsertMemberships(it) }
+                                    flushGroupItemsFiltered(force = false)
                                 }
                                 "syncQueue" -> if (options.includeLibrary) {
                                     database.syncQueueDao().enqueue(json.decodeFromString(SyncQueueEntity.serializer(), rawElem))
@@ -923,7 +971,10 @@ object OmniBackupManager {
                     flushIfFull(categoryBuf, force = true) { database.categoryDao().insertAll(it) }
                     flushIfFull(groupBuf, force = true) { database.libraryGroupDao().insertAllGroups(it) }
                     flushIfFull(mediaBuf, force = true) { database.mediaDao().insertAll(it) }
-                    flushIfFull(groupItemBuf, force = true) { database.libraryGroupDao().upsertMemberships(it) }
+                    flushGroupItemsFiltered(force = true)
+                    if (skippedOrphanGroupItems > 0) {
+                        AppLogger.w("BackupManager", "restoreBackup skipped $skippedOrphanGroupItems orphaned libraryGroupItems")
+                    }
                     flushIfFull(epProgressBuf, force = true) { database.episodeProgressDao().insertOrUpdateAll(it) }
                     flushIfFull(comicBuf, force = true) { database.comicIssueDao().insertIssues(it) }
                     flushIfFull(fanficBuf, force = true) { database.fanficChapterDao().insertChapters(it) }

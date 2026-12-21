@@ -149,6 +149,7 @@ object OmniDatabaseJsonStreamReader {
 
     suspend fun streamObjectOfArrays(
         reader: Reader,
+        onArrayEnd: suspend (fieldName: String) -> Unit = {},
         onElement: suspend (fieldName: String, rawElementJson: String) -> Unit
     ) {
         val buf = if (reader is BufferedReader) reader else BufferedReader(reader, 32 * 1024)
@@ -174,6 +175,7 @@ object OmniDatabaseJsonStreamReader {
                         onElement(key, rawElement)
                     }
                 }
+                onArrayEnd(key)
             } else if (ch >= 0) {
                 // Gracefully skip unknown non-array future fields
                 skipJsonValue(buf, ch)

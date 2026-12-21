@@ -1,7 +1,12 @@
 package com.omnitrack.app.data.backup
 
+import com.omnitrack.app.data.db.entity.LibraryGroupEntity
+import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.data.model.TrackingStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -126,5 +131,92 @@ class OmniBackupStreamCodecTest {
         assertEquals(1, decoded.size)
         assertEquals(42L, decoded[0].id)
         assertEquals("Hello", decoded[0].selectedText)
+    }
+
+    @Test
+    fun streamReaderFlushesParentArraysBeforeChildMemberships() = runBlocking {
+        // Reproduces b405 FK failure: 2,302 mediaItems, 76 libraryGroups (< 500), 577 libraryGroupItems (> 500)
+        val mediaItems = (1..2302).map { i ->
+            MediaItemEntity(
+                id = i.toLong(),
+                title = "Item $i",
+                coverUrl = "",
+                mediaType = MediaType.NOVEL,
+                status = TrackingStatus.IN_PROGRESS
+            )
+        }
+        val groups = (1..76).map { g ->
+            LibraryGroupEntity(id = g.toLong(), name = "Group $g")
+        }
+        val groupItems = (1..577).map { idx ->
+            LibraryGroupItemEntity(
+                groupId = ((idx - 1) % 76 + 1).toLong(),
+                mediaId = ((idx - 1) % 2302 + 1).toLong()
+            )
+        }
+
+        val baos = ByteArrayOutputStream()
+        OmniDatabaseJsonStreamWriter(baos, json).use { writer ->
+            writer.writeArray("mediaItems", MediaItemEntity.serializer(), mediaItems)
+            writer.writeArray("libraryGroups", LibraryGroupEntity.serializer(), groups)
+            writer.writeArray("libraryGroupItems", LibraryGroupItemEntity.serializer(), groupItems)
+            writer.finish()
+        }
+        val dumped = baos.toString(StandardCharsets.UTF_8.name())
+
+        val batchSize = 500
+        val committedMediaIds = HashSet<Long>()
+        val committedGroupIds = HashSet<Long>()
+        val mediaBuf = ArrayList<MediaItemEntity>()
+        val groupBuf = ArrayList<LibraryGroupEntity>()
+        val itemBuf = ArrayList<LibraryGroupItemEntity>()
+        var committedItemsCount = 0
+
+        fun flushMedia() {
+            mediaBuf.forEach { committedMediaIds.add(it.id) }
+            mediaBuf.clear()
+        }
+        fun flushGroups() {
+            groupBuf.forEach { committedGroupIds.add(it.id) }
+            groupBuf.clear()
+        }
+        fun flushItems() {
+            for (item in itemBuf) {
+                assertTrue("Missing parent groupId=${item.groupId}", item.groupId in committedGroupIds)
+                assertTrue("Missing parent mediaId=${item.mediaId}", item.mediaId in committedMediaIds)
+                committedItemsCount++
+            }
+            itemBuf.clear()
+        }
+
+        OmniDatabaseJsonStreamReader.streamObjectOfArrays(
+            reader = StringReader(dumped),
+            onArrayEnd = { field ->
+                when (field) {
+                    "mediaItems" -> flushMedia()
+                    "libraryGroups" -> flushGroups()
+                    "libraryGroupItems" -> flushItems()
+                }
+            }
+        ) { field, raw ->
+            when (field) {
+                "mediaItems" -> {
+                    mediaBuf.add(json.decodeFromString(MediaItemEntity.serializer(), raw))
+                    if (mediaBuf.size >= batchSize) flushMedia()
+                }
+                "libraryGroups" -> {
+                    groupBuf.add(json.decodeFromString(LibraryGroupEntity.serializer(), raw))
+                    if (groupBuf.size >= batchSize) flushGroups()
+                }
+                "libraryGroupItems" -> {
+                    itemBuf.add(json.decodeFromString(LibraryGroupItemEntity.serializer(), raw))
+                    if (itemBuf.size >= batchSize) flushItems()
+                }
+            }
+        }
+
+        assertEquals(2302, committedMediaIds.size)
+        assertEquals(76, committedGroupIds.size)
+        assertEquals(577, committedItemsCount)
     }
 }
