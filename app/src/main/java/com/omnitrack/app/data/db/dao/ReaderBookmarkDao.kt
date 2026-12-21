@@ -48,6 +48,9 @@ interface ReaderBookmarkDao {
     @Query("SELECT DISTINCT epubUri FROM reader_bookmarks WHERE epubUri LIKE 'pending://%'")
     suspend fun getDistinctPendingUris(): List<String>
 
+    @Query("SELECT DISTINCT epubUri FROM reader_bookmarks")
+    suspend fun getDistinctEpubUris(): List<String>
+
     @Query("UPDATE reader_bookmarks SET mediaId = :mediaId WHERE epubUri = :epubUri AND (mediaId IS NULL OR mediaId <= 0)")
     suspend fun assignMediaIdIfMissing(epubUri: String, mediaId: Long): Int
 }

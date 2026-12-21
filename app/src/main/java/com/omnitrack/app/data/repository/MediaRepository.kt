@@ -150,6 +150,131 @@ class MediaRepository(
         }
     }
 
+    /**
+     * Move replace rules from [sourceScopeKey] to [targetScopeKey], dropping rules
+     * that already exist at the target (or twice at the source) instead of leaving
+     * duplicates behind on every restore/claim cycle. Returns rows moved.
+     */
+    private suspend fun claimReplaceRulesDeduped(
+        sourceScopeKey: String,
+        targetScopeKey: String
+    ): Int {
+        val dao = readerReplaceRuleDao ?: return 0
+        if (sourceScopeKey.isBlank() || targetScopeKey.isBlank() || sourceScopeKey == targetScopeKey) {
+            return 0
+        }
+        fun identity(rule: ReaderReplaceRuleEntity): String =
+            "${rule.originalText}|${rule.replacementText}|${rule.isRegex}|${rule.caseSensitive}|${rule.isEnabled}"
+        var moved = 0
+        var dropped = 0
+        for (isTtsFilter in listOf(false, true)) {
+            val sourceRules = dao.getForScopeOnce(sourceScopeKey, isTtsFilter)
+            if (sourceRules.isEmpty()) continue
+            val known = dao.getForScopeOnce(targetScopeKey, isTtsFilter)
+                .mapTo(HashSet()) { identity(it) }
+            val duplicateIds = ArrayList<Long>()
+            for (rule in sourceRules) {
+                if (known.add(identity(rule))) moved++ else duplicateIds.add(rule.id)
+            }
+            if (duplicateIds.isNotEmpty()) {
+                dao.deleteByIds(duplicateIds)
+                dropped += duplicateIds.size
+            }
+        }
+        if (moved > 0) dao.reassignScopeKey(sourceScopeKey, targetScopeKey)
+        if (dropped > 0) {
+            com.omnitrack.app.util.AppLogger.d(
+                "ReaderClaim",
+                "Dropped $dropped duplicate replace rule(s) claiming '$sourceScopeKey' -> '$targetScopeKey'"
+            )
+        }
+        return moved
+    }
+
+    /**
+     * Annotation URIs that no longer have a local EPUB row: the file was renamed,
+     * moved, unlinked, or its folder was removed before staging existed. They are
+     * claimable by exact filename/title match only, never by the weak prefix rule.
+     */
+    private suspend fun orphanAnnotationUris(): Set<String> {
+        val knownUris = localEpubDao?.getAllOnce()?.mapTo(HashSet()) { it.uri }
+            ?: return emptySet()
+        return buildSet {
+            addAll(readerBookmarkDao?.getDistinctEpubUris().orEmpty())
+            addAll(readerHighlightDao?.getDistinctEpubUris().orEmpty())
+            addAll(readerSessionDao?.getDistinctEpubUris().orEmpty())
+        }.filterTo(LinkedHashSet()) { uri ->
+            !uri.startsWith("pending://") && uri !in knownUris
+        }
+    }
+
+    /**
+     * Stage a removed EPUB's reader data as `pending://` before its row is deleted
+     * (unlink, folder removal, stale scan row after a rename/move), so relinking or
+     * rescanning the same book — same place, new name, or new folder — reattaches
+     * highlights, bookmarks, notes, sessions, replace rules, and reading position
+     * through the normal claim path instead of orphaning them under a dead URI.
+     */
+    private suspend fun stageReaderDataForRemovedEpubs(rows: List<LocalEpubFileEntity>) {
+        if (rows.isEmpty()) return
+        val parsers = com.omnitrack.app.data.reader.ReaderBackupLineParsers
+        for (row in rows) {
+            if (row.uri.startsWith("pending://")) continue
+            // A very short/generic filename ("AB.epub") identifies nothing after a
+            // rename; stage under the display title so the relinked file can claim
+            // by title. Normal filenames stage under the filename itself.
+            val fileStem = parsers.normalizeAlphanumericStem(row.fileName)
+            val titleLeaf = row.displayTitle.trim()
+                .takeIf { parsers.normalizeAlphanumericStem(it).length >= 6 }
+                ?.let { parsers.normalizeFileNameKey(it) }
+            val leaf = if (fileStem.length < 6 && titleLeaf != null) {
+                titleLeaf
+            } else {
+                parsers.normalizeFileNameKey(row.fileName)
+            }
+            if (leaf.isBlank()) continue
+            val pendingUri = "pending://$leaf"
+            val totalBm = readerBookmarkDao?.reassignEpubUri(row.uri, pendingUri) ?: 0
+            val totalHl = readerHighlightDao?.reassignEpubUri(row.uri, pendingUri) ?: 0
+            val totalSess = readerSessionDao?.reassignEpubUri(row.uri, pendingUri) ?: 0
+            val oldRuleScope =
+                com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(row.fileName)
+            val totalRules = claimReplaceRulesDeduped(oldRuleScope, pendingUri)
+            val moonPct = row.moonProgressPercent ?: 0f
+            val pct = maxOf(row.readerProgressPercent, moonPct).coerceIn(0f, 100f)
+            var stagedPosition = false
+            if (pct > 0.1f || row.readerChapterIndex > 0) {
+                val existing = readerPendingPositionDao?.getByFileName(leaf)
+                if (existing == null || pct > existing.progressPercent) {
+                    readerPendingPositionDao?.upsertAll(
+                        listOf(
+                            ReaderPendingPositionEntity(
+                                normalizedFileName = leaf,
+                                chapterIndex = if (row.readerProgressPercent >= moonPct) {
+                                    row.readerChapterIndex
+                                } else {
+                                    row.moonChapterIndex ?: row.readerChapterIndex
+                                },
+                                charOffset = 0,
+                                progressPercent = pct,
+                                updatedAtMs = row.readerLastOpenedMs.takeIf { it > 0L }
+                                    ?: System.currentTimeMillis()
+                            )
+                        )
+                    )
+                    stagedPosition = true
+                }
+            }
+            if (totalBm > 0 || totalHl > 0 || totalSess > 0 || totalRules > 0 || stagedPosition) {
+                com.omnitrack.app.util.AppLogger.d(
+                    "ReaderClaim",
+                    "Staged removed EPUB '${row.fileName}' as $pendingUri " +
+                        "(bm=$totalBm hl=$totalHl sess=$totalSess rules=$totalRules pos=$stagedPosition)"
+                )
+            }
+        }
+    }
+
     suspend fun claimPendingReaderDataForBook(
         epubUri: String,
         fileName: String,
@@ -161,36 +286,101 @@ class MediaRepository(
             .filter { it.isNotBlank() }
         if (candidateRawNames.isEmpty()) return
 
-        fun matchesPendingKey(rawPendingKey: String): Boolean =
-            com.omnitrack.app.data.reader.ReaderBackupLineParsers
-                .pendingKeyMatchesCandidates(rawPendingKey, candidateRawNames)
+        val parsers = com.omnitrack.app.data.reader.ReaderBackupLineParsers
+        val matcher = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingKeyMatcher(candidateRawNames)
 
-        val matchingPendingUris = LinkedHashSet<String>()
-        candidateRawNames.forEach { raw ->
-            val key = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(raw)
-            if (key.isNotBlank()) matchingPendingUris.add("pending://$key")
-        }
         val allPendingUris = buildSet {
             addAll(readerBookmarkDao?.getDistinctPendingUris().orEmpty())
             addAll(readerHighlightDao?.getDistinctPendingUris().orEmpty())
             addAll(readerSessionDao?.getDistinctPendingUris().orEmpty())
             addAll(readerReplaceRuleDao?.getDistinctPendingScopeKeys().orEmpty())
         }
+        // Source URI (pending:// key or orphaned dead URI) -> match strength.
+        // Orphans from a rename/move/unlink claim on exact identity only.
+        val sourceStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
         allPendingUris.forEach { pUri ->
-            val keyPart = pUri.removePrefix("pending://")
-            if (matchesPendingKey(keyPart)) matchingPendingUris.add(pUri)
+            val s = matcher.matchStrength(pUri.removePrefix("pending://"))
+            if (s != com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE) {
+                sourceStrengths[pUri] = s
+            }
         }
+        orphanAnnotationUris().forEach { orphanUri ->
+            if (orphanUri == epubUri) return@forEach
+            val key = parsers.normalizeFileNameKey(orphanUri)
+            if (matcher.matchStrength(key) ==
+                com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT
+            ) {
+                sourceStrengths[orphanUri] =
+                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT
+            }
+        }
+        val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()
+        val positionStrengths = allPendingPositions.mapNotNull { pos ->
+            val s = matcher.matchStrength(pos.normalizedFileName)
+            if (s == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE) {
+                null
+            } else {
+                pos to s
+            }
+        }
+
+        // The weak prefix rule (subtitle/side-story suffix) only claims when no
+        // other scanned book matches the same staged key at any strength. That
+        // stops opening a same-prefix side story first from stealing the main
+        // book's rows, while still letting a uniquely-matching renamed file claim.
+        val prefixPendingKeys = buildSet {
+            sourceStrengths.forEach { (uri, s) ->
+                if (s == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.PREFIX) {
+                    add(uri.removePrefix("pending://"))
+                }
+            }
+            positionStrengths.forEach { (pos, s) ->
+                if (s == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.PREFIX) {
+                    add(pos.normalizedFileName)
+                }
+            }
+        }
+        val blockedPrefixKeys: Set<String> = if (prefixPendingKeys.isEmpty()) {
+            emptySet()
+        } else {
+            val otherEpubs = localEpubDao?.getAllOnce()?.filter { it.uri != epubUri }
+            if (otherEpubs == null) {
+                // Cannot verify uniqueness: leave prefix-only rows staged.
+                prefixPendingKeys
+            } else {
+                val mediaById = getAllMediaOnce().associateBy { it.id }
+                val otherMatchers = otherEpubs.map { other ->
+                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingKeyMatcher(
+                        listOfNotNull(other.fileName, other.displayTitle, mediaById[other.mediaId]?.title)
+                    )
+                }
+                prefixPendingKeys.filterTo(HashSet()) { key ->
+                    otherMatchers.any { it.matches(key) }
+                }
+            }
+        }
+        if (blockedPrefixKeys.isNotEmpty()) {
+            com.omnitrack.app.util.AppLogger.d(
+                "ReaderClaim",
+                "Skipped prefix-only claim for '$fileName': another scanned book also matches $blockedPrefixKeys"
+            )
+        }
+        fun claimable(s: com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength, key: String): Boolean =
+            s == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT ||
+                key !in blockedPrefixKeys
+
         var totalBm = 0
         var totalHl = 0
         var totalSess = 0
         var totalRules = 0
         val ruleScopeKey = com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(fileName)
-        matchingPendingUris.forEach { pUri ->
-            totalBm += readerBookmarkDao?.reassignEpubUri(pUri, epubUri) ?: 0
-            totalHl += readerHighlightDao?.reassignEpubUri(pUri, epubUri) ?: 0
-            totalSess += readerSessionDao?.reassignEpubUri(pUri, epubUri) ?: 0
-            if (ruleScopeKey.isNotBlank()) {
-                totalRules += readerReplaceRuleDao?.reassignScopeKey(pUri, ruleScopeKey) ?: 0
+        sourceStrengths.forEach { (sourceUri, s) ->
+            if (!claimable(s, sourceUri.removePrefix("pending://"))) return@forEach
+            totalBm += readerBookmarkDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
+            totalHl += readerHighlightDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
+            totalSess += readerSessionDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
+            if (sourceUri.startsWith("pending://") && ruleScopeKey.isNotBlank()) {
+                totalRules += claimReplaceRulesDeduped(sourceUri, ruleScopeKey)
             }
         }
         if (totalBm > 0) {
@@ -211,8 +401,9 @@ class MediaRepository(
             )
         }
 
-        val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()
-        val matchedPositions = allPendingPositions.filter { matchesPendingKey(it.normalizedFileName) }
+        val matchedPositions = positionStrengths
+            .filter { (pos, s) -> claimable(s, pos.normalizedFileName) }
+            .map { it.first }
         val bestPos = matchedPositions.maxByOrNull { it.progressPercent }
         if (bestPos != null) {
             val current = localEpubDao?.getByUri(epubUri)
@@ -265,31 +456,41 @@ class MediaRepository(
         onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> }
     ): Int {
         if (books.isEmpty()) return 0
+        val parsers = com.omnitrack.app.data.reader.ReaderBackupLineParsers
+        val exact = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT
+        val prefix = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.PREFIX
+        val none = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE
+
         val allPendingUris = buildSet {
             addAll(readerBookmarkDao?.getDistinctPendingUris().orEmpty())
             addAll(readerHighlightDao?.getDistinctPendingUris().orEmpty())
             addAll(readerSessionDao?.getDistinctPendingUris().orEmpty())
             addAll(readerReplaceRuleDao?.getDistinctPendingScopeKeys().orEmpty())
         }
+        // Orphaned annotation URIs (renamed/moved/unlinked before staging existed)
+        // join the same claim pass, exact identity only.
+        val orphanUris = orphanAnnotationUris()
         val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()
-        if (allPendingUris.isEmpty() && allPendingPositions.isEmpty()) {
+        if (allPendingUris.isEmpty() && orphanUris.isEmpty() && allPendingPositions.isEmpty()) {
             onProgress(books.size, books.size)
             return 0
         }
 
-        val parsers = com.omnitrack.app.data.reader.ReaderBackupLineParsers
-
-        // First pass: compute matches for every book before claiming anything, so a pending
-        // key that matches two different EPUBs (duplicate filename/stem/title) is left staged
-        // instead of being stolen by whichever copy happens to be processed first. Opening
-        // the intended copy claims it explicitly via claimPendingReaderDataForBook.
+        // First pass: compute matches for every book before claiming anything.
+        // Exact identity beats the weak prefix rule: a staged key that exact-matches
+        // one book is never prefix-claimed by a same-prefix side story, a key that
+        // exact-matches two copies stays staged until the intended copy is opened,
+        // and a prefix-only key claims only when exactly one book matches it.
         data class BookMatches(
             val book: PendingClaimBookTarget,
-            val matchedUris: Set<String>,
-            val matchedPositions: List<com.omnitrack.app.data.db.entity.ReaderPendingPositionEntity>
+            val uriStrengths: Map<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>,
+            val positionStrengths: Map<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>
         )
         val pendingUriForms = allPendingUris.associateWith { pUri ->
             parsers.pendingKeyForms(pUri.removePrefix("pending://"))
+        }
+        val orphanUriForms = orphanUris.associateWith { orphanUri ->
+            parsers.pendingKeyForms(parsers.normalizeFileNameKey(orphanUri))
         }
         val pendingPosForms = allPendingPositions.associateWith { pos ->
             parsers.pendingKeyForms(pos.normalizedFileName)
@@ -298,47 +499,143 @@ class MediaRepository(
             val candidates = listOfNotNull(book.fileName, book.displayTitle, book.mediaTitle)
                 .map { it.trim() }.filter { it.isNotBlank() }
             if (candidates.isEmpty()) {
-                BookMatches(book, emptySet(), emptyList())
+                BookMatches(book, emptyMap(), emptyMap())
             } else {
                 val matcher = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingKeyMatcher(candidates)
-                BookMatches(
-                    book = book,
-                    matchedUris = allPendingUris.filterTo(LinkedHashSet()) { pUri ->
-                        matcher.matches(pendingUriForms.getValue(pUri))
-                    },
-                    matchedPositions = allPendingPositions.filter { pos ->
-                        matcher.matches(pendingPosForms.getValue(pos))
+                val uriStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
+                allPendingUris.forEach { pUri ->
+                    val strength = matcher.matchStrength(pendingUriForms.getValue(pUri))
+                    if (strength != none) uriStrengths[pUri] = strength
+                }
+                orphanUris.forEach { orphanUri ->
+                    if (orphanUri == book.epubUri) return@forEach
+                    if (matcher.matchStrength(orphanUriForms.getValue(orphanUri)) == exact) {
+                        uriStrengths[orphanUri] = exact
                     }
+                }
+                val positionStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
+                allPendingPositions.forEach { pos ->
+                    val strength = matcher.matchStrength(pendingPosForms.getValue(pos))
+                    if (strength != none) positionStrengths[pos.normalizedFileName] = strength
+                }
+                BookMatches(book, uriStrengths, positionStrengths)
+            }
+        }
+
+        // A batch may cover only a subset of the library (tree import). Books
+        // outside the batch still count as owners: an exact match out there
+        // outranks a prefix match in here, and a duplicate exact match out
+        // there makes the key ambiguous instead of first-batch-wins.
+        val allEpubRows = localEpubDao?.getAllOnce().orEmpty()
+        val targetUris = books.mapTo(HashSet()) { it.epubUri }
+        val nonTargetRows = allEpubRows.filter { it.uri !in targetUris }
+        val externalMatchers = if (nonTargetRows.isEmpty()) {
+            emptyList()
+        } else {
+            val mediaById = getAllMediaOnce().associateBy { it.id }
+            nonTargetRows.map { other ->
+                com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingKeyMatcher(
+                    listOfNotNull(other.fileName, other.displayTitle, mediaById[other.mediaId]?.title)
                 )
             }
         }
-        val pendingUriOwnerCount = HashMap<String, MutableSet<String>>()
-        val pendingPosOwnerCount = HashMap<String, MutableSet<String>>()
-        for (match in matchesByBook) {
-            match.matchedUris.forEach { pUri ->
-                pendingUriOwnerCount.getOrPut(pUri) { HashSet() }.add(match.book.epubUri)
+        fun externalStrength(
+            key: String
+        ): com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength =
+            externalMatchers
+                .map { it.matchStrength(key) }
+                .maxByOrNull { it.ordinal }
+                ?: none
+        val matchedSourceUris = matchesByBook.flatMapTo(LinkedHashSet()) { it.uriStrengths.keys }
+        val externalExactUris = matchedSourceUris.filterTo(HashSet()) { sourceUri ->
+            val key = if (sourceUri.startsWith("pending://")) {
+                sourceUri.removePrefix("pending://")
+            } else {
+                parsers.normalizeFileNameKey(sourceUri)
             }
-            match.matchedPositions.forEach { pos ->
-                pendingPosOwnerCount.getOrPut(pos.normalizedFileName) { HashSet() }.add(match.book.epubUri)
-            }
+            externalStrength(key) == exact
         }
-        val ambiguousUris = pendingUriOwnerCount.filterValues { it.size > 1 }.keys
-        val ambiguousPositions = pendingPosOwnerCount.filterValues { it.size > 1 }.keys
+        val externalAnyUris = matchedSourceUris.filterTo(HashSet()) { sourceUri ->
+            val key = if (sourceUri.startsWith("pending://")) {
+                sourceUri.removePrefix("pending://")
+            } else {
+                parsers.normalizeFileNameKey(sourceUri)
+            }
+            // Without a local-EPUB table, prefix uniqueness cannot be verified.
+            localEpubDao == null || externalStrength(key) != none
+        }
+        val matchedPositionNames =
+            matchesByBook.flatMapTo(LinkedHashSet()) { it.positionStrengths.keys }
+        val externalExactPositions = matchedPositionNames.filterTo(HashSet()) { name ->
+            externalStrength(name) == exact
+        }
+        val externalAnyPositions = matchedPositionNames.filterTo(HashSet()) { name ->
+            localEpubDao == null || externalStrength(name) != none
+        }
+
+        fun <K> claimableKeys(
+            strengthsByBook: List<Map<K, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>>,
+            externalExact: Set<K>,
+            externalAny: Set<K>
+        ): Pair<List<Set<K>>, Set<K>> {
+            val exactOwners = HashMap<K, MutableSet<Int>>()
+            val prefixOwners = HashMap<K, MutableSet<Int>>()
+            strengthsByBook.forEachIndexed { idx, strengths ->
+                strengths.forEach { (key, strength) ->
+                    val owners = if (strength == exact) exactOwners else prefixOwners
+                    owners.getOrPut(key) { HashSet() }.add(idx)
+                }
+            }
+            val ambiguous = HashSet<K>()
+            (exactOwners.keys + prefixOwners.keys).forEach { key ->
+                val exactCount = exactOwners[key]?.size ?: 0
+                val prefixCount = prefixOwners[key]?.size ?: 0
+                if (exactCount > 1 ||
+                    (exactCount == 1 && key in externalExact) ||
+                    (exactCount == 0 && prefixCount > 1)
+                ) {
+                    ambiguous.add(key)
+                }
+            }
+            val claimable = strengthsByBook.map { strengths ->
+                strengths.filter { (key, strength) ->
+                    when (strength) {
+                        exact -> exactOwners[key]?.size == 1 && key !in externalExact
+                        prefix -> exactOwners[key].isNullOrEmpty() &&
+                            prefixOwners[key]?.size == 1 &&
+                            key !in externalAny
+                        none -> false
+                    }
+                }.keys
+            }
+            return claimable to ambiguous
+        }
+        val (claimableUrisByBook, ambiguousUris) = claimableKeys(
+            matchesByBook.map { it.uriStrengths },
+            externalExactUris,
+            externalAnyUris
+        )
+        val (claimablePositionsByBook, ambiguousPositions) = claimableKeys(
+            matchesByBook.map { it.positionStrengths },
+            externalExactPositions,
+            externalAnyPositions
+        )
         if (ambiguousUris.isNotEmpty() || ambiguousPositions.isNotEmpty()) {
             com.omnitrack.app.util.AppLogger.w(
                 "ReaderClaim",
-                "Batch claim skipped ambiguous pending keys (duplicate books): uris=${ambiguousUris.size} sample=${ambiguousUris.take(5)} positions=${ambiguousPositions.size}"
+                "Batch claim skipped ambiguous staged keys (duplicate books): uris=${ambiguousUris.size} sample=${ambiguousUris.take(5)} positions=${ambiguousPositions.size}"
             )
         }
 
-        val epubByUri = localEpubDao?.getAllOnce()?.associateBy { it.uri }.orEmpty()
+        val epubByUri = allEpubRows.associateBy { it.uri }
+        val positionsByName = allPendingPositions.associateBy { it.normalizedFileName }
         var claimedBooks = 0
         var totalClaimedRows = 0
         val total = books.size
         matchesByBook.forEachIndexed { idx, match ->
             val book = match.book
             var touched = false
-            val claimableUris = match.matchedUris - ambiguousUris
+            val claimableUris = claimableUrisByBook[idx]
             if (claimableUris.isNotEmpty()) {
                 var totalBm = 0
                 var totalHl = 0
@@ -346,12 +643,12 @@ class MediaRepository(
                 var totalRules = 0
                 val ruleScopeKey =
                     com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(book.fileName)
-                claimableUris.forEach { pUri ->
-                    totalBm += readerBookmarkDao?.reassignEpubUri(pUri, book.epubUri) ?: 0
-                    totalHl += readerHighlightDao?.reassignEpubUri(pUri, book.epubUri) ?: 0
-                    totalSess += readerSessionDao?.reassignEpubUri(pUri, book.epubUri) ?: 0
-                    if (ruleScopeKey.isNotBlank()) {
-                        totalRules += readerReplaceRuleDao?.reassignScopeKey(pUri, ruleScopeKey) ?: 0
+                claimableUris.forEach { sourceUri ->
+                    totalBm += readerBookmarkDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
+                    totalHl += readerHighlightDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
+                    totalSess += readerSessionDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
+                    if (sourceUri.startsWith("pending://") && ruleScopeKey.isNotBlank()) {
+                        totalRules += claimReplaceRulesDeduped(sourceUri, ruleScopeKey)
                     }
                 }
                 if (totalBm > 0) {
@@ -369,9 +666,8 @@ class MediaRepository(
                     )
                 }
             }
-            val claimablePositions = match.matchedPositions
-                .filter { it.normalizedFileName !in ambiguousPositions }
-                .distinctBy { it.normalizedFileName }
+            val claimablePositions = claimablePositionsByBook[idx]
+                .mapNotNull { positionsByName[it] }
             val bestPos = claimablePositions.maxByOrNull { it.progressPercent }
             if (bestPos != null) {
                 val current = epubByUri[book.epubUri]
@@ -418,7 +714,7 @@ class MediaRepository(
         }
         com.omnitrack.app.util.AppLogger.d(
             "ReaderClaim",
-            "Batch claim done: books=$total claimedBooks=$claimedBooks claimedRows=$totalClaimedRows pendingKeys=${allPendingUris.size} ambiguous=${ambiguousUris.size}"
+            "Batch claim done: books=$total claimedBooks=$claimedBooks claimedRows=$totalClaimedRows pendingKeys=${allPendingUris.size} orphans=${orphanUris.size} ambiguous=${ambiguousUris.size}"
         )
         return claimedBooks
     }
@@ -747,11 +1043,17 @@ class MediaRepository(
     }
 
     suspend fun deleteLocalEpubsForFolder(folderId: String) {
+        stageReaderDataForRemovedEpubs(localEpubDao?.getForFolderOnce(folderId).orEmpty())
         localEpubDao?.deleteByFolder(folderId)
     }
 
     suspend fun deleteLocalEpubsByUris(uris: List<String>) {
-        if (uris.isNotEmpty()) localEpubDao?.deleteByUris(uris)
+        if (uris.isEmpty()) return
+        val uriSet = uris.toHashSet()
+        stageReaderDataForRemovedEpubs(
+            localEpubDao?.getAllOnce()?.filter { it.uri in uriSet }.orEmpty()
+        )
+        localEpubDao?.deleteByUris(uris)
     }
 
     suspend fun reassignLocalEpubsMediaId(oldMediaId: Long, newMediaId: Long) {
@@ -777,6 +1079,7 @@ class MediaRepository(
     }
 
     suspend fun deleteLocalEpubByUri(uri: String) {
+        localEpubDao?.getByUri(uri)?.let { stageReaderDataForRemovedEpubs(listOf(it)) }
         localEpubDao?.deleteByUri(uri)
     }
 

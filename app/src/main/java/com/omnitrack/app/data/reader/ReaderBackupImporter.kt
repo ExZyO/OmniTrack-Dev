@@ -219,6 +219,15 @@ object ReaderBackupLineParsers {
     )
 
     /**
+     * How strongly a staged key identifies a book. [EXACT] means a normalized
+     * filename/title form agrees outright. [PREFIX] is the weak subtitle/suffix
+     * heuristic (one author-stripped stem is a prefix of the other): it must never
+     * outrank an exact match on another book, and on its own it only claims when
+     * no other scanned book matches the same staged key.
+     */
+    enum class PendingMatchStrength { NONE, PREFIX, EXACT }
+
+    /**
      * Precomputed candidate keys for one book (file name, display title, media title).
      * A staged `pending://` key matches when any normalized form agrees, so import, restore,
      * scan and reader-open all share one definition of "same book".
@@ -234,28 +243,45 @@ object ReaderBackupLineParsers {
             .filterTo(HashSet()) { it.length >= 2 }
 
         fun matches(pendingKey: String): Boolean =
-            pendingKey.isNotBlank() && matches(pendingKeyForms(pendingKey))
+            matchStrength(pendingKey) != PendingMatchStrength.NONE
 
-        fun matches(forms: PendingKeyForms): Boolean {
-            if (rawCandidates.isEmpty()) return false
-            if (forms.exact in exactKeys) return true
-            if (forms.stem.length >= 2 && forms.stem in stemKeys) return true
-            if (forms.bracketStrippedStem.length >= 2 && forms.bracketStrippedStem in strippedKeys) return true
-            if (forms.authorStrippedStem.length >= 2 && forms.authorStrippedStem in authorKeys) return true
+        fun matches(forms: PendingKeyForms): Boolean =
+            matchStrength(forms) != PendingMatchStrength.NONE
+
+        fun matchStrength(pendingKey: String): PendingMatchStrength =
+            if (pendingKey.isBlank()) PendingMatchStrength.NONE
+            else matchStrength(pendingKeyForms(pendingKey))
+
+        fun matchStrength(forms: PendingKeyForms): PendingMatchStrength {
+            if (rawCandidates.isEmpty()) return PendingMatchStrength.NONE
+            if (forms.exact in exactKeys) return PendingMatchStrength.EXACT
+            if (forms.stem.length >= 2 && forms.stem in stemKeys) return PendingMatchStrength.EXACT
+            if (forms.bracketStrippedStem.length >= 2 && forms.bracketStrippedStem in strippedKeys) {
+                return PendingMatchStrength.EXACT
+            }
+            if (forms.authorStrippedStem.length >= 2 && forms.authorStrippedStem in authorKeys) {
+                return PendingMatchStrength.EXACT
+            }
             if (forms.authorStrippedStem.length >= 6) {
                 val pendingDigits = forms.authorStrippedStem.filter { it.isDigit() }
-                return authorKeys.any { cand ->
+                val prefixMatch = authorKeys.any { cand ->
                     cand.length >= 6 &&
                         cand.filter { it.isDigit() } == pendingDigits &&
                         (cand.startsWith(forms.authorStrippedStem) || forms.authorStrippedStem.startsWith(cand))
                 }
+                if (prefixMatch) return PendingMatchStrength.PREFIX
             }
-            return false
+            return PendingMatchStrength.NONE
         }
     }
 
     fun pendingKeyMatchesCandidates(pendingKey: String, candidates: List<String>): Boolean =
         PendingKeyMatcher(candidates).matches(pendingKey)
+
+    fun pendingKeyMatchStrength(
+        pendingKey: String,
+        candidates: List<String>
+    ): PendingMatchStrength = PendingKeyMatcher(candidates).matchStrength(pendingKey)
 
     /**
      * Index [items] by [keyOf], keeping only keys that map to exactly one distinct item.

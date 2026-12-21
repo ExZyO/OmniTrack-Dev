@@ -449,8 +449,48 @@ class ReaderEngineRulesTest {
     }
 
     @Test
+    fun pendingKeyMatcher_prefixIsWeakAndExactIdentityWins() {
+        val exact = ReaderBackupLineParsers.PendingMatchStrength.EXACT
+        val prefix = ReaderBackupLineParsers.PendingMatchStrength.PREFIX
+        val none = ReaderBackupLineParsers.PendingMatchStrength.NONE
+        // Main book exact-matches its staged key.
+        assertEquals(
+            exact,
+            ReaderBackupLineParsers.pendingKeyMatchStrength(
+                "silent harbor.epub",
+                listOf("Silent Harbor.epub", "Silent Harbor", "The Silent Harbor")
+            )
+        )
+        // A digitless same-prefix side story only prefix-matches, so batch claim
+        // must prefer the exact owner and single-book claim must check other books.
+        assertEquals(
+            prefix,
+            ReaderBackupLineParsers.pendingKeyMatchStrength(
+                "silent harbor.epub",
+                listOf("Silent Harbor Side Story.epub", "Silent Harbor Side Story")
+            )
+        )
+        // Subtitle-suffix variant of the same book is also only a prefix match.
+        assertEquals(
+            prefix,
+            ReaderBackupLineParsers.pendingKeyMatchStrength(
+                "silent harbor a novel.epub",
+                listOf("Silent Harbor.epub", "Silent Harbor")
+            )
+        )
+        // Different digits never prefix-match (sequel protection).
+        assertEquals(
+            none,
+            ReaderBackupLineParsers.pendingKeyMatchStrength(
+                "silent harbor 2 side story.epub",
+                listOf("Silent Harbor.epub", "Silent Harbor")
+            )
+        )
+    }
+
+    @Test
     fun uniqueByKey_dropsAmbiguousDuplicatesInsteadOfLastWins() {
-        val copies = listOf("content://a/RI.epub", "content://b/RI.epub", "content://c/Other.epub")
+        val copies = listOf("content://a/AB.epub", "content://b/AB.epub", "content://c/Other.epub")
         val unique = ReaderBackupLineParsers.uniqueByKey(copies) { uri ->
             ReaderBackupLineParsers.normalizeFileNameKey(uri)
         }

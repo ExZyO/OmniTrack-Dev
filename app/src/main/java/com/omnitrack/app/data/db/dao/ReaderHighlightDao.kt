@@ -51,4 +51,7 @@ interface ReaderHighlightDao {
 
     @Query("SELECT DISTINCT epubUri FROM reader_highlights WHERE epubUri LIKE 'pending://%'")
     suspend fun getDistinctPendingUris(): List<String>
+
+    @Query("SELECT DISTINCT epubUri FROM reader_highlights")
+    suspend fun getDistinctEpubUris(): List<String>
 }

@@ -49,6 +49,9 @@ interface ReaderSessionDao {
     @Query("SELECT DISTINCT epubUri FROM reader_sessions WHERE epubUri LIKE 'pending://%'")
     suspend fun getDistinctPendingUris(): List<String>
 
+    @Query("SELECT DISTINCT epubUri FROM reader_sessions")
+    suspend fun getDistinctEpubUris(): List<String>
+
     @Query("SELECT COALESCE(SUM(wordsRead), 0) FROM reader_sessions")
     fun observeTotalWordsReadAllBooks(): Flow<Long>
 }
