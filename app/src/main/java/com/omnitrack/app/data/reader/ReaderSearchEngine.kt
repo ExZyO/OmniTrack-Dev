@@ -716,6 +716,75 @@ object ReaderSearchEngine {
         )
     }
 
+    /**
+     * Incrementally narrows a previous completed, non-truncated [SearchHitTable] when [newQuery]
+     * strictly extends [prevQuery] (prefix extension) under the same search options.
+     * Avoids rescanning the entire book when typing additional characters.
+     */
+    fun narrowSearchHits(
+        store: BookTextMmapStore,
+        prevTable: SearchHitTable,
+        prevQuery: String,
+        newQuery: String,
+        caseSensitive: Boolean,
+        wholeWord: Boolean,
+        isCancelled: () -> Boolean = { false }
+    ): SearchHitTable? {
+        if (prevTable.isTruncated || prevTable.size == 0) return null
+        val normPrev = normalizeForSearch(prevQuery.trim())
+        val normNew = normalizeForSearch(newQuery.trim())
+        if (normPrev.isEmpty() || normNew.length <= normPrev.length) return null
+        val isPrefixExtension = normNew.startsWith(normPrev, ignoreCase = !caseSensitive)
+        if (!isPrefixExtension) return null
+
+        val needle = if (caseSensitive) normNew else normNew.lowercase(Locale.ROOT)
+        val nLen = needle.length
+        val out = SearchHitTable(initialCapacity = minOf(prevTable.size, 256), maxStoredHits = prevTable.maxStoredHits)
+        var cachedChIdx = -1
+        var cachedChText = ""
+        var lastChIdx = -1
+        var occ = 0
+        for (i in 0 until prevTable.size) {
+            if ((i and 0x3FF) == 0 && isCancelled()) return null
+            val chIdx = prevTable.chapterIndices[i]
+            if (chIdx != cachedChIdx) {
+                cachedChIdx = chIdx
+                cachedChText = normalizeForSearch(store.readChapterText(chIdx))
+            }
+            if (chIdx != lastChIdx) {
+                lastChIdx = chIdx
+                occ = 0
+            }
+            val start = prevTable.charStarts[i]
+            val end = start + nLen
+            if (start < 0 || end > cachedChText.length) continue
+            val sliceMatch = cachedChText.regionMatches(
+                thisOffset = start,
+                other = needle,
+                otherOffset = 0,
+                length = nLen,
+                ignoreCase = !caseSensitive
+            )
+            if (!sliceMatch) continue
+            if (wholeWord) {
+                val leftOk = start == 0 || !isSearchWordChar(cachedChText[start - 1])
+                val rightOk = end >= cachedChText.length || !isSearchWordChar(cachedChText[end])
+                if (!leftOk || !rightOk) continue
+            }
+            out.addHit(
+                chapterIndex = chIdx,
+                charStart = start,
+                charEnd = end,
+                occurrenceInChapter = occ,
+                isAhead = prevTable.isAheadAt(i)
+            )
+            occ++
+        }
+        return out
+    }
+
+    private fun isSearchWordChar(c: Char): Boolean = c == '_' || c.isLetterOrDigit()
+
     private const val MEGA_CHAPTER_BYTES = 2 * 1024 * 1024
 
     private fun buildMatch(

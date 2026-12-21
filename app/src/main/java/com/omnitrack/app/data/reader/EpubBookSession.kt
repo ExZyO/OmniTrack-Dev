@@ -59,6 +59,11 @@ class EpubBookSession internal constructor(
     }
 
     private val searchStore = BookSearchIndexStore(File(cacheDirPath, "book_search_v1.db"))
+    @Volatile
+    private var rulesMmapStore: BookTextMmapStore? = null
+    @Volatile
+    private var rulesMmapFingerprint: String = ""
+    private val rulesMmapMutex = Mutex()
 
     private val imageCacheLock = Any()
     private val imageExtractMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
@@ -105,6 +110,102 @@ class EpubBookSession internal constructor(
     fun getCachedIndex(): EpubBookIndex? = cachedIndex
 
     fun getTextMmapStore(): BookTextMmapStore? = searchStore.getTextStore()
+
+    /**
+     * Returns `(store, rulesAlreadyApplied)`. When [compiledRules] is non-empty and the cached
+     * `book_text_rules_v1.bin` matches the current rules fingerprint, returns that store with
+     * `true` so NEON searches run with zero per-search replace-rule overhead.
+     */
+    fun getEffectiveTextMmapStore(compiledRules: List<CompiledReplaceRule>): Pair<BookTextMmapStore?, Boolean> {
+        if (compiledRules.isEmpty()) return searchStore.getTextStore() to false
+        val fp = ReaderTextReplacer.computeRulesFingerprint(compiledRules)
+        val cached = rulesMmapStore
+        if (cached != null && rulesMmapFingerprint == fp) {
+            return cached to true
+        }
+        return searchStore.getTextStore() to false
+    }
+
+    /**
+     * Lazily loads or atomically builds `book_text_rules_v1.bin` on `Dispatchers.IO` so books
+     * with active text-replacement rules can run full C++ ARM64 NEON search at 0 rule overhead.
+     */
+    suspend fun ensureRulesMmapStore(compiledRules: List<CompiledReplaceRule>): BookTextMmapStore? =
+        withContext(Dispatchers.IO) {
+            rulesMmapMutex.withLock {
+                val cacheDir = File(cacheDirPath)
+                if (compiledRules.isEmpty()) {
+                    rulesMmapStore?.close()
+                    rulesMmapStore = null
+                    rulesMmapFingerprint = ""
+                    BookTextMmapStore.deleteRulesFiles(cacheDir)
+                    return@withLock null
+                }
+                val baseStore = searchStore.getTextStore() ?: return@withLock null
+                val fp = ReaderTextReplacer.computeRulesFingerprint(compiledRules)
+                if (rulesMmapStore != null && rulesMmapFingerprint == fp) {
+                    return@withLock rulesMmapStore
+                }
+                // Try fast open from disk if fingerprint matches
+                if (BookTextMmapStore.readRulesFingerprint(cacheDir) == fp) {
+                    val opened = BookTextMmapStore.openReadOnly(
+                        dir = cacheDir,
+                        expectedChapterCount = baseStore.chapterCount,
+                        binFileName = BookTextMmapStore.RULES_BIN_FILE_NAME,
+                        idxFileName = BookTextMmapStore.RULES_IDX_FILE_NAME
+                    )
+                    if (opened != null) {
+                        rulesMmapStore?.close()
+                        rulesMmapStore = opened
+                        rulesMmapFingerprint = fp
+                        com.omnitrack.app.util.AppLogger.d(
+                            "ReaderSearch",
+                            "Opened cached rules-applied mmap store chapters=${baseStore.chapterCount} rules=${compiledRules.size}"
+                        )
+                        return@withLock opened
+                    }
+                }
+                // Build atomically in small chapter batches (low peak heap)
+                val t0 = System.currentTimeMillis()
+                val totalCh = baseStore.chapterCount
+                val pendingTexts = HashMap<Int, String>(8)
+                var nextChunkStart = 0
+                val wrote = BookTextMmapStore.writeChaptersAtomicallyTo(
+                    dir = cacheDir,
+                    binFileName = BookTextMmapStore.RULES_BIN_FILE_NAME,
+                    idxFileName = BookTextMmapStore.RULES_IDX_FILE_NAME,
+                    chapterCount = totalCh,
+                    rulesFingerprint = fp
+                ) { chIdx ->
+                    pendingTexts.remove(chIdx) ?: run {
+                        val raw = baseStore.readChapterText(chIdx)
+                        if (raw.isEmpty()) "" else ReaderTextReplacer.apply(raw, compiledRules)
+                    }.also {
+                        // Prefetch next tiny window of 4 chapters in background sequentially via coroutine? No, keep pure callback minimal:
+                        if (chIdx >= nextChunkStart) nextChunkStart = chIdx + 1
+                    }
+                }
+                pendingTexts.clear()
+                if (!wrote) {
+                    com.omnitrack.app.util.AppLogger.w("ReaderSearch", "Failed to build rules-applied mmap store")
+                    return@withLock null
+                }
+                val opened = BookTextMmapStore.openReadOnly(
+                    dir = cacheDir,
+                    expectedChapterCount = totalCh,
+                    binFileName = BookTextMmapStore.RULES_BIN_FILE_NAME,
+                    idxFileName = BookTextMmapStore.RULES_IDX_FILE_NAME
+                )
+                rulesMmapStore?.close()
+                rulesMmapStore = opened
+                rulesMmapFingerprint = if (opened != null) fp else ""
+                com.omnitrack.app.util.AppLogger.i(
+                    "ReaderSearch",
+                    "Built rules-applied mmap store chapters=$totalCh rules=${compiledRules.size} ms=${System.currentTimeMillis() - t0}"
+                )
+                opened
+            }
+        }
 
     suspend fun readChapterPlainText(chapterIndex: Int): String = withContext(Dispatchers.IO) {
         searchStore.readChapterPlainText(chapterIndex)
@@ -726,6 +827,9 @@ class EpubBookSession internal constructor(
     }
 
     override fun close() {
+        runCatching { rulesMmapStore?.close() }
+        rulesMmapStore = null
+        rulesMmapFingerprint = ""
         runCatching { searchStore.close() }
         runCatching { source?.close() }
         runCatching { zipFile?.close() }

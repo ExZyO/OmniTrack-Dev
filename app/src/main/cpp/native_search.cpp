@@ -3,6 +3,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__linux__) || defined(__ANDROID__)
+#include <sys/mman.h>
+#endif
+
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -319,4 +323,22 @@ Java_com_omnitrack_app_data_reader_NativeBookSearchBridge_scanBatchAscii(
     }
     return (static_cast<jlong>(stored_count & 0xFFFFFFFFLL) << 32) |
            static_cast<jlong>(total_matches & 0xFFFFFFFFLL);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_omnitrack_app_data_reader_NativeBookSearchBridge_prefetchMappedBuffer(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jobject mapped_buffer
+) {
+#if defined(__linux__) || defined(__ANDROID__)
+    if (!mapped_buffer) return;
+    void* raw_base = env->GetDirectBufferAddress(mapped_buffer);
+    jlong buf_cap = env->GetDirectBufferCapacity(mapped_buffer);
+    if (!raw_base || buf_cap <= 0) return;
+    madvise(raw_base, static_cast<size_t>(buf_cap), MADV_WILLNEED);
+#else
+    (void)env;
+    (void)mapped_buffer;
+#endif
 }

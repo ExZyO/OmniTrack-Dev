@@ -516,6 +516,14 @@ fun OmniReaderScreen(
     }.collectAsState(initial = emptyList())
     val compiledTtsFilters = remember(ttsFilterRules) { ReaderTextReplacer.compile(ttsFilterRules) }
 
+    // Lazily pre-build rules-applied mmap store in the background when a book has active replace rules
+    LaunchedEffect(session, bookIndex, compiledReplaceRules) {
+        val s = session ?: return@LaunchedEffect
+        if (bookIndex == null) return@LaunchedEffect
+        if (s.getTextMmapStore() == null) return@LaunchedEffect
+        s.ensureRulesMmapStore(compiledReplaceRules)
+    }
+
     // Unified Read Aloud controller (zero-gap Edge-TTS + Android System TTS)
     val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
     val ttsController = remember(epubUri) {

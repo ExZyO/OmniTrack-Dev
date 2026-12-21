@@ -187,8 +187,25 @@ class BookTextMmapStore private constructor(
     companion object {
         const val BIN_FILE_NAME = "book_text_v1.bin"
         const val IDX_FILE_NAME = "book_text_v1.idx"
+        const val RULES_BIN_FILE_NAME = "book_text_rules_v1.bin"
+        const val RULES_IDX_FILE_NAME = "book_text_rules_v1.idx"
+        const val RULES_FP_FILE_NAME = "book_text_rules_v1.fp"
         private const val IDX_MAGIC = 0x4F545458 // "OTTX"
         private const val IDX_VERSION = 1
+
+        fun readRulesFingerprint(dir: File): String? = runCatching {
+            val fpFile = File(dir, RULES_FP_FILE_NAME)
+            if (!fpFile.exists() || fpFile.length() == 0L) null else fpFile.readText(StandardCharsets.UTF_8).trim()
+        }.getOrNull()
+
+        fun deleteRulesFiles(dir: File) {
+            runCatching { File(dir, RULES_BIN_FILE_NAME).delete() }
+            runCatching { File(dir, RULES_IDX_FILE_NAME).delete() }
+            runCatching { File(dir, RULES_FP_FILE_NAME).delete() }
+            runCatching { File(dir, "$RULES_BIN_FILE_NAME.tmp").delete() }
+            runCatching { File(dir, "$RULES_IDX_FILE_NAME.tmp").delete() }
+            runCatching { File(dir, "$RULES_FP_FILE_NAME.tmp").delete() }
+        }
 
         fun foldAsciiLower(b: Byte): Byte {
             val v = b.toInt()
@@ -228,12 +245,30 @@ class BookTextMmapStore private constructor(
             dir: File,
             chapterCount: Int,
             chapterTextProvider: (Int) -> String
+        ): Boolean = writeChaptersAtomicallyTo(
+            dir = dir,
+            binFileName = BIN_FILE_NAME,
+            idxFileName = IDX_FILE_NAME,
+            chapterCount = chapterCount,
+            rulesFingerprint = null,
+            chapterTextProvider = chapterTextProvider
+        )
+
+        fun writeChaptersAtomicallyTo(
+            dir: File,
+            binFileName: String,
+            idxFileName: String,
+            chapterCount: Int,
+            rulesFingerprint: String? = null,
+            chapterTextProvider: (Int) -> String
         ): Boolean = runCatching {
             dir.mkdirs()
-            val binTmp = File(dir, "$BIN_FILE_NAME.tmp")
-            val idxTmp = File(dir, "$IDX_FILE_NAME.tmp")
-            val binDst = File(dir, BIN_FILE_NAME)
-            val idxDst = File(dir, IDX_FILE_NAME)
+            val binTmp = File(dir, "$binFileName.tmp")
+            val idxTmp = File(dir, "$idxFileName.tmp")
+            val fpTmp = if (rulesFingerprint != null) File(dir, "$RULES_FP_FILE_NAME.tmp") else null
+            val binDst = File(dir, binFileName)
+            val idxDst = File(dir, idxFileName)
+            val fpDst = if (rulesFingerprint != null) File(dir, RULES_FP_FILE_NAME) else null
 
             val offsets = LongArray(chapterCount)
             val lengths = IntArray(chapterCount)
@@ -271,25 +306,37 @@ class BookTextMmapStore private constructor(
                 idxOut.flush()
             }
 
+            if (fpTmp != null && rulesFingerprint != null) {
+                fpTmp.writeText(rulesFingerprint, StandardCharsets.UTF_8)
+            }
+
             if (binDst.exists()) binDst.delete()
             if (idxDst.exists()) idxDst.delete()
+            if (fpDst != null && fpDst.exists()) fpDst.delete()
             val binOk = binTmp.renameTo(binDst)
             val idxOk = idxTmp.renameTo(idxDst)
-            if (!binOk || !idxOk) {
+            val fpOk = fpTmp == null || fpDst == null || fpTmp.renameTo(fpDst)
+            if (!binOk || !idxOk || !fpOk) {
                 binTmp.delete()
                 idxTmp.delete()
+                fpTmp?.delete()
                 return@runCatching false
             }
             true
         }.getOrDefault(false)
 
         /**
-         * Opens `book_text_v1.bin` + `book_text_v1.idx` read-only into OS page cache.
+         * Opens a flat binary text store + index read-only into OS page cache.
          * Safely guards `fileLen == 0L` so blank books never crash `FileChannel.map`.
          */
-        fun openReadOnly(dir: File, expectedChapterCount: Int): BookTextMmapStore? = runCatching {
-            val binFile = File(dir, BIN_FILE_NAME)
-            val idxFile = File(dir, IDX_FILE_NAME)
+        fun openReadOnly(
+            dir: File,
+            expectedChapterCount: Int,
+            binFileName: String = BIN_FILE_NAME,
+            idxFileName: String = IDX_FILE_NAME
+        ): BookTextMmapStore? = runCatching {
+            val binFile = File(dir, binFileName)
+            val idxFile = File(dir, idxFileName)
             if (!binFile.exists() || !idxFile.exists()) return@runCatching null
 
             val offsets: LongArray

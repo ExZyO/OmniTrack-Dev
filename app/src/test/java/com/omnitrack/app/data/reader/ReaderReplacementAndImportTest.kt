@@ -65,6 +65,16 @@ class ReaderReplacementAndImportTest {
             listOf(ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "abc", replacementText = "xyz_t"))
         )
         assertEquals(0, ReaderTextReplacer.filterForSearchQuery(unrelated, "test").size)
+        // Verify long phrase queries don't fall back for unrelated short deletions
+        val delRule = ReaderTextReplacer.compile(
+            listOf(ReaderReplaceRuleEntity(scopeKey = ReaderTextReplacer.GLOBAL_SCOPE, originalText = "-ssi", replacementText = ""))
+        )
+        assertEquals(0, ReaderTextReplacer.filterForSearchQuery(delRule, "this is a very long phrase search").size)
+        // Fingerprint determinism
+        val fp1 = ReaderTextReplacer.computeRulesFingerprint(compiled)
+        val fp2 = ReaderTextReplacer.computeRulesFingerprint(compiled)
+        assertEquals(fp1, fp2)
+        assertEquals(32, fp1.length)
     }
 
     @Test

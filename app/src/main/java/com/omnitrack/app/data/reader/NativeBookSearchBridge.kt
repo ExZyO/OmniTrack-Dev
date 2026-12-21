@@ -38,4 +38,12 @@ object NativeBookSearchBridge {
         maxNewHits: Int,
         outPackedHits: IntArray
     ): Long
+
+    /** Hints the kernel to asynchronously prefetch the mmap'd file into OS page cache. */
+    external fun prefetchMappedBuffer(mappedBuffer: ByteBuffer)
+
+    fun prefetchSafely(mappedBuffer: ByteBuffer?) {
+        if (!isAvailable || mappedBuffer == null) return
+        runCatching { prefetchMappedBuffer(mappedBuffer) }
+    }
 }

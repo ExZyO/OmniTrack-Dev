@@ -464,6 +464,7 @@ fun OmniReaderOverlaysHost(
 
     // Search Screen
     if (showSearch) {
+        val (effectiveMmapStore, rulesAlreadyApplied) = activeSession.getEffectiveTextMmapStore(compiledReplaceRules)
         ReaderSearchScreen(
             coverModel = activeSession.coverPath,
             bookIndex = bookIndex,
@@ -484,7 +485,11 @@ fun OmniReaderOverlaysHost(
                 onJumpToSearchMatchWithContext(match, allMatches, cleanQ, caseSens, whole)
             },
             onJumpToSearchHitTable = onJumpToSearchHitTable,
-            textMmapStore = activeSession.getTextMmapStore(),
+            textMmapStore = effectiveMmapStore,
+            rulesAlreadyAppliedInStore = rulesAlreadyApplied,
+            onEnsureRulesMmapStore = if (compiledReplaceRules.isNotEmpty() && !rulesAlreadyApplied) {
+                { activeSession.ensureRulesMmapStore(compiledReplaceRules) }
+            } else null,
             onQueryFtsCandidates = { q -> activeSession.queryFtsCandidateChapters(q) },
             onDismiss = { onShowSearchChange(false) },
             compiledReplaceRules = compiledReplaceRules,

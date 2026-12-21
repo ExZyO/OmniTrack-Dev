@@ -221,7 +221,7 @@ class MediaRepository(
         }
         if (totalBm > 0 || totalHl > 0 || totalSess > 0) {
             com.omnitrack.app.util.AppLogger.d(
-                "MoonClaim",
+                "ReaderClaim",
                 "Claimed bm=$totalBm hl=$totalHl sess=$totalSess for '$fileName'"
             )
         }
@@ -378,7 +378,7 @@ class MediaRepository(
                     if (totalBm > 0 || totalHl > 0 || totalSess > 0) {
                         touched = true
                         com.omnitrack.app.util.AppLogger.d(
-                            "MoonClaim",
+                            "ReaderClaim",
                             "Batch claimed bm=$totalBm hl=$totalHl sess=$totalSess for '${book.fileName}'"
                         )
                     }

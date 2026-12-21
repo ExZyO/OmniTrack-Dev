@@ -96,6 +96,8 @@ fun ReaderSearchScreen(
     onJumpToMatchWithOptions: ((ReaderSearchMatch, List<ReaderSearchMatch>, String, Boolean, Boolean) -> Unit)? = null,
     onJumpToSearchHitTable: ((hitIndex: Int, table: SearchHitTable, query: String, caseSensitive: Boolean, wholeWord: Boolean, totalChapters: Int, titles: List<String>) -> Unit)? = null,
     textMmapStore: BookTextMmapStore? = null,
+    rulesAlreadyAppliedInStore: Boolean = false,
+    onEnsureRulesMmapStore: (suspend () -> BookTextMmapStore?)? = null,
     onQueryFtsCandidates: (suspend (String) -> Set<Int>?)? = null,
     compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     currentChapter: ParsedChapterContent? = null,
@@ -109,6 +111,15 @@ fun ReaderSearchScreen(
     var isSearching by remember { mutableStateOf(false) }
     var hitTable by remember { mutableStateOf<SearchHitTable?>(null) }
     var fallbackMatches by remember { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
+    var builtRulesStore by remember(compiledReplaceRules) { mutableStateOf<BookTextMmapStore?>(null) }
+    val activeTextStore = builtRulesStore ?: textMmapStore
+    val activeRulesAlreadyApplied = (builtRulesStore != null) || rulesAlreadyAppliedInStore
+    var lastCompletedQuery by remember { mutableStateOf("") }
+    var lastCompletedDir by remember { mutableStateOf(ReaderSearchDirection.ALL) }
+    var lastCompletedCase by remember { mutableStateOf(false) }
+    var lastCompletedWhole by remember { mutableStateOf(false) }
+    var lastCompletedStore by remember { mutableStateOf<BookTextMmapStore?>(null) }
+    var lastCompletedTable by remember { mutableStateOf<SearchHitTable?>(null) }
     val snippetCache = remember { LruCache<Int, ReaderSearchMatch>(96) }
     val chapterTextCache = remember {
         object : LruCache<Int, String>(2 * 1024 * 1024) {
@@ -127,7 +138,25 @@ fun ReaderSearchScreen(
         runCatching { keyboardController?.show() }
     }
 
-    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, textMmapStore, currentChapter, currentChapterIndex, compiledReplaceRules) {
+    // Lazily ensure rules-applied mmap store exists when opening search on a book with active replace rules
+    LaunchedEffect(onEnsureRulesMmapStore, textMmapStore) {
+        if (onEnsureRulesMmapStore != null && textMmapStore != null && builtRulesStore == null) {
+            val ready = withContext(Dispatchers.IO) { onEnsureRulesMmapStore() }
+            if (ready != null) {
+                builtRulesStore = ready
+            }
+        }
+    }
+
+    // Hint the OS kernel to prefetch the active mmap file into RAM while the keyboard opens
+    LaunchedEffect(activeTextStore) {
+        val store = activeTextStore ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            com.omnitrack.app.data.reader.NativeBookSearchBridge.prefetchSafely(store.rawMappedBuffer())
+        }
+    }
+
+    LaunchedEffect(query, direction, caseSensitive, wholeWord, bookIndex, activeTextStore, activeRulesAlreadyApplied, currentChapter, currentChapterIndex, compiledReplaceRules) {
         val q = query.trim()
         val idx = bookIndex
         snippetCache.evictAll()
@@ -136,24 +165,60 @@ fun ReaderSearchScreen(
             isSearching = false
             hitTable = null
             fallbackMatches = emptyList()
+            lastCompletedQuery = ""
+            lastCompletedTable = null
             return@LaunchedEffect
         }
         isSearching = true
         try {
-            kotlinx.coroutines.delay(if (q.length == 1) 120L else 80L)
-            if (textMmapStore != null && idx != null && idx.totalChars > 0) {
-                val effectiveSearchRules = ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, q)
+            val canTryIncremental = activeTextStore != null &&
+                activeTextStore === lastCompletedStore &&
+                lastCompletedTable != null &&
+                !lastCompletedTable!!.isTruncated &&
+                lastCompletedQuery.isNotEmpty() &&
+                q.length > lastCompletedQuery.length &&
+                direction == lastCompletedDir &&
+                caseSensitive == lastCompletedCase &&
+                wholeWord == lastCompletedWhole &&
+                q.startsWith(lastCompletedQuery, ignoreCase = !caseSensitive) &&
+                (activeRulesAlreadyApplied || compiledReplaceRules.isEmpty())
+            kotlinx.coroutines.delay(if (canTryIncremental) 0L else if (q.length == 1) 120L else 80L)
+            if (activeTextStore != null && idx != null && idx.totalChars > 0) {
+                val effectiveSearchRules = if (activeRulesAlreadyApplied) {
+                    emptyList()
+                } else {
+                    ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, q)
+                }
                 val searchStartMs = System.currentTimeMillis()
                 var finalStats: com.omnitrack.app.data.reader.ReaderSearchStats? = null
                 var finalHits = 0
                 var finalTotal = 0
                 var usedFts = false
+                var usedNarrow = false
                 var wasCancelled = false
                 val foundTable = try {
                     withContext(Dispatchers.Default) {
+                        val narrowed = if (canTryIncremental && effectiveSearchRules.isEmpty()) {
+                            ReaderSearchEngine.narrowSearchHits(
+                                store = activeTextStore,
+                                prevTable = lastCompletedTable!!,
+                                prevQuery = lastCompletedQuery,
+                                newQuery = q,
+                                caseSensitive = caseSensitive,
+                                wholeWord = wholeWord,
+                                isCancelled = { !coroutineContext.isActive }
+                            )
+                        } else null
+                        if (narrowed != null) {
+                            usedNarrow = true
+                            finalHits = narrowed.size
+                            finalTotal = narrowed.totalMatchCount
+                            return@withContext narrowed
+                        }
                         val ftsCandidates = if (
                             wholeWord &&
                             effectiveSearchRules.isEmpty() &&
+                            !activeRulesAlreadyApplied &&
                             onQueryFtsCandidates != null &&
                             q.length >= 2
                         ) {
@@ -161,7 +226,7 @@ fun ReaderSearchScreen(
                         } else null
                         usedFts = ftsCandidates != null
                         val tbl = ReaderSearchEngine.searchMapped(
-                            store = textMmapStore,
+                            store = activeTextStore,
                             query = q,
                             currentChapterIndex = currentChapterIndex,
                             direction = direction,
@@ -198,14 +263,21 @@ fun ReaderSearchScreen(
                 } finally {
                     val st = finalStats
                     val elapsed = st?.totalMs ?: (System.currentTimeMillis() - searchStartMs)
+                    val engineLabel = if (usedNarrow) "narrow" else (st?.engine ?: "cancelled")
                     AppLogger.d(
                         "ReaderSearch",
-                        "engine=${st?.engine ?: "cancelled"} mapped=true qLen=${q.length} rules=${effectiveSearchRules.size}/${compiledReplaceRules.size} hits=$finalHits total=$finalTotal fts=$usedFts cancelled=$wasCancelled skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=$elapsed"
+                        "engine=$engineLabel mapped=true rulesApplied=$activeRulesAlreadyApplied qLen=${q.length} rules=${effectiveSearchRules.size}/${compiledReplaceRules.size} hits=$finalHits total=$finalTotal fts=$usedFts cancelled=$wasCancelled skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: if (usedNarrow) elapsed else -1} totalMs=$elapsed"
                     )
                 }
                 if (coroutineContext.isActive) {
                     hitTable = foundTable
                     fallbackMatches = emptyList()
+                    lastCompletedQuery = q
+                    lastCompletedDir = direction
+                    lastCompletedCase = caseSensitive
+                    lastCompletedWhole = wholeWord
+                    lastCompletedStore = activeTextStore
+                    lastCompletedTable = foundTable
                 }
                 return@LaunchedEffect
             }
@@ -310,16 +382,20 @@ fun ReaderSearchScreen(
     val activeHitTable = hitTable
     val totalStoredRows = activeHitTable?.size ?: fallbackMatches.size
     val totalDisplayMatches = activeHitTable?.totalMatchCount ?: fallbackMatches.size
-    val activeEffectiveRules = remember(compiledReplaceRules, query) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) emptyList() else ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, trimmed)
+    val activeEffectiveRules = remember(compiledReplaceRules, query, activeRulesAlreadyApplied) {
+        if (activeRulesAlreadyApplied) {
+            emptyList()
+        } else {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) emptyList() else ReaderTextReplacer.filterForSearchQuery(compiledReplaceRules, trimmed)
+        }
     }
-    LaunchedEffect(activeEffectiveRules) {
+    LaunchedEffect(activeEffectiveRules, activeTextStore) {
         chapterTextCache.evictAll()
     }
-    LaunchedEffect(activeHitTable, resultsListState.firstVisibleItemIndex, resultsListState.layoutInfo.visibleItemsInfo.size, activeEffectiveRules) {
+    LaunchedEffect(activeHitTable, activeTextStore, resultsListState.firstVisibleItemIndex, resultsListState.layoutInfo.visibleItemsInfo.size, activeEffectiveRules) {
         val tbl = activeHitTable ?: return@LaunchedEffect
-        val store = textMmapStore ?: return@LaunchedEffect
+        val store = activeTextStore ?: return@LaunchedEffect
         if (tbl.size == 0) return@LaunchedEffect
         val first = (resultsListState.firstVisibleItemIndex - 6).coerceAtLeast(0)
         val count = resultsListState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(16)
@@ -639,7 +715,7 @@ fun ReaderSearchScreen(
                                 val chIdx = activeHitTable.chapterIndices[rowIdx]
                                 val fallbackTitle = bookIndex?.chapterTitles?.getOrNull(chIdx)
                                     ?.takeIf { it.isNotBlank() } ?: "Chapter ${chIdx + 1}"
-                                val pct = activeHitTable.progressPercentAt(rowIdx, textMmapStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1)).toInt()
+                                val pct = activeHitTable.progressPercentAt(rowIdx, activeTextStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1)).toInt()
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -653,7 +729,7 @@ fun ReaderSearchScreen(
                                                     cleanQ,
                                                     caseSensitive,
                                                     wholeWord,
-                                                    textMmapStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1),
+                                                    activeTextStore?.chapterCount ?: (bookIndex?.chapterTitles?.size ?: 1),
                                                     bookIndex?.chapterTitles.orEmpty()
                                                 )
                                             } else if (cached != null) {

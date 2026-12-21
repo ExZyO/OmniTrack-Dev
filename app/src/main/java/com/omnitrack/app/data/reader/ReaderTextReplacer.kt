@@ -62,6 +62,25 @@ object ReaderTextReplacer {
     }
 
     /**
+     * Computes a deterministic SHA-256 fingerprint over the ordered enabled compiled rules.
+     * Used to validate cached `book_text_rules_v1.bin` files against rule edits.
+     */
+    fun computeRulesFingerprint(compiled: List<CompiledReplaceRule>): String {
+        if (compiled.isEmpty()) return ""
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val sep = byteArrayOf(0)
+        for (rule in compiled) {
+            md.update(if (rule.isRegex) byteArrayOf(1) else byteArrayOf(0))
+            md.update(if (rule.caseSensitive) byteArrayOf(1) else byteArrayOf(0))
+            md.update(rule.originalText.toByteArray(Charsets.UTF_8))
+            md.update(sep)
+            md.update(rule.replacementText.toByteArray(Charsets.UTF_8))
+            md.update(sep)
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    /**
      * Filters compiled rules to only those that could possibly change whether [query] matches in text.
      * Uses exact prefix/suffix overlap (not single-char matching) so unrelated rules don't force
      * the slow Unicode fallback when searching with large rule lists.
@@ -79,9 +98,9 @@ object ReaderTextReplacer {
             val origLower = rule.originalText.lowercase()
             if (origLower.contains(qLower) || qLower.contains(origLower)) return@filter true
             if (repl.isEmpty()) {
-                // A deletion rule can only form a new query match by deleting text strictly between
-                // a prefix and suffix of query; only keep it if it's short/plausible inside prose.
-                return@filter qLen >= 3 && origLower.length <= 16
+                // Only keep deletion rules if the query is short-to-medium; long phrase queries
+                // shouldn't fall back to slow Unicode scanning for unrelated deletions.
+                return@filter qLen in 3..18 && origLower.length <= 12
             }
             val replLower = repl.lowercase()
             if (replLower.contains(qLower) || qLower.contains(replLower)) return@filter true
