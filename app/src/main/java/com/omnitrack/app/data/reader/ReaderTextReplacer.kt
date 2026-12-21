@@ -121,10 +121,7 @@ object ReaderTextReplacer {
         for (rule in compiled) {
             if (current.isEmpty()) break
             current = if (rule.isRegex && rule.regex != null) {
-                runCatching {
-                    if (rule.regex.containsMatchIn(current)) rule.regex.replace(current, rule.replacementText)
-                    else current
-                }.getOrDefault(current)
+                runCatching { rule.regex.replace(current, rule.replacementText) }.getOrDefault(current)
             } else {
                 val ignoreCase = !rule.caseSensitive
                 if (current.indexOf(rule.originalText, ignoreCase = ignoreCase) < 0) {

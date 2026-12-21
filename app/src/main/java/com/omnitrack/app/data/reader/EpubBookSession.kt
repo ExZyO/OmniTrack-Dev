@@ -168,24 +168,32 @@ class EpubBookSession internal constructor(
                 // Build atomically in small chapter batches (low peak heap)
                 val t0 = System.currentTimeMillis()
                 val totalCh = baseStore.chapterCount
-                val pendingTexts = HashMap<Int, String>(8)
-                var nextChunkStart = 0
-                val wrote = BookTextMmapStore.writeChaptersAtomicallyTo(
-                    dir = cacheDir,
-                    binFileName = BookTextMmapStore.RULES_BIN_FILE_NAME,
-                    idxFileName = BookTextMmapStore.RULES_IDX_FILE_NAME,
-                    chapterCount = totalCh,
-                    rulesFingerprint = fp
-                ) { chIdx ->
-                    pendingTexts.remove(chIdx) ?: run {
-                        val raw = baseStore.readChapterText(chIdx)
+                val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                val lookahead = workerCount * 2
+                val executor = java.util.concurrent.Executors.newFixedThreadPool(workerCount)
+                val futures = HashMap<Int, java.util.concurrent.Future<String>>(lookahead * 2)
+                fun submitChapter(i: Int) {
+                    if (i >= totalCh || futures.containsKey(i)) return
+                    futures[i] = executor.submit<String> {
+                        val raw = baseStore.readChapterText(i)
                         if (raw.isEmpty()) "" else ReaderTextReplacer.apply(raw, compiledRules)
-                    }.also {
-                        // Prefetch next tiny window of 4 chapters in background sequentially via coroutine? No, keep pure callback minimal:
-                        if (chIdx >= nextChunkStart) nextChunkStart = chIdx + 1
                     }
                 }
-                pendingTexts.clear()
+                val wrote = try {
+                    BookTextMmapStore.writeChaptersAtomicallyTo(
+                        dir = cacheDir,
+                        binFileName = BookTextMmapStore.RULES_BIN_FILE_NAME,
+                        idxFileName = BookTextMmapStore.RULES_IDX_FILE_NAME,
+                        chapterCount = totalCh,
+                        rulesFingerprint = fp
+                    ) { chIdx ->
+                        for (k in chIdx..(chIdx + lookahead)) submitChapter(k)
+                        futures.remove(chIdx)?.get().orEmpty()
+                    }
+                } finally {
+                    executor.shutdownNow()
+                    futures.clear()
+                }
                 if (!wrote) {
                     com.omnitrack.app.util.AppLogger.w("ReaderSearch", "Failed to build rules-applied mmap store")
                     return@withLock null
