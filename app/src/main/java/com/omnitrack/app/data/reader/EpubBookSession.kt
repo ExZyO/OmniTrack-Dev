@@ -176,6 +176,10 @@ class EpubBookSession internal constructor(
                     if (i >= totalCh || futures.containsKey(i)) return
                     futures[i] = executor.submit<String> {
                         val raw = baseStore.readChapterText(i)
+                        if (raw.isEmpty() && baseStore.byteLength(i) > 0) {
+                            // Store was closed or read failed mid-build: abort so a blank cache is never committed.
+                            throw IllegalStateException("Chapter $i unreadable during rules-store build")
+                        }
                         if (raw.isEmpty()) "" else ReaderTextReplacer.apply(raw, compiledRules)
                     }
                 }
@@ -193,6 +197,11 @@ class EpubBookSession internal constructor(
                 } finally {
                     executor.shutdownNow()
                     futures.clear()
+                }
+                if (!wrote) {
+                    runCatching { File(cacheDir, "${BookTextMmapStore.RULES_BIN_FILE_NAME}.tmp").delete() }
+                    runCatching { File(cacheDir, "${BookTextMmapStore.RULES_IDX_FILE_NAME}.tmp").delete() }
+                    runCatching { File(cacheDir, "${BookTextMmapStore.RULES_FP_FILE_NAME}.tmp").delete() }
                 }
                 if (!wrote) {
                     com.omnitrack.app.util.AppLogger.w("ReaderSearch", "Failed to build rules-applied mmap store")
