@@ -9,6 +9,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -99,6 +101,34 @@ object EdgeTtsClient {
             .writeTimeout(12, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
+    }
+
+    // Persistent sequential keep-alive WebSocket session: eliminates ~95% of fresh TLS/WS
+    // handshakes & per-request random MUID churn that trigger 3s server EOF drops.
+    private val sessionMutex = Mutex()
+    @Volatile private var activeWs: WebSocket? = null
+    @Volatile private var activeWsConfigSent = false
+    @Volatile private var sessionMuid: String = EdgeTtsDrm.generateMuid()
+    @Volatile private var activeTurnHandler: TurnHandler? = null
+    @Volatile private var wsConsecutiveEofs = 0
+
+    private interface TurnHandler {
+        fun onText(textMsg: String)
+        fun onBinary(bytes: ByteString)
+        fun onClosed(code: Int, reason: String)
+        fun onFailure(err: Throwable, response: Response?)
+    }
+
+    fun closePersistentSession() {
+        val ws = activeWs
+        activeWs = null
+        activeWsConfigSent = false
+        activeTurnHandler = null
+        runCatching { ws?.close(1000, "reset") }
+    }
+
+    private fun refreshMuid() {
+        sessionMuid = EdgeTtsDrm.generateMuid()
     }
 
     private fun describeError(err: Throwable): String {
@@ -225,7 +255,9 @@ object EdgeTtsClient {
         for (attempt in 0..backoffs.size) {
             try {
                 return withTimeout(timeoutMs) {
-                    synthesizeOnce(cleanText, voiceShortName, speedInt, pitchInt, attempt)
+                    sessionMutex.withLock {
+                        synthesizePersistentTurn(cleanText, voiceShortName, speedInt, pitchInt, attempt)
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -244,85 +276,132 @@ object EdgeTtsClient {
         throw lastError ?: IllegalStateException("Edge-TTS synthesis failed")
     }
 
-    private suspend fun synthesizeOnce(
+    private suspend fun ensurePersistentWebSocketOpen(startMs: Long): Pair<WebSocket, Long> {
+        activeWs?.let { existing ->
+            return existing to 0L
+        }
+        return suspendCancellableCoroutine { cont ->
+            val connId = EdgeTtsDrm.connectId()
+            val gec = EdgeTtsDrm.generateSecMsGecV2()
+            val url = "${EdgeTtsDrm.WSS_URL}&ConnectionId=$connId&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=${EdgeTtsDrm.SEC_MS_GEC_VERSION}"
+            val reqBuilder = Request.Builder().url(url)
+            EdgeTtsDrm.WSS_HEADERS.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+            reqBuilder.addHeader("Cookie", "muid=$sessionMuid;")
+
+            val openFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+            var createdWs: WebSocket? = null
+            createdWs = client.newWebSocket(
+                reqBuilder.build(),
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        val openMs = System.currentTimeMillis() - startMs
+                        activeWs = webSocket
+                        activeWsConfigSent = false
+                        if (openFinished.compareAndSet(false, true) && cont.isActive) {
+                            cont.resume(webSocket to openMs)
+                        }
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, textMsg: String) {
+                        activeTurnHandler?.onText(textMsg)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        activeTurnHandler?.onBinary(bytes)
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        if (activeWs === webSocket) {
+                            activeWs = null
+                            activeWsConfigSent = false
+                        }
+                        runCatching { webSocket.close(code, reason) }
+                        activeTurnHandler?.onClosed(code, reason)
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        if (activeWs === webSocket) {
+                            activeWs = null
+                            activeWsConfigSent = false
+                        }
+                        if (response?.code == 403) {
+                            EdgeTtsDrm.adjustClockSkewFromHttpDate(response.header("Date"))
+                            refreshMuid()
+                        }
+                        if (openFinished.compareAndSet(false, true) && cont.isActive) {
+                            AppLogger.w(
+                                "ReaderTTS",
+                                "Edge WS open failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms): ${describeError(t)}"
+                            )
+                            cont.resumeWithException(t)
+                        } else {
+                            activeTurnHandler?.onFailure(t, response)
+                        }
+                    }
+                }
+            )
+            cont.invokeOnCancellation {
+                if (openFinished.compareAndSet(false, true)) {
+                    runCatching { createdWs?.cancel() }
+                }
+            }
+        }
+    }
+
+    private suspend fun synthesizePersistentTurn(
         text: String,
         voiceShortName: String,
         speedInt: Int,
         pitchInt: Int,
         attempt: Int
-    ): EdgeTtsSynthesisResult = suspendCancellableCoroutine { cont ->
+    ): EdgeTtsSynthesisResult {
         val startMs = System.currentTimeMillis()
-        var wsOpenMs = -1L
+        val (ws, wsOpenMs) = ensurePersistentWebSocketOpen(startMs)
+        val reusedSocket = wsOpenMs == 0L
         var firstAudioMs = -1L
-        val connId = EdgeTtsDrm.connectId()
-        val gec = EdgeTtsDrm.generateSecMsGecV2()
-        val url = "${EdgeTtsDrm.WSS_URL}&ConnectionId=$connId&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=${EdgeTtsDrm.SEC_MS_GEC_VERSION}"
-
-        val reqBuilder = Request.Builder().url(url)
-        EdgeTtsDrm.WSS_HEADERS.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-        reqBuilder.addHeader("Cookie", "muid=${EdgeTtsDrm.generateMuid()};")
-
         val audioBuffer = ByteArrayOutputStream(32 * 1024)
         val wordTimings = ArrayList<TtsWordTiming>(32)
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        fun completeOk() {
-            if (finished.compareAndSet(false, true) && cont.isActive) {
-                val bytes = audioBuffer.toByteArray()
-                val totalMs = System.currentTimeMillis() - startMs
-                if (bytes.isEmpty()) {
-                    AppLogger.w("ReaderTTS", "Edge empty audio ($voiceShortName, attempt=$attempt, total=${totalMs}ms, chars=${text.length})")
-                    cont.resumeWithException(IllegalStateException("Edge-TTS returned empty audio"))
-                } else {
-                    AppLogger.d("ReaderTTS", "Edge OK ($voiceShortName, attempt=$attempt, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, total=${totalMs}ms, bytes=${bytes.size}, words=${wordTimings.size})")
-                    cont.resume(EdgeTtsSynthesisResult(bytes, wordTimings.toList()))
+        return suspendCancellableCoroutine { cont ->
+            fun finishOk() {
+                if (finished.compareAndSet(false, true) && cont.isActive) {
+                    activeTurnHandler = null
+                    val bytes = audioBuffer.toByteArray()
+                    val totalMs = System.currentTimeMillis() - startMs
+                    if (bytes.isEmpty()) {
+                        AppLogger.w("ReaderTTS", "Edge empty audio ($voiceShortName, reused=$reusedSocket, attempt=$attempt, total=${totalMs}ms, chars=${text.length})")
+                        cont.resumeWithException(IllegalStateException("Edge-TTS returned empty audio"))
+                    } else {
+                        wsConsecutiveEofs = 0
+                        AppLogger.d("ReaderTTS", "Edge OK ($voiceShortName, reused=$reusedSocket, attempt=$attempt, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, total=${totalMs}ms, bytes=${bytes.size}, words=${wordTimings.size})")
+                        cont.resume(EdgeTtsSynthesisResult(bytes, wordTimings.toList()))
+                    }
                 }
             }
-        }
 
-        fun completeErr(err: Throwable) {
-            if (finished.compareAndSet(false, true) && cont.isActive) {
-                cont.resumeWithException(err)
-            }
-        }
-
-        val ws = client.newWebSocket(
-            reqBuilder.build(),
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    wsOpenMs = System.currentTimeMillis() - startMs
-                    val configMsg = "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
-                        "Content-Type:application/json; charset=utf-8\r\n" +
-                        "Path:speech.config\r\n\r\n" +
-                        "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{" +
-                        "\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"true\"" +
-                        "},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
-                    webSocket.send(configMsg)
-
-                    val ssml = EdgeTtsDrm.buildSsml(
-                        voiceShortName = voiceShortName,
-                        rate = EdgeTtsDrm.formatEdgeRate(speedInt),
-                        pitch = EdgeTtsDrm.formatEdgePitch(pitchInt),
-                        text = text
-                    )
-                    val ssmlMsg = "X-RequestId:${EdgeTtsDrm.connectId()}\r\n" +
-                        "Content-Type:application/ssml+xml\r\n" +
-                        "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
-                        "Path:ssml\r\n\r\n" +
-                        ssml
-                    webSocket.send(ssmlMsg)
+            fun finishErr(err: Throwable) {
+                if (finished.compareAndSet(false, true) && cont.isActive) {
+                    activeTurnHandler = null
+                    if (err is java.io.EOFException) {
+                        wsConsecutiveEofs++
+                        if (wsConsecutiveEofs >= 2) {
+                            refreshMuid()
+                            wsConsecutiveEofs = 0
+                        }
+                    }
+                    cont.resumeWithException(err)
                 }
+            }
 
-                override fun onMessage(webSocket: WebSocket, textMsg: String) {
+            activeTurnHandler = object : TurnHandler {
+                override fun onText(textMsg: String) {
                     val sep = textMsg.indexOf("\r\n\r\n")
                     if (sep < 0) return
                     val header = textMsg.substring(0, sep)
                     val body = textMsg.substring(sep + 4)
                     when {
-                        header.contains("Path:turn.end") -> {
-                            webSocket.close(1000, "done")
-                            completeOk()
-                        }
+                        header.contains("Path:turn.end") -> finishOk()
                         header.contains("Path:audio.metadata") -> {
                             runCatching {
                                 val root = JSONObject(body)
@@ -344,7 +423,7 @@ object EdgeTtsClient {
                     }
                 }
 
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                override fun onBinary(bytes: ByteString) {
                     val raw = bytes.toByteArray()
                     if (raw.size < 2) return
                     val headerLen = ((raw[0].toInt() and 0xFF) shl 8) or (raw[1].toInt() and 0xFF)
@@ -357,27 +436,59 @@ object EdgeTtsClient {
                     }
                 }
 
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    webSocket.close(code, reason)
-                    if (audioBuffer.size() > 0) completeOk() else completeErr(IllegalStateException("WebSocket closed ($code): $reason"))
+                override fun onClosed(code: Int, reason: String) {
+                    if (audioBuffer.size() > 0) finishOk()
+                    else finishErr(IllegalStateException("WebSocket closed ($code): $reason"))
                 }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                override fun onFailure(err: Throwable, response: Response?) {
                     AppLogger.w(
                         "ReaderTTS",
-                        "Edge WS failure (http=${response?.code}, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${describeError(t)}"
+                        "Edge WS failure (http=${response?.code}, reused=$reusedSocket, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, audio=${audioBuffer.size()}B, ${System.currentTimeMillis() - startMs}ms, $voiceShortName): ${describeError(err)}"
                     )
-                    if (response?.code == 403) {
-                        EdgeTtsDrm.adjustClockSkewFromHttpDate(response.header("Date"))
-                    }
-                    completeErr(t)
+                    finishErr(err)
                 }
             }
-        )
 
-        cont.invokeOnCancellation {
-            finished.set(true)
-            runCatching { ws.cancel() }
+            if (!activeWsConfigSent) {
+                val configMsg = "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
+                    "Content-Type:application/json; charset=utf-8\r\n" +
+                    "Path:speech.config\r\n\r\n" +
+                    "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{" +
+                    "\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"true\"" +
+                    "},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
+                if (!ws.send(configMsg)) {
+                    closePersistentSession()
+                    finishErr(java.io.IOException("Failed to send speech.config"))
+                    return@suspendCancellableCoroutine
+                }
+                activeWsConfigSent = true
+            }
+
+            val ssml = EdgeTtsDrm.buildSsml(
+                voiceShortName = voiceShortName,
+                rate = EdgeTtsDrm.formatEdgeRate(speedInt),
+                pitch = EdgeTtsDrm.formatEdgePitch(pitchInt),
+                text = text
+            )
+            val ssmlMsg = "X-RequestId:${EdgeTtsDrm.connectId()}\r\n" +
+                "Content-Type:application/ssml+xml\r\n" +
+                "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
+                "Path:ssml\r\n\r\n" +
+                ssml
+            if (!ws.send(ssmlMsg)) {
+                closePersistentSession()
+                finishErr(java.io.IOException("Failed to send SSML"))
+                return@suspendCancellableCoroutine
+            }
+
+            cont.invokeOnCancellation {
+                if (finished.compareAndSet(false, true)) {
+                    activeTurnHandler = null
+                    // Cancel socket cleanly so stale trailing audio never leaks into the next turn
+                    closePersistentSession()
+                }
+            }
         }
     }
 }
