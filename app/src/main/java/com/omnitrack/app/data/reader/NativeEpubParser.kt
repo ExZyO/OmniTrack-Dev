@@ -18,6 +18,7 @@ import java.util.zip.Inflater
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -489,28 +490,55 @@ object NativeEpubParser {
         }.getOrElse { srcFile.absolutePath }
     }
 
+    private val durableNoCoverEntries = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val sentinelPersistScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    fun hydrateNoCoverSentinels(entries: Set<String>) {
+        durableNoCoverEntries.clear()
+        if (entries.isNotEmpty()) durableNoCoverEntries.addAll(entries)
+    }
+
     fun hasConfirmedNoCoverSentinel(
         context: Context,
         uriString: String,
         expectedFingerprint: String? = null
     ): Boolean {
         val cacheKey = sha256(uriString).take(20)
+        val fp = expectedFingerprint?.trim().orEmpty()
+        if (fp.isNotEmpty()) {
+            if ("$cacheKey:$fp" in durableNoCoverEntries || "$cacheKey:" in durableNoCoverEntries) {
+                return true
+            }
+        } else if (durableNoCoverEntries.any { it.startsWith("$cacheKey:") }) {
+            return true
+        }
         val coverDir = File(context.filesDir, "covers/epub")
         val sentinel = File(coverDir, "$cacheKey.nocover")
         if (!sentinel.exists()) return false
-        if (expectedFingerprint.isNullOrBlank()) return true
+        if (fp.isEmpty()) return true
         val saved = runCatching { sentinel.readText().trim() }.getOrDefault("")
         // Empty sentinel written by older builds counts as checked until file changes
-        return saved.isEmpty() || saved == expectedFingerprint
+        return saved.isEmpty() || saved == fp
     }
 
     fun markNoCoverSentinel(context: Context, uriString: String, fingerprint: String = "") {
         val cacheKey = sha256(uriString).take(20)
+        val fp = fingerprint.trim()
+        val entry = "$cacheKey:$fp"
+        durableNoCoverEntries.add(entry)
         val coverDir = File(context.filesDir, "covers/epub").apply { mkdirs() }
         val sentinel = File(coverDir, "$cacheKey.nocover")
         runCatching {
-            if (fingerprint.isNotBlank()) sentinel.writeText(fingerprint)
+            if (fp.isNotEmpty()) sentinel.writeText(fp)
             else sentinel.createNewFile()
+        }
+        val pm = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager
+        if (pm != null) {
+            sentinelPersistScope.launch {
+                runCatching { pm.addNoCoverEpubSentinel(entry) }
+            }
         }
     }
 

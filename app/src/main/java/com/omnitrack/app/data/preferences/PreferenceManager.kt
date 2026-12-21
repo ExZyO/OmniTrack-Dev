@@ -1002,6 +1002,7 @@ class PreferenceManager(private val context: Context) {
         val READER_SEARCH_HISTORY_JSON = stringPreferencesKey("reader_search_history_json")
         val IMPORTED_BACKUP_BOOK_KEYS_JSON = stringPreferencesKey("imported_backup_book_keys_json")
         val IMPORTED_BACKUP_BOOK_TITLES_JSON = stringPreferencesKey("imported_backup_book_titles_json")
+        val NO_COVER_EPUB_SENTINELS = stringSetPreferencesKey("no_cover_epub_sentinels")
         val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
         val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
         val CATEGORY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("category_episode_layout_modes_json")
@@ -3711,6 +3712,20 @@ class PreferenceManager(private val context: Context) {
         context.dataStore.edit { prefs ->
             if (keys.isEmpty()) prefs.remove(PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON)
             else prefs[PreferencesKeys.IMPORTED_BACKUP_BOOK_KEYS_JSON] = prefJson.encodeToString(keys.toList())
+        }
+    }
+
+    val noCoverEpubSentinels: Flow<Set<String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.NO_COVER_EPUB_SENTINELS].orEmpty() }
+
+    suspend fun addNoCoverEpubSentinel(entry: String) {
+        if (entry.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.NO_COVER_EPUB_SENTINELS].orEmpty()
+            if (entry !in current) {
+                prefs[PreferencesKeys.NO_COVER_EPUB_SENTINELS] = current + entry
+            }
         }
     }
 

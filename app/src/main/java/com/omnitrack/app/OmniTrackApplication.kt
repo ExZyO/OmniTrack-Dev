@@ -132,6 +132,11 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.chimanewLibrarySettings.collect { } }
             launch { preferenceManager.localBooksSettings.collect { } }
             launch {
+                preferenceManager.noCoverEpubSentinels.collect { entries ->
+                    com.omnitrack.app.data.reader.NativeEpubParser.hydrateNoCoverSentinels(entries)
+                }
+            }
+            launch {
                 kotlinx.coroutines.delay(3_000L)
                 runCatching {
                     com.omnitrack.app.data.localbooks.LocalEpubScanner.upgradeLegacyEpubCoversIfNeeded(
