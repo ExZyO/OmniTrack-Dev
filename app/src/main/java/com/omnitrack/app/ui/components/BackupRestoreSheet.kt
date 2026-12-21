@@ -3,7 +3,6 @@ package com.omnitrack.app.ui.components
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -44,6 +43,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.backup.BackupInspectionResult
 import com.omnitrack.app.data.backup.BackupModuleOptions
+import com.omnitrack.app.data.backup.BackupTaskManager
 import com.omnitrack.app.data.backup.LibraryRepairEngine
 import com.omnitrack.app.data.backup.LibraryRepairReport
 import com.omnitrack.app.data.backup.OmniBackupManager
@@ -265,12 +267,26 @@ fun BackupRestoreSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
+    val taskState by BackupTaskManager.state.collectAsState()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Backup, 1 = Restore, 2 = Repair
-    var isProcessing by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isInspecting by remember { mutableStateOf(false) }
+    var localStatusMessage by remember { mutableStateOf<String?>(null) }
+    var localErrorMessage by remember { mutableStateOf<String?>(null) }
+    val isProcessing = isInspecting || taskState.isRunning
+    val statusMessage = if (taskState.isRunning) taskState.statusMessage else localStatusMessage ?: taskState.lastSuccessSummary
+    val errorMessage = localErrorMessage ?: if (!taskState.isRunning) taskState.errorMessage else null
     var repairReport by remember { mutableStateOf<LibraryRepairReport?>(null) }
     var isScanningRepair by remember { mutableStateOf(false) }
+    val initialRestoreCompletedAtMs = remember { taskState.lastRestoreCompletedAtMs }
+
+    LaunchedEffect(taskState.lastRestoreCompletedAtMs) {
+        if (taskState.lastRestoreCompletedAtMs > initialRestoreCompletedAtMs && taskState.lastRestoreCompletedAtMs > 0L) {
+            onRestoreCompleted()
+        }
+    }
+    LaunchedEffect(taskState.lastRepairOutcome) {
+        taskState.lastRepairOutcome?.let { repairReport = it.postScan }
+    }
 
     LaunchedEffect(selectedTab) {
         if (selectedTab == 2 && repairReport == null && !isScanningRepair) {
@@ -310,9 +326,9 @@ fun BackupRestoreSheet(
                 includeCustomArtwork = result.customArtworkCount > 0,
                 includeCachedCovers = result.cachedArtworkCount > 0
             )
-            errorMessage = null
+            localErrorMessage = null
         } else {
-            errorMessage = result.errorMessage
+            localErrorMessage = result.errorMessage
         }
     }
 
@@ -320,43 +336,14 @@ fun BackupRestoreSheet(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
-            isProcessing = true
-            errorMessage = null
-            statusMessage = "Creating modular .omnibk backup..."
-            scope.launch {
-                try {
-                    val stream = context.contentResolver.openOutputStream(uri)
-                    if (stream != null) {
-                        val result = stream.use { out ->
-                            OmniBackupManager.createBackup(
-                                context = context,
-                                database = app.database,
-                                coverCache = app.coverCache,
-                                outputStream = out,
-                                options = createOptions,
-                                credentialsPassword = createCredentialsPassword.trim().takeIf { createOptions.includeCredentials && it.isNotEmpty() }
-                            )
-                        }
-                        if (result.success) {
-                            val summary = buildCreateSummary(createOptions, result.mediaCount)
-                            statusMessage = summary
-                            Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
-                        } else {
-                            errorMessage = result.errorMessage
-                            statusMessage = null
-                        }
-                    } else {
-                        errorMessage = "Could not open selected destination for writing"
-                        statusMessage = null
-                    }
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    errorMessage = e.message ?: "Failed to export backup"
-                    statusMessage = null
-                } finally {
-                    isProcessing = false
-                }
-            }
+            localErrorMessage = null
+            localStatusMessage = null
+            BackupTaskManager.startBackup(
+                app = app,
+                destinationUri = uri,
+                options = createOptions,
+                credentialsPassword = createCredentialsPassword.trim().takeIf { createOptions.includeCredentials && it.isNotEmpty() }
+            )
         }
     }
 
@@ -364,9 +351,9 @@ fun BackupRestoreSheet(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            isProcessing = true
-            errorMessage = null
-            statusMessage = "Inspecting .omnibk archive..."
+            isInspecting = true
+            localErrorMessage = null
+            localStatusMessage = "Inspecting .omnibk archive..."
             scope.launch {
                 try {
                     val (displayName, fileSize) = withContext(Dispatchers.IO) {
@@ -382,13 +369,13 @@ fun BackupRestoreSheet(
                         }
                     } ?: BackupInspectionResult(valid = false, errorMessage = "Could not open selected backup file")
                     applyInspection(displayName, uri, null, inspection)
-                    statusMessage = null
+                    localStatusMessage = null
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    errorMessage = e.message ?: "Failed to inspect backup file"
-                    statusMessage = null
+                    localErrorMessage = e.message ?: "Failed to inspect backup file"
+                    localStatusMessage = null
                 } finally {
-                    isProcessing = false
+                    isInspecting = false
                 }
             }
         }
@@ -409,7 +396,7 @@ fun BackupRestoreSheet(
         restoreOptions.includeCachedCovers
 
     ModalBottomSheet(
-        onDismissRequest = { if (!isProcessing) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = DarkSurface,
         dragHandle = null
@@ -464,8 +451,7 @@ fun BackupRestoreSheet(
                 }
 
                 IconButton(
-                    onClick = { if (!isProcessing) onDismiss() },
-                    enabled = !isProcessing,
+                    onClick = onDismiss,
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
@@ -489,8 +475,9 @@ fun BackupRestoreSheet(
                             .weight(1f)
                             .clickable(enabled = !isProcessing) {
                                 selectedTab = idx
-                                errorMessage = null
-                                statusMessage = null
+                                localErrorMessage = null
+                                localStatusMessage = null
+                                BackupTaskManager.clearFeedback()
                             }
                             .padding(top = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -515,26 +502,62 @@ fun BackupRestoreSheet(
 
             // Status / Error Banner
             if (isProcessing) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(DarkSurfaceElevated)
                         .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(
-                        color = AccentGold,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = statusMessage ?: "Processing backup...",
-                        fontSize = 12.5.sp,
-                        color = TextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentGold,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = statusMessage ?: "Processing backup...",
+                                fontSize = 12.5.sp,
+                                color = TextPrimary
+                            )
+                            if (taskState.isRunning) {
+                                Text(
+                                    text = "You can close this sheet — it continues in the background.",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                    if (taskState.isRunning) {
+                        val prog = taskState.progress
+                        if (prog != null) {
+                            LinearProgressIndicator(
+                                progress = { prog.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = AccentGold,
+                                trackColor = Color.White.copy(alpha = 0.1f)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = AccentGold,
+                                trackColor = Color.White.copy(alpha = 0.1f)
+                            )
+                        }
+                    }
                 }
             } else if (errorMessage != null) {
                 Box(
@@ -697,59 +720,16 @@ fun BackupRestoreSheet(
                     Button(
                         onClick = {
                             if (!isProcessing && (selectedRestoreUri != null || selectedRestoreFile != null)) {
-                                isProcessing = true
-                                errorMessage = null
-                                statusMessage = "Restoring selected modules..."
-                                scope.launch {
-                                    try {
-                                        val pwArg = restoreCredentialsPassword.takeIf { restoreOptions.includeCredentials }
-                                        val result = when {
-                                            selectedRestoreUri != null -> {
-                                                context.contentResolver.openInputStream(selectedRestoreUri!!)?.use { stream ->
-                                                    OmniBackupManager.restoreBackup(
-                                                        context = context,
-                                                        database = app.database,
-                                                        coverCache = app.coverCache,
-                                                        inputStream = stream,
-                                                        options = restoreOptions,
-                                                        credentialsPassword = pwArg
-                                                    )
-                                                }
-                                            }
-                                            selectedRestoreFile != null -> {
-                                                selectedRestoreFile!!.inputStream().use { stream ->
-                                                    OmniBackupManager.restoreBackup(
-                                                        context = context,
-                                                        database = app.database,
-                                                        coverCache = app.coverCache,
-                                                        inputStream = stream,
-                                                        options = restoreOptions,
-                                                        credentialsPassword = pwArg
-                                                    )
-                                                }
-                                            }
-                                            else -> null
-                                        }
-                                        if (result == null) {
-                                            errorMessage = "Could not open selected archive stream"
-                                            statusMessage = null
-                                        } else if (result.success) {
-                                            val summary = buildRestoreSummary(result)
-                                            statusMessage = summary
-                                            Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
-                                            onRestoreCompleted()
-                                        } else {
-                                            errorMessage = result.errorMessage
-                                            statusMessage = null
-                                        }
-                                    } catch (e: Exception) {
-                                        if (e is CancellationException) throw e
-                                        errorMessage = e.message ?: "Failed to restore archive"
-                                        statusMessage = null
-                                    } finally {
-                                        isProcessing = false
-                                    }
-                                }
+                                localErrorMessage = null
+                                localStatusMessage = null
+                                val pwArg = restoreCredentialsPassword.takeIf { restoreOptions.includeCredentials }
+                                BackupTaskManager.startRestore(
+                                    app = app,
+                                    sourceUri = selectedRestoreUri,
+                                    sourceFile = selectedRestoreFile,
+                                    options = restoreOptions,
+                                    credentialsPassword = pwArg
+                                )
                             }
                         },
                         enabled = !isProcessing && anyRestoreSelected &&
@@ -810,9 +790,9 @@ fun BackupRestoreSheet(
                                         RoundedCornerShape(10.dp)
                                     )
                                     .clickable(enabled = !isProcessing) {
-                                        isProcessing = true
-                                        errorMessage = null
-                                        statusMessage = "Inspecting ${file.name}..."
+                                        isInspecting = true
+                                        localErrorMessage = null
+                                        localStatusMessage = "Inspecting ${file.name}..."
                                         scope.launch {
                                             try {
                                                 val inspection = withContext(Dispatchers.IO) {
@@ -825,13 +805,13 @@ fun BackupRestoreSheet(
                                                     }
                                                 }
                                                 applyInspection(file.name, null, file, inspection)
-                                                statusMessage = null
+                                                localStatusMessage = null
                                             } catch (e: Exception) {
                                                 if (e is CancellationException) throw e
-                                                errorMessage = e.message ?: "Could not inspect ${file.name}"
-                                                statusMessage = null
+                                                localErrorMessage = e.message ?: "Could not inspect ${file.name}"
+                                                localStatusMessage = null
                                             } finally {
-                                                isProcessing = false
+                                                isInspecting = false
                                             }
                                         }
                                     }
@@ -924,8 +904,8 @@ fun BackupRestoreSheet(
                             onClick = {
                                 if (!isScanningRepair && !isProcessing) {
                                     isScanningRepair = true
-                                    errorMessage = null
-                                    statusMessage = null
+                                    localErrorMessage = null
+                                    localStatusMessage = null
                                     scope.launch {
                                         repairReport = runCatching {
                                             LibraryRepairEngine.scan(context, app.database)
@@ -949,27 +929,9 @@ fun BackupRestoreSheet(
                         Button(
                             onClick = {
                                 if (!isScanningRepair && !isProcessing) {
-                                    isProcessing = true
-                                    errorMessage = null
-                                    statusMessage = "Running safe library repair..."
-                                    scope.launch {
-                                        try {
-                                            val outcome = LibraryRepairEngine.runSafeRepair(context, app.database)
-                                            repairReport = outcome.postScan
-                                            val fixedTotal = outcome.removedOrphans + outcome.clearedBrokenArtworkPaths + outcome.cleanedSingletonGroups
-                                            statusMessage = if (fixedTotal == 0) {
-                                                "Library checked — already clean (${outcome.postScan.protectedCustomEntries} custom entries preserved)"
-                                            } else {
-                                                "Cleaned ${outcome.removedOrphans} orphans, ${outcome.clearedBrokenArtworkPaths} broken paths, ${outcome.cleanedSingletonGroups} stale links"
-                                            }
-                                        } catch (e: Exception) {
-                                            if (e is CancellationException) throw e
-                                            errorMessage = e.message ?: "Safe repair failed"
-                                            statusMessage = null
-                                        } finally {
-                                            isProcessing = false
-                                        }
-                                    }
+                                    localErrorMessage = null
+                                    localStatusMessage = null
+                                    BackupTaskManager.startSafeRepair(app)
                                 }
                             },
                             enabled = !isScanningRepair && !isProcessing,
@@ -1154,27 +1116,4 @@ private fun BackupModuleRow(
             )
         )
     }
-}
-
-private fun buildCreateSummary(options: BackupModuleOptions, mediaCount: Int): String {
-    val parts = buildList {
-        if (options.includeLibrary) add("$mediaCount items")
-        if (options.includeSubEntries) add("sub-entries")
-        if (options.includeSettings) add("settings")
-        if (options.includeCredentials) add("keys")
-        if (options.includeCustomArtwork || options.includeCachedCovers) add("artwork")
-    }
-    return "Backup exported (${parts.joinToString(", ")})"
-}
-
-private fun buildRestoreSummary(result: com.omnitrack.app.data.backup.RestoreResult): String {
-    val parts = buildList {
-        if (result.mediaCount > 0) add("${result.mediaCount} items")
-        if (result.episodeProgressCount > 0) add("${result.episodeProgressCount} episodes")
-        if (result.comicIssueCount > 0) add("${result.comicIssueCount} comics")
-        if (result.restoredSettings) add("settings")
-        if (result.restoredCredentials) add("keys")
-        if (result.restoredArtworkCount > 0) add("${result.restoredArtworkCount} artwork")
-    }
-    return if (parts.isEmpty()) "Selected backup modules restored" else "Restored ${parts.joinToString(", ")}"
 }

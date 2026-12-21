@@ -104,7 +104,8 @@ object OmniBackupManager {
         coverCache: CoverCache,
         outputStream: OutputStream? = null,
         options: BackupModuleOptions = BackupModuleOptions(),
-        credentialsPassword: String? = null
+        credentialsPassword: String? = null,
+        onProgress: ((label: String, progress: Float?) -> Unit)? = null
     ): BackupResult = withContext(Dispatchers.IO) {
         var tempDumpFile: File? = null
         val backupStartMs = System.currentTimeMillis()
@@ -148,6 +149,7 @@ object OmniBackupManager {
             val includeDbDump = options.includeLibrary || options.includeSubEntries || readerReplaceRules.isNotEmpty()
             var checksum = ""
             if (includeDbDump) {
+                onProgress?.invoke("Exporting database…", 0.06f)
                 val dumpFile = File(context.cacheDir, "omnitrack_backup_dump_${UUID.randomUUID()}.json")
                 tempDumpFile = dumpFile
                 val streamResult = FileOutputStream(dumpFile).use { fos ->
@@ -331,6 +333,7 @@ object OmniBackupManager {
             ZipOutputStream(BufferedOutputStream(targetStream, 64 * 1024)).use { zipOut ->
                 zipOut.setLevel(Deflater.DEFAULT_COMPRESSION)
 
+                onProgress?.invoke("Packaging backup data…", 0.22f)
                 writeZipEntry(zipOut, "manifest.json", manifestJson.toByteArray(StandardCharsets.UTF_8))
 
                 if (tempDumpFile != null && tempDumpFile.exists()) {
@@ -365,9 +368,20 @@ object OmniBackupManager {
                 }
 
                 val tArtZip = System.currentTimeMillis()
-                zipOut.setLevel(Deflater.BEST_SPEED)
+                val totalArtFiles = customFiles.size + epubCoverFiles.size + readerNoteImageFiles.size + cachedFiles.size
+                var processedArtFiles = 0
+                var currentLevel = Deflater.DEFAULT_COMPRESSION
 
-                fun writeFileEntry(entryName: String, file: File) {
+                fun writeFileEntry(entryName: String, file: File, assumeCompressed: Boolean = true) {
+                    val desiredLevel = if (isAlreadyCompressedMediaFile(file, assumeCompressed)) {
+                        Deflater.NO_COMPRESSION
+                    } else {
+                        Deflater.DEFAULT_COMPRESSION
+                    }
+                    if (currentLevel != desiredLevel) {
+                        zipOut.setLevel(desiredLevel)
+                        currentLevel = desiredLevel
+                    }
                     zipOut.putNextEntry(ZipEntry(entryName))
                     FileInputStream(file).buffered(64 * 1024).use { inp ->
                         while (true) {
@@ -377,6 +391,13 @@ object OmniBackupManager {
                         }
                     }
                     zipOut.closeEntry()
+                    processedArtFiles++
+                    if (onProgress != null && totalArtFiles > 0 &&
+                        (processedArtFiles == 1 || processedArtFiles == totalArtFiles || processedArtFiles % 64 == 0)
+                    ) {
+                        val frac = 0.28f + 0.70f * (processedArtFiles.toFloat() / totalArtFiles.toFloat())
+                        onProgress("Packaging artwork ($processedArtFiles/$totalArtFiles)…", frac)
+                    }
                 }
 
                 for (coverFile in customFiles) {
@@ -393,6 +414,9 @@ object OmniBackupManager {
 
                 for (cachedFile in cachedFiles) {
                     writeFileEntry("artwork/cache/${cachedFile.name}", cachedFile)
+                }
+                if (currentLevel != Deflater.DEFAULT_COMPRESSION) {
+                    zipOut.setLevel(Deflater.DEFAULT_COMPRESSION)
                 }
                 zipArtMs = System.currentTimeMillis() - tArtZip
                 zipOut.flush()
@@ -573,11 +597,14 @@ object OmniBackupManager {
         coverCache: CoverCache,
         inputStream: InputStream,
         options: BackupModuleOptions = BackupModuleOptions(),
-        credentialsPassword: String? = null
+        credentialsPassword: String? = null,
+        onProgress: ((label: String, progress: Float?) -> Unit)? = null
     ): RestoreResult = withContext(Dispatchers.IO) {
         var tempRestoreDbFile: File? = null
         var restoreDbSha256: String? = null
+        BackgroundWorkGate.isBackupActive = true
         try {
+            onProgress?.invoke("Reading backup archive…", 0.08f)
             AppLogger.i(
                 "BackupManager",
                 "restoreBackup start: lib=${options.includeLibrary}, sub=${options.includeSubEntries}, settings=${options.includeSettings}, creds=${options.includeCredentials}, customArt=${options.includeCustomArtwork}, cachedArt=${options.includeCachedCovers}"
@@ -674,6 +701,9 @@ object OmniBackupManager {
                                 if (fileName.isNotBlank()) {
                                     writeStreamToFile(File(cacheDir, fileName))
                                     restoredArtworkCount++
+                                    if (restoredArtworkCount % 128 == 0) {
+                                        onProgress?.invoke("Restoring artwork ($restoredArtworkCount)…", 0.35f)
+                                    }
                                 }
                             }
                         }
@@ -720,6 +750,7 @@ object OmniBackupManager {
             var hasRestoredDb = false
 
             if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
+                onProgress?.invoke("Restoring database…", 0.55f)
                 hasRestoredDb = true
                 val batchSize = 500
                 database.withTransaction {
@@ -1154,6 +1185,7 @@ object OmniBackupManager {
                 errorMessage = e.message ?: "Failed to restore .omnibk backup"
             )
         } finally {
+            BackgroundWorkGate.isBackupActive = false
             runCatching { tempRestoreDbFile?.delete() }
         }
     }
@@ -1189,6 +1221,16 @@ object OmniBackupManager {
         val restoredTokens = TrackerTokenManager(context).tokens.first()
         TrackerTokenManager.cachedHardcoverToken = restoredTokens.hardcoverToken.orEmpty().trim()
         PreferenceManager.cachedMdblistAccessToken = restoredTokens.mdblistToken.orEmpty().trim()
+    }
+
+    private fun isAlreadyCompressedMediaFile(file: File, assumeCompressedIfNoExt: Boolean): Boolean {
+        val ext = file.extension.lowercase(Locale.US)
+        if (ext.isEmpty()) return assumeCompressedIfNoExt
+        return when (ext) {
+            "jpg", "jpeg", "png", "webp", "avif", "gif", "heic", "heif" -> true
+            "json", "txt", "xml", "svg", "bmp", "csv", "html", "css" -> false
+            else -> assumeCompressedIfNoExt
+        }
     }
 
     private fun writeZipEntry(zipOut: ZipOutputStream, name: String, data: ByteArray) {
