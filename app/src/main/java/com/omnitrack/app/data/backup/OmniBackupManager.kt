@@ -18,6 +18,7 @@ import com.omnitrack.app.data.preferences.dataStore
 import com.omnitrack.app.data.sync.TrackerAccountVerifier
 import com.omnitrack.app.data.sync.TrackerTokenManager
 import com.omnitrack.app.util.AppLogger
+import com.omnitrack.app.util.BackgroundWorkGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -106,6 +107,8 @@ object OmniBackupManager {
         credentialsPassword: String? = null
     ): BackupResult = withContext(Dispatchers.IO) {
         var tempDumpFile: File? = null
+        val backupStartMs = System.currentTimeMillis()
+        BackgroundWorkGate.isBackupActive = true
         try {
             val timestamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date())
             val backupsDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
@@ -199,11 +202,14 @@ object OmniBackupManager {
                 val statsSummary = streamResult.tableStats
                     .filter { it.rowCount > 0 }
                     .joinToString(" ") { it.toLogToken() }
+                val dumpMs = System.currentTimeMillis() - backupStartMs
                 AppLogger.i(
                     "BackupManager",
-                    "dump streamed totalBytes=${streamResult.totalBytes} tables=[$statsSummary]"
+                    "dump streamed totalBytes=${streamResult.totalBytes} dumpMs=$dumpMs tables=[$statsSummary]"
                 )
             }
+
+            val prefsStartMs = System.currentTimeMillis()
 
             val rawPrefs = if (options.includeSettings || options.includeCredentials) {
                 context.dataStore.data.first().asMap()
@@ -258,6 +264,8 @@ object OmniBackupManager {
                 }
             } else null
 
+            val artScanStartMs = System.currentTimeMillis()
+            val prefsMs = artScanStartMs - prefsStartMs
             val customFiles = if (options.includeCustomArtwork && coverCache.customCoverDir.exists()) {
                 coverCache.customCoverDir.listFiles()?.filter { it.isFile }.orEmpty()
             } else emptyList()
@@ -314,15 +322,29 @@ object OmniBackupManager {
             )
             val manifestJson = json.encodeToString(manifest)
 
-            ZipOutputStream(BufferedOutputStream(targetStream)).use { zipOut ->
+            val artScanMs = System.currentTimeMillis() - artScanStartMs
+            val zipStartMs = System.currentTimeMillis()
+            var zipDumpMs = 0L
+            var zipArtMs = 0L
+            val copyBuf = ByteArray(64 * 1024)
+
+            ZipOutputStream(BufferedOutputStream(targetStream, 64 * 1024)).use { zipOut ->
                 zipOut.setLevel(Deflater.DEFAULT_COMPRESSION)
 
                 writeZipEntry(zipOut, "manifest.json", manifestJson.toByteArray(StandardCharsets.UTF_8))
 
                 if (tempDumpFile != null && tempDumpFile.exists()) {
+                    val tDumpZip = System.currentTimeMillis()
                     zipOut.putNextEntry(ZipEntry("database_dump.json"))
-                    FileInputStream(tempDumpFile).use { it.copyTo(zipOut, 32 * 1024) }
+                    FileInputStream(tempDumpFile).buffered(64 * 1024).use { inp ->
+                        while (true) {
+                            val r = inp.read(copyBuf)
+                            if (r <= 0) break
+                            zipOut.write(copyBuf, 0, r)
+                        }
+                    }
                     zipOut.closeEntry()
+                    zipDumpMs = System.currentTimeMillis() - tDumpZip
                 }
                 if (prefsDumpJson != null) {
                     writeZipEntry(zipOut, "preferences.json", prefsDumpJson.toByteArray(StandardCharsets.UTF_8))
@@ -332,40 +354,54 @@ object OmniBackupManager {
                 }
                 for (sidecar in sidecarFilesToExport) {
                     zipOut.putNextEntry(ZipEntry("sidecars/${sidecar.name}"))
-                    FileInputStream(sidecar).use { it.copyTo(zipOut) }
+                    FileInputStream(sidecar).use { inp ->
+                        while (true) {
+                            val r = inp.read(copyBuf)
+                            if (r <= 0) break
+                            zipOut.write(copyBuf, 0, r)
+                        }
+                    }
                     zipOut.closeEntry()
                 }
 
+                val tArtZip = System.currentTimeMillis()
                 zipOut.setLevel(Deflater.BEST_SPEED)
 
-                for (coverFile in customFiles) {
-                    zipOut.putNextEntry(ZipEntry("artwork/custom/${coverFile.name}"))
-                    FileInputStream(coverFile).use { it.copyTo(zipOut) }
+                fun writeFileEntry(entryName: String, file: File) {
+                    zipOut.putNextEntry(ZipEntry(entryName))
+                    FileInputStream(file).buffered(64 * 1024).use { inp ->
+                        while (true) {
+                            val r = inp.read(copyBuf)
+                            if (r <= 0) break
+                            zipOut.write(copyBuf, 0, r)
+                        }
+                    }
                     zipOut.closeEntry()
+                }
+
+                for (coverFile in customFiles) {
+                    writeFileEntry("artwork/custom/${coverFile.name}", coverFile)
                 }
 
                 for (epubCover in epubCoverFiles) {
-                    zipOut.putNextEntry(ZipEntry("artwork/epub/${epubCover.name}"))
-                    FileInputStream(epubCover).use { it.copyTo(zipOut) }
-                    zipOut.closeEntry()
+                    writeFileEntry("artwork/epub/${epubCover.name}", epubCover)
                 }
 
                 for (noteImg in readerNoteImageFiles) {
-                    zipOut.putNextEntry(ZipEntry("reader_note_images/${noteImg.name}"))
-                    FileInputStream(noteImg).use { it.copyTo(zipOut) }
-                    zipOut.closeEntry()
+                    writeFileEntry("reader_note_images/${noteImg.name}", noteImg)
                 }
 
                 for (cachedFile in cachedFiles) {
-                    zipOut.putNextEntry(ZipEntry("artwork/cache/${cachedFile.name}"))
-                    FileInputStream(cachedFile).use { it.copyTo(zipOut) }
-                    zipOut.closeEntry()
+                    writeFileEntry("artwork/cache/${cachedFile.name}", cachedFile)
                 }
+                zipArtMs = System.currentTimeMillis() - tArtZip
+                zipOut.flush()
             }
 
+            val totalMs = System.currentTimeMillis() - backupStartMs
             AppLogger.i(
                 "BackupManager",
-                "createBackup completed: items=${mediaItems.size}, cats=${categories.size}, customArt=${customFiles.size}, cachedArt=${cachedFiles.size}"
+                "createBackup completed: items=${mediaItems.size}, cats=${categories.size}, customArt=${customFiles.size}, epubArt=${epubCoverFiles.size}, noteImgs=${readerNoteImageFiles.size}, cachedArt=${cachedFiles.size} | prefsMs=$prefsMs artScanMs=$artScanMs zipDumpMs=$zipDumpMs zipArtMs=$zipArtMs zipTotalMs=${System.currentTimeMillis() - zipStartMs} totalMs=$totalMs"
             )
             BackupResult(
                 success = true,
@@ -380,6 +416,7 @@ object OmniBackupManager {
                 errorMessage = e.message ?: "Failed to generate .omnibk archive"
             )
         } finally {
+            BackgroundWorkGate.isBackupActive = false
             runCatching { tempDumpFile?.delete() }
         }
     }
