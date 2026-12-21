@@ -37,6 +37,9 @@ interface ReaderHighlightDao {
     @Query("DELETE FROM reader_highlights WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM reader_highlights WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM reader_highlights WHERE epubUri = :epubUri")
     suspend fun deleteAllForEpub(epubUri: String)
 

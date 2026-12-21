@@ -182,6 +182,8 @@ fun ReaderSearchScreen(
                             "engine=${st?.engine ?: "unknown"} mapped=true qLen=${q.length} hits=${tbl.size} total=${tbl.totalMatchCount} fts=${ftsCandidates != null} skippedCh=${st?.asciiSkipped ?: 0}/${st?.totalChapters ?: 0} firstBatchMs=${st?.firstBatchMs ?: -1} totalMs=${st?.totalMs ?: -1}"
                         )
                         tbl
+                    }.onFailure { err ->
+                        AppLogger.w("ReaderSearch", "mapped search failed qLen=${q.length}: ${err.javaClass.simpleName}: ${err.message}")
                     }.getOrDefault(SearchHitTable(16))
                 }
                 if (coroutineContext.isActive) {
@@ -245,7 +247,7 @@ fun ReaderSearchScreen(
                         onQueryFtsCandidates(q)
                     } else null
 
-                    ReaderSearchEngine.searchFast(
+                    val found = ReaderSearchEngine.searchFast(
                         chapters = baseChapters,
                         query = q,
                         currentChapterIndex = currentChapterIndex,
@@ -257,6 +259,11 @@ fun ReaderSearchScreen(
                         candidateChapterIndices = ftsCandidates,
                         isCancelled = { !coroutineContext.isActive }
                     )
+                    AppLogger.d(
+                        "ReaderSearch",
+                        "engine=fallback mapped=false qLen=${q.length} hits=${found.size} chapters=${baseChapters.size} mmapNull=${textMmapStore == null}"
+                    )
+                    found
                 }.getOrDefault(emptyList())
             }
             if (coroutineContext.isActive) {

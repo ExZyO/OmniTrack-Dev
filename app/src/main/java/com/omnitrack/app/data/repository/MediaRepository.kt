@@ -451,6 +451,48 @@ class MediaRepository(
         readerHighlightDao?.deleteById(id)
     }
 
+    /**
+     * Opt-in cleanup of exact stacked duplicate highlight rows (same book, chapter, block, offsets,
+     * and normalized text). Keeps the row carrying a note/image first, otherwise the newest `id`.
+     */
+    suspend fun deduplicateReaderHighlights(): Int {
+        val dao = readerHighlightDao ?: return 0
+        val toDelete = ArrayList<Long>()
+        val bestByKey = HashMap<String, ReaderHighlightEntity>()
+        var afterId = Long.MIN_VALUE
+        val pageSize = 500
+        while (true) {
+            val page = dao.getPageAfterId(afterId, pageSize)
+            if (page.isEmpty()) break
+            for (hl in page) {
+                val key = "${hl.epubUri}|${hl.chapterIndex}|${hl.blockIndex}|${hl.startOffset}|${hl.endOffset}|${hl.selectedText.trim().lowercase()}"
+                val prev = bestByKey[key]
+                if (prev == null) {
+                    bestByKey[key] = hl
+                } else {
+                    val hlHasContent = !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
+                    val prevHasContent = !prev.noteText.isNullOrBlank() || !prev.imagePath.isNullOrBlank()
+                    val keepNew = when {
+                        hlHasContent && !prevHasContent -> true
+                        !hlHasContent && prevHasContent -> false
+                        else -> hl.id > prev.id
+                    }
+                    if (keepNew) {
+                        toDelete.add(prev.id)
+                        bestByKey[key] = hl
+                    } else {
+                        toDelete.add(hl.id)
+                    }
+                }
+            }
+            val lastId = page.last().id
+            if (page.size < pageSize || lastId <= afterId) break
+            afterId = lastId
+        }
+        toDelete.chunked(400).forEach { dao.deleteByIds(it) }
+        return toDelete.size
+    }
+
     fun observeReaderSessions(epubUri: String): Flow<List<ReaderSessionEntity>> =
         (readerSessionDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
 

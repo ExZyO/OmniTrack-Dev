@@ -621,7 +621,17 @@ fun ReaderCanvasHost(
                             ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
                             allBlocks = blocks,
                             isJumpFlashTarget = activeSearchSession == null &&
-                                flashJumpBlock?.let { it.first == activeChapter.chapterIndex && it.second == idx } == true,
+                                flashJumpBlock?.let { (flashCh, flashBlk) ->
+                                    if (flashCh != activeChapter.chapterIndex) return@let false
+                                    if (idx == flashBlk) return@let true
+                                    // Multi-paragraph highlight jump: flash ALL blocks spanned by the active highlight/note!
+                                    val jumpSes = activeJumpSession
+                                    if (jumpSes != null && (jumpSes.mode == ReaderJumpMode.HIGHLIGHTS || jumpSes.mode == ReaderJumpMode.NOTES)) {
+                                        val targetHlId = jumpSes.targetAt(jumpSes.currentIndex)?.highlightId ?: 0L
+                                        val span = if (targetHlId > 0L) chapterHighlightIndex.spanById[targetHlId] else null
+                                        span != null && idx in span.perBlockRanges.keys
+                                    } else false
+                                } == true,
                             onLongPressDragStateChange = onLongPressDragStateChange,
                             compactPrevImage = isImg && prevIsImg,
                             compactNextImage = isImg && nextIsImg,
