@@ -81,6 +81,7 @@ import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.backup.BackupInspectionResult
 import com.omnitrack.app.data.backup.BackupModuleOptions
 import com.omnitrack.app.data.backup.BackupTaskManager
+import com.omnitrack.app.data.backup.BackupRestoreMode
 import com.omnitrack.app.data.backup.LibraryRepairEngine
 import com.omnitrack.app.data.backup.LibraryRepairReport
 import com.omnitrack.app.data.backup.OmniBackupManager
@@ -339,6 +340,8 @@ fun BackupRestoreSheet(
     var selectedRestoreFile by remember { mutableStateOf<File?>(null) }
     var inspectedArchive by remember { mutableStateOf<BackupInspectionResult?>(null) }
     var restoreOptions by remember { mutableStateOf(BackupModuleOptions()) }
+    var restoreMode by remember { mutableStateOf(BackupRestoreMode.MERGE) }
+    var showReplaceRestoreConfirm by remember { mutableStateOf(false) }
     var restoreCredentialsPassword by remember { mutableStateOf("") }
     var showRestorePassword by remember { mutableStateOf(false) }
 
@@ -360,6 +363,20 @@ fun BackupRestoreSheet(
         } else {
             localErrorMessage = result.errorMessage
         }
+    }
+
+    fun beginRestore() {
+        if (isProcessing || (selectedRestoreUri == null && selectedRestoreFile == null)) return
+        localErrorMessage = null
+        localStatusMessage = null
+        BackupTaskManager.startRestore(
+            app = app,
+            sourceUri = selectedRestoreUri,
+            sourceFile = selectedRestoreFile,
+            options = restoreOptions,
+            credentialsPassword = restoreCredentialsPassword.takeIf { restoreOptions.includeCredentials },
+            restoreMode = restoreMode
+        )
     }
 
     val exportFileLauncher = rememberLauncherForActivityResult(
@@ -747,19 +764,24 @@ fun BackupRestoreSheet(
                         )
                     }
 
+                    TextButton(
+                        onClick = {
+                            restoreMode = if (restoreMode == BackupRestoreMode.MERGE) BackupRestoreMode.REPLACE else BackupRestoreMode.MERGE
+                        },
+                        enabled = !isProcessing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (restoreMode == BackupRestoreMode.MERGE) "Restore mode: Merge into this library" else "Restore mode: Replace selected data",
+                            color = if (restoreMode == BackupRestoreMode.MERGE) AccentJade else TextPrimary,
+                            fontSize = 13.sp
+                        )
+                    }
+
                     Button(
                         onClick = {
                             if (!isProcessing && (selectedRestoreUri != null || selectedRestoreFile != null)) {
-                                localErrorMessage = null
-                                localStatusMessage = null
-                                val pwArg = restoreCredentialsPassword.takeIf { restoreOptions.includeCredentials }
-                                BackupTaskManager.startRestore(
-                                    app = app,
-                                    sourceUri = selectedRestoreUri,
-                                    sourceFile = selectedRestoreFile,
-                                    options = restoreOptions,
-                                    credentialsPassword = pwArg
-                                )
+                                if (restoreMode == BackupRestoreMode.REPLACE) showReplaceRestoreConfirm = true else beginRestore()
                             }
                         },
                         enabled = !isProcessing && anyRestoreSelected &&
@@ -781,6 +803,20 @@ fun BackupRestoreSheet(
                             fontWeight = FontWeight.Bold
                         )
                     }
+
+                if (showReplaceRestoreConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showReplaceRestoreConfirm = false },
+                        title = { Text("Replace selected data?") },
+                        text = { Text("This clears the selected data in this app before restoring the backup. Data in unchecked modules stays in place.") },
+                        confirmButton = {
+                            TextButton(onClick = { showReplaceRestoreConfirm = false; beginRestore() }) { Text("Replace") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showReplaceRestoreConfirm = false }) { Text("Cancel") }
+                        }
+                    )
+                }
                 }
 
                 // Local Device Backups List

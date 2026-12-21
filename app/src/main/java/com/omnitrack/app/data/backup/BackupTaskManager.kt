@@ -120,7 +120,8 @@ object BackupTaskManager {
         sourceUri: Uri?,
         sourceFile: File?,
         options: BackupModuleOptions,
-        credentialsPassword: String?
+        credentialsPassword: String?,
+        restoreMode: BackupRestoreMode = BackupRestoreMode.MERGE
     ) {
         if (_state.value.isRunning || (sourceUri == null && sourceFile == null)) return
         val appCtx = app.applicationContext
@@ -146,6 +147,7 @@ object BackupTaskManager {
                                 coverCache = app.coverCache,
                                 inputStream = stream,
                                 options = options,
+                                restoreMode = restoreMode,
                                 credentialsPassword = credentialsPassword,
                                 onProgress = { label, prog ->
                                     _state.update { cur ->
@@ -168,6 +170,7 @@ object BackupTaskManager {
                                 coverCache = app.coverCache,
                                 inputStream = stream,
                                 options = options,
+                                restoreMode = restoreMode,
                                 credentialsPassword = credentialsPassword,
                                 onProgress = { label, prog ->
                                     _state.update { cur ->

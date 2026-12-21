@@ -32,6 +32,12 @@ data class BackupModuleOptions(
     val includeCachedCovers: Boolean = false
 )
 
+/** Restore policy is intentionally separate from the backup manifest module selection. */
+enum class BackupRestoreMode {
+    MERGE,
+    REPLACE
+}
+
 data class BackupInspectionResult(
     val valid: Boolean,
     val errorMessage: String? = null,

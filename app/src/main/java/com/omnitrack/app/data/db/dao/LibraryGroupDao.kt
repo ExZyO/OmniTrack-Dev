@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +63,9 @@ interface LibraryGroupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllGroups(groups: List<LibraryGroupEntity>)
+
+    @Update
+    suspend fun updateGroup(group: LibraryGroupEntity)
 
     @Query("UPDATE library_groups SET name = :name, updatedAtMs = :updatedAtMs WHERE id = :groupId")
     suspend fun renameGroup(groupId: Long, name: String, updatedAtMs: Long = System.currentTimeMillis())

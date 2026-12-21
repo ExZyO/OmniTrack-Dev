@@ -597,6 +597,7 @@ object OmniBackupManager {
         coverCache: CoverCache,
         inputStream: InputStream,
         options: BackupModuleOptions = BackupModuleOptions(),
+        restoreMode: BackupRestoreMode = BackupRestoreMode.MERGE,
         credentialsPassword: String? = null,
         onProgress: ((label: String, progress: Float?) -> Unit)? = null
     ): RestoreResult = withContext(Dispatchers.IO) {
@@ -607,7 +608,7 @@ object OmniBackupManager {
             onProgress?.invoke("Reading backup archive…", 0.08f)
             AppLogger.i(
                 "BackupManager",
-                "restoreBackup start: lib=${options.includeLibrary}, sub=${options.includeSubEntries}, settings=${options.includeSettings}, creds=${options.includeCredentials}, customArt=${options.includeCustomArtwork}, cachedArt=${options.includeCachedCovers}"
+                "restoreBackup start: mode=$restoreMode lib=${options.includeLibrary}, sub=${options.includeSubEntries}, settings=${options.includeSettings}, creds=${options.includeCredentials}, customArt=${options.includeCustomArtwork}, cachedArt=${options.includeCachedCovers}"
             )
             var manifestBytes: ByteArray? = null
             var prefsBytes: ByteArray? = null
@@ -672,7 +673,9 @@ object OmniBackupManager {
                             if (options.includeCustomArtwork) {
                                 val fileName = File(name.substringAfter("artwork/custom/")).name
                                 if (fileName.isNotBlank()) {
-                                    writeStreamToFile(File(customDir, fileName))
+                                    val target = File(customDir, fileName)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
+                                    else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
                                     restoredArtworkCount++
                                 }
                             }
@@ -681,7 +684,9 @@ object OmniBackupManager {
                             if (options.includeCustomArtwork) {
                                 val fileName = File(name.substringAfter("artwork/epub/")).name
                                 if (fileName.isNotBlank()) {
-                                    writeStreamToFile(File(epubCoverDir, fileName))
+                                    val target = File(epubCoverDir, fileName)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
+                                    else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
                                     restoredArtworkCount++
                                 }
                             }
@@ -690,7 +695,9 @@ object OmniBackupManager {
                             if (options.includeSubEntries || options.includeCustomArtwork) {
                                 val fileName = File(name.substringAfter("reader_note_images/")).name
                                 if (fileName.isNotBlank()) {
-                                    writeStreamToFile(File(readerNoteImagesDir, fileName))
+                                    val target = File(readerNoteImagesDir, fileName)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
+                                    else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
                                     restoredArtworkCount++
                                 }
                             }
@@ -699,7 +706,9 @@ object OmniBackupManager {
                             if (options.includeCachedCovers) {
                                 val fileName = File(name.substringAfter("artwork/cache/")).name
                                 if (fileName.isNotBlank()) {
-                                    writeStreamToFile(File(cacheDir, fileName))
+                                    val target = File(cacheDir, fileName)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || !target.exists()) writeStreamToFile(target)
+                                    else while (zipIn.read(copyBuf) > 0) { /* preserve existing file */ }
                                     restoredArtworkCount++
                                     if (restoredArtworkCount % 128 == 0) {
                                         onProgress?.invoke("Restoring artwork ($restoredArtworkCount)…", 0.35f)
@@ -748,13 +757,32 @@ object OmniBackupManager {
             var restoredEpisodeCount = 0
             var restoredComicCount = 0
             var hasRestoredDb = false
+            var backupToTargetMediaIds: Map<Long, Long> = emptyMap()
 
             if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
                 onProgress?.invoke("Restoring database…", 0.55f)
                 hasRestoredDb = true
+                val backupEpubs = ArrayList<LocalEpubFileEntity>()
+                BufferedReader(InputStreamReader(FileInputStream(dbFileToRestore), StandardCharsets.UTF_8), 32 * 1024).use { reader ->
+                    OmniDatabaseJsonStreamReader.streamObjectOfArrays(reader, onArrayEnd = {}) { field, rawElem ->
+                        if (field == "localEpubFiles") backupEpubs += json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem)
+                    }
+                }
+                fun epubPathKey(epub: LocalEpubFileEntity): String {
+                    val folder = (epub.readablePath?.substringBeforeLast('/', "")?.takeIf { it.isNotBlank() } ?: epub.folderId)
+                        .replace('\\', '/').trim().lowercase(Locale.ROOT)
+                        .substringAfterLast("/document/").substringAfterLast("/tree/")
+                    return "$folder/${epub.fileName.substringAfterLast('/').trim().lowercase(Locale.ROOT)}"
+                }
+                val targetEpubsBeforeRestore = database.localEpubDao().getAllOnce()
+                val targetEpubByPath = targetEpubsBeforeRestore.associateBy(::epubPathKey)
+                val targetEpubByUri = targetEpubsBeforeRestore.associateBy { it.uri }
+                val backupEpubUriToTargetUri = backupEpubs.mapNotNull { source ->
+                    targetEpubByPath[epubPathKey(source)]?.let { target -> source.uri to target.uri }
+                }.toMap()
                 val batchSize = 500
                 database.withTransaction {
-                    if (options.includeLibrary) {
+                    if (options.includeLibrary && restoreMode == BackupRestoreMode.REPLACE) {
                         database.libraryGroupDao().deleteAllMemberships()
                         database.libraryGroupDao().deleteAllGroups()
                         database.mediaDao().deleteAllMedia()
@@ -767,7 +795,7 @@ object OmniBackupManager {
                         database.readerPendingPositionDao().deleteAll()
                         database.readerReplaceRuleDao().deleteAll()
                     }
-                    if (options.includeSubEntries) {
+                    if (options.includeSubEntries && restoreMode == BackupRestoreMode.REPLACE) {
                         database.episodeProgressDao().deleteAllProgress()
                         database.comicIssueDao().deleteAllIssues()
                         database.fanficChapterDao().deleteAllChapters()
@@ -798,6 +826,23 @@ object OmniBackupManager {
                     val replaceRuleBuf = ArrayList<ReaderReplaceRuleEntity>(batchSize)
                     val restoredMediaIds = HashSet<Long>(4096)
                     val restoredGroupIds = HashSet<Long>(256)
+                    val backupMediaIdToTargetId = HashMap<Long, Long>()
+                    val backupGroupIdToTargetId = HashMap<Long, Long>()
+                    val backupCategoryIdToTargetId = HashMap<Long, Long>()
+                    val targetMedia = if (restoreMode == BackupRestoreMode.MERGE) database.mediaDao().getAllMediaOnce() else emptyList()
+                    val targetByLocalUri = targetMedia.mapNotNull { m -> m.localEpubUri?.let { it to m } }.toMap()
+                    val targetByIdentity = targetMedia.associateBy { m -> "${m.mediaType}|${m.title.trim().lowercase(Locale.ROOT)}" }
+                    fun highlightKey(h: ReaderHighlightEntity): String = buildString {
+                        append(h.epubUri).append('|').append(h.chapterIndex).append('|').append(h.selectedText.trim().lowercase(Locale.ROOT)).append('|')
+                        if (h.createdAtMs > 0L) append(h.createdAtMs) else append(h.blockIndex).append('|').append(h.startOffset)
+                    }
+                    val bookmarkKeys = database.readerBookmarkDao().getAllOnce().mapTo(HashSet()) { "${it.epubUri}|${it.chapterIndex}|${it.blockIndex}|${it.createdAtMs}" }
+                    val highlightKeys = database.readerHighlightDao().getAllOnce().mapTo(HashSet(), ::highlightKey)
+                    val sessionKeys = database.readerSessionDao().getAllOnce().mapTo(HashSet()) { "${it.epubUri}|${it.updatedAtMs}" }
+                    val ruleKeys = database.readerReplaceRuleDao().getAllOnce().mapTo(HashSet()) { "${it.scopeKey}|${it.originalText}|${it.isTtsFilter}|${it.isRegex}|${it.caseSensitive}" }
+                    val syncKeys = database.syncQueueDao().getPendingTasksSnapshot().mapTo(HashSet()) { "${it.mediaId}|${it.trackerType}|${it.action}|${it.timestamp}" }
+                    var skippedDuplicateReaderRows = 0
+                    var skippedUnmatchedChildren = 0
                     var skippedOrphanGroupItems = 0
                     var clearedLocalEpubsForSubOnly = options.includeLibrary
                     var clearedBookmarksForSubOnly = options.includeLibrary
@@ -858,98 +903,198 @@ object OmniBackupManager {
                         ) { field, rawElem ->
                             when (field) {
                                 "categories" -> if (options.includeLibrary) {
-                                    categoryBuf.add(json.decodeFromString(CategoryEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(CategoryEntity.serializer(), rawElem)
+                                    val existing = if (restoreMode == BackupRestoreMode.MERGE) database.categoryDao().getAllCategories().first().firstOrNull { it.name.trim().equals(source.name.trim(), true) } else null
+                                    val id = existing?.id ?: if (restoreMode == BackupRestoreMode.MERGE) database.categoryDao().insertCategory(source.copy(id = 0L)) else source.id
+                                    if (restoreMode == BackupRestoreMode.MERGE) {
+                                        if (existing != null) database.categoryDao().updateCategory(source.copy(id = id))
+                                    } else categoryBuf.add(source.copy(id = id))
+                                    backupCategoryIdToTargetId[source.id] = id
                                     restoredCategoryCount++
                                     flushIfFull(categoryBuf) { database.categoryDao().insertAll(it) }
                                 }
                                 "libraryGroups" -> if (options.includeLibrary) {
-                                    val g = json.decodeFromString(LibraryGroupEntity.serializer(), rawElem)
-                                    restoredGroupIds.add(g.id)
-                                    groupBuf.add(g)
+                                    val source = json.decodeFromString(LibraryGroupEntity.serializer(), rawElem)
+                                    val parentId = source.parentGroupId?.let { backupGroupIdToTargetId[it] ?: it }
+                                    val existing = if (restoreMode == BackupRestoreMode.MERGE) database.libraryGroupDao().getAllGroupsOnce().firstOrNull { it.name.trim().equals(source.name.trim(), true) && it.parentGroupId == parentId } else null
+                                    val targetId = existing?.id ?: if (restoreMode == BackupRestoreMode.MERGE) database.libraryGroupDao().insertGroup(source.copy(id = 0L, parentGroupId = parentId)) else source.id
+                                    backupGroupIdToTargetId[source.id] = targetId
+                                    restoredGroupIds.add(targetId)
+                                    if (existing != null && restoreMode == BackupRestoreMode.MERGE) {
+                                        database.libraryGroupDao().updateGroup(source.copy(id = targetId, parentGroupId = parentId))
+                                    } else if (restoreMode == BackupRestoreMode.REPLACE) groupBuf.add(source)
                                     flushIfFull(groupBuf) { database.libraryGroupDao().insertAllGroups(it) }
                                 }
-                                "mediaItems" -> if (options.includeLibrary) {
-                                    val m = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
-                                    restoredMediaIds.add(m.id)
-                                    mediaBuf.add(m)
-                                    restoredMediaCount++
-                                    flushIfFull(mediaBuf) { database.mediaDao().insertAll(it) }
+                                "mediaItems" -> if (options.includeLibrary || options.includeSubEntries) {
+                                    val source = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
+                                    val mappedEpubUri = source.localEpubUri?.let { backupEpubUriToTargetUri[it] ?: it }
+                                    val matched = mappedEpubUri?.let(targetByLocalUri::get)
+                                        ?: if (source.localEpubUri == null) {
+                                            targetMedia.firstOrNull { target ->
+                                                target.mediaType == source.mediaType && (
+                                                    (source.anilistId != null && target.anilistId == source.anilistId) ||
+                                                        (source.malId != null && target.malId == source.malId) ||
+                                                        (source.traktId != null && target.traktId == source.traktId) ||
+                                                        (source.simklId != null && target.simklId == source.simklId) ||
+                                                        (source.tmdbId != null && target.tmdbId == source.tmdbId) ||
+                                                        (source.imdbId != null && target.imdbId == source.imdbId) ||
+                                                        (source.vndbId != null && target.vndbId == source.vndbId) ||
+                                                        (source.fanficWorkId != null && target.fanficWorkId == source.fanficWorkId) ||
+                                                        (source.fanficSourceUrl != null && target.fanficSourceUrl == source.fanficSourceUrl) ||
+                                                        (source.openLibraryId != null && target.openLibraryId == source.openLibraryId) ||
+                                                        (source.hardcoverId != null && target.hardcoverId == source.hardcoverId) ||
+                                                        (source.isbn != null && target.isbn == source.isbn) ||
+                                                        (source.steamAppId != null && target.steamAppId == source.steamAppId) ||
+                                                        (source.igdbId != null && target.igdbId == source.igdbId) ||
+                                                        (source.comicVineId != null && target.comicVineId == source.comicVineId) ||
+                                                        (source.metronId != null && target.metronId == source.metronId) ||
+                                                        (source.mangaUpdatesId != null && target.mangaUpdatesId == source.mangaUpdatesId) ||
+                                                        (source.kitsuId != null && target.kitsuId == source.kitsuId) ||
+                                                        (source.chimanewMangaId != null && target.chimanewMangaId == source.chimanewMangaId)
+                                                    )
+                                            } ?: targetByIdentity["${source.mediaType}|${source.title.trim().lowercase(Locale.ROOT)}"]
+                                        } else null
+                                    val targetId = if (matched != null) matched.id else if (options.includeLibrary) {
+                                        database.mediaDao().insertMedia(source.copy(id = 0L, localEpubUri = mappedEpubUri))
+                                    } else source.id
+                                    if (options.includeLibrary) {
+                                        val imported = source.copy(
+                                            id = targetId,
+                                            localEpubUri = matched?.localEpubUri ?: mappedEpubUri,
+                                            customCoverPath = if (!options.includeCustomArtwork && matched != null) matched.customCoverPath else source.customCoverPath,
+                                            customBannerPath = if (!options.includeCustomArtwork && matched != null) matched.customBannerPath else source.customBannerPath
+                                        )
+                                        if (matched != null) database.mediaDao().updateMedia(imported)
+                                    }
+                                    backupMediaIdToTargetId[source.id] = targetId
+                                    if (options.includeLibrary) {
+                                        restoredMediaIds.add(targetId)
+                                        restoredMediaCount++
+                                    }
                                 }
                                 "libraryGroupItems" -> if (options.includeLibrary) {
-                                    groupItemBuf.add(json.decodeFromString(LibraryGroupItemEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(LibraryGroupItemEntity.serializer(), rawElem)
+                                    groupItemBuf.add(source.copy(
+                                        mediaId = backupMediaIdToTargetId[source.mediaId] ?: source.mediaId,
+                                        groupId = backupGroupIdToTargetId[source.groupId] ?: source.groupId
+                                    ))
                                     flushGroupItemsFiltered(force = false)
                                 }
                                 "syncQueue" -> if (options.includeLibrary) {
-                                    database.syncQueueDao().enqueue(json.decodeFromString(SyncQueueEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(SyncQueueEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null) {
+                                        val row = source.copy(id = 0L, mediaId = targetId)
+                                        if (syncKeys.add("${row.mediaId}|${row.trackerType}|${row.action}|${row.timestamp}")) database.syncQueueDao().enqueue(row)
+                                    } else skippedUnmatchedChildren++
                                 }
                                 "episodeProgress" -> if (options.includeSubEntries) {
-                                    epProgressBuf.add(json.decodeFromString(EpisodeProgressEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(EpisodeProgressEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) epProgressBuf.add(source.copy(mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     restoredEpisodeCount++
                                     flushIfFull(epProgressBuf) { database.episodeProgressDao().insertOrUpdateAll(it) }
                                 }
                                 "comicIssues" -> if (options.includeSubEntries) {
-                                    comicBuf.add(json.decodeFromString(ComicIssueEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(ComicIssueEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) comicBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     restoredComicCount++
                                     flushIfFull(comicBuf) { database.comicIssueDao().insertIssues(it) }
                                 }
                                 "fanficChapters" -> if (options.includeSubEntries) {
-                                    fanficBuf.add(json.decodeFromString(FanficChapterEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(FanficChapterEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) fanficBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(fanficBuf) { database.fanficChapterDao().insertChapters(it) }
                                 }
                                 "vnRoutes" -> if (options.includeSubEntries) {
-                                    vnBuf.add(json.decodeFromString(VnRouteEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(VnRouteEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) vnBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(vnBuf) { database.vnRouteDao().insertRoutes(it) }
                                 }
                                 "gameEntries" -> if (options.includeSubEntries) {
-                                    gameBuf.add(json.decodeFromString(GameEntryEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(GameEntryEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) gameBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(gameBuf) { database.gameEntryDao().insertEntries(it) }
                                 }
                                 "bookEntries" -> if (options.includeSubEntries) {
-                                    bookBuf.add(json.decodeFromString(BookEntryEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(BookEntryEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) bookBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(bookBuf) { database.bookEntryDao().insertEntries(it) }
                                 }
                                 "bookQuotes" -> if (options.includeSubEntries) {
-                                    quoteBuf.add(json.decodeFromString(BookQuoteEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(BookQuoteEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) quoteBuf.add(source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(quoteBuf) { database.bookQuoteDao().insertQuotes(it) }
                                 }
                                 "seasonMeta" -> if (options.includeSubEntries) {
-                                    seasonBuf.add(json.decodeFromString(SeasonMetaEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(SeasonMetaEntity.serializer(), rawElem)
+                                    val targetId = backupMediaIdToTargetId[source.mediaId]
+                                    if (targetId != null || restoreMode == BackupRestoreMode.REPLACE) seasonBuf.add(source.copy(mediaId = targetId ?: source.mediaId)) else skippedUnmatchedChildren++
                                     flushIfFull(seasonBuf) { database.seasonMetaDao().upsertAll(it) }
                                 }
                                 "localEpubFiles" -> {
-                                    if (!clearedLocalEpubsForSubOnly) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedLocalEpubsForSubOnly) {
                                         database.localEpubDao().deleteAll()
                                         clearedLocalEpubsForSubOnly = true
                                     }
-                                    epubBuf.add(json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem)
+                                    val mappedUri = backupEpubUriToTargetUri[source.uri] ?: source.uri
+                                    val targetEpub = targetEpubByUri[mappedUri]
+                                    epubBuf.add(source.copy(
+                                        uri = mappedUri,
+                                        folderId = targetEpub?.folderId ?: source.folderId,
+                                        readablePath = targetEpub?.readablePath ?: source.readablePath,
+                                        mediaId = source.mediaId?.let { backupMediaIdToTargetId[it] ?: it }
+                                    ))
                                     flushIfFull(epubBuf) { database.localEpubDao().upsertAll(it) }
                                 }
                                 "readerBookmarks" -> {
-                                    if (!clearedBookmarksForSubOnly) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedBookmarksForSubOnly) {
                                         database.readerBookmarkDao().deleteAll()
                                         clearedBookmarksForSubOnly = true
                                     }
-                                    bookmarkBuf.add(json.decodeFromString(ReaderBookmarkEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(ReaderBookmarkEntity.serializer(), rawElem)
+                                    val row = source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, epubUri = backupEpubUriToTargetUri[source.epubUri] ?: source.epubUri, mediaId = source.mediaId?.let { backupMediaIdToTargetId[it] ?: it })
+                                    val key = "${row.epubUri}|${row.chapterIndex}|${row.blockIndex}|${row.createdAtMs}"
+                                    if (restoreMode == BackupRestoreMode.REPLACE || bookmarkKeys.add(key)) bookmarkBuf.add(row) else skippedDuplicateReaderRows++
                                     flushIfFull(bookmarkBuf) { database.readerBookmarkDao().upsertAll(it) }
                                 }
                                 "readerHighlights" -> {
-                                    if (!clearedHighlightsForSubOnly) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedHighlightsForSubOnly) {
                                         database.readerHighlightDao().deleteAll()
                                         clearedHighlightsForSubOnly = true
                                     }
-                                    highlightBuf.add(json.decodeFromString(ReaderHighlightEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(ReaderHighlightEntity.serializer(), rawElem)
+                                    val rawImage = source.imagePath
+                                    val imageFile = rawImage?.let { File(it.removePrefix("file://")) }
+                                    val localImage = imageFile?.takeIf { it.exists() && it.length() > 0L }
+                                        ?: imageFile?.let { File(readerNoteImagesDir, it.name).takeIf { file -> file.exists() && file.length() > 0L } }
+                                    val row = source.copy(
+                                        id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id,
+                                        epubUri = backupEpubUriToTargetUri[source.epubUri] ?: source.epubUri,
+                                        imagePath = localImage?.absolutePath ?: source.imagePath
+                                    )
+                                    if (restoreMode == BackupRestoreMode.REPLACE || highlightKeys.add(highlightKey(row))) highlightBuf.add(row) else skippedDuplicateReaderRows++
                                     flushIfFull(highlightBuf) { database.readerHighlightDao().upsertAll(it) }
                                 }
                                 "readerSessions" -> {
-                                    if (!clearedSessionsForSubOnly) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedSessionsForSubOnly) {
                                         database.readerSessionDao().deleteAll()
                                         clearedSessionsForSubOnly = true
                                     }
-                                    sessionBuf.add(json.decodeFromString(ReaderSessionEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(ReaderSessionEntity.serializer(), rawElem)
+                                    val row = source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, epubUri = backupEpubUriToTargetUri[source.epubUri] ?: source.epubUri)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || sessionKeys.add("${row.epubUri}|${row.updatedAtMs}")) sessionBuf.add(row) else skippedDuplicateReaderRows++
                                     flushIfFull(sessionBuf) { database.readerSessionDao().upsertAll(it) }
                                 }
                                 "readerPendingPositions" -> {
-                                    if (!clearedPendingPosForSubOnly) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedPendingPosForSubOnly) {
                                         database.readerPendingPositionDao().deleteAll()
                                         clearedPendingPosForSubOnly = true
                                     }
@@ -957,11 +1102,14 @@ object OmniBackupManager {
                                     flushIfFull(pendingPosBuf) { database.readerPendingPositionDao().upsertAll(it) }
                                 }
                                 "readerReplaceRules" -> if (options.includeLibrary || options.includeSubEntries || options.includeSettings) {
-                                    if (!clearedReplaceRules) {
+                                    if (restoreMode == BackupRestoreMode.REPLACE && !clearedReplaceRules) {
                                         database.readerReplaceRuleDao().deleteAll()
                                         clearedReplaceRules = true
                                     }
-                                    replaceRuleBuf.add(json.decodeFromString(ReaderReplaceRuleEntity.serializer(), rawElem))
+                                    val source = json.decodeFromString(ReaderReplaceRuleEntity.serializer(), rawElem)
+                                    val mappedScope = backupEpubUriToTargetUri[source.scopeKey] ?: source.scopeKey
+                                    val row = source.copy(id = if (restoreMode == BackupRestoreMode.MERGE) 0L else source.id, scopeKey = mappedScope)
+                                    if (restoreMode == BackupRestoreMode.REPLACE || ruleKeys.add("${row.scopeKey}|${row.originalText}|${row.isTtsFilter}|${row.isRegex}|${row.caseSensitive}")) replaceRuleBuf.add(row) else skippedDuplicateReaderRows++
                                     flushIfFull(replaceRuleBuf) { database.readerReplaceRuleDao().upsertAll(it) }
                                 }
                             }
@@ -975,6 +1123,10 @@ object OmniBackupManager {
                     if (skippedOrphanGroupItems > 0) {
                         AppLogger.w("BackupManager", "restoreBackup skipped $skippedOrphanGroupItems orphaned libraryGroupItems")
                     }
+                    AppLogger.i(
+                        "BackupManager",
+                        "restore merge summary: media=$restoredMediaCount categories=$restoredCategoryCount groups=${restoredGroupIds.size} skippedDuplicateReader=$skippedDuplicateReaderRows skippedUnmatchedChildren=$skippedUnmatchedChildren"
+                    )
                     flushIfFull(epProgressBuf, force = true) { database.episodeProgressDao().insertOrUpdateAll(it) }
                     flushIfFull(comicBuf, force = true) { database.comicIssueDao().insertIssues(it) }
                     flushIfFull(fanficBuf, force = true) { database.fanficChapterDao().insertChapters(it) }
@@ -989,6 +1141,7 @@ object OmniBackupManager {
                     flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
                     flushIfFull(pendingPosBuf, force = true) { database.readerPendingPositionDao().upsertAll(it) }
                     flushIfFull(replaceRuleBuf, force = true) { database.readerReplaceRuleDao().upsertAll(it) }
+                    backupToTargetMediaIds = backupMediaIdToTargetId.toMap()
                 }
             }
 
@@ -1007,8 +1160,22 @@ object OmniBackupManager {
                     } else {
                         raw
                     }
-                    val existing = File(stripped)
-                    if (existing.exists() && existing.length() > 0L) return rawPath
+                    val originalFile = File(stripped)
+                    val existing = originalFile.takeIf { it.exists() } ?: File(customDir, originalFile.name)
+                    val prefixId = existing.name.substringBefore('_').toLongOrNull()
+                    val mappedId = prefixId?.let { backupToTargetMediaIds[it] }
+                    if (mappedId != null && mappedId != prefixId && existing.exists() && existing.parentFile?.absoluteFile == customDir.absoluteFile) {
+                        val renamedName = "${mappedId}_${existing.name.substringAfter('_')}"
+                        var mappedFile = File(customDir, renamedName)
+                        if (mappedFile.exists()) {
+                            val ext = mappedFile.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+                            mappedFile = File(customDir, "${mappedId}_restored_${System.currentTimeMillis()}$ext")
+                        }
+                        existing.copyTo(mappedFile, overwrite = false)
+                        existing.delete()
+                        return mappedFile.absolutePath
+                    }
+                    if (existing.exists() && existing.length() > 0L) return if (existing == originalFile) rawPath else existing.absolutePath
                     val customCandidate = File(customDir, existing.name)
                     if (customCandidate.exists() && customCandidate.length() > 0L) {
                         return customCandidate.absolutePath
@@ -1055,10 +1222,8 @@ object OmniBackupManager {
                 com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
             }
 
-            if (options.includeCachedCovers) {
-                coverCache.refreshIndex()
-                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
-            }
+            coverCache.refreshIndex()
+            com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
 
             val prefsDump = if (prefsBytes != null) {
                 runCatching {
