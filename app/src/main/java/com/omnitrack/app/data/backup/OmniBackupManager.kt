@@ -802,7 +802,7 @@ object OmniBackupManager {
                         targetEpubsByNameSize["${android.net.Uri.decode(source.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${source.fileSizeBytes}"].orEmpty().singleOrNull()
                     } else null
                     (exact ?: fallback)?.let { target -> source.uri to target.uri }
-                }.toMap()
+                }.toMap().toMutableMap()
                 val backupEpubUriToTargetFolderId = backupEpubs.mapNotNull { source ->
                     val target = targetEpubsByPath[epubPathKey(source)].orEmpty().singleOrNull()
                         ?: targetEpubsByNameSize["${android.net.Uri.decode(source.fileName.substringAfterLast('/')).trim().lowercase(Locale.ROOT)}|${source.fileSizeBytes}"].orEmpty().singleOrNull()
