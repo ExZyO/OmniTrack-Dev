@@ -918,20 +918,20 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                 listenerClass.classLoader,
                 arrayOf(listenerClass)
             ) { proxy, method, args ->
-                when (method.name) {
+                return@newProxyInstance when (method.name) {
                     "onChildViewAttachedToWindow" ->
                         (args?.firstOrNull() as? View)?.let { applyToTree(it) }
                     // Object methods: identity semantics, so a future
                     // remove path / set membership behaves sanely
                     // instead of returning null (equals would NPE on
                     // unboxing, hashCode likewise).
-                    "equals" -> return@newProxyInstance proxy === args?.firstOrNull()
-                    "hashCode" -> return@newProxyInstance System.identityHashCode(proxy)
-                    "toString" -> return@newProxyInstance
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" ->
                         "OmniTrackChildAttachListener@" +
                             Integer.toHexString(System.identityHashCode(proxy))
+                    else -> null
                 }
-                null
             }
             recyclerView.javaClass
                 .getMethod("addOnChildAttachStateChangeListener", listenerClass)
