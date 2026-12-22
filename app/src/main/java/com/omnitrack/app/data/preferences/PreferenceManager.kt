@@ -848,6 +848,8 @@ data class ReaderThemeSettings(
     val useBuiltInReaderByDefault: Boolean = true,
     /** Phase 0 spike: render EPUBs with Readium EpubNavigatorFragment instead of the native Compose reader. */
     val useReadiumBetaEngine: Boolean = false,
+    /** Readium engine layout: true = continuous scroll, false = paginated. */
+    val readiumScrollMode: Boolean = true,
     val textJustified: Boolean = true,
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,

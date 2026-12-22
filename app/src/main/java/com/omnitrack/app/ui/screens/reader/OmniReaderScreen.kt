@@ -112,6 +112,7 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,6 +238,45 @@ fun OmniReaderScreen(
     var lastChapterSwitchMs by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
+    // Readium (Build 1) engine state. Per-book override: null inherit the
+    // global useReadiumBetaEngine default, 1 Readium, 0 Native. Readium is
+    // EPUB-only: explicit non-EPUB extensions (.txt/.pdf/...) stay Native;
+    // extensionless content:// SAF URIs count as EPUB since the filename
+    // often isn't in the URI.
+    val looksLikeEpub = remember(epubUri) {
+        val uriPath = epubUri.substringBefore('?').substringBefore('#').lowercase()
+        val uriExtension = uriPath.substringAfterLast('.', "")
+            .takeIf { it.length in 1..5 && !it.contains('/') }
+        uriExtension == null || uriExtension == "epub"
+    }
+    var readerEngineOverride by remember(epubUri) { mutableStateOf<Int?>(null) }
+    var readerEngineOverrideLoaded by remember(epubUri) { mutableStateOf(false) }
+    var initialReadiumLocatorJson by remember(epubUri) { mutableStateOf<String?>(null) }
+    val readiumController = remember(epubUri) { ReadiumReaderController() }
+    var readiumProgression by remember(epubUri) { mutableFloatStateOf(0f) }
+    var readiumChapterIndex by remember(epubUri) { mutableIntStateOf(0) }
+    var readiumLocatorJson by remember(epubUri) { mutableStateOf<String?>(null) }
+    // True after the canvas emits a real locator this session; gates the
+    // debounced persist so seeded values never overwrite the native position.
+    var readiumLocatorEmitted by remember(epubUri) { mutableStateOf(false) }
+    val readiumEnabled = looksLikeEpub && readerEngineOverrideLoaded &&
+        ((readerEngineOverride ?: if (liveReaderSettings.useReadiumBetaEngine) 1 else 0) == 1)
+
+    LaunchedEffect(epubUri) {
+        runCatching {
+            readerEngineOverride = repository.getReaderEngineOverride(epubUri)
+            val saved = repository.getLocalEpubByUri(epubUri)
+            initialReadiumLocatorJson = saved?.readerLocatorJson
+            if (readiumLocatorJson == null) {
+                readiumLocatorJson = saved?.readerLocatorJson
+                readiumChapterIndex = saved?.readerChapterIndex ?: 0
+                readiumProgression = ((saved?.readerProgressPercent ?: 0f) / 100f)
+                    .coerceIn(0f, 1f)
+            }
+        }
+        readerEngineOverrideLoaded = true
+    }
+
     val customFontFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -288,6 +328,26 @@ fun OmniReaderScreen(
         }).take(10)
     }
 
+    // Native chapter load at chapter start, bypassing the Readium branch in
+    // navigateToChapter. Used when leaving Readium (toggle off / fallback),
+    // where the captured readiumEnabled may still read true.
+    fun loadNativeChapterAt(targetIdx: Int) {
+        val s = session ?: return
+        if (s.chapters.isEmpty()) return
+        val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
+        activeSelection = null
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+            listState.requestScrollToItem(0, 0)
+            currentChapterIndex = safeIdx
+            currentChapter = loaded
+            pendingScrollToBottom = false
+            pendingBlockScrollIndex = -1
+            pendingBlockScrollOffset = 0
+            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
+        }
+    }
+
     fun navigateToChapter(
         targetIdx: Int,
         blockIdx: Int = 0,
@@ -298,6 +358,19 @@ fun OmniReaderScreen(
         if (s.chapters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
+        if (readiumEnabled) {
+            // Canvas jump; native chapter state follows lightly so chrome
+            // title / TTS data stay on the same chapter. Block/offset/bottom
+            // have no Readium equivalent here (chapter start only).
+            currentChapterIndex = safeIdx
+            readiumChapterIndex = safeIdx
+            readiumController.goChapter(safeIdx)
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+                if (currentChapterIndex == safeIdx) currentChapter = loaded
+            }
+            return
+        }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
             val destBlk = if (scrollToBottom) {
@@ -326,6 +399,21 @@ fun OmniReaderScreen(
         } else null
         val safeIdx = (resolvedFromHref ?: node.chapterIndex).coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
+        if (readiumEnabled) {
+            activeJumpJob?.cancel()
+            currentChapterIndex = safeIdx
+            readiumChapterIndex = safeIdx
+            if (node.href.isNotBlank()) {
+                readiumController.goHref(node.href, node.anchorId)
+            } else {
+                readiumController.goChapter(safeIdx)
+            }
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+                if (currentChapterIndex == safeIdx) currentChapter = loaded
+            }
+            return
+        }
         activeJumpJob?.cancel()
         activeJumpJob = scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
@@ -356,6 +444,11 @@ fun OmniReaderScreen(
     ) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
+        if (readiumEnabled) {
+            // No native blocks to locate/repair against; chapter-level jump.
+            navigateToChapter(chapterIdx)
+            return
+        }
         activeSelection = null
         activeJumpJob?.cancel()
         val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
@@ -631,23 +724,50 @@ fun OmniReaderScreen(
         bookmarks,
         currentChapterIndex,
         listState.firstVisibleItemIndex,
-        listState.firstVisibleItemScrollOffset
+        listState.firstVisibleItemScrollOffset,
+        readiumEnabled,
+        readiumChapterIndex,
+        readiumProgression
     ) {
         derivedStateOf {
-            bookmarks.any {
-                it.chapterIndex == currentChapterIndex &&
-                    it.blockIndex == listState.firstVisibleItemIndex &&
-                    abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
+            if (readiumEnabled) {
+                // Same chapter and whole-book progression within ±0.01.
+                // Bookmark progressPercent is a 0..1 fraction for native/
+                // Readium inserts; imported rows may hold 0..100.
+                bookmarks.any { bm ->
+                    bm.chapterIndex == readiumChapterIndex &&
+                        abs(
+                            (if (bm.progressPercent > 1f) bm.progressPercent / 100f
+                            else bm.progressPercent) - readiumProgression
+                        ) <= 0.01f
+                }
+            } else {
+                bookmarks.any {
+                    it.chapterIndex == currentChapterIndex &&
+                        it.blockIndex == listState.firstVisibleItemIndex &&
+                        abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
+                }
             }
         }
     }
 
-    val overallProgressFraction by remember(session, currentChapter, currentChapterIndex, listState.firstVisibleItemIndex) {
+    val overallProgressFraction by remember(
+        session,
+        currentChapter,
+        currentChapterIndex,
+        listState.firstVisibleItemIndex,
+        readiumEnabled,
+        readiumProgression
+    ) {
         derivedStateOf {
-            val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
-            val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
-            val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
-            ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+            if (readiumEnabled) {
+                readiumProgression.coerceIn(0f, 1f)
+            } else {
+                val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
+                val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
+                val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
+                ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+            }
         }
     }
 
@@ -721,8 +841,57 @@ fun OmniReaderScreen(
         onShowRsvpOverlayChange = { showRsvpOverlay = it },
         rollingBlindFractionProvider = { rollingBlindFraction },
         onRollingBlindFractionChange = { rollingBlindFraction = it },
-        onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) }
+        onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) },
+        readiumEnabled = readiumEnabled
     )
+
+    // Debounced Readium position persist (650ms, mirroring the native side
+    // effect). Declared after ReaderSideEffectsHost so this write lands
+    // after the native persist that a chapter-index sync also triggers.
+    // progressPercent is stored 0..100, matching the native writer.
+    LaunchedEffect(readiumEnabled, readiumProgression, readiumChapterIndex, readiumLocatorJson) {
+        if (!readiumEnabled || !readiumLocatorEmitted) return@LaunchedEffect
+        val locator = readiumLocatorJson ?: return@LaunchedEffect
+        delay(650L)
+        runCatching {
+            repository.updateLocalEpubReaderPosition(
+                uri = epubUri,
+                chapterIndex = readiumChapterIndex,
+                blockIndex = 0,
+                scrollOffsetPx = 0,
+                progressPercent = readiumProgression * 100f,
+                locatorJson = locator
+            )
+        }
+    }
+
+    // Flush the last Readium position on exit; the 650ms debounce above
+    // would otherwise drop a scroll-then-immediately-back. Fire-and-forget
+    // on IO (the composition scope is already cancelling during dispose).
+    val readiumFlushState by rememberUpdatedState(
+        Triple(readiumEnabled && readiumLocatorEmitted, readiumChapterIndex, readiumProgression) to
+            readiumLocatorJson
+    )
+    DisposableEffect(Unit) {
+        onDispose {
+            val (state, locator) = readiumFlushState
+            val (enabled, chapterIndex, progression) = state
+            if (enabled && !locator.isNullOrBlank()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        repository.updateLocalEpubReaderPosition(
+                            uri = epubUri,
+                            chapterIndex = chapterIndex,
+                            blockIndex = 0,
+                            scrollOffsetPx = 0,
+                            progressPercent = progression * 100f,
+                            locatorJson = locator
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun resolveBoundaryThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
         when {
@@ -814,7 +983,180 @@ fun OmniReaderScreen(
         }
     }
 
+    // Quick per-book engine switch (bottom panel). Flushes the outgoing
+    // engine's position, writes the per-book override only (global setting
+    // untouched), and leaves the overlay open.
+    fun setReadiumEngineEnabled(enabled: Boolean) {
+        if (enabled == readiumEnabled) return
+        activeSelection = null
+        if (enabled) isAutoScrolling = false
+        val wasReadium = readiumEnabled
+        val nativeChapter = currentChapterIndex
+        val nativeBlock = listState.firstVisibleItemIndex
+        val nativeOffset = listState.firstVisibleItemScrollOffset
+        val nativeProgress = overallProgressFraction
+        scope.launch {
+            runCatching {
+                if (wasReadium) {
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = readiumChapterIndex,
+                        blockIndex = 0,
+                        scrollOffsetPx = 0,
+                        progressPercent = readiumProgression * 100f,
+                        locatorJson = readiumController.currentLocatorJson()
+                            ?: readiumLocatorJson
+                    )
+                } else {
+                    // locatorJson null keeps any stored Readium locator.
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = nativeChapter,
+                        blockIndex = nativeBlock,
+                        scrollOffsetPx = nativeOffset,
+                        progressPercent = nativeProgress * 100f
+                    )
+                }
+            }
+            runCatching {
+                repository.updateReaderEngineOverride(epubUri, if (enabled) 1 else 0)
+            }
+            if (enabled) {
+                // Resume from the last locator only if it belongs to the
+                // chapter native reading reached; otherwise the canvas
+                // falls back to initialChapterIndex (current chapter).
+                initialReadiumLocatorJson = readiumLocatorJson
+                    ?.takeIf { readiumChapterIndex == nativeChapter }
+                readiumChapterIndex = nativeChapter
+                readiumProgression = nativeProgress
+                readiumLocatorEmitted = false
+                readerEngineOverride = 1
+            } else {
+                readerEngineOverride = 0
+                loadNativeChapterAt(readiumChapterIndex)
+            }
+            readerEngineOverrideLoaded = true
+        }
+    }
+
+    // Canvas error fallback: pin this book to Native and show it at the
+    // chapter Readium had reached.
+    fun fallbackToNativeFromReadium() {
+        activeSelection = null
+        isAutoScrolling = false
+        val flushLocator = readiumController.currentLocatorJson() ?: readiumLocatorJson
+        val flushChapter = readiumChapterIndex
+        val flushProgression = readiumProgression
+        val flushEmitted = readiumLocatorEmitted
+        scope.launch {
+            if (flushEmitted && !flushLocator.isNullOrBlank()) {
+                runCatching {
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = flushChapter,
+                        blockIndex = 0,
+                        scrollOffsetPx = 0,
+                        progressPercent = flushProgression * 100f,
+                        locatorJson = flushLocator
+                    )
+                }
+            }
+            runCatching { repository.updateReaderEngineOverride(epubUri, 0) }
+        }
+        readerEngineOverride = 0
+        readerEngineOverrideLoaded = true
+        loadNativeChapterAt(readiumChapterIndex)
+    }
+
+    // Readium image tap: href is the raw img src; resolve by basename
+    // against the session illustrations and open the existing viewer.
+    fun openReadiumIllustrationHref(href: String) {
+        val base = href.substringBefore('#').substringBefore('?')
+            .substringAfterLast('/').lowercase()
+        val decodedBase = runCatching { Uri.decode(base) }.getOrDefault(base)
+        fun findIn(list: List<EpubIllustration>): EpubIllustration? =
+            list.firstOrNull { ill ->
+                listOf(
+                    ill.fileName,
+                    ill.resolvedZipHref.substringAfterLast('/'),
+                    ill.filePath.substringAfterLast('/')
+                ).any { candidate ->
+                    candidate.lowercase() == decodedBase ||
+                        runCatching { Uri.decode(candidate) }.getOrDefault(candidate)
+                            .lowercase() == decodedBase
+                }
+            }
+        // Cold Readium open: illustrationsFlow is only populated once the
+        // background buildSearchAndStatsIndex finishes (or from its disk
+        // cache), so an early image tap can hit an empty list even though
+        // discovery is already running. Fall back to the session snapshot,
+        // then await/trigger discovery (indexMutex makes this join the
+        // in-flight build instead of duplicating it) and retry once.
+        val immediate = findIn(illustrations)
+            ?: session?.getCurrentIllustrationsSnapshot()?.let(::findIn)
+        scope.launch {
+            val illus = immediate ?: run {
+                val s = session
+                if (s != null) {
+                    runCatching { s.buildSearchAndStatsIndex() }
+                    findIn(s.getCurrentIllustrationsSnapshot())
+                        ?: findIn(s.illustrationsFlow.value)
+                } else {
+                    null
+                }
+            }
+            if (illus == null) {
+                Toast.makeText(context, "Illustration not found", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val path = session?.ensureIllustrationFile(illus)
+                ?: illus.filePath.takeIf { it.isNotBlank() }
+            if (!path.isNullOrBlank()) {
+                viewerIllustrationPath = path
+            } else {
+                Toast.makeText(context, "Illustration not found", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun toggleBookmarkAtCurrentPosition() {
+        if (readiumEnabled) {
+            val chIdx = readiumChapterIndex
+            val existing = bookmarks.firstOrNull { bm ->
+                bm.chapterIndex == chIdx &&
+                    abs(
+                        (if (bm.progressPercent > 1f) bm.progressPercent / 100f
+                        else bm.progressPercent) - readiumProgression
+                    ) <= 0.01f
+            }
+            scope.launch {
+                if (existing != null) {
+                    repository.deleteReaderBookmarkById(existing.id)
+                    Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
+                } else {
+                    val title = session?.chapters?.getOrNull(chIdx)?.title
+                        ?: currentChapter?.title.orEmpty()
+                    repository.insertReaderBookmark(
+                        ReaderBookmarkEntity(
+                            epubUri = epubUri,
+                            mediaId = mediaId.takeIf { it > 0L },
+                            chapterIndex = chIdx,
+                            blockIndex = 0,
+                            scrollOffsetPx = 0,
+                            // Bookmark progressPercent is a 0..1 fraction,
+                            // matching the native insert below.
+                            progressPercent = readiumProgression,
+                            chapterTitle = title,
+                            snippet = title,
+                            locatorJson = readiumController.currentLocatorJson()
+                                ?: readiumLocatorJson
+                        )
+                    )
+                    Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         val ch = currentChapter ?: return
         val curBlockIdx = listState.firstVisibleItemIndex
         val curOffset = listState.firstVisibleItemScrollOffset
@@ -1082,7 +1424,26 @@ fun OmniReaderScreen(
                     prefManager = prefManager,
                     repository = repository,
                     haptic = haptic,
-                    densityLocal = densityLocal
+                    densityLocal = densityLocal,
+                    readiumEnabled = readiumEnabled,
+                    showReadiumSwitch = looksLikeEpub,
+                    readiumController = readiumController,
+                    readiumInitialLocatorJson = initialReadiumLocatorJson,
+                    onReadiumLocatorChanged = { progression, chapterIndex, locatorJson ->
+                        readiumProgression = progression
+                        readiumChapterIndex = chapterIndex
+                        if (locatorJson.isNotBlank()) readiumLocatorJson = locatorJson
+                        readiumLocatorEmitted = true
+                        // Chrome title / prev-next follow the locator chapter.
+                        // Index only: no native chapter load is keyed on it,
+                        // so this cannot loop into the native canvas.
+                        if (currentChapterIndex != chapterIndex) {
+                            currentChapterIndex = chapterIndex
+                        }
+                    },
+                    onToggleReadiumEngine = { setReadiumEngineEnabled(it) },
+                    onReadiumFallbackToNative = { fallbackToNativeFromReadium() },
+                    onOpenReadiumIllustrationHref = { openReadiumIllustrationHref(it) }
                 )
             }
         }

@@ -96,7 +96,11 @@ fun ReaderSideEffectsHost(
     onShowRsvpOverlayChange: (Boolean) -> Unit,
     rollingBlindFractionProvider: () -> Float,
     onRollingBlindFractionChange: (Float) -> Unit,
-    onNavigateToNextChapter: () -> Unit
+    onNavigateToNextChapter: () -> Unit,
+    // In Readium mode the canvas persist in OmniReaderScreen owns position
+    // writes; the native persist below must not race/clobber it with the
+    // stale native listState block + chapter-fraction progress.
+    readiumEnabled: Boolean = false
 ) {
     val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
     val latestTtsScrubEdgePos by rememberUpdatedState(ttsScrubEdgeRootPos)
@@ -398,7 +402,8 @@ fun ReaderSideEffectsHost(
     }
 
     // Persist reading position & History timestamp whenever scroll settles
-    LaunchedEffect(currentChapterIndex, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+    LaunchedEffect(currentChapterIndex, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, readiumEnabled) {
+        if (readiumEnabled) return@LaunchedEffect
         val s = session ?: return@LaunchedEffect
         val ch = currentChapter ?: return@LaunchedEffect
         delay(650L)

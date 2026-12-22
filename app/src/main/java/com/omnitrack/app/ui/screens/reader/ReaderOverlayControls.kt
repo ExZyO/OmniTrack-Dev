@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -50,8 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,6 +161,10 @@ fun ReaderBottomControlsOverlay(
     onOpenAutoScroll: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenContents: () -> Unit,
+    // Per-book Readium quick switch; hidden for non-EPUB books.
+    showReadiumSwitch: Boolean = false,
+    readiumEnabled: Boolean = false,
+    onToggleReadium: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var dragPreviewFraction by remember { mutableStateOf<Float?>(null) }
@@ -193,6 +203,81 @@ fun ReaderBottomControlsOverlay(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (showReadiumSwitch) {
+                        // Compact pill toggle instead of a scaled Switch:
+                        // scale(0.8f) still reserved the Switch's full
+                        // 52dp layout width next to its label, crowding the
+                        // chapter title on phone widths. The pill is only
+                        // as wide as its label + state dot, keeping the
+                        // same per-book toggle behavior and switch
+                        // semantics (role + checked state) for accessibility.
+                        // The 32dp-tall outer box preserves the old touch
+                        // height without growing the row.
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .height(32.dp)
+                                .semantics(mergeDescendants = true) {}
+                                .toggleable(
+                                    value = readiumEnabled,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleReadium
+                                )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (readiumEnabled) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.14f)
+                                        }
+                                    )
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (readiumEnabled) {
+                                            Color.Transparent
+                                        } else {
+                                            Color.White.copy(alpha = 0.18f)
+                                        },
+                                        shape = RoundedCornerShape(999.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (readiumEnabled) {
+                                                Color(0xFF121212)
+                                            } else {
+                                                Color.White.copy(alpha = 0.45f)
+                                            }
+                                        )
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Readium",
+                                    color = if (readiumEnabled) {
+                                        Color(0xFF121212)
+                                    } else {
+                                        Color.White.copy(alpha = 0.75f)
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = if (readiumEnabled) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Medium
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = targetTitle,
                         color = if (preview != null) Color.White else Color.White.copy(alpha = 0.70f),

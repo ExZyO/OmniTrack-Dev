@@ -420,6 +420,15 @@ fun ReaderTypographySheet(
                             onCommitSettings(updated)
                         }
                     )
+                    TypographyToggleRow(
+                        label = "Readium: Scroll (off = Paginated)",
+                        checked = settings.readiumScrollMode,
+                        onCheckedChange = {
+                            val updated = settings.copy(readiumScrollMode = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
+                    )
 
                     Spacer(Modifier.height(10.dp))
                 }

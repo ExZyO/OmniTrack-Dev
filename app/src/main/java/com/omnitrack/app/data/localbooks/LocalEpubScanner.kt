@@ -390,7 +390,23 @@ object LocalEpubScanner {
                                 moonChapterIndex = cached?.moonChapterIndex,
                                 moonLastReadMs = cached?.moonLastReadMs,
                                 manualSortOrder = cached?.manualSortOrder,
-                                chapterCount = parsed.chapterCount
+                                chapterCount = parsed.chapterCount,
+                                // Preserve reader state across a reparse;
+                                // REPLACE upsert would otherwise reset it.
+                                subfolderGroup = cached?.subfolderGroup,
+                                isPinned = cached?.isPinned ?: false,
+                                wordCount = cached?.wordCount,
+                                readablePath = cached?.readablePath,
+                                readerChapterIndex = cached?.readerChapterIndex ?: 0,
+                                readerBlockIndex = cached?.readerBlockIndex ?: 0,
+                                readerScrollOffsetPx = cached?.readerScrollOffsetPx ?: 0,
+                                readerProgressPercent = cached?.readerProgressPercent ?: 0f,
+                                readerLastOpenedMs = cached?.readerLastOpenedMs ?: 0L,
+                                progressMode = cached?.progressMode ?: "AUTO",
+                                chapterOffset = cached?.chapterOffset ?: 0,
+                                manualProgressLocked = cached?.manualProgressLocked ?: false,
+                                readerLocatorJson = cached?.readerLocatorJson,
+                                readerEngineOverride = cached?.readerEngineOverride
                             )
                         }
                     }

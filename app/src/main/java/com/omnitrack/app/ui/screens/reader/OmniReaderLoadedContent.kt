@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.layout.BoxScope
@@ -417,7 +418,17 @@ internal fun BoxScope.OmniReaderLoadedContent(
     prefManager: PreferenceManager,
     repository: MediaRepository,
     haptic: HapticFeedback,
-    densityLocal: Density
+    densityLocal: Density,
+    // Readium (Build 1) canvas swap; defaults keep native-only call sites valid.
+    readiumEnabled: Boolean = false,
+    showReadiumSwitch: Boolean = false,
+    readiumController: ReadiumReaderController? = null,
+    readiumInitialLocatorJson: String? = null,
+    onReadiumLocatorChanged: (progression: Float, chapterIndex: Int, locatorJson: String) -> Unit =
+        { _, _, _ -> },
+    onToggleReadiumEngine: (Boolean) -> Unit = {},
+    onReadiumFallbackToNative: () -> Unit = {},
+    onOpenReadiumIllustrationHref: (String) -> Unit = {}
 ) {
     val blocks = activeChapter.blocks
     val chapterHighlightIndex = remember(blocks, currentChapterHighlights, compiledReplaceRules) {
@@ -431,6 +442,58 @@ internal fun BoxScope.OmniReaderLoadedContent(
         index
     }
 
+    val readiumChapterTitles = remember(activeSession) {
+        activeSession.chapters.map { it.title }
+    }
+    // Session chapter hrefs: the canvas maps session indices to Readium
+    // readingOrder indices by href, since the two lists can differ (ZIP
+    // fallback session = full OPF spine; Readium may drop spine items).
+    val readiumChapterHrefs = remember(activeSession) {
+        activeSession.chapters.map { it.href }
+    }
+    val toggleOverlayOrStopScroll: () -> Unit = {
+        when {
+            isTtsScreenLocked -> Unit
+            ttsState.isActive -> {
+                if (!showTtsControls) {
+                    if (ttsState.isPlaying && !ttsState.isBuffering) ttsController.pause()
+                    onShowTtsControlsChange(true)
+                } else {
+                    onShowTtsControlsChange(false)
+                    if (!ttsState.isPlaying) ttsController.playOrPause()
+                }
+            }
+            isAutoScrolling -> onIsAutoScrollingChange(false)
+            else -> onShowOverlayChange(!showOverlay)
+        }
+    }
+
+    if (readiumEnabled && readiumController != null) {
+        ReadiumCanvasHost(
+            epubUri = epubUri,
+            controller = readiumController,
+            settings = liveReaderSettings,
+            onUpdateLiveSettings = onUpdateLiveSettings,
+            onPersistSettings = { next ->
+                onUpdateLiveSettings(next)
+                scope.launch { prefManager.setReaderThemeSettings(next) }
+            },
+            effectiveBg = effectiveCanvasBg,
+            compiledReplaceRules = compiledReplaceRules,
+            initialLocatorJson = readiumInitialLocatorJson,
+            initialChapterIndex = currentChapterIndex,
+            chapterTitles = readiumChapterTitles,
+            chapterHrefs = readiumChapterHrefs,
+            totalWords = bookIndex?.totalWords ?: 0,
+            isCurrentPositionBookmarked = isCurrentPositionBookmarked,
+            onToggleBookmark = onToggleBookmark,
+            onToggleOverlayOrStopScroll = toggleOverlayOrStopScroll,
+            onOpenIllustrationHref = onOpenReadiumIllustrationHref,
+            onLocatorChanged = onReadiumLocatorChanged,
+            onFallbackToNative = onReadiumFallbackToNative,
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
     ReaderCanvasHost(
         activeSession = activeSession,
         activeChapter = activeChapter,
@@ -492,22 +555,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 ReaderJumpMode.NOTES -> onNavOverlayInitialTabChange(3)
             }
         },
-        onToggleOverlayOrStopScroll = {
-            when {
-                isTtsScreenLocked -> Unit
-                ttsState.isActive -> {
-                    if (!showTtsControls) {
-                        if (ttsState.isPlaying && !ttsState.isBuffering) ttsController.pause()
-                        onShowTtsControlsChange(true)
-                    } else {
-                        onShowTtsControlsChange(false)
-                        if (!ttsState.isPlaying) ttsController.playOrPause()
-                    }
-                }
-                isAutoScrolling -> onIsAutoScrollingChange(false)
-                else -> onShowOverlayChange(!showOverlay)
-            }
-        },
+        onToggleOverlayOrStopScroll = toggleOverlayOrStopScroll,
         onLinkClick = onLinkClick,
         onTapHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
             if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
@@ -560,6 +608,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         haptic = haptic,
         densityLocal = densityLocal
     )
+    }
 
     ReaderTopBarOverlay(
         visible = showOverlay && !ttsState.isActive,
@@ -587,10 +636,23 @@ internal fun BoxScope.OmniReaderLoadedContent(
         chapters = activeSession.chapters,
         currentChapterIndex = currentChapterIndex,
         isCurrentPositionBookmarked = isCurrentPositionBookmarked,
-        onPrevChapter = { if (currentChapterIndex > 0) onNavigateToChapter(currentChapterIndex - 1, 0, 0, false) },
-        onNextChapter = { if (currentChapterIndex < activeSession.chapters.lastIndex) onNavigateToChapter(currentChapterIndex + 1, 0, 0, false) },
+        onPrevChapter = {
+            if (currentChapterIndex > 0) {
+                if (readiumEnabled) readiumController?.goChapter(currentChapterIndex - 1, direction = -1)
+                else onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+            }
+        },
+        onNextChapter = {
+            if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                if (readiumEnabled) readiumController?.goChapter(currentChapterIndex + 1)
+                else onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+            }
+        },
         onCommitScrubFraction = { frac ->
             onRecordCurrentPositionInHistory()
+            if (readiumEnabled) {
+                readiumController?.goFraction(frac)
+            } else {
             val totalCh = activeSession.chapters.size.coerceAtLeast(1)
             val exactPos = frac.coerceIn(0f, 0.9999f) * totalCh
             val targetCh = exactPos.toInt().coerceIn(0, totalCh - 1)
@@ -607,6 +669,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             } else if (blocks.isNotEmpty()) {
                 val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
                 scope.launch { listState.scrollToItem(targetBlk) }
+            }
             }
         },
         onOpenMore = { onShowOverlayChange(false); onOpenReaderSettings() },
@@ -641,9 +704,24 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onUpdateLiveSettings(updated)
             scope.launch { prefManager.setReaderThemeSettings(updated) }
         },
-        onOpenAutoScroll = { onShowOverlayChange(false); onShowAutoScrollSheetChange(true) },
+        onOpenAutoScroll = {
+            if (readiumEnabled) {
+                // Auto-scroll drives the native listState; no visual effect
+                // on the Readium canvas, so don't open a misleading sheet.
+                Toast.makeText(
+                    context,
+                    "Auto-scroll isn't available in Readium mode yet",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                onShowOverlayChange(false); onShowAutoScrollSheetChange(true)
+            }
+        },
         onOpenBookmarks = { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) },
         onOpenContents = { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) },
+        showReadiumSwitch = showReadiumSwitch,
+        readiumEnabled = readiumEnabled,
+        onToggleReadium = onToggleReadiumEngine,
         modifier = Modifier.align(Alignment.BottomCenter)
     )
 
@@ -758,7 +836,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onJumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
         },
         onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
-            launchSearchHitTableJump(
+            if (readiumEnabled) {
+                // Chapter-level jump; no native jump session in Readium mode.
+                table.chapterIndices.getOrNull(hitIdx)?.let { chIdx ->
+                    onNavigateToChapter(chIdx, 0, 0, false)
+                }
+            } else launchSearchHitTableJump(
                 hitIdx = hitIdx,
                 table = table,
                 cleanQ = cleanQ,
@@ -779,7 +862,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
             )
         },
         onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
-            launchLegacySearchMatchJump(
+            if (readiumEnabled) {
+                onNavigateToChapter(match.chapterIndex, 0, 0, false)
+            } else launchLegacySearchMatchJump(
                 match = match,
                 allMatches = allMatches,
                 cleanQ = cleanQ,
@@ -798,6 +883,17 @@ internal fun BoxScope.OmniReaderLoadedContent(
             )
         },
         onJumpToBookmarkWithContext = { bm, allBm ->
+            if (readiumEnabled) {
+                // Exact locator restore when the bookmark was created in
+                // Readium mode; chapter state follows via onLocatorChanged.
+                // Native/imported bookmarks have no locator: chapter start.
+                val restored = bm.locatorJson
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { readiumController?.goLocatorJson(it) } == true
+                if (!restored) {
+                    onNavigateToChapter(bm.chapterIndex, 0, 0, false)
+                }
+            } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex
             val origOff = listState.firstVisibleItemScrollOffset
@@ -832,8 +928,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
                 repository.insertReaderBookmark(bm.copy(chapterIndex = chIdx, blockIndex = blkIdx, chapterTitle = title))
             }
+            }
         },
         onJumpToHighlightWithContext = { hl, allItems, isNotes ->
+            if (readiumEnabled) {
+                onNavigateToChapter(hl.chapterIndex, 0, 0, false)
+            } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex
             val origOff = listState.firstVisibleItemScrollOffset
@@ -872,6 +972,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 repository.upsertReaderHighlight(
                     hl.copy(chapterIndex = chIdx, blockIndex = blkIdx, startOffset = sOff, endOffset = eOff, chapterTitle = title)
                 )
+            }
             }
         },
         onBack = onBack,

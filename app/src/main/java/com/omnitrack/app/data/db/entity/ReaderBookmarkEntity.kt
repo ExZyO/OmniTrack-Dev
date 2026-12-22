@@ -23,5 +23,7 @@ data class ReaderBookmarkEntity(
     val progressPercent: Float = 0f,
     val chapterTitle: String = "",
     val snippet: String = "",
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    /** Serialized Readium Locator JSON; null for native-engine bookmarks. */
+    val locatorJson: String? = null
 )
