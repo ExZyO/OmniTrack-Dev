@@ -64,8 +64,7 @@ jobs:
 
       - name: Build Release & Debug APKs
         run: |
-          ./gradlew assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=2 --stacktrace
-          ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=2 --stacktrace
+          ./gradlew assembleRelease assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=4 --stacktrace
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -180,7 +179,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run JVM Unit Tests
-        run: ./gradlew testDebugUnitTest --max-workers=2 --stacktrace
+        run: ./gradlew testDebugUnitTest --max-workers=4 --stacktrace
 
   lint:
     name: Android Lint (Manual)
@@ -207,4 +206,4 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Android Lint (Non-Blocking Report)
-        run: ./gradlew lintDebug --max-workers=2 || true
+        run: ./gradlew lintDebug --max-workers=4 || true
