@@ -58,6 +58,81 @@ class ReadiumParityLogicTest {
         assertEquals(listOf(2L, 1L, 4L, 3L), sorted.map { it.id })
     }
 
+    @Test fun cssColorsAndWavySvg() {
+        val color = 0xFFA65C9C.toInt()
+        assertEquals("rgb(166,92,156)", ReadiumParityLogic.cssColorRgb(color))
+        assertEquals("rgba(166,92,156,0.42)", ReadiumParityLogic.cssColorRgba(color, 0.42))
+        val wavy = ReadiumParityLogic.wavyUnderlineDataUri(color)
+        assertTrue(wavy.startsWith("url(\"data:image/svg+xml,"))
+        assertTrue(wavy.contains("%23A65C9C"))
+    }
+
+    @Test fun cssRectToHostAnchorMapping() {
+        val anchor = ReadiumParityLogic.cssRectToHostAnchor(
+            left = 100.0, top = 200.0, right = 200.0, bottom = 220.0,
+            viewportWidth = 400.0, viewportHeight = 800.0,
+            hostWidthPx = 1080f, hostHeightPx = 2160f
+        )!!
+        assertEquals(405f, anchor.first, 0.5f)
+        assertEquals(540f, anchor.second, 0.5f)
+        assertEquals(
+            null,
+            ReadiumParityLogic.cssRectToHostAnchor(
+                Double.NaN, 10.0, 20.0, 30.0, 400.0, 800.0, 1080f, 2160f
+            )
+        )
+    }
+
+    @Test fun smallestHighlightHitWinsEvenOverOuterNote() {
+        val winner = ReadiumParityLogic.pickSmallestHighlightHit(
+            listOf(
+                ReadiumParityLogic.HighlightHitCandidate(id = 10L, spanLength = 120, hasNote = true),
+                ReadiumParityLogic.HighlightHitCandidate(id = 20L, spanLength = 12, hasNote = false),
+                ReadiumParityLogic.HighlightHitCandidate(id = 30L, spanLength = 12, hasNote = true)
+            )
+        )
+        assertEquals(30L, winner)
+    }
+
+    @Test fun exactHighlightMatchUpdatesInPlaceButSubsetsCreateNested() {
+        data class FakeHl(val id: Long, val ch: Int, val text: String, val loc: String?)
+        val list = listOf(
+            FakeHl(1L, 3, "hello world", "beforeA|afterA"),
+            FakeHl(2L, 3, "hello world", "beforeB|afterB")
+        )
+        val extractor: (String?) -> Pair<String?, String?> = { s ->
+            if (s == null || !s.contains("|")) null to null
+            else s.substringBefore("|") to s.substringAfter("|")
+        }
+        val matched = ReadiumParityLogic.findExactHighlightMatch(
+            chapterIndex = 3,
+            selectedText = "hello world",
+            selectionBefore = "beforeB",
+            selectionAfter = "afterB",
+            selectionLocatorJson = null,
+            highlights = list,
+            hlChapterIndex = { it.ch },
+            hlSelectedText = { it.text },
+            hlLocatorJson = { it.loc },
+            extractBeforeAfter = extractor
+        )
+        assertEquals(2L, matched?.id)
+
+        val subset = ReadiumParityLogic.findExactHighlightMatch(
+            chapterIndex = 3,
+            selectedText = "world",
+            selectionBefore = "hello ",
+            selectionAfter = "afterB",
+            selectionLocatorJson = null,
+            highlights = list,
+            hlChapterIndex = { it.ch },
+            hlSelectedText = { it.text },
+            hlLocatorJson = { it.loc },
+            extractBeforeAfter = extractor
+        )
+        assertEquals(null, subset)
+    }
+
     @Test fun textContextAndProgression() {
         val text = "alpha beta gamma delta epsilon"
         val ctx = ReadiumParityLogic.textContext(text, "gamma")

@@ -269,7 +269,13 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(imgNoSelect > proseSelect)
         assertTrue(result.contains("body sup>a"))
         assertTrue(result.contains("""body a[epub\:type*="noteref"]"""))
+        assertTrue(result.contains("""body a[*|type*="noteref"]"""))
         assertTrue(result.contains("padding:6px 7px !important;margin:-6px -7px !important;"))
+        assertTrue(result.contains("selectionchange"))
+        assertTrue(result.contains("OmniTrackSelectionBridge"))
+        assertTrue(result.contains("onSelectionChanging"))
+        assertTrue(result.contains("__otExpanding"))
+        assertFalse(result.contains("payload!==lastSelSent"))
     }
 }
 

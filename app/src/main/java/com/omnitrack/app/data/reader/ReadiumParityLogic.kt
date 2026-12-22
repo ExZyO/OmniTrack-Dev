@@ -115,6 +115,136 @@ object ReadiumParityLogic {
             .thenBy { id(it) }
     )
 
+    /** CSS `rgb(r,g,b)` string from an Android ARGB color int (JVM-safe). */
+    fun cssColorRgb(colorArgb: Int): String {
+        val r = (colorArgb ushr 16) and 0xFF
+        val g = (colorArgb ushr 8) and 0xFF
+        val b = colorArgb and 0xFF
+        return "rgb($r,$g,$b)"
+    }
+
+    /** CSS `rgba(r,g,b,a)` string from an Android ARGB color int (JVM-safe). */
+    fun cssColorRgba(colorArgb: Int, alpha: Double): String {
+        val r = (colorArgb ushr 16) and 0xFF
+        val g = (colorArgb ushr 8) and 0xFF
+        val b = colorArgb and 0xFF
+        val a = "%.3f".format(java.util.Locale.US, alpha.coerceIn(0.0, 1.0))
+            .trimEnd('0').trimEnd('.')
+        return "rgba($r,$g,$b,$a)"
+    }
+
+    /**
+     * Inline SVG data-URI wave pattern tinted to [colorArgb] for real wavy
+     * underlines inside Readium's HTML decoration boxes.
+     */
+    fun wavyUnderlineDataUri(colorArgb: Int): String {
+        val hex = "%02X%02X%02X".format(
+            java.util.Locale.US,
+            (colorArgb ushr 16) and 0xFF,
+            (colorArgb ushr 8) and 0xFF,
+            colorArgb and 0xFF
+        )
+        return "url(\"data:image/svg+xml," +
+            "%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E" +
+            "%3Cpath d='M0 3 Q3 0 6 3 T12 3' fill='none' stroke='%23$hex' stroke-width='1.5' stroke-linecap='round'/%3E" +
+            "%3C/svg%3E\")"
+    }
+
+    /**
+     * Converts a CSS viewport rect (`getBoundingClientRect()` inside `vw x vh`)
+     * into a host-relative anchor point `(xPx, yPx)` positioned at the horizontal
+     * center and top edge of the selection/highlight. Completely bypasses
+     * Readium's `RectF.adjustedToViewport()` bug (#837).
+     */
+    fun cssRectToHostAnchor(
+        left: Double,
+        top: Double,
+        right: Double,
+        bottom: Double,
+        viewportWidth: Double,
+        viewportHeight: Double,
+        hostWidthPx: Float,
+        hostHeightPx: Float
+    ): Pair<Float, Float>? {
+        if (viewportWidth <= 0.0 || viewportHeight <= 0.0 ||
+            hostWidthPx <= 0f || hostHeightPx <= 0f
+        ) return null
+        if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) {
+            return null
+        }
+        val cxCss = ((left + right) * 0.5).coerceIn(0.0, viewportWidth)
+        val anchorYCss = top.coerceIn(0.0, viewportHeight)
+        val xPx = (cxCss / viewportWidth * hostWidthPx).toFloat()
+        val yPx = (anchorYCss / viewportHeight * hostHeightPx).toFloat()
+        return xPx to yPx
+    }
+
+    /**
+     * Winner selector for overlapping highlight hit-test candidates:
+     * shortest span first (innermost nested wins even if outer has a note),
+     * then notes above plain highlights, then newest (highest) id.
+     */
+    data class HighlightHitCandidate(
+        val id: Long,
+        val spanLength: Int,
+        val hasNote: Boolean
+    )
+
+    fun pickSmallestHighlightHit(candidates: List<HighlightHitCandidate>): Long? =
+        candidates.minWithOrNull(
+            compareBy<HighlightHitCandidate> { it.spanLength }
+                .thenByDescending { if (it.hasNote) 1 else 0 }
+                .thenByDescending { it.id }
+        )?.id
+
+    /**
+     * Finds an existing highlight in [chapterIndex] whose exact text and
+     * locator context match a fresh WebView selection, so re-selecting the
+     * identical span updates in place instead of inserting a duplicate.
+     * Subsets or supersets never match and therefore create nested highlights.
+     */
+    fun <T> findExactHighlightMatch(
+        chapterIndex: Int,
+        selectedText: String,
+        selectionBefore: String?,
+        selectionAfter: String?,
+        selectionLocatorJson: String?,
+        highlights: List<T>,
+        hlChapterIndex: (T) -> Int,
+        hlSelectedText: (T) -> String,
+        hlLocatorJson: (T) -> String?,
+        extractBeforeAfter: (String?) -> Pair<String?, String?>
+    ): T? {
+        val normSel = selectedText.trim()
+        if (normSel.isEmpty()) return null
+        val sameText = highlights.filter { hl ->
+            hlChapterIndex(hl) == chapterIndex && hlSelectedText(hl).trim() == normSel
+        }
+        if (sameText.isEmpty()) return null
+        if (!selectionLocatorJson.isNullOrBlank()) {
+            val exactJson = sameText.firstOrNull { hlLocatorJson(it) == selectionLocatorJson }
+            if (exactJson != null) return exactJson
+        }
+        val selBefore = selectionBefore?.takeLast(24)?.trim().orEmpty()
+        val selAfter = selectionAfter?.take(24)?.trim().orEmpty()
+        if (selBefore.isNotEmpty() || selAfter.isNotEmpty()) {
+            val contextMatch = sameText.firstOrNull { hl ->
+                val (hb, ha) = extractBeforeAfter(hlLocatorJson(hl))
+                val normHb = hb?.takeLast(24)?.trim().orEmpty()
+                val normHa = ha?.take(24)?.trim().orEmpty()
+                (normHb.isNotEmpty() || normHa.isNotEmpty()) &&
+                    (selBefore.isEmpty() || normHb.isEmpty() || normHb.endsWith(selBefore.takeLast(12)) || selBefore.endsWith(normHb.takeLast(12))) &&
+                    (selAfter.isEmpty() || normHa.isEmpty() || normHa.startsWith(selAfter.take(12)) || selAfter.startsWith(normHa.take(12)))
+            }
+            if (contextMatch != null) return contextMatch
+        }
+        // Only fall back to bare text match when unambiguous (1 match with no conflicting context).
+        return sameText.singleOrNull { hl ->
+            val (hb, ha) = extractBeforeAfter(hlLocatorJson(hl))
+            (selBefore.isEmpty() || hb.isNullOrBlank()) && (selAfter.isEmpty() || ha.isNullOrBlank())
+        }
+    }
+
     data class TextContext(val before: String, val highlight: String, val after: String)
 
     /**
