@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Readium Reader Parity Pass 1 + 2:**
+  - Scrolling now dismisses selection/note/footnote popups; pull-to-switch chapters only arms at a real top/bottom edge; pinch font-size indicator moved to the bottom; Art tab tap jumps to chapter, hold opens fullscreen; jump-bar wraps around; history shows page/total; bookmark icon only at the exact spot.
+  - Highlights are now tight rounded per-line pills with real underline/strikethrough/wavy styles in your chosen color, exact tap hit-testing (blank gaps open the menu), and noted highlights get a warm yellow cue.
+  - Text selection is instant, the toolbar and note bubble anchor to the selected words, re-selecting the same passage updates the existing highlight, and Select Paragraph expands to the whole paragraph.
 - **Layered Highlight Colors & Brighter Sub-Selection:**
   - Long-pressing inside an existing highlight now selects just the word/phrase under your finger with a noticeably brighter overlay so you can pick a different color or add a note right inside it. Shorter inner highlights and notes now always layer clearly on top of longer highlights.
   - Tapping a highlight still selects its entire passage cleanly (for deleting or recoloring), and tapping a note still opens the note popup with **Select**, **Edit**, and **Delete**.
