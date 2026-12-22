@@ -1,11 +1,15 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -15,7 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -46,6 +53,7 @@ import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.data.repository.MediaRepository
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -596,9 +604,17 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onSelectionCleared = {
                 // Null-locator selections must dismiss too; existing-
                 // highlight selections (tap on decoration) stay until
-                // the toolbar itself dismisses them.
+                // the toolbar itself dismisses them or the user scrolls.
                 if (activeSelection != null &&
                     activeSelection.existingHighlight == null) {
+                    onActiveSelectionChange(null)
+                }
+            },
+            onContentScrolled = {
+                if (activeNotePopup != null) onActiveNotePopupChange(null)
+                if (activeFootnotePopup != null) onActiveFootnotePopupChange(null)
+                if (activeSelection != null) {
+                    readiumController.clearSelection()
                     onActiveSelectionChange(null)
                 }
             },
@@ -624,16 +640,27 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onStopAutoScroll = { onIsAutoScrollingChange(false) },
             modifier = Modifier.fillMaxSize()
         )
-        // Pinch HUD + jump session bar hosted over Readium (native parity).
-        if (pinchHudFontSize != null) {
+        // Pinch-to-zoom live font-size HUD at the bottom (matches native).
+        AnimatedVisibility(
+            visible = pinchHudFontSize != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 48.dp)
+        ) {
             Box(
-                modifier = Modifier.align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xDD1A1A1A))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Font Size $pinchHudFontSize",
-                    color = Color.White
+                    text = "Font Size ${pinchHudFontSize ?: liveReaderSettings.fontSizeSp.roundToInt()}",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -641,8 +668,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
             ReaderJumpNavigatorBar(
                 session = jumpSes,
                 onPrevious = {
-                    val idx = jumpSes.currentIndex - 1
-                    if (idx >= 0) {
+                    val total = jumpSes.totalCount
+                    if (total > 0) {
+                        val idx = if (jumpSes.currentIndex > 0) jumpSes.currentIndex - 1 else total - 1
                         onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
                         jumpSes.targetAt(idx)?.let { t ->
                             readiumJumpToTarget(t, jumpSes.query)
@@ -650,8 +678,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     }
                 },
                 onNext = {
-                    val idx = jumpSes.currentIndex + 1
-                    if (idx < jumpSes.totalCount) {
+                    val total = jumpSes.totalCount
+                    if (total > 0) {
+                        val idx = (jumpSes.currentIndex + 1) % total
                         onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
                         jumpSes.targetAt(idx)?.let { t ->
                             readiumJumpToTarget(t, jumpSes.query)

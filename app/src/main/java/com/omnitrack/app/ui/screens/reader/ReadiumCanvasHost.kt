@@ -203,6 +203,8 @@ class ReadiumReaderController {
         internal set
     @Volatile var selectionActive: Boolean = false
         internal set
+    @Volatile var lastProgrammaticScrollMs: Long = 0L
+        internal set
 
     /** True once a navigator is attached and its first locator has emitted. */
     val isReady: Boolean
@@ -230,6 +232,7 @@ class ReadiumReaderController {
         lastLocator = null
         pendingTarget = null
         landingRequest = null
+        lastProgrammaticScrollMs = 0L
     }
 
     internal fun onLocator(locator: Locator) {
@@ -248,6 +251,7 @@ class ReadiumReaderController {
     }
 
     private fun dispatch(action: (EpubNavigatorFragment, Publication) -> Unit) {
+        lastProgrammaticScrollMs = System.currentTimeMillis()
         val nav = navigator
         val pub = publication
         if (nav != null && pub != null && locatorReady) {
@@ -406,6 +410,7 @@ class ReadiumReaderController {
 
     /** Scroll the visible resource by [px] CSS px; true if at bottom. */
     suspend fun scrollByJs(px: Double): Boolean {
+        lastProgrammaticScrollMs = System.currentTimeMillis()
         val result = evaluateJs(
             "(function(){if(document.readyState==='loading'||!document.body)return 'ok';" +
             "var el=document.scrollingElement||document.documentElement;" +
@@ -417,19 +422,39 @@ class ReadiumReaderController {
 
     suspend fun applyHighlightDecorations(highlights: List<ReaderHighlightEntity>) {
         val nav = navigator ?: return
-        val decorations = highlights.mapNotNull { hl ->
+        // Outer -> inner, plain -> notes on top so smaller nested highlights
+        // and noted highlights paint above larger outer highlights.
+        val ordered = ReadiumParityLogic.sortHighlightsOuterToInnerNotesOnTop(
+            highlights = highlights,
+            hasNoteOrImage = { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() },
+            spanLength = { it.selectedText.length },
+            id = { it.id }
+        )
+        val decorations = ArrayList<Decoration>(ordered.size * 2)
+        ordered.forEach { hl ->
             val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
                 ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
-                ?: synthesizedLocator(hl) ?: return@mapNotNull null
-            // STRIKE/WAVY have no verified 3.1.2 style/template API
-            // (HtmlDecorationTemplate registration unverified), so they
+                ?: synthesizedLocator(hl) ?: return@forEach
+            val hasNote = !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
+            // STRIKE/WAVY have no verified 3.1.2 style/template API yet
+            // (custom HtmlDecorationTemplate comes in Pass 2), so they
             // render as Underline; the stored style is unchanged.
             val style = if (hl.style == "HIGHLIGHT" || hl.style == "SOLID") {
                 Decoration.Style.Highlight(tint = hl.colorArgb)
             } else {
                 Decoration.Style.Underline(tint = hl.colorArgb)
             }
-            Decoration(id = "hl-" + hl.id, locator = locator, style = style)
+            decorations.add(Decoration(id = "hl-" + hl.id, locator = locator, style = style))
+            // Keep a distinct warm yellow underline cue on highlights with a note/photo.
+            if (hasNote) {
+                decorations.add(
+                    Decoration(
+                        id = "hl-note-" + hl.id,
+                        locator = locator,
+                        style = Decoration.Style.Underline(tint = 0xFFF3E68F.toInt())
+                    )
+                )
+            }
         }
         runCatching { nav.applyDecorations(decorations, "omnitrack-highlights") }
     }
@@ -868,12 +893,15 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     var onSwipeNext: (() -> Unit)? = null
     var gesturesBlocked: () -> Boolean = { false }
     var onUserTouchDown: (() -> Unit)? = null
+    var onUserScrolled: (() -> Unit)? = null
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
     var onUserTouchUp: (() -> Unit)? = null
     var onPinchHud: ((Int?) -> Unit)? = null
     @Volatile var lastTapUpFraction: Float = 0.5f
     @Volatile var lastTapUpMs: Long = 0L
+    @Volatile var lastCanvasTouchMs: Long = 0L
+    @Volatile var isTouchingCanvas: Boolean = false
     private var lastChapterGestureMs: Long = 0L
 
     /**
@@ -927,6 +955,9 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             // hardware layers waste GPU memory on offscreen pages.
             // Transparency comes from this background + :root CSS vars.
             view.setBackgroundColor(desiredWebViewBgArgb)
+            // Disable Android's rubber-band overscroll stretch so boundary
+            // pulls pass straight through to pull-to-switch.
+            view.overScrollMode = View.OVER_SCROLL_NEVER
         } else if (isSubclassOf(
                 view, "androidx.viewpager2.widget.ViewPager2")
         ) {
@@ -1037,8 +1068,7 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var pullWebView: WebView? = null
     private var pullDownScrollY: Int = -1
     private var pullScrollMoved: Boolean = false
-    private var pullScrollYTracksDom: Boolean = false
-    private var pullDownProgression: Double = 0.0
+    private var pullScrollNotified: Boolean = false
     private var pullAtChapterStart: Boolean = false
     private var pullAtChapterEnd: Boolean = false
     private var pullTracking: Boolean = false
@@ -1046,6 +1076,16 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                isTouchingCanvas = true
+                lastCanvasTouchMs = System.currentTimeMillis()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isTouchingCanvas = false
+                lastCanvasTouchMs = System.currentTimeMillis()
+            }
+        }
         scaleDetector.onTouchEvent(event)
         trackPull(event)
         return super.dispatchTouchEvent(event)
@@ -1061,21 +1101,17 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                 pullWebView = webView
                 pullDownScrollY = webView?.scrollY ?: -1
                 pullScrollMoved = false
+                pullScrollNotified = false
                 val progression = chapterProgressionSnapshot()
-                pullDownProgression = progression
-                // scrollY is only a trustworthy DOM-scroll proxy once it
-                // is > 2px. At scrollY == 0 Chromium can scroll the DOM
-                // while View.scrollY stays 0, so trusting it near the
-                // top falsely arms a next-chapter pull while the user
-                // is just dragging up to read down the chapter.
-                pullScrollYTracksDom = webView != null && pullDownScrollY > 2
+                // Require real edge confirmation: either JS reported the DOM
+                // scroll container at the edge, or Android confirms no scroll
+                // remains AND progression is already at the chapter boundary.
+                // Never fall back to a "stuck scrollY" guess mid-chapter.
                 if (webView != null) {
-                    val scrollYAtTop = pullScrollYTracksDom && webView.scrollY <= 2
-                    pullAtChapterStart = !webView.canScrollVertically(-1) ||
-                        scrollYAtTop ||
-                        jsAtTopSnapshot()
-                    pullAtChapterEnd = !webView.canScrollVertically(1) ||
-                        jsAtBottomSnapshot()
+                    pullAtChapterStart = jsAtTopSnapshot() ||
+                        (!webView.canScrollVertically(-1) && progression <= 0.02)
+                    pullAtChapterEnd = jsAtBottomSnapshot() ||
+                        (!webView.canScrollVertically(1) && progression >= 0.98)
                 } else {
                     pullAtChapterStart = progression <= 0.002 || jsAtTopSnapshot()
                     pullAtChapterEnd = progression >= 0.998 || jsAtBottomSnapshot()
@@ -1090,18 +1126,24 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pullTracking || pinching || event.pointerCount != 1) return
+                val wv = pullWebView
+                if (wv != null && pullDownScrollY >= 0 &&
+                    kotlin.math.abs(wv.scrollY - pullDownScrollY) > 10
+                ) {
+                    // Page scrolled during this drag: never trigger a chapter switch,
+                    // and dismiss any open selection / note / footnote popup even
+                    // while gesturesBlocked() is true because a selection is active.
+                    pullScrollMoved = true
+                    pullArmed = 0
+                    if (!pullScrollNotified) {
+                        pullScrollNotified = true
+                        onUserScrolled?.invoke()
+                    }
+                }
                 if (gesturesBlocked()) return
                 val dx = event.x - pullDownX
                 val dy = event.y - pullDownY
                 val density = resources.displayMetrics.density
-                val wv = pullWebView
-                if (wv != null && pullDownScrollY >= 0 &&
-                    kotlin.math.abs(wv.scrollY - pullDownScrollY) > 2
-                ) {
-                    // Page scrolled during this drag: never trigger a chapter switch.
-                    pullScrollMoved = true
-                    pullArmed = 0
-                }
                 if (swipeLock == 0) {
                     swipeLock = when {
                         kotlin.math.abs(dx) > 24f * density &&
@@ -1110,22 +1152,15 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                         else -> 0
                     }
                 }
-                // Pull arms past 72dp (diagonal/horizontal rejected), fires on release.
+                // Pull arms past 72dp ONLY when touch-down started at a confirmed
+                // chapter edge (diagonal/horizontal rejected); fires on release.
                 if (pullEnabled() && swipeLock != 1 && !pullScrollMoved &&
                     kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
                 ) {
                     val thresholdPx = 72f * density
-                    val stuckAtEdge = wv != null && pullScrollYTracksDom &&
-                        kotlin.math.abs(wv.scrollY - pullDownScrollY) <= 2
-                    val canPullPrev = pullAtChapterStart || (stuckAtEdge && dy > thresholdPx)
-                    // Stuck-scrollY next-pulls additionally require being
-                    // meaningfully into the chapter: near the top a stuck
-                    // scrollY means DOM scrolling, not the chapter end.
-                    val canPullNext = pullAtChapterEnd ||
-                        (stuckAtEdge && pullDownProgression > 0.05 && dy < -thresholdPx)
                     val armed = when {
-                        canPullPrev && dy > thresholdPx -> -1
-                        canPullNext && dy < -thresholdPx -> 1
+                        pullAtChapterStart && dy > thresholdPx -> -1
+                        pullAtChapterEnd && dy < -thresholdPx -> 1
                         else -> 0
                     }
                     if (armed != 0 && pullArmed == 0) {
@@ -1258,6 +1293,7 @@ fun ReadiumCanvasHost(
     onFootnoteHref: (href: String, label: String) -> Unit = { _, _ -> },
     onSelectionText: (text: String, locatorJson: String?) -> Unit = { _, _ -> },
     onSelectionCleared: () -> Unit = {},
+    onContentScrolled: () -> Unit = {},
     onPinchHud: (Int?) -> Unit = {},
     onChapterGesture: (targetIndex: Int, toBottom: Boolean) -> Unit = { _, _ -> },
     gesturesBlocked: () -> Boolean = { false },
@@ -1296,6 +1332,7 @@ fun ReadiumCanvasHost(
     val onFootnoteState = rememberUpdatedState(onFootnoteHref)
     val onSelectionTextState = rememberUpdatedState(onSelectionText)
     val onSelectionClearedState = rememberUpdatedState(onSelectionCleared)
+    val onContentScrolledState = rememberUpdatedState(onContentScrolled)
     val onHighlightTapState = rememberUpdatedState(onHighlightTap)
     val highlightsState = rememberUpdatedState(highlights)
     val gesturesBlockedState = rememberUpdatedState(gesturesBlocked)
@@ -1673,7 +1710,9 @@ fun ReadiumCanvasHost(
                                 .OnActivatedEvent
                         ): Boolean {
                             val id = event.decoration.id
-                                .removePrefix("hl-").toLongOrNull()
+                                .removePrefix("hl-note-")
+                                .removePrefix("hl-")
+                                .toLongOrNull()
                             val hl = highlightsState.value
                                 .firstOrNull { it.id == id } ?: return false
                             onHighlightTapState.value(hl)
@@ -1701,14 +1740,49 @@ fun ReadiumCanvasHost(
     // target (bug #843 guard lives in the controller).
     LaunchedEffect(navigatorState) {
         val nav = navigatorState ?: return@LaunchedEffect
+        var lastScrollProg = Double.NaN
+        var lastChapterHref = ""
+        var lastProgrammaticNavMs = System.currentTimeMillis()
         nav.currentLocator.collect { locator ->
             locatorEmissions++
+            val wasFirst = !hasFirstLocator
             hasFirstLocator = true
             gestureFrameRef?.syncChildViews()
             scrollEdgeRefreshTick++
             controller.onLocator(locator)
             val total = (locator.locations.totalProgression ?: 0.0).coerceIn(0.0, 1.0)
             val withinChapter = (locator.locations.progression ?: 0.0).coerceIn(0.0, 1.0)
+            val hrefStr = locator.href.toString()
+            val nowMs = System.currentTimeMillis()
+            val chapterChanged = hrefStr != lastChapterHref
+            if (chapterChanged) {
+                // Drop outgoing chapter's cached edge flags immediately so a
+                // quick pull on the new chapter never reuses stale boundaries.
+                refs.jsAtTop = false
+                refs.jsAtBottom = false
+            }
+            if (controller.landingRequest != null || wasFirst || chapterChanged) {
+                lastProgrammaticNavMs = nowMs
+            } else {
+                val frame = gestureFrameRef
+                val userRecentlyTouchedCanvas = frame != null &&
+                    (frame.isTouchingCanvas || (nowMs - frame.lastCanvasTouchMs) < 1500L)
+                val notProgrammatic =
+                    (nowMs - lastProgrammaticNavMs) > 350L &&
+                    (nowMs - controller.lastProgrammaticScrollMs) > 500L
+                if (!lastScrollProg.isNaN() &&
+                    kotlin.math.abs(withinChapter - lastScrollProg) > 0.002 &&
+                    notProgrammatic &&
+                    userRecentlyTouchedCanvas
+                ) {
+                    // Catches DOM-only user scrolls / flings while ignoring
+                    // Chromium PopupWindow handle-drag auto-scroll and
+                    // same-chapter programmatic jumps / TTS / auto-scroll.
+                    onContentScrolledState.value()
+                }
+            }
+            lastScrollProg = withinChapter
+            lastChapterHref = hrefStr
             refs.chapterProgression = withinChapter
             progression = total.toFloat()
             chapterProgression = withinChapter.toFloat()
@@ -1731,13 +1805,13 @@ fun ReadiumCanvasHost(
 
     LaunchedEffect(navigatorState, hasFirstLocator, scrollEdgeRefreshTick) {
         if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
-        delay(120L)
+        delay(40L)
         refreshJsScrollEdges(controller, refs)
-        // Second check ~480ms after the triggering touch-up/locator:
-        // fast flings are still moving at 120ms, so jsAtTop/jsAtBottom
-        // only settle reliably once momentum has died down. A newer
-        // tick cancels and restarts this effect.
-        delay(360L)
+        // Follow-up checks after fast flings settle: newer ticks cancel
+        // and restart this effect automatically.
+        delay(140L)
+        refreshJsScrollEdges(controller, refs)
+        delay(220L)
         refreshJsScrollEdges(controller, refs)
     }
 
@@ -1819,6 +1893,7 @@ fun ReadiumCanvasHost(
             if (controller.landingRequest?.id == request.id) {
                 controller.cancelLanding()
             }
+            refreshJsScrollEdges(controller, refs)
             handledId = request.id
         }
     }
@@ -2121,6 +2196,9 @@ fun ReadiumCanvasHost(
                         wrapper.onUserTouchDown = {
                             controller.cancelLanding()
                             dismissCover()
+                        }
+                        wrapper.onUserScrolled = {
+                            onContentScrolledState.value()
                         }
                         wrapper.onUserTouchUp = {
                             scrollEdgeRefreshTick++

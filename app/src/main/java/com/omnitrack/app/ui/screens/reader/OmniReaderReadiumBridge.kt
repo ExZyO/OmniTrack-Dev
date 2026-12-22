@@ -118,7 +118,8 @@ internal class OmniReaderReadiumState(
     fun recordPositionInHistory(
         currentHistory: List<ReaderPositionJumpPoint>,
         session: EpubBookSession?,
-        currentChapter: ParsedChapterContent?
+        currentChapter: ParsedChapterContent?,
+        totalWords: Int = 0
     ): List<ReaderPositionJumpPoint> {
         val currentJson = controller.currentLocatorJson() ?: locatorJson
         val top = currentHistory.firstOrNull()
@@ -135,7 +136,11 @@ internal class OmniReaderReadiumState(
                 currentChapter?.blocks?.size ?: 0
             ),
             scrollOffsetPx = 0,
-            pageRatioLabel = "${(progression * 100).roundToInt()}%",
+            pageRatioLabel = ReadiumParityLogic.formatPageRatio(
+                progression,
+                totalWords,
+                session?.chapters?.size ?: 1
+            ),
             snippet = controller.currentLocatorText() ?: title,
             locatorJson = currentJson
         )

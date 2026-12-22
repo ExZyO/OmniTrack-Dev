@@ -64,11 +64,14 @@ object ReadiumParityLogic {
 
     /**
      * Tight bookmark match (native: same chapter+block, offset <=60px).
-     * Readium: same resource href and chapter progression within 0.003
-     * (~a screenful in a long chapter, far tighter than the old ±1% of
-     * the whole book). Null progression on either side never matches
+     * Readium: same resource href and chapter progression within 0.0005
+     * so scrolling even slightly hides the corner bookmark immediately
+     * and re-tapping adds a bookmark at the new exact spot instead of
+     * removing a nearby one. Null progression on either side never matches
      * unless the serialized locators are identical.
      */
+    const val BOOKMARK_MATCH_TOLERANCE = 0.0005
+
     fun bookmarkMatches(
         bookmarkHref: String?,
         bookmarkChapterProgression: Double?,
@@ -84,8 +87,33 @@ object ReadiumParityLogic {
         if (!hrefsMatch(bookmarkHref, currentHref)) return false
         val bp = bookmarkChapterProgression ?: return false
         val cp = currentChapterProgression ?: return false
-        return abs(bp - cp) <= 0.003
+        return abs(bp - cp) <= BOOKMARK_MATCH_TOLERANCE
     }
+
+    /** Formats a reading position as `currentPage/totalPages` matching native history. */
+    fun formatPageRatio(progression: Float, totalWords: Int, chapterCount: Int): String {
+        val effectiveWords = if (totalWords > 0) totalWords else chapterCount.coerceAtLeast(1) * 250
+        val totalPages = kotlin.math.max(1, (effectiveWords / 250.0).let { kotlin.math.round(it).toInt() })
+        val currentPage = kotlin.math.round(totalPages * progression.coerceIn(0f, 1f)).toInt()
+            .coerceIn(1, totalPages)
+        return "$currentPage/$totalPages"
+    }
+
+    /**
+     * Pure ordering key for highlight decorations: plain highlights first
+     * (notes paint on top), and within each group longest first (outer -> inner)
+     * so smaller nested highlights paint above larger outer highlights.
+     */
+    fun <T> sortHighlightsOuterToInnerNotesOnTop(
+        highlights: List<T>,
+        hasNoteOrImage: (T) -> Boolean,
+        spanLength: (T) -> Int,
+        id: (T) -> Long
+    ): List<T> = highlights.sortedWith(
+        compareBy<T> { if (hasNoteOrImage(it)) 1 else 0 }
+            .thenByDescending { spanLength(it) }
+            .thenBy { id(it) }
+    )
 
     data class TextContext(val before: String, val highlight: String, val after: String)
 

@@ -22,7 +22,9 @@ class ReadiumParityLogicTest {
 
     @Test fun bookmarkTightMatch() {
         assertTrue(ReadiumParityLogic.bookmarkMatches(
-            "OEBPS/ch1.xhtml", 0.500, null, "ch1.xhtml", 0.502, null))
+            "OEBPS/ch1.xhtml", 0.5000, null, "ch1.xhtml", 0.5004, null))
+        assertFalse(ReadiumParityLogic.bookmarkMatches(
+            "OEBPS/ch1.xhtml", 0.5000, null, "ch1.xhtml", 0.5020, null))
         assertFalse(ReadiumParityLogic.bookmarkMatches(
             "OEBPS/ch1.xhtml", 0.500, null, "ch1.xhtml", 0.520, null))
         assertFalse(ReadiumParityLogic.bookmarkMatches(
@@ -31,6 +33,29 @@ class ReadiumParityLogicTest {
             null, null, null, "ch1.xhtml", 0.5, null))
         assertTrue(ReadiumParityLogic.bookmarkMatches(
             null, null, "{\"a\":1}", null, null, "{\"a\":1}"))
+    }
+
+    @Test fun pageRatioFormatting() {
+        assertEquals("1/10", ReadiumParityLogic.formatPageRatio(0f, 2500, 5))
+        assertEquals("5/10", ReadiumParityLogic.formatPageRatio(0.5f, 2500, 5))
+        assertEquals("10/10", ReadiumParityLogic.formatPageRatio(1f, 2500, 5))
+        assertEquals("1/1", ReadiumParityLogic.formatPageRatio(0f, 0, 1))
+    }
+
+    @Test fun decorationSortOuterToInnerNotesOnTop() {
+        data class Item(val id: Long, val len: Int, val note: Boolean)
+        val sorted = ReadiumParityLogic.sortHighlightsOuterToInnerNotesOnTop(
+            highlights = listOf(
+                Item(1, 10, false),
+                Item(2, 50, false),
+                Item(3, 8, true),
+                Item(4, 30, true)
+            ),
+            hasNoteOrImage = { it.note },
+            spanLength = { it.len },
+            id = { it.id }
+        )
+        assertEquals(listOf(2L, 1L, 4L, 3L), sorted.map { it.id })
     }
 
     @Test fun textContextAndProgression() {

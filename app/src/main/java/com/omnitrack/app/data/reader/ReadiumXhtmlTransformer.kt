@@ -326,6 +326,19 @@ object ReadiumXhtmlTransformer {
             "SANS" -> css.append("body,body p,body li,body div,body span{font-family:sans-serif !important;}")
             "MONOSPACE", "MONO" -> css.append("body,body p,body li,body div,body span{font-family:monospace !important;}")
         }
+        // Force selectable text in prose/cards/headings while keeping
+        // images/SVGs un-selectable for long-press fullscreen viewing.
+        css.append("body p,body li,body blockquote,body div,body span,body td,body th,")
+            .append("body h1,body h2,body h3,body h4,body h5,body h6{")
+            .append("-webkit-user-select:text !important;user-select:text !important;}")
+        // Generous invisible tap padding on tiny footnote markers (*, 1, 2)
+        // without shifting surrounding inline text layout.
+        css.append("body a[class*=\"noteref\"],body a[class*=\"footnote\"],")
+            .append("body a[type*=\"noteref\"],body a[epub\\:type*=\"noteref\"],body sup>a,")
+            .append("body a[href*=\"#fn\"],body a[href*=\"#note\"],")
+            .append("body a[href*=\"#endnote\"],body a[href*=\"#foot\"]{")
+            .append("padding:6px 7px !important;margin:-6px -7px !important;")
+            .append("position:relative !important;z-index:2 !important;}")
         // Image long-press viewer must not trigger selection/callout.
         css.append("body img,body svg{-webkit-touch-callout:none !important;")
             .append("-webkit-user-select:none !important;user-select:none !important;}")

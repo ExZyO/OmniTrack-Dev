@@ -259,5 +259,17 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("body a{color:#6cb2f5"))
         assertTrue(result.contains("body h1 a"))
     }
+
+    @Test
+    fun selectionAndFootnoteHitboxCss_injectedWithImageSelectDisabled() {
+        val result = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
+        val proseSelect = result.indexOf("user-select:text !important;")
+        val imgNoSelect = result.indexOf("user-select:none !important;")
+        assertTrue(proseSelect > 0)
+        assertTrue(imgNoSelect > proseSelect)
+        assertTrue(result.contains("body sup>a"))
+        assertTrue(result.contains("""body a[epub\:type*="noteref"]"""))
+        assertTrue(result.contains("padding:6px 7px !important;margin:-6px -7px !important;"))
+    }
 }
 

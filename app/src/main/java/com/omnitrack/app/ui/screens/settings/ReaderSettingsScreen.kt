@@ -301,7 +301,7 @@ fun ReaderSettingsScreen(
             )
             ReaderSettingsToggleRow(
                 title = "Reader Engine: Readium (Beta)",
-                subtitle = "Off = Native reader (default). On = Readium WebView engine with publisher formatting; highlights/TTS/replace rules not wired yet",
+                subtitle = "Off = Native reader (default). On = Readium engine with publisher formatting, highlights, notes, bookmarks, search jumps, replace rules, and Read Aloud",
                 checked = live.useReadiumBetaEngine,
                 onToggle = { commit(live.copy(useReadiumBetaEngine = it)) }
             )

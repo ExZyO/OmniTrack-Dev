@@ -872,7 +872,6 @@ fun ReaderNavigationScreen(
                             ) {
                                 itemsIndexed(displayIllus, key = { _, pair -> "${pair.first}_${pair.second.filePath}" }) { _, (origIdx, illus) ->
                                     val isSelected = origIdx in selectedArtIndices
-                                    var showTileMenu by remember { mutableStateOf(false) }
 
                                     val loadState by produceState<Pair<Boolean, String?>>(
                                         initialValue = File(illus.filePath).let { f ->
@@ -905,7 +904,7 @@ fun ReaderNavigationScreen(
                                                     if (isArtSelectionMode) {
                                                         selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
                                                     } else {
-                                                        onOpenIllustration(origIdx)
+                                                        onJumpToIllustrationChapter(illus.chapterIndex)
                                                     }
                                                 },
                                                 onLongClick = {
@@ -913,7 +912,7 @@ fun ReaderNavigationScreen(
                                                     if (isArtSelectionMode) {
                                                         selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
                                                     } else {
-                                                        showTileMenu = true
+                                                        onOpenIllustration(origIdx)
                                                     }
                                                 }
                                             )
@@ -949,39 +948,6 @@ fun ReaderNavigationScreen(
                                                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                                                 }
                                             }
-                                        }
-
-                                        DropdownMenu(
-                                            expanded = showTileMenu,
-                                            onDismissRequest = { showTileMenu = false },
-                                            containerColor = Color(0xFF1A1A1A)
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Jump to this page in book", color = Color.White) },
-                                                onClick = {
-                                                    showTileMenu = false
-                                                    onJumpToIllustrationChapter(illus.chapterIndex)
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Save image", color = Color.White) },
-                                                onClick = {
-                                                    showTileMenu = false
-                                                    scope.launch {
-                                                        if (onEnsureIllustrationFile != null) onEnsureIllustrationFile(illus)
-                                                        val ok = ReaderImageExporter.saveSingleIllustration(
-                                                            context = context,
-                                                            bookTitle = bookTitle,
-                                                            illustration = illus
-                                                        ).isSuccess
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (ok) "Image saved to Gallery" else "Failed to save image",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                }
-                                            )
                                         }
                                     }
                                 }

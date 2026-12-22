@@ -273,7 +273,12 @@ fun OmniReaderScreen(
 
     fun recordCurrentPositionInHistory() {
         positionHistory = if (readiumEnabled) {
-            readiumState.recordPositionInHistory(positionHistory, session, currentChapter)
+            readiumState.recordPositionInHistory(
+                positionHistory,
+                session,
+                currentChapter,
+                totalWords = bookIndex?.totalWords ?: 0
+            )
         } else {
             recordNativePositionInHistory(
                 positionHistory, session, currentChapter,
