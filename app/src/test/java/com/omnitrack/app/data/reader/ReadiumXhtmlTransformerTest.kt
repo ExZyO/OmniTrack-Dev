@@ -28,8 +28,8 @@ class ReadiumXhtmlTransformerTest {
         paragraphIndent = paragraphIndent,
         darkTheme = darkTheme,
         scrollMode = scrollMode,
-        bgColorHex = "#121212",
-        textColorHex = "#E8E8E8"
+        bgColorHex = if (darkTheme) "#121212" else "#FFFFFF",
+        textColorHex = if (darkTheme) "#E8E8E8" else "#111111"
     )
 
     private fun doc(body: String, head: String = "<title>foo title</title>") =
@@ -50,14 +50,31 @@ class ReadiumXhtmlTransformerTest {
         // Text nodes replaced.
         assertTrue(result.contains(">bar and bar</p>"))
         assertTrue(result.contains(">bar link</a>"))
-        // Attributes, title, script, style, comment and CDATA untouched.
+        // Attributes, title, style, comment and CDATA untouched; publisher script stripped.
         assertTrue(result.contains("""title="foo""""))
         assertTrue(result.contains("""href="foo.xhtml""""))
         assertTrue(result.contains("<title>foo title</title>"))
-        assertTrue(result.contains("""var foo = "foo";"""))
+        assertFalse(result.contains("""var foo = "foo";"""))
         assertTrue(result.contains(".foo{color:red}"))
         assertTrue(result.contains("<!-- foo comment -->"))
         assertTrue(result.contains("<![CDATA[foo cdata]]>"))
+    }
+
+    @Test
+    fun publisherScripts_strippedWhileOmniTrackScriptPreserved() {
+        val input = doc(
+            body = """<p>hello</p><script>if (a > b) { alert("bad"); }</script>""" +
+                """<!-- <script>commented</script> -->""",
+            head = """<title>t</title><script type="text/javascript" src="../js/kobo.js"></script>""" +
+                """<SCRIPT src="../js/self.js"/>"""
+        )
+        val result = ReadiumXhtmlTransformer.transformXhtml(input, config())
+        assertFalse(result.contains("kobo.js"))
+        assertFalse(result.contains("self.js"))
+        assertFalse(result.contains("""alert("bad")"""))
+        assertTrue(result.contains("<!-- <script>commented</script> -->"))
+        assertTrue(result.contains("https://omnitrack.local/img?href="))
+        assertTrue(result.contains("https://omnitrack.local/footnote?href="))
     }
 
     @Test
@@ -123,7 +140,6 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(dark.contains("body h1"))
         assertTrue(dark.contains("body h6{color:#E8E8E8"))
         assertTrue(dark.contains("body a{color:#6cb2f5"))
-        // Heading links keep text colour, emitted after the body a rule.
         val headingLinks = "body h1 a,body h2 a,body h3 a,body h4 a{color:#E8E8E8 !important;}"
         assertTrue(dark.contains(headingLinks))
         assertTrue(dark.indexOf(headingLinks) > dark.indexOf("body a{color:#6cb2f5"))
@@ -133,7 +149,29 @@ class ReadiumXhtmlTransformerTest {
         )
         assertFalse(light.contains("background:#121212"))
         assertFalse(light.contains("#6cb2f5"))
-        assertFalse(light.contains("body h1 a"))
+        assertTrue(light.contains("background:#FFFFFF"))
+        assertTrue(light.contains("body a{color:#0645ad"))
+    }
+
+    @Test
+    fun opaqueCss_forcesPageBackgroundAndTextInBothThemes() {
+        val light = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p class=\"copyright\">x</p>"),
+            config(darkTheme = false)
+        )
+        assertTrue(light.contains("--USER__backgroundColor:#FFFFFF"))
+        assertTrue(light.contains("--USER__textColor:#111111"))
+        assertTrue(light.contains("background-color:#FFFFFF"))
+        assertTrue(light.contains("color:#111111"))
+
+        val dark = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p class=\"copyright\">x</p>"),
+            config(darkTheme = true)
+        )
+        assertTrue(dark.contains("--USER__backgroundColor:#121212"))
+        assertTrue(dark.contains("--USER__textColor:#E8E8E8"))
+        assertTrue(dark.contains("background-color:#121212"))
+        assertTrue(dark.contains("color:#E8E8E8"))
     }
 
     @Test
@@ -145,7 +183,6 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("fish &amp; chips&nbsp;"))
         assertTrue(result.contains("&#160;dash&#x2014;"))
         assertFalse(result.contains("&amp;amp;"))
-        // Markup introduced by a replacement is escaped, not injected.
         assertTrue(result.contains("a &amp; b &lt;c>"))
     }
 
@@ -158,7 +195,6 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("Tom &amp; Jerry"))
         assertTrue(result.contains("3 &lt; 5"))
         assertTrue(result.endsWith("</body></html>"))
-        // Script still lands inside the repaired body.
         assertTrue(result.indexOf("<script") < result.indexOf("</body>"))
     }
 
@@ -173,7 +209,6 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("text-indent:1.2em"))
         assertTrue(result.contains(":not([class*=\"center\"])"))
         assertTrue(result.contains(":not(:first-of-type)"))
-        // Paragraph spacing must not stretch TOC/nav list items.
         assertTrue(result.contains(
             "body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:"))
 
@@ -203,14 +238,10 @@ class ReadiumXhtmlTransformerTest {
     @Test
     fun imageHoldScript_tapFallsThroughHoldOpensViewer() {
         val result = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
-        // Long-press (~450ms) opens viewer; tap has no preventDefault on
-        // the image path so it falls through to overlay toggle.
         assertTrue(result.contains("450"))
         assertTrue(result.contains("touchstart"))
         assertTrue(result.contains("omnitrack.local/footnote"))
         assertTrue(result.contains("-webkit-touch-callout:none"))
-        // Pinch over an illustration must not trigger the viewer, and
-        // SVG <image> (naturalWidth 0) falls back to rendered size.
         assertTrue(result.contains("e.touches.length>1"))
         assertTrue(result.contains("getBoundingClientRect"))
     }
@@ -219,17 +250,14 @@ class ReadiumXhtmlTransformerTest {
     fun cinematicCss_overridesReadiumCssVariables() {
         val result = ReadiumXhtmlTransformer.transformXhtml(
             doc("<p>x</p>"),
-            config().copy(transparentBackground = true)
+            config(darkTheme = true).copy(transparentBackground = true)
         )
         assertTrue(result.contains("--RS__backgroundColor:transparent"))
         assertTrue(result.contains("--USER__backgroundColor:transparent"))
+        assertTrue(result.contains("--USER__textColor:#E8E8E8"))
         assertTrue(result.contains("background-color:transparent"))
-        // Dark cinematic keeps dark link styling (not default dark blue).
-        val dark = ReadiumXhtmlTransformer.transformXhtml(
-            doc("<p>x</p>"),
-            config(darkTheme = true).copy(transparentBackground = true)
-        )
-        assertTrue(dark.contains("body a{color:#6cb2f5"))
-        assertTrue(dark.contains("body h1 a"))
+        assertTrue(result.contains("body a{color:#6cb2f5"))
+        assertTrue(result.contains("body h1 a"))
     }
 }
+

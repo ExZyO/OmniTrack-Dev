@@ -45,6 +45,8 @@ object ReadiumXhtmlTransformer {
 
     private val HEX_COLOR = Regex("""#[0-9A-Fa-f]{3,8}""")
 
+    private val SCRIPT_CLOSE = Regex("""</script\b[^>]*>""", RegexOption.IGNORE_CASE)
+
     /**
      * Transforms one XHTML document. Idempotent: a document already carrying
      * [MARKER] is returned unchanged, so a double-wrapped container (or a
@@ -65,11 +67,72 @@ object ReadiumXhtmlTransformer {
             }
         }
 
-        var result = rewriteTextSegments(cleaned, config.replaceRules)
+        // Remove publisher <script> tags (e.g. broken kobo.js refs) before
+        // prose rewrite and before OmniTrack's own script is injected.
+        var result = stripPublisherScripts(cleaned)
+        result = rewriteTextSegments(result, config.replaceRules)
         result = injectStyle(result, config)
         result = repairClosures(result)
         result = injectScript(result)
         return result
+    }
+
+    /**
+     * Removes publisher `<script>...</script>` and self-closing `<script .../>`
+     * tags while keeping comments, CDATA, PIs, and DOCTYPEs verbatim.
+     */
+    private fun stripPublisherScripts(xhtml: String): String {
+        if (!xhtml.contains("script", ignoreCase = true)) return xhtml
+        val out = StringBuilder(xhtml.length)
+        var i = 0
+        while (i < xhtml.length) {
+            val lt = xhtml.indexOf('<', i)
+            if (lt < 0) {
+                out.append(xhtml, i, xhtml.length)
+                break
+            }
+            if (lt > i) {
+                out.append(xhtml, i, lt)
+            }
+
+            // Comment / CDATA / DOCTYPE / PI: copy verbatim.
+            val verbatimEnd = when {
+                xhtml.startsWith("<!--", lt) ->
+                    xhtml.indexOf("-->", lt + 4).let { if (it < 0) xhtml.length else it + 3 }
+                xhtml.startsWith("<![CDATA[", lt) ->
+                    xhtml.indexOf("]]>", lt + 9).let { if (it < 0) xhtml.length else it + 3 }
+                xhtml.startsWith("<?", lt) ->
+                    xhtml.indexOf("?>", lt + 2).let { if (it < 0) xhtml.length else it + 2 }
+                xhtml.startsWith("<!", lt) -> doctypeEnd(xhtml, lt)
+                else -> -1
+            }
+            if (verbatimEnd >= 0) {
+                out.append(xhtml, lt, verbatimEnd)
+                i = verbatimEnd
+                continue
+            }
+
+            val tagEnd = tagEnd(xhtml, lt)
+            if (tagEnd < 0) {
+                out.append('<')
+                i = lt + 1
+                continue
+            }
+            val tag = xhtml.substring(lt, tagEnd)
+            val name = tagName(tag)
+            if (name == "script" && !tag.startsWith("</")) {
+                if (tag.trimEnd().endsWith("/>")) {
+                    i = tagEnd
+                } else {
+                    val closeMatch = SCRIPT_CLOSE.find(xhtml, tagEnd)
+                    i = closeMatch?.let { it.range.last + 1 } ?: xhtml.length
+                }
+                continue
+            }
+            out.append(tag)
+            i = tagEnd
+        }
+        return out.toString()
     }
 
     /**
@@ -78,14 +141,6 @@ object ReadiumXhtmlTransformer {
      * script/style content pass through untouched; <title> text is repaired
      * for bare `&` but not rule-replaced (rules target book prose, and a
      * rewritten title would desync from TOC/metadata).
-     *
-     * Escaping policy: rules run on the raw segment first (so a rule can
-     * match `Tom & Jerry` or `&amp;` as written), then bare `&` is escaped
-     * to `&amp;` and any `<` is escaped to `&lt;` — a `<` can only be
-     * present post-replacement, since the scanner splits on tag starts, so
-     * it was introduced by a replacement and must not become markup.
-     * A literal `>` is valid XML text and is left alone, except the `]]>`
-     * sequence which is escaped to `]]&gt;`.
      */
     private fun rewriteTextSegments(
         xhtml: String,
@@ -233,12 +288,6 @@ object ReadiumXhtmlTransformer {
             "%.2f".format(java.util.Locale.US, lineHeight).trimEnd('0').trimEnd('.')
         }
         val align = if (config.textJustified) "justify" else "left"
-        // Prose paragraphs only: keep publisher centering/titles/captions,
-        // and leave front/back matter (copyright, TOC, dedication, credits,
-        // right-aligned lines) and explicitly unindented paragraphs alone.
-        // Substring matches are intentional: "dedicat" covers
-        // dedication/dedicatory, "credit" covers credits, "right" covers
-        // right-aligned classes (and copyright again, harmlessly).
         val proseP = "body p:not([class*=\"center\"]):not([class*=\"title\"])" +
             ":not([class*=\"heading\"]):not([class*=\"caption\"]):not([align=\"center\"])" +
             ":not([class*=\"copyright\"]):not([class*=\"toc\"])" +
@@ -251,15 +300,9 @@ object ReadiumXhtmlTransformer {
             .append(" !important;}")
         css.append(proseP).append("{text-align:").append(align).append(" !important;}")
         if (config.paragraphIndent) {
-            // :first-of-type approximates "first paragraph after a heading /
-            // scene break" within its parent, which stays unindented.
             css.append(proseP).append(":not(:first-of-type){text-indent:1.2em !important;}")
         }
         if (config.scrollMode) {
-            // Cap full-page illustrations to the viewport in scroll mode.
-            // No forced width:auto — that would blow up small inline
-            // ornaments scaled down by publisher CSS/attributes; max-height
-            // + max-width + object-fit only shrink oversized images.
             css.append("body img{max-width:100% !important;height:auto;}")
             css.append(
                 "body figure img,body .image_full img,body div>img,body p>img" +
@@ -267,14 +310,11 @@ object ReadiumXhtmlTransformer {
             )
             css.append("body svg{max-width:100%;max-height:92vh;}")
         }
-        // Paragraph spacing (native paragraphSpacingDp, previously unwired).
         val spacingEm = ReadiumParityLogic.paragraphSpacingEm(
             config.paragraphSpacingDp, config.fontSizeSp
         )
         val spacingText = "%.3f".format(java.util.Locale.US, spacingEm)
             .trimEnd('0').trimEnd('.')
-        // TOC/nav list items keep publisher spacing (tight 6pt in
-        // commercial EPUBs); only prose lists get paragraph spacing.
         css.append(proseP)
             .append(",body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:")
             .append(spacingText).append("em !important;}")
@@ -291,39 +331,40 @@ object ReadiumXhtmlTransformer {
             .append("-webkit-user-select:none !important;user-select:none !important;}")
         if (config.transparentBackground) {
             val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#E8E8E8"
-            // Override ReadiumCSS variables too: :root[style*=--USER__...]
-            // outranks a plain html,body rule, and ReadiumColor(0) would
-            // serialize as opaque #000000 (host passes null instead).
             css.append(":root,html,body{--RS__backgroundColor:transparent !important;")
                 .append("--USER__backgroundColor:transparent !important;")
+                .append("--RS__textColor:").append(text).append(" !important;")
+                .append("--USER__textColor:").append(text).append(" !important;")
                 .append("background:transparent !important;")
                 .append("background-color:transparent !important;color:")
                 .append(text).append(" !important;}")
             css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
                 .append(text).append(" !important;}")
             if (config.darkTheme) {
-                // Dark cinematic: same link styling as opaque dark,
-                // else TOC links are default dark blue on dark scrim.
                 css.append("body a{color:#6cb2f5 !important;}")
                 css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
                     .append(text).append(" !important;}")
             }
-        }
-        if (config.darkTheme && !config.transparentBackground) {
-            val bg = config.bgColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#121212"
-            val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#E8E8E8"
-            // Compromise: force page + headings + links, let body color
-            // inherit into prose. Forcing p/div/li color would kill
-            // publisher accent spans; not forcing headings leaves
-            // dark-on-black "Contents" headings unreadable.
-            css.append("html,body{background:").append(bg)
+        } else {
+            val bg = config.bgColorHex.takeIf { HEX_COLOR.matches(it) }
+                ?: if (config.darkTheme) "#121212" else "#FFFFFF"
+            val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) }
+                ?: if (config.darkTheme) "#E8E8E8" else "#111111"
+            // Force ReadiumCSS variables + root/html/body in BOTH opaque
+            // themes so a freshly inflated WebView never pairs Chromium's
+            // default white canvas with light user text (white-on-white).
+            css.append(":root,html,body{--RS__backgroundColor:").append(bg)
+                .append(" !important;--USER__backgroundColor:").append(bg)
+                .append(" !important;--RS__textColor:").append(text)
+                .append(" !important;--USER__textColor:").append(text)
+                .append(" !important;background:").append(bg)
+                .append(" !important;background-color:").append(bg)
                 .append(" !important;color:").append(text).append(" !important;}")
             css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
                 .append(text).append(" !important;}")
-            css.append("body a{color:#6cb2f5 !important;}")
-            // Heading links (e.g. TOC/chapter-title anchors) keep the text
-            // colour instead of link blue; after the body a rule so it wins
-            // at equal-or-higher specificity.
+            css.append("body a{color:")
+                .append(if (config.darkTheme) "#6cb2f5" else "#0645ad")
+                .append(" !important;}")
             css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
                 .append(text).append(" !important;}")
         }
@@ -333,14 +374,6 @@ object ReadiumXhtmlTransformer {
     // --------------------------------------------------------------- script
 
     private fun injectScript(xhtml: String): String {
-        // Native parity: image TAP toggles the overlay (falls through, no
-        // preventDefault), image LONG-PRESS (~450ms, cancelled by move)
-        // opens the viewer via omnitrack.local/img. Footnote/noteref and
-        // fragment footnote links go to omnitrack.local/footnote so the
-        // host can show the native popover instead of jumping.
-        // Note: replace rules are applied per text segment above, so a
-        // phrase split across inline tags (<em>/<span>) cannot match;
-        // a JS DOM walk was judged too risky for layout/selection.
         val script = "<script type=\"text/javascript\">//<![CDATA[\n" +
             "(function(){" +
             "var timer=null,held=false,sx=0,sy=0;" +
@@ -419,3 +452,4 @@ object ReadiumXhtmlTransformer {
         return result
     }
 }
+

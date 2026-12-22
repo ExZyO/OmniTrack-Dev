@@ -1,0 +1,1087 @@
+package com.omnitrack.app.ui.screens.reader
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.CompiledReplaceRule
+import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.data.reader.EpubBookIndex
+import com.omnitrack.app.data.reader.EpubBookSession
+import com.omnitrack.app.data.reader.EpubIllustration
+import com.omnitrack.app.data.reader.EpubLinkTarget
+import com.omnitrack.app.data.reader.EpubTocNode
+import com.omnitrack.app.data.reader.ParsedChapterContent
+import com.omnitrack.app.data.reader.ReaderAnnotationLocator
+import com.omnitrack.app.data.reader.ReadiumParityLogic
+import com.omnitrack.app.data.reader.tts.ReaderTtsController
+import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
+import com.omnitrack.app.data.repository.MediaRepository
+import com.omnitrack.app.util.AppLogger
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+internal class BoundaryPullRef(var value: Float = 0f, var didHaptic: Boolean = false)
+
+internal fun locatorHrefAndProgression(json: String?): Pair<String?, Double?> {
+    if (json.isNullOrBlank()) return null to null
+    return runCatching {
+        val obj = JSONObject(json)
+        val href = obj.optString("href").takeIf { it.isNotBlank() }
+        val prog = obj.optJSONObject("locations")
+            ?.takeIf { it.has("progression") }?.optDouble("progression")
+        href to prog
+    }.getOrDefault(null to null)
+}
+
+/**
+ * Holds Readium engine state, effects, and handlers outside `OmniReaderScreen`
+ * so `OmniReaderScreen` stays well below ART's 16,384 DEX instruction JIT limit.
+ */
+@Stable
+internal class OmniReaderReadiumState(
+    val epubUri: String,
+    val looksLikeEpub: Boolean,
+    val controller: ReadiumReaderController
+) {
+    var readerEngineOverride by mutableStateOf<Int?>(null)
+    var readerEngineOverrideLoaded by mutableStateOf(false)
+    var initialLocatorJson by mutableStateOf<String?>(null)
+    var progression by mutableFloatStateOf(0f)
+    var chapterIndex by mutableIntStateOf(0)
+    var locatorJson by mutableStateOf<String?>(null)
+    var locatorEmitted by mutableStateOf(false)
+
+    fun isEnabled(globalDefault: Boolean): Boolean =
+        looksLikeEpub && readerEngineOverrideLoaded &&
+            ((readerEngineOverride ?: if (globalDefault) 1 else 0) == 1)
+
+    fun isPositionBookmarked(bookmarks: List<ReaderBookmarkEntity>): Boolean {
+        val (curHref, curProg) = locatorHrefAndProgression(locatorJson)
+        return bookmarks.any { bm ->
+            val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+            ReadiumParityLogic.bookmarkMatches(
+                bmHref, bmProg, bm.locatorJson,
+                curHref, curProg, locatorJson
+            )
+        }
+    }
+
+    fun onLocatorChanged(
+        newProgression: Float,
+        newChapterIndex: Int,
+        newLocatorJson: String,
+        currentChapterIndex: Int,
+        onChapterIndexSync: (Int) -> Unit
+    ) {
+        progression = newProgression
+        chapterIndex = newChapterIndex
+        if (newLocatorJson.isNotBlank()) locatorJson = newLocatorJson
+        locatorEmitted = true
+        if (currentChapterIndex != newChapterIndex) {
+            onChapterIndexSync(newChapterIndex)
+        }
+    }
+
+    fun recordPositionInHistory(
+        currentHistory: List<ReaderPositionJumpPoint>,
+        session: EpubBookSession?,
+        currentChapter: ParsedChapterContent?
+    ): List<ReaderPositionJumpPoint> {
+        val currentJson = controller.currentLocatorJson() ?: locatorJson
+        val top = currentHistory.firstOrNull()
+        if (top != null && top.locatorJson == currentJson && currentJson != null) {
+            return currentHistory
+        }
+        val title = session?.chapters?.getOrNull(chapterIndex)?.title
+            ?: currentChapter?.title.orEmpty()
+        val entry = ReaderPositionJumpPoint(
+            timestampMs = System.currentTimeMillis(),
+            chapterIndex = chapterIndex,
+            blockIndex = ReadiumParityLogic.blockIndexForProgression(
+                controller.chapterProgression,
+                currentChapter?.blocks?.size ?: 0
+            ),
+            scrollOffsetPx = 0,
+            pageRatioLabel = "${(progression * 100).roundToInt()}%",
+            snippet = controller.currentLocatorText() ?: title,
+            locatorJson = currentJson
+        )
+        return (listOf(entry) + currentHistory.filterNot {
+            it.locatorJson == entry.locatorJson && entry.locatorJson != null
+        }).take(10)
+    }
+
+    fun navigateToChapter(
+        scope: CoroutineScope,
+        session: EpubBookSession,
+        safeIdx: Int,
+        blockIdx: Int,
+        scrollToBottom: Boolean,
+        getCurrentChapterIndex: () -> Int,
+        onChapterIndexChange: (Int) -> Unit,
+        onChapterLoaded: (ParsedChapterContent) -> Unit
+    ) {
+        onChapterIndexChange(safeIdx)
+        chapterIndex = safeIdx
+        if (scrollToBottom) {
+            controller.goChapterProgression(safeIdx, 0.999, -1, enforceLanding = true)
+        } else if (blockIdx > 0) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+                if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
+                val prog = if (loaded.blocks.isEmpty()) 0.0 else
+                    blockIdx.toDouble() / loaded.blocks.size
+                controller.goChapterProgression(safeIdx, prog)
+            }
+            return
+        } else {
+            controller.goChapter(safeIdx)
+        }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
+        }
+    }
+
+    fun navigateToTocNode(
+        scope: CoroutineScope,
+        session: EpubBookSession,
+        node: EpubTocNode,
+        safeIdx: Int,
+        getCurrentChapterIndex: () -> Int,
+        onChapterIndexChange: (Int) -> Unit,
+        onChapterLoaded: (ParsedChapterContent) -> Unit
+    ) {
+        onChapterIndexChange(safeIdx)
+        chapterIndex = safeIdx
+        if (node.href.isNotBlank()) {
+            controller.goHref(node.href, node.anchorId)
+        } else {
+            controller.goChapter(safeIdx)
+        }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
+        }
+    }
+
+    fun jumpToAnnotation(
+        scope: CoroutineScope,
+        session: EpubBookSession,
+        safeIdx: Int,
+        matchText: String,
+        compiledReplaceRules: List<CompiledReplaceRule>,
+        getCurrentChapterIndex: () -> Int,
+        onChapterIndexChange: (Int) -> Unit,
+        onChapterLoaded: (ParsedChapterContent) -> Unit
+    ) {
+        onChapterIndexChange(safeIdx)
+        chapterIndex = safeIdx
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
+            if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
+            val chapterText = loaded.blocks.joinToString("\n") { b ->
+                ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+            }
+            val ctx = ReadiumParityLogic.textContext(chapterText, matchText)
+            val prog = if (chapterText.isEmpty()) 0.0 else
+                chapterText.indexOf(ctx.highlight).coerceAtLeast(0).toDouble() / chapterText.length
+            controller.goTextContext(safeIdx, prog, ctx.before, ctx.highlight, ctx.after)
+        }
+    }
+
+    fun setEngineEnabled(
+        enabled: Boolean,
+        wasReadium: Boolean,
+        scope: CoroutineScope,
+        repository: MediaRepository,
+        nativeChapter: Int,
+        nativeBlock: Int,
+        nativeOffset: Int,
+        nativeProgress: Float,
+        onClearSelection: () -> Unit,
+        onStopAutoScroll: () -> Unit,
+        onLoadNativeChapter: (Int) -> Unit
+    ) {
+        if (enabled == wasReadium) return
+        onClearSelection()
+        if (enabled) onStopAutoScroll()
+        scope.launch {
+            runCatching {
+                if (wasReadium) {
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = chapterIndex,
+                        blockIndex = 0,
+                        scrollOffsetPx = 0,
+                        progressPercent = progression * 100f,
+                        locatorJson = controller.currentLocatorJson() ?: locatorJson
+                    )
+                } else {
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = nativeChapter,
+                        blockIndex = nativeBlock,
+                        scrollOffsetPx = nativeOffset,
+                        progressPercent = nativeProgress * 100f
+                    )
+                }
+            }
+            runCatching {
+                repository.updateReaderEngineOverride(epubUri, if (enabled) 1 else 0)
+            }
+            if (enabled) {
+                initialLocatorJson = locatorJson?.takeIf { chapterIndex == nativeChapter }
+                chapterIndex = nativeChapter
+                progression = nativeProgress
+                locatorEmitted = false
+                readerEngineOverride = 1
+            } else {
+                readerEngineOverride = 0
+                onLoadNativeChapter(chapterIndex)
+            }
+            readerEngineOverrideLoaded = true
+        }
+    }
+
+    fun fallbackToNative(
+        scope: CoroutineScope,
+        repository: MediaRepository,
+        onClearSelection: () -> Unit,
+        onStopAutoScroll: () -> Unit,
+        onLoadNativeChapter: (Int) -> Unit
+    ) {
+        onClearSelection()
+        onStopAutoScroll()
+        val flushLocator = controller.currentLocatorJson() ?: locatorJson
+        val flushChapter = chapterIndex
+        val flushProgression = progression
+        val flushEmitted = locatorEmitted
+        scope.launch {
+            if (flushEmitted && !flushLocator.isNullOrBlank()) {
+                runCatching {
+                    repository.updateLocalEpubReaderPosition(
+                        uri = epubUri,
+                        chapterIndex = flushChapter,
+                        blockIndex = 0,
+                        scrollOffsetPx = 0,
+                        progressPercent = flushProgression * 100f,
+                        locatorJson = flushLocator
+                    )
+                }
+            }
+            runCatching { repository.updateReaderEngineOverride(epubUri, 0) }
+        }
+        readerEngineOverride = 0
+        readerEngineOverrideLoaded = true
+        onLoadNativeChapter(chapterIndex)
+    }
+
+    fun openIllustrationHref(
+        context: Context,
+        scope: CoroutineScope,
+        href: String,
+        illustrations: List<EpubIllustration>,
+        session: EpubBookSession?,
+        onOpenPath: (String) -> Unit
+    ) {
+        val base = href.substringBefore('#').substringBefore('?')
+            .substringAfterLast('/').lowercase()
+        val decodedBase = runCatching { Uri.decode(base) }.getOrDefault(base)
+        fun findIn(list: List<EpubIllustration>): EpubIllustration? =
+            list.firstOrNull { ill ->
+                listOf(
+                    ill.fileName,
+                    ill.resolvedZipHref.substringAfterLast('/'),
+                    ill.filePath.substringAfterLast('/')
+                ).any { candidate ->
+                    candidate.lowercase() == decodedBase ||
+                        runCatching { Uri.decode(candidate) }.getOrDefault(candidate)
+                            .lowercase() == decodedBase
+                }
+            }
+        val immediate = findIn(illustrations)
+            ?: session?.getCurrentIllustrationsSnapshot()?.let(::findIn)
+        scope.launch {
+            val illus = immediate ?: run {
+                if (session != null) {
+                    runCatching { session.buildSearchAndStatsIndex() }
+                    findIn(session.getCurrentIllustrationsSnapshot())
+                        ?: findIn(session.illustrationsFlow.value)
+                } else null
+            }
+            if (illus == null) {
+                Toast.makeText(context, "Illustration not found", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val path = session?.ensureIllustrationFile(illus)
+                ?: illus.filePath.takeIf { it.isNotBlank() }
+            if (!path.isNullOrBlank()) {
+                onOpenPath(path)
+            } else {
+                Toast.makeText(context, "Illustration not found", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun toggleBookmark(
+        context: Context,
+        scope: CoroutineScope,
+        repository: MediaRepository,
+        mediaId: Long,
+        bookmarks: List<ReaderBookmarkEntity>,
+        session: EpubBookSession?,
+        currentChapter: ParsedChapterContent?
+    ) {
+        val chIdx = chapterIndex
+        val curLocator = controller.currentLocatorJson() ?: locatorJson
+        val (curHref, curProg) = locatorHrefAndProgression(curLocator)
+        val existing = bookmarks.firstOrNull { bm ->
+            val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+            ReadiumParityLogic.bookmarkMatches(
+                bmHref, bmProg, bm.locatorJson, curHref, curProg, curLocator
+            )
+        }
+        scope.launch {
+            if (existing != null) {
+                repository.deleteReaderBookmarkById(existing.id)
+                Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
+            } else {
+                val title = session?.chapters?.getOrNull(chIdx)?.title
+                    ?: currentChapter?.title.orEmpty()
+                val snippet = controller.currentLocatorText()
+                    ?.replace(Regex("\\s+"), " ")?.trim()?.take(280)
+                    ?.takeIf { it.isNotBlank() } ?: title
+                repository.insertReaderBookmark(
+                    ReaderBookmarkEntity(
+                        epubUri = epubUri,
+                        mediaId = mediaId.takeIf { it > 0L },
+                        chapterIndex = chIdx,
+                        blockIndex = ReadiumParityLogic.blockIndexForProgression(
+                            controller.chapterProgression,
+                            currentChapter?.blocks?.size ?: 0
+                        ),
+                        scrollOffsetPx = 0,
+                        progressPercent = progression,
+                        chapterTitle = title,
+                        snippet = snippet,
+                        locatorJson = curLocator
+                    )
+                )
+                Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun handleFootnoteHref(
+        context: Context,
+        scope: CoroutineScope,
+        session: EpubBookSession?,
+        href: String,
+        label: String,
+        getCurrentChapterIndex: () -> Int,
+        onRecordHistory: () -> Unit,
+        onClearSelection: () -> Unit,
+        onChapterIndexChange: (Int) -> Unit,
+        onChapterLoaded: (ParsedChapterContent) -> Unit,
+        onShowFootnotePopup: (FootnotePopupState) -> Unit
+    ) {
+        val s = session ?: return
+        scope.launch {
+            when (val target = s.resolveHrefToTarget(chapterIndex, href)) {
+                is EpubLinkTarget.Footnote -> onShowFootnotePopup(
+                    FootnotePopupState(
+                        label = label.ifBlank { target.id },
+                        bodyText = target.text,
+                        anchorOffset = null,
+                        targetChapterIndex = target.targetChapterIndex,
+                        targetAnchorId = target.targetAnchorId
+                    )
+                )
+                is EpubLinkTarget.InternalChapter -> {
+                    onRecordHistory()
+                    onClearSelection()
+                    onChapterIndexChange(target.chapterIndex)
+                    chapterIndex = target.chapterIndex
+                    controller.goHref(href)
+                    scope.launch {
+                        val loaded = withContext(Dispatchers.IO) {
+                            s.loadChapter(target.chapterIndex)
+                        }
+                        if (getCurrentChapterIndex() == target.chapterIndex) {
+                            onChapterLoaded(loaded)
+                        }
+                    }
+                }
+                is EpubLinkTarget.ExternalUrl -> runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+                }
+                null -> {
+                    onRecordHistory()
+                    controller.goHref(href)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberOmniReaderReadiumState(
+    epubUri: String,
+    repository: MediaRepository,
+    liveReaderSettings: ReaderThemeSettings,
+    ttsState: ReaderTtsUiState,
+    currentChapter: ParsedChapterContent?,
+    currentChapterIndex: Int,
+    compiledReplaceRules: List<CompiledReplaceRule>
+): OmniReaderReadiumState {
+    val looksLikeEpub = remember(epubUri) {
+        val uriPath = epubUri.substringBefore('?').substringBefore('#').lowercase()
+        val uriExtension = uriPath.substringAfterLast('.', "")
+            .takeIf { it.length in 1..5 && !it.contains('/') }
+        uriExtension == null || uriExtension == "epub"
+    }
+    val state = remember(epubUri) {
+        OmniReaderReadiumState(
+            epubUri = epubUri,
+            looksLikeEpub = looksLikeEpub,
+            controller = ReadiumReaderController()
+        )
+    }
+    val readiumEnabled = state.isEnabled(liveReaderSettings.useReadiumBetaEngine)
+
+    LaunchedEffect(epubUri) {
+        runCatching {
+            state.readerEngineOverride = repository.getReaderEngineOverride(epubUri)
+            val saved = repository.getLocalEpubByUri(epubUri)
+            state.initialLocatorJson = saved?.readerLocatorJson
+            if (state.locatorJson == null) {
+                state.locatorJson = saved?.readerLocatorJson
+                state.chapterIndex = saved?.readerChapterIndex ?: 0
+                state.progression = ((saved?.readerProgressPercent ?: 0f) / 100f)
+                    .coerceIn(0f, 1f)
+            }
+        }
+        state.readerEngineOverrideLoaded = true
+    }
+
+    // Debounced Readium position persist (650ms).
+    LaunchedEffect(readiumEnabled, state.progression, state.chapterIndex, state.locatorJson) {
+        if (!readiumEnabled || !state.locatorEmitted) return@LaunchedEffect
+        val locator = state.locatorJson ?: return@LaunchedEffect
+        delay(650L)
+        runCatching {
+            repository.updateLocalEpubReaderPosition(
+                uri = epubUri,
+                chapterIndex = state.chapterIndex,
+                blockIndex = 0,
+                scrollOffsetPx = 0,
+                progressPercent = state.progression * 100f,
+                locatorJson = locator
+            )
+        }
+    }
+
+    // Flush the last Readium position on exit.
+    val flushSnapshot by rememberUpdatedState(
+        Triple(readiumEnabled && state.locatorEmitted, state.chapterIndex, state.progression) to
+            state.locatorJson
+    )
+    DisposableEffect(epubUri) {
+        onDispose {
+            val (flags, locator) = flushSnapshot
+            val (enabled, chIdx, prog) = flags
+            if (enabled && !locator.isNullOrBlank()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        repository.updateLocalEpubReaderPosition(
+                            uri = epubUri,
+                            chapterIndex = chIdx,
+                            blockIndex = 0,
+                            scrollOffsetPx = 0,
+                            progressPercent = prog * 100f,
+                            locatorJson = locator
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // TTS follow + clear highlight on stop.
+    LaunchedEffect(
+        readiumEnabled, ttsState.isActive,
+        ttsState.currentSegment?.index, currentChapter
+    ) {
+        if (!readiumEnabled) return@LaunchedEffect
+        if (!ttsState.isActive) {
+            state.controller.applyTtsDecoration(null, 0)
+            return@LaunchedEffect
+        }
+        val seg = ttsState.currentSegment ?: return@LaunchedEffect
+        val ch = currentChapter ?: return@LaunchedEffect
+        val blockTexts = ch.blocks.map { b ->
+            ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+        }
+        val chapterChars = blockTexts.sumOf { it.length + 1 }.coerceAtLeast(1)
+        val segChar = blockTexts.take(seg.blockIndex)
+            .sumOf { it.length + 1 } + seg.startOffsetInBlock
+        val prog = ReadiumParityLogic.progressionForChar(segChar, chapterChars)
+        if (abs(prog - state.controller.chapterProgression) > 0.05 ||
+            state.chapterIndex != currentChapterIndex
+        ) {
+            state.controller.goChapterProgression(currentChapterIndex, prog)
+        }
+        val ctx = ReadiumParityLogic.textContext(
+            blockTexts.joinToString("\n"), seg.displayText
+        )
+        state.controller.applyTtsDecoration(
+            currentChapterIndex, prog, ctx.before, ctx.highlight, ctx.after,
+            liveReaderSettings.ttsHighlightColorArgb
+        )
+    }
+
+    return state
+}
+
+@Composable
+internal fun OmniReaderBackHandler(
+    context: Context,
+    viewerNoteImagePath: String?,
+    onClearViewerNoteImagePath: () -> Unit,
+    viewerIllustrationPath: String?,
+    onClearViewerIllustrationPath: () -> Unit,
+    showRsvpOverlay: Boolean,
+    onCloseRsvpOverlay: () -> Unit,
+    showTtsCharFilters: Boolean,
+    onCloseTtsCharFilters: () -> Unit,
+    showTtsConfirmDialog: Boolean,
+    onCloseTtsConfirmDialog: () -> Unit,
+    showTtsVoicePicker: Boolean,
+    onCloseTtsVoicePicker: () -> Unit,
+    showTtsOptions: Boolean,
+    onCloseTtsOptions: () -> Unit,
+    editingNoteHighlight: Any?,
+    onClearEditingNoteHighlight: () -> Unit,
+    activeSelection: ActiveInPlaceSelection?,
+    onClearActiveSelection: () -> Unit,
+    activeNotePopup: Any?,
+    onClearActiveNotePopup: () -> Unit,
+    activeFootnotePopup: FootnotePopupState?,
+    onClearActiveFootnotePopup: () -> Unit,
+    showTopOverflowMenu: Boolean,
+    onCloseTopOverflowMenu: () -> Unit,
+    showNameReplacement: Boolean,
+    onCloseNameReplacement: () -> Unit,
+    showSearch: Boolean,
+    onCloseSearch: () -> Unit,
+    showTypographySheet: Boolean,
+    onCloseTypographySheet: () -> Unit,
+    showAutoScrollSheet: Boolean,
+    onCloseAutoScrollSheet: () -> Unit,
+    navOverlayInitialTab: Int?,
+    onCloseNavOverlay: () -> Unit,
+    showBookInfo: Boolean,
+    onCloseBookInfo: () -> Unit,
+    showOverlay: Boolean,
+    onCloseOverlay: () -> Unit,
+    activeJumpSession: ReaderJumpSession?,
+    onClearActiveJumpSession: () -> Unit,
+    showPositionHistoryPopup: Boolean,
+    onShowPositionHistoryPopupChange: (Boolean) -> Unit,
+    hasPositionHistory: Boolean,
+    ttsState: ReaderTtsUiState,
+    ttsController: ReaderTtsController,
+    isTtsScreenLocked: Boolean,
+    onShowTtsControlsChange: (Boolean) -> Unit,
+    onIsTtsScreenLockedChange: (Boolean) -> Unit
+) {
+    val hasAnyOverlayOpen = viewerNoteImagePath != null ||
+        viewerIllustrationPath != null ||
+        showRsvpOverlay ||
+        showTtsCharFilters ||
+        showTtsConfirmDialog ||
+        showTtsVoicePicker ||
+        showTtsOptions ||
+        editingNoteHighlight != null ||
+        activeSelection != null ||
+        activeNotePopup != null ||
+        activeFootnotePopup != null ||
+        showTopOverflowMenu ||
+        showNameReplacement ||
+        showSearch ||
+        showTypographySheet ||
+        showAutoScrollSheet ||
+        navOverlayInitialTab != null ||
+        showBookInfo ||
+        showOverlay ||
+        activeJumpSession != null
+
+    BackHandler(
+        enabled = hasAnyOverlayOpen ||
+            ttsState.isActive ||
+            isTtsScreenLocked ||
+            showPositionHistoryPopup ||
+            hasPositionHistory
+    ) {
+        when {
+            viewerNoteImagePath != null -> onClearViewerNoteImagePath()
+            viewerIllustrationPath != null -> onClearViewerIllustrationPath()
+            showRsvpOverlay -> onCloseRsvpOverlay()
+            showTtsCharFilters -> onCloseTtsCharFilters()
+            showTtsConfirmDialog -> onCloseTtsConfirmDialog()
+            showTtsVoicePicker -> onCloseTtsVoicePicker()
+            showTtsOptions -> onCloseTtsOptions()
+            editingNoteHighlight != null -> onClearEditingNoteHighlight()
+            activeSelection != null -> onClearActiveSelection()
+            activeNotePopup != null -> onClearActiveNotePopup()
+            activeFootnotePopup != null -> onClearActiveFootnotePopup()
+            showTopOverflowMenu -> onCloseTopOverflowMenu()
+            showNameReplacement -> onCloseNameReplacement()
+            showSearch -> onCloseSearch()
+            showTypographySheet -> onCloseTypographySheet()
+            showAutoScrollSheet -> onCloseAutoScrollSheet()
+            navOverlayInitialTab != null -> onCloseNavOverlay()
+            showBookInfo -> onCloseBookInfo()
+            isTtsScreenLocked -> Toast.makeText(
+                context, "Screen locked — tap Unlock", Toast.LENGTH_SHORT
+            ).show()
+            ttsState.isActive && ttsState.isPlaying -> {
+                ttsController.pause()
+                onShowTtsControlsChange(true)
+                Toast.makeText(
+                    context,
+                    "Read Aloud paused — press Back again to stop",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            ttsState.isActive && !ttsState.isPlaying -> {
+                ttsController.stop()
+                onShowTtsControlsChange(false)
+                onIsTtsScreenLockedChange(false)
+            }
+            showOverlay -> onCloseOverlay()
+            activeJumpSession != null -> onClearActiveJumpSession()
+            showPositionHistoryPopup -> onShowPositionHistoryPopupChange(false)
+            hasPositionHistory -> onShowPositionHistoryPopupChange(true)
+        }
+    }
+}
+
+@Composable
+internal fun rememberChapterSwitchNestedScroll(
+    densityLocal: Density,
+    listState: LazyListState,
+    haptic: HapticFeedback,
+    boundaryPullRef: BoundaryPullRef,
+    liveReaderSettings: ReaderThemeSettings,
+    session: EpubBookSession?,
+    currentChapterIndex: Int,
+    activeSelection: ActiveInPlaceSelection?,
+    ttsActive: Boolean,
+    gestureStartedAtBottomProvider: () -> Boolean,
+    gestureStartedAtTopProvider: () -> Boolean,
+    lastChapterSwitchMsProvider: () -> Long,
+    onLastChapterSwitchMsChange: (Long) -> Unit,
+    onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit
+): NestedScrollConnection {
+    val latestSettings by rememberUpdatedState(liveReaderSettings)
+    val latestSession by rememberUpdatedState(session)
+    val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
+    val latestSelection by rememberUpdatedState(activeSelection)
+    val latestTtsActive by rememberUpdatedState(ttsActive)
+
+    return remember(densityLocal, listState, haptic, boundaryPullRef) {
+        fun resolveThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
+            when {
+                startedAtEdge -> 72.dp.toPx()
+                latestSettings.chapterPullToSwitch -> 130.dp.toPx()
+                else -> 92.dp.toPx()
+            }
+        }
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || latestSelection != null || latestTtsActive) {
+                    return Offset.Zero
+                }
+                val s = latestSession ?: return Offset.Zero
+                val canNext = latestChapterIndex < s.chapters.lastIndex
+                val canPrev = latestChapterIndex > 0
+                val atBottom = !listState.canScrollForward
+                val atTop = !listState.canScrollBackward
+
+                if (canNext && (boundaryPullRef.value < 0f || (atBottom && available.y < 0f))) {
+                    val next = (boundaryPullRef.value + available.y).coerceAtMost(0f)
+                    val threshold = resolveThresholdPx(gestureStartedAtBottomProvider())
+                    if (abs(next) >= threshold && !boundaryPullRef.didHaptic) {
+                        boundaryPullRef.didHaptic = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } else if (abs(next) < threshold) {
+                        boundaryPullRef.didHaptic = false
+                    }
+                    boundaryPullRef.value = next
+                    return Offset(0f, available.y)
+                }
+
+                if (canPrev && (boundaryPullRef.value > 0f || (atTop && available.y > 0f))) {
+                    val next = (boundaryPullRef.value + available.y).coerceAtLeast(0f)
+                    val threshold = resolveThresholdPx(gestureStartedAtTopProvider())
+                    if (next >= threshold && !boundaryPullRef.didHaptic) {
+                        boundaryPullRef.didHaptic = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } else if (next < threshold) {
+                        boundaryPullRef.didHaptic = false
+                    }
+                    boundaryPullRef.value = next
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (abs(consumed.y) > 1f && boundaryPullRef.value != 0f) {
+                    boundaryPullRef.value = 0f
+                    boundaryPullRef.didHaptic = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val pull = boundaryPullRef.value
+                boundaryPullRef.value = 0f
+                boundaryPullRef.didHaptic = false
+                val s = latestSession ?: return Velocity.Zero
+                val now = System.currentTimeMillis()
+                if (latestSelection == null && now - lastChapterSwitchMsProvider() > 500L) {
+                    val nextThresh = resolveThresholdPx(gestureStartedAtBottomProvider())
+                    val prevThresh = resolveThresholdPx(gestureStartedAtTopProvider())
+                    if (pull <= -nextThresh && latestChapterIndex < s.chapters.lastIndex) {
+                        onLastChapterSwitchMsChange(now)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNavigateToChapter(latestChapterIndex + 1, 0, 0, false)
+                        return available
+                    } else if (pull >= prevThresh && latestChapterIndex > 0) {
+                        onLastChapterSwitchMsChange(now)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNavigateToChapter(latestChapterIndex - 1, 0, 0, true)
+                        return available
+                    }
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                boundaryPullRef.value = 0f
+                boundaryPullRef.didHaptic = false
+                return Velocity.Zero
+            }
+        }
+    }
+}
+
+internal fun recordNativePositionInHistory(
+    currentHistory: List<ReaderPositionJumpPoint>,
+    session: EpubBookSession?,
+    currentChapter: ParsedChapterContent?,
+    currentChapterIndex: Int,
+    listState: LazyListState,
+    bookIndex: EpubBookIndex?
+): List<ReaderPositionJumpPoint> {
+    val s = session ?: return currentHistory
+    val ch = currentChapter ?: return currentHistory
+    val curBlk = listState.firstVisibleItemIndex.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
+    val curOff = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+    val top = currentHistory.firstOrNull()
+    if (top != null && top.chapterIndex == currentChapterIndex && top.blockIndex == curBlk) {
+        return currentHistory
+    }
+
+    val totalCh = s.chapters.size.coerceAtLeast(1)
+    val chFrac = if (ch.blocks.isNotEmpty()) curBlk.toFloat() / ch.blocks.size.toFloat() else 0f
+    val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+    val totalWords = bookIndex?.totalWords ?: max(1, ch.wordCount * totalCh)
+    val totalPages = max(1, (totalWords / 250.0).roundToInt())
+    val currentPage = (totalPages * overallPct).roundToInt().coerceIn(1, totalPages)
+
+    val rawSnippet = ch.blocks.drop(curBlk).firstNotNullOfOrNull { b ->
+        when (b) {
+            is EpubBlock.Paragraph -> b.text.takeIf { it.isNotBlank() }
+            is EpubBlock.Heading -> b.text.takeIf { it.isNotBlank() }
+            is EpubBlock.StyledBox -> b.lines.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+            else -> null
+        }
+    }?.replace(Regex("\\s+"), " ")?.trim()?.take(90) ?: ch.title
+
+    val entry = ReaderPositionJumpPoint(
+        timestampMs = System.currentTimeMillis(),
+        chapterIndex = currentChapterIndex,
+        blockIndex = curBlk,
+        scrollOffsetPx = curOff,
+        pageRatioLabel = "$currentPage/$totalPages",
+        snippet = rawSnippet
+    )
+    return (listOf(entry) + currentHistory.filterNot {
+        it.chapterIndex == entry.chapterIndex && it.blockIndex == entry.blockIndex
+    }).take(10)
+}
+
+internal fun toggleNativeBookmarkAtCurrentPosition(
+    context: Context,
+    scope: CoroutineScope,
+    repository: MediaRepository,
+    epubUri: String,
+    mediaId: Long,
+    currentChapter: ParsedChapterContent?,
+    currentChapterIndex: Int,
+    listState: LazyListState,
+    overallProgressFraction: Float,
+    bookmarks: List<ReaderBookmarkEntity>
+) {
+    val ch = currentChapter ?: return
+    val curBlockIdx = listState.firstVisibleItemIndex
+    val curOffset = listState.firstVisibleItemScrollOffset
+    val existing = bookmarks.firstOrNull {
+        it.chapterIndex == currentChapterIndex &&
+            it.blockIndex == curBlockIdx &&
+            abs(it.scrollOffsetPx - curOffset) <= 60
+    }
+    scope.launch {
+        if (existing != null) {
+            repository.deleteReaderBookmarkById(existing.id)
+            Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
+        } else {
+            val snippetText = buildString {
+                for (offset in 0..2) {
+                    val b = ch.blocks.getOrNull(curBlockIdx + offset) ?: break
+                    val txt = when (b) {
+                        is EpubBlock.Paragraph -> b.text.trim()
+                        is EpubBlock.Heading -> b.text.trim()
+                        else -> ""
+                    }
+                    if (txt.isBlank()) continue
+                    if (isNotEmpty()) append('\n')
+                    append(txt)
+                    if (length >= 260) break
+                }
+            }.take(280)
+            repository.insertReaderBookmark(
+                ReaderBookmarkEntity(
+                    epubUri = epubUri,
+                    mediaId = mediaId.takeIf { it > 0L },
+                    chapterIndex = currentChapterIndex,
+                    blockIndex = curBlockIdx,
+                    scrollOffsetPx = curOffset,
+                    progressPercent = overallProgressFraction,
+                    chapterTitle = ch.title,
+                    snippet = snippetText
+                )
+            )
+            Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+internal fun handleNativeLinkClick(
+    context: Context,
+    scope: CoroutineScope,
+    session: EpubBookSession?,
+    currentChapterIndex: Int,
+    rawHref: String,
+    label: String,
+    anchorOffset: Offset,
+    onRecordHistory: () -> Unit,
+    onNavigateToChapter: (Int, Int) -> Unit,
+    onShowFootnotePopup: (FootnotePopupState) -> Unit
+) {
+    val s = session ?: return
+    scope.launch {
+        when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
+            is EpubLinkTarget.Footnote -> onShowFootnotePopup(
+                FootnotePopupState(
+                    label = label.ifBlank { target.id },
+                    bodyText = target.text,
+                    anchorOffset = anchorOffset,
+                    targetChapterIndex = target.targetChapterIndex,
+                    targetAnchorId = target.targetAnchorId
+                )
+            )
+            is EpubLinkTarget.InternalChapter -> {
+                onRecordHistory()
+                val destCh = withContext(Dispatchers.IO) { s.loadChapter(target.chapterIndex) }
+                val destBlock = target.anchorId?.let {
+                    destCh.anchorToBlockIndex[it] ?: destCh.anchorToBlockIndex[Uri.decode(it)]
+                } ?: 0
+                onNavigateToChapter(target.chapterIndex, destBlock)
+            }
+            is EpubLinkTarget.ExternalUrl -> runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+            }
+            null -> Unit
+        }
+    }
+}
+
+internal fun performNativeAnnotationJumpAndRepair(
+    scope: CoroutineScope,
+    session: EpubBookSession,
+    currentChapter: ParsedChapterContent?,
+    currentChapterIndex: Int,
+    bookIndex: EpubBookIndex?,
+    listState: LazyListState,
+    chapterIdx: Int,
+    blockIdx: Int,
+    matchText: String,
+    scrollOffsetPx: Int,
+    onFlashJumpBlock: (Pair<Int, Int>) -> Unit,
+    onApplyLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
+    onFallbackNavigate: (base: Int, blockIdx: Int, scrollOffsetPx: Int) -> Unit,
+    onRepair: suspend (resolvedCh: Int, resolvedBlk: Int, startOff: Int, endOff: Int, title: String) -> Unit
+): Job {
+    val base = chapterIdx.coerceIn(0, session.chapters.lastIndex)
+    val probe = matchText.trim()
+    val activeCh = currentChapter
+    if (base == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
+        val safeHint = blockIdx.coerceIn(0, activeCh.blocks.lastIndex)
+        val hintText = when (val b = activeCh.blocks[safeHint]) {
+            is EpubBlock.Paragraph -> b.text
+            is EpubBlock.Heading -> b.text
+            is EpubBlock.StyledBox -> b.combinedPlainText()
+            else -> ""
+        }
+        val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
+        val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
+        if (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true))) {
+            onFlashJumpBlock(base to safeHint)
+            return scope.launch { listState.scrollToItem(safeHint, scrollOffsetPx.coerceAtLeast(0)) }
+        }
+        val directLoc = ReaderAnnotationLocator.locateInBlocks(activeCh.blocks, probe)
+        if (directLoc != null) {
+            val safeBlk = directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
+            onFlashJumpBlock(base to safeBlk)
+            return scope.launch {
+                listState.scrollToItem(safeBlk, 0)
+                launch(Dispatchers.IO) {
+                    runCatching { onRepair(base, safeBlk, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
+                }
+            }
+        }
+    }
+    return scope.launch {
+        if (probe.length >= 3) {
+            val resolved = withContext(Dispatchers.Default) {
+                val baseLoaded = session.loadChapter(base)
+                val baseLoc = ReaderAnnotationLocator.locateInBlocks(baseLoaded.blocks, probe)
+                if (baseLoc != null) return@withContext Triple(base, baseLoaded, baseLoc)
+
+                val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                    .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(Locale.ROOT).take(36) }
+                    .filter { it.length >= 4 }
+                    .distinct()
+                    .take(4)
+                val ftsCandidates = if (cleanedProbes.isNotEmpty()) {
+                    session.queryFtsCandidateChapters(cleanedProbes.first())
+                } else null
+                val candidateChapters = buildList {
+                    val mmap = session.getTextMmapStore()
+                    val totalCh = mmap?.chapterCount ?: bookIndex?.searchChapters?.size ?: 0
+                    if (!ftsCandidates.isNullOrEmpty()) {
+                        val orderedFts = ftsCandidates.filter { it != base }.sortedBy { abs(it - base) }
+                        if (cleanedProbes.isNotEmpty() && (mmap != null || bookIndex != null)) {
+                            orderedFts.forEach { candCh ->
+                                val normText = if (mmap != null) {
+                                    ReaderAnnotationLocator.normalizeForProbeMatch(
+                                        mmap.readChapterText(candCh)
+                                    ).lowercase(Locale.ROOT)
+                                } else {
+                                    bookIndex?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()
+                                        ?.probeNormalizedLower().orEmpty()
+                                }
+                                val hit = normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) }
+                                if (hit && candCh !in this) add(candCh)
+                            }
+                        } else {
+                            orderedFts.take(8).forEach { if (it !in this) add(it) }
+                        }
+                    }
+                    if (cleanedProbes.isNotEmpty() && isEmpty() && totalCh > 0) {
+                        for (candCh in 0 until totalCh) {
+                            if (candCh == base) continue
+                            val normText = if (mmap != null) {
+                                ReaderAnnotationLocator.normalizeForProbeMatch(
+                                    mmap.readChapterText(candCh)
+                                ).lowercase(Locale.ROOT)
+                            } else {
+                                bookIndex?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()
+                                    ?.probeNormalizedLower().orEmpty()
+                            }
+                            if (normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) } && candCh !in this) {
+                                add(candCh)
+                            }
+                        }
+                    }
+                    for (delta in 1..4) {
+                        val prev = base - delta
+                        val next = base + delta
+                        if (prev >= 0 && prev !in this) add(prev)
+                        if (next <= session.chapters.lastIndex && next !in this) add(next)
+                    }
+                }
+                for (candCh in candidateChapters) {
+                    val loaded = session.loadChapter(candCh)
+                    val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
+                    if (loc != null) return@withContext Triple(candCh, loaded, loc)
+                }
+                null
+            }
+            if (resolved != null) {
+                val (candCh, loaded, loc) = resolved
+                AppLogger.d("ReaderJump", "Jump ch=$chapterIdx blk=$blockIdx probe='${probe.take(28)}' -> resolvedCh=$candCh blk=${loc.blockIndex}")
+                val safeDest = loc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                onApplyLoadedChapter(candCh, loaded, safeDest)
+                onFlashJumpBlock(candCh to safeDest)
+                launch(Dispatchers.IO) {
+                    runCatching { onRepair(candCh, safeDest, loc.startOffset, loc.endOffset, loaded.title) }
+                    session.prefetchAdjacent(candCh)
+                }
+                return@launch
+            }
+        }
+        AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
+        onFlashJumpBlock(base to blockIdx)
+        onFallbackNavigate(base, blockIdx, scrollOffsetPx)
+    }
+}
+
