@@ -67,7 +67,7 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         ReaderReplaceRuleEntity::class,
         ReaderPendingPositionEntity::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -606,6 +606,18 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Readium Locator JSON + per-book engine override
+                // (readerEngineOverride: NULL inherit global, 1 Readium, 0 Native).
+                db.execSQL("ALTER TABLE local_epub_files ADD COLUMN readerLocatorJson TEXT")
+                db.execSQL("ALTER TABLE local_epub_files ADD COLUMN readerEngineOverride INTEGER")
+                db.execSQL("ALTER TABLE reader_bookmarks ADD COLUMN locatorJson TEXT")
+                db.execSQL("ALTER TABLE reader_highlights ADD COLUMN locatorJson TEXT")
+                db.execSQL("ALTER TABLE reader_pending_positions ADD COLUMN locatorJson TEXT")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
@@ -614,7 +626,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
             MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35,
-            MIGRATION_35_36
+            MIGRATION_35_36, MIGRATION_36_37
         )
 
         fun getDatabase(context: Context): OmniTrackDatabase {

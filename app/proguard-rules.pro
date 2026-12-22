@@ -63,3 +63,11 @@
 -keep class org.readium.** { *; }
 -keep interface org.readium.** { *; }
 -dontwarn org.readium.**
+
+# Reflective ViewPager2/RecyclerView calls from ReadiumCanvasHost
+# (transitive deps, matched by class name): keep names for R8 release.
+-keep class androidx.viewpager2.widget.ViewPager2 { *; }
+-keep class androidx.recyclerview.widget.RecyclerView { *; }
+-keep interface androidx.recyclerview.widget.RecyclerView$OnChildAttachStateChangeListener { *; }
+-dontwarn androidx.viewpager2.**
+-dontwarn androidx.recyclerview.**

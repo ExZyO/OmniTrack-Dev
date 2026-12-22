@@ -243,7 +243,7 @@ class MediaRepository(
             val moonPct = row.moonProgressPercent ?: 0f
             val pct = maxOf(row.readerProgressPercent, moonPct).coerceIn(0f, 100f)
             var stagedPosition = false
-            if (pct > 0.1f || row.readerChapterIndex > 0) {
+            if (pct > 0.1f || row.readerChapterIndex > 0 || !row.readerLocatorJson.isNullOrBlank()) {
                 val existing = readerPendingPositionDao?.getByFileName(leaf)
                 if (existing == null || pct > existing.progressPercent) {
                     readerPendingPositionDao?.upsertAll(
@@ -258,7 +258,14 @@ class MediaRepository(
                                 charOffset = 0,
                                 progressPercent = pct,
                                 updatedAtMs = row.readerLastOpenedMs.takeIf { it > 0L }
-                                    ?: System.currentTimeMillis()
+                                    ?: System.currentTimeMillis(),
+                                // The locator belongs to the reader position; only
+                                // carry it when that position (not Moon's) is staged.
+                                locatorJson = if (row.readerProgressPercent >= moonPct) {
+                                    row.readerLocatorJson
+                                } else {
+                                    null
+                                }
                             )
                         )
                     )
@@ -418,7 +425,8 @@ class MediaRepository(
                     blockIndex = 0,
                     scrollOffsetPx = 0,
                     progressPercent = pct,
-                    lastOpenedMs = bestPos.updatedAtMs
+                    lastOpenedMs = bestPos.updatedAtMs,
+                    locatorJson = bestPos.locatorJson
                 )
             }
             if (current != null && (current.moonProgressPercent == null || current.moonProgressPercent <= 0.1f) && pct > 0f) {
@@ -685,7 +693,8 @@ class MediaRepository(
                         blockIndex = 0,
                         scrollOffsetPx = 0,
                         progressPercent = pct,
-                        lastOpenedMs = bestPos.updatedAtMs
+                        lastOpenedMs = bestPos.updatedAtMs,
+                        locatorJson = bestPos.locatorJson
                     )
                 }
                 if (current != null && (current.moonProgressPercent == null || current.moonProgressPercent <= 0.1f) && pct > 0f) {
@@ -1098,7 +1107,9 @@ class MediaRepository(
         blockIndex: Int,
         scrollOffsetPx: Int,
         progressPercent: Float,
-        lastOpenedMs: Long = System.currentTimeMillis()
+        lastOpenedMs: Long = System.currentTimeMillis(),
+        // null keeps the stored Readium locator; pass JSON to replace it.
+        locatorJson: String? = null
     ) {
         localEpubDao?.updateReaderPosition(
             uri = uri,
@@ -1106,9 +1117,19 @@ class MediaRepository(
             blockIndex = blockIndex,
             scrollOffsetPx = scrollOffsetPx,
             progressPercent = progressPercent,
-            lastOpenedMs = lastOpenedMs
+            lastOpenedMs = lastOpenedMs,
+            locatorJson = locatorJson
         )
     }
+
+    /** Per-book engine override: null inherit global, 1 Readium, 0 Native. */
+    suspend fun updateReaderEngineOverride(uri: String, engineOverride: Int?) {
+        localEpubDao?.updateReaderEngineOverride(uri, engineOverride)
+    }
+
+    /** Per-book engine override for [uri], or null to inherit the global setting. */
+    suspend fun getReaderEngineOverride(uri: String): Int? =
+        localEpubDao?.getByUri(uri)?.readerEngineOverride
 
     suspend fun updateLocalEpubWordCountAndPath(uri: String, wordCount: Int?, readablePath: String?) {
         localEpubDao?.updateWordCountAndPath(uri, wordCount, readablePath)

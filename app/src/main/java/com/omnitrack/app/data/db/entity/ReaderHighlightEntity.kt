@@ -30,5 +30,7 @@ data class ReaderHighlightEntity(
     val applyToEntireBook: Boolean = false,
     val progressPercent: Float = 0f,
     val chapterTitle: String = "",
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    /** Serialized Readium Locator JSON; null for native-engine highlights. */
+    val locatorJson: String? = null
 )

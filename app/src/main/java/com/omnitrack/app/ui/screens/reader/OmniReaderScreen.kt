@@ -9,7 +9,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -64,7 +63,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,9 +70,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -88,34 +83,25 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.OmniTrackApplication
-import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
-import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.EpubBookIndex
 import com.omnitrack.app.data.reader.EpubBookSession
-import com.omnitrack.app.data.reader.EpubIllustration
-import com.omnitrack.app.data.reader.EpubLinkTarget
 import com.omnitrack.app.data.reader.EpubSessionOpener
 import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
-import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.util.AppLogger
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -127,8 +113,6 @@ data class FootnotePopupState(
     val targetChapterIndex: Int?,
     val targetAnchorId: String?
 )
-
-private class BoundaryPullRef(var value: Float = 0f, var didHaptic: Boolean = false)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -237,6 +221,42 @@ fun OmniReaderScreen(
     var lastChapterSwitchMs by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
+    val bookRuleKey = remember(session?.displayFileName) {
+        ReaderTextReplacer.normalizeBookRuleKey(session?.displayFileName.orEmpty())
+    }
+    val activeReplaceRules by remember(bookRuleKey) {
+        repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
+    }.collectAsState(initial = emptyList())
+    val compiledReplaceRules = remember(activeReplaceRules) { ReaderTextReplacer.compile(activeReplaceRules) }
+
+    // Unified Read Aloud controller (zero-gap Edge-TTS + Android System TTS)
+    val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
+    val ttsController = remember(epubUri) {
+        ReaderTtsController(context) { ttsOnChapterFinishedRef.get().invoke() }
+    }
+    DisposableEffect(ttsController) {
+        onDispose { ttsController.release() }
+    }
+    val ttsState by ttsController.uiState.collectAsState()
+    LaunchedEffect(ttsState.isActive) {
+        if (!ttsState.isActive) {
+            showTtsControls = false
+            isTtsScreenLocked = false
+        }
+    }
+
+    // Readium (Build 1) engine state, held in OmniReaderReadiumBridge.kt.
+    val readiumState = rememberOmniReaderReadiumState(
+        epubUri = epubUri,
+        repository = repository,
+        liveReaderSettings = liveReaderSettings,
+        ttsState = ttsState,
+        currentChapter = currentChapter,
+        currentChapterIndex = currentChapterIndex,
+        compiledReplaceRules = compiledReplaceRules
+    )
+    val readiumEnabled = readiumState.isEnabled(liveReaderSettings.useReadiumBetaEngine)
+
     val customFontFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -252,40 +272,34 @@ fun OmniReaderScreen(
     }
 
     fun recordCurrentPositionInHistory() {
+        positionHistory = if (readiumEnabled) {
+            readiumState.recordPositionInHistory(positionHistory, session, currentChapter)
+        } else {
+            recordNativePositionInHistory(
+                positionHistory, session, currentChapter,
+                currentChapterIndex, listState, bookIndex
+            )
+        }
+    }
+
+    // Native chapter load at chapter start, bypassing the Readium branch in
+    // navigateToChapter. Used when leaving Readium (toggle off / fallback),
+    // where the captured readiumEnabled may still read true.
+    fun loadNativeChapterAt(targetIdx: Int) {
         val s = session ?: return
-        val ch = currentChapter ?: return
-        val curBlk = listState.firstVisibleItemIndex.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
-        val curOff = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
-        val top = positionHistory.firstOrNull()
-        if (top != null && top.chapterIndex == currentChapterIndex && top.blockIndex == curBlk) return
-
-        val totalCh = s.chapters.size.coerceAtLeast(1)
-        val chFrac = if (ch.blocks.isNotEmpty()) curBlk.toFloat() / ch.blocks.size.toFloat() else 0f
-        val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
-        val totalWords = bookIndex?.totalWords ?: max(1, ch.wordCount * totalCh)
-        val totalPages = max(1, (totalWords / 250.0).roundToInt())
-        val currentPage = (totalPages * overallPct).roundToInt().coerceIn(1, totalPages)
-
-        val rawSnippet = ch.blocks.drop(curBlk).firstNotNullOfOrNull { b ->
-            when (b) {
-                is EpubBlock.Paragraph -> b.text.takeIf { it.isNotBlank() }
-                is EpubBlock.Heading -> b.text.takeIf { it.isNotBlank() }
-                is EpubBlock.StyledBox -> b.lines.firstOrNull()?.text?.takeIf { it.isNotBlank() }
-                else -> null
-            }
-        }?.replace(Regex("\\s+"), " ")?.trim()?.take(90) ?: ch.title
-
-        val entry = ReaderPositionJumpPoint(
-            timestampMs = System.currentTimeMillis(),
-            chapterIndex = currentChapterIndex,
-            blockIndex = curBlk,
-            scrollOffsetPx = curOff,
-            pageRatioLabel = "$currentPage/$totalPages",
-            snippet = rawSnippet
-        )
-        positionHistory = (listOf(entry) + positionHistory.filterNot {
-            it.chapterIndex == entry.chapterIndex && it.blockIndex == entry.blockIndex
-        }).take(10)
+        if (s.chapters.isEmpty()) return
+        val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
+        activeSelection = null
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
+            listState.requestScrollToItem(0, 0)
+            currentChapterIndex = safeIdx
+            currentChapter = loaded
+            pendingScrollToBottom = false
+            pendingBlockScrollIndex = -1
+            pendingBlockScrollOffset = 0
+            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
+        }
     }
 
     fun navigateToChapter(
@@ -298,6 +312,15 @@ fun OmniReaderScreen(
         if (s.chapters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
+        if (readiumEnabled) {
+            readiumState.navigateToChapter(
+                scope, s, safeIdx, blockIdx, scrollToBottom,
+                { currentChapterIndex },
+                { currentChapterIndex = it },
+                { currentChapter = it }
+            )
+            return
+        }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
             val destBlk = if (scrollToBottom) {
@@ -326,6 +349,16 @@ fun OmniReaderScreen(
         } else null
         val safeIdx = (resolvedFromHref ?: node.chapterIndex).coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
+        if (readiumEnabled) {
+            activeJumpJob?.cancel()
+            readiumState.navigateToTocNode(
+                scope, s, node, safeIdx,
+                { currentChapterIndex },
+                { currentChapterIndex = it },
+                { currentChapter = it }
+            )
+            return
+        }
         activeJumpJob?.cancel()
         activeJumpJob = scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
@@ -356,131 +389,43 @@ fun OmniReaderScreen(
     ) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
+        if (readiumEnabled) {
+            val safe = chapterIdx.coerceIn(0, s.chapters.lastIndex)
+            readiumState.jumpToAnnotation(
+                scope, s, safe, matchText, compiledReplaceRules,
+                { currentChapterIndex },
+                { currentChapterIndex = it },
+                { currentChapter = it }
+            )
+            return
+        }
         activeSelection = null
         activeJumpJob?.cancel()
-        val base = chapterIdx.coerceIn(0, s.chapters.lastIndex)
-        val probe = matchText.trim()
-        // 0ms fast-path when jumping inside the currently loaded chapter!
-        val activeCh = currentChapter
-        if (base == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
-            val safeHint = blockIdx.coerceIn(0, activeCh.blocks.lastIndex)
-            val hintText = when (val b = activeCh.blocks[safeHint]) {
-                is EpubBlock.Paragraph -> b.text
-                is EpubBlock.Heading -> b.text
-                is EpubBlock.StyledBox -> b.combinedPlainText()
-                else -> ""
-            }
-            val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
-            val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
-            if (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true))) {
-                flashJumpBlock = base to safeHint
-                activeJumpJob = scope.launch { listState.scrollToItem(safeHint, scrollOffsetPx.coerceAtLeast(0)) }
-                return
-            }
-            val directLoc = ReaderAnnotationLocator.locateInBlocks(activeCh.blocks, probe)
-            if (directLoc != null) {
-                val safeBlk = directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
-                flashJumpBlock = base to safeBlk
-                activeJumpJob = scope.launch {
-                    listState.scrollToItem(safeBlk, 0)
-                    launch(Dispatchers.IO) {
-                        runCatching { onRepair(base, safeBlk, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
-                    }
-                }
-                return
-            }
-        }
-        activeJumpJob = scope.launch {
-            if (probe.length >= 3) {
-                val resolved = withContext(Dispatchers.Default) {
-                    // Check the expected chapter FIRST for instant jumps!
-                    val baseLoaded = s.loadChapter(base)
-                    val baseLoc = ReaderAnnotationLocator.locateInBlocks(baseLoaded.blocks, probe)
-                    if (baseLoc != null) {
-                        return@withContext Triple(base, baseLoaded, baseLoc)
-                    }
-                    // 1–3ms FTS4 candidate lookup + zero-allocation SIMD probeNormalizedLower fallback!
-                    val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
-                        .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(java.util.Locale.ROOT).take(36) }
-                        .filter { it.length >= 4 }
-                        .distinct()
-                        .take(4)
-                    val ftsCandidates = if (cleanedProbes.isNotEmpty()) {
-                        s.queryFtsCandidateChapters(cleanedProbes.first())
-                    } else null
-                    val candidateChapters = buildList {
-                        val idx = bookIndex
-                        val mmap = s.getTextMmapStore()
-                        val totalCh = mmap?.chapterCount ?: idx?.searchChapters?.size ?: 0
-                        if (!ftsCandidates.isNullOrEmpty()) {
-                            val orderedFts = ftsCandidates.filter { it != base }.sortedBy { abs(it - base) }
-                            if (cleanedProbes.isNotEmpty() && (mmap != null || idx != null)) {
-                                orderedFts.forEach { candCh ->
-                                    val normText = if (mmap != null) {
-                                        com.omnitrack.app.data.reader.ReaderAnnotationLocator.normalizeForProbeMatch(
-                                            mmap.readChapterText(candCh)
-                                        ).lowercase(java.util.Locale.ROOT)
-                                    } else {
-                                        idx?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()?.probeNormalizedLower().orEmpty()
-                                    }
-                                    val hit = normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) }
-                                    if (hit && candCh !in this) add(candCh)
-                                }
-                            } else {
-                                orderedFts.take(8).forEach { if (it !in this) add(it) }
-                            }
-                        }
-                        if (cleanedProbes.isNotEmpty() && isEmpty() && totalCh > 0) {
-                            for (candCh in 0 until totalCh) {
-                                if (candCh == base) continue
-                                val normText = if (mmap != null) {
-                                    com.omnitrack.app.data.reader.ReaderAnnotationLocator.normalizeForProbeMatch(
-                                        mmap.readChapterText(candCh)
-                                    ).lowercase(java.util.Locale.ROOT)
-                                } else {
-                                    idx?.searchChapters?.getOrNull(candCh)?.blocks?.firstOrNull()?.probeNormalizedLower().orEmpty()
-                                }
-                                if (normText.isNotEmpty() && cleanedProbes.any { p -> normText.contains(p) } && candCh !in this) {
-                                    add(candCh)
-                                }
-                            }
-                        }
-                        for (delta in 1..4) {
-                            val prev = base - delta
-                            val next = base + delta
-                            if (prev >= 0 && prev !in this) add(prev)
-                            if (next <= s.chapters.lastIndex && next !in this) add(next)
-                        }
-                    }
-                    for (candCh in candidateChapters) {
-                        val loaded = s.loadChapter(candCh)
-                        val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
-                        if (loc != null) return@withContext Triple(candCh, loaded, loc)
-                    }
-                    null
-                }
-                if (resolved != null) {
-                    val (candCh, loaded, loc) = resolved
-                    AppLogger.d("ReaderJump", "Jump ch=$chapterIdx blk=$blockIdx probe='${probe.take(28)}' -> resolvedCh=$candCh blk=${loc.blockIndex}")
-                    val safeDest = loc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                    listState.requestScrollToItem(safeDest, 0)
-                    currentChapterIndex = candCh
-                    currentChapter = loaded
-                    pendingScrollToBottom = false
-                    pendingBlockScrollIndex = -1
-                    pendingBlockScrollOffset = 0
-                    flashJumpBlock = candCh to safeDest
-                    launch(Dispatchers.IO) {
-                        runCatching { onRepair(candCh, safeDest, loc.startOffset, loc.endOffset, loaded.title) }
-                        s.prefetchAdjacent(candCh)
-                    }
-                    return@launch
-                }
-            }
-            AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
-            flashJumpBlock = base to blockIdx
-            navigateToChapter(base, blockIdx, scrollOffsetPx)
-        }
+        activeJumpJob = performNativeAnnotationJumpAndRepair(
+            scope = scope,
+            session = s,
+            currentChapter = currentChapter,
+            currentChapterIndex = currentChapterIndex,
+            bookIndex = bookIndex,
+            listState = listState,
+            chapterIdx = chapterIdx,
+            blockIdx = blockIdx,
+            matchText = matchText,
+            scrollOffsetPx = scrollOffsetPx,
+            onFlashJumpBlock = { flashJumpBlock = it },
+            onApplyLoadedChapter = { chIdx, loaded, destBlk ->
+                listState.requestScrollToItem(destBlk, 0)
+                currentChapterIndex = chIdx
+                currentChapter = loaded
+                pendingScrollToBottom = false
+                pendingBlockScrollIndex = -1
+                pendingBlockScrollOffset = 0
+            },
+            onFallbackNavigate = { base, blk, offPx ->
+                navigateToChapter(base, blk, offPx)
+            },
+            onRepair = onRepair
+        )
     }
 
     val bodyFontFamily = remember(session?.embeddedFonts, liveReaderSettings.overrideFontName) {
@@ -504,13 +449,6 @@ fun OmniReaderScreen(
     val canvasTextColor = remember(liveReaderSettings.textColorHex) {
         runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.textColorHex)) }.getOrDefault(Color.White)
     }
-    val bookRuleKey = remember(session?.displayFileName) {
-        ReaderTextReplacer.normalizeBookRuleKey(session?.displayFileName.orEmpty())
-    }
-    val activeReplaceRules by remember(bookRuleKey) {
-        repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
-    }.collectAsState(initial = emptyList())
-    val compiledReplaceRules = remember(activeReplaceRules) { ReaderTextReplacer.compile(activeReplaceRules) }
     val ttsFilterRules by remember(repository) {
         repository.observeReaderReplaceRulesForScope(ReaderTextReplacer.GLOBAL_SCOPE, isTtsFilter = true)
     }.collectAsState(initial = emptyList())
@@ -524,11 +462,6 @@ fun OmniReaderScreen(
         s.ensureRulesMmapStore(compiledReplaceRules)
     }
 
-    // Unified Read Aloud controller (zero-gap Edge-TTS + Android System TTS)
-    val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
-    val ttsController = remember(epubUri) {
-        ReaderTtsController(context) { ttsOnChapterFinishedRef.get().invoke() }
-    }
     ttsOnChapterFinishedRef.set {
         val s = session
         if (s != null && currentChapterIndex < s.chapters.lastIndex) {
@@ -538,76 +471,59 @@ fun OmniReaderScreen(
             ttsController.stop()
         }
     }
-    DisposableEffect(ttsController) {
-        onDispose { ttsController.release() }
-    }
-    val ttsState by ttsController.uiState.collectAsState()
-    LaunchedEffect(ttsState.isActive) {
-        if (!ttsState.isActive) {
-            showTtsControls = false
-            isTtsScreenLocked = false
-        }
-    }
 
     // Unified Back navigation: overlays -> lock toast -> 2-step Read Aloud pause/stop -> reader history
-    val hasAnyOverlayOpen = viewerNoteImagePath != null ||
-        viewerIllustrationPath != null ||
-        showRsvpOverlay ||
-        showTtsCharFilters ||
-        showTtsConfirmDialog ||
-        showTtsVoicePicker ||
-        showTtsOptions ||
-        editingNoteHighlight != null ||
-        activeSelection != null ||
-        activeNotePopup != null ||
-        activeFootnotePopup != null ||
-        showTopOverflowMenu ||
-        showNameReplacement ||
-        showSearch ||
-        showTypographySheet ||
-        showAutoScrollSheet ||
-        navOverlayInitialTab != null ||
-        showBookInfo ||
-        showOverlay ||
-        activeJumpSession != null
-
-    BackHandler(enabled = hasAnyOverlayOpen || ttsState.isActive || isTtsScreenLocked || showPositionHistoryPopup || positionHistory.isNotEmpty()) {
-        when {
-            viewerNoteImagePath != null -> viewerNoteImagePath = null
-            viewerIllustrationPath != null -> viewerIllustrationPath = null
-            showRsvpOverlay -> showRsvpOverlay = false
-            showTtsCharFilters -> showTtsCharFilters = false
-            showTtsConfirmDialog -> showTtsConfirmDialog = false
-            showTtsVoicePicker -> showTtsVoicePicker = false
-            showTtsOptions -> showTtsOptions = false
-            editingNoteHighlight != null -> editingNoteHighlight = null
-            activeSelection != null -> activeSelection = null
-            activeNotePopup != null -> activeNotePopup = null
-            activeFootnotePopup != null -> activeFootnotePopup = null
-            showTopOverflowMenu -> showTopOverflowMenu = false
-            showNameReplacement -> showNameReplacement = false
-            showSearch -> showSearch = false
-            showTypographySheet -> showTypographySheet = false
-            showAutoScrollSheet -> showAutoScrollSheet = false
-            navOverlayInitialTab != null -> navOverlayInitialTab = null
-            showBookInfo -> showBookInfo = false
-            isTtsScreenLocked -> Toast.makeText(context, "Screen locked — tap Unlock", Toast.LENGTH_SHORT).show()
-            ttsState.isActive && ttsState.isPlaying -> {
-                ttsController.pause()
-                showTtsControls = true
-                Toast.makeText(context, "Read Aloud paused — press Back again to stop", Toast.LENGTH_SHORT).show()
-            }
-            ttsState.isActive && !ttsState.isPlaying -> {
-                ttsController.stop()
-                showTtsControls = false
-                isTtsScreenLocked = false
-            }
-            showOverlay -> showOverlay = false
-            activeJumpSession != null -> activeJumpSession = null
-            showPositionHistoryPopup -> showPositionHistoryPopup = false
-            positionHistory.isNotEmpty() -> showPositionHistoryPopup = true
-        }
-    }
+    OmniReaderBackHandler(
+        context = context,
+        viewerNoteImagePath = viewerNoteImagePath,
+        onClearViewerNoteImagePath = { viewerNoteImagePath = null },
+        viewerIllustrationPath = viewerIllustrationPath,
+        onClearViewerIllustrationPath = { viewerIllustrationPath = null },
+        showRsvpOverlay = showRsvpOverlay,
+        onCloseRsvpOverlay = { showRsvpOverlay = false },
+        showTtsCharFilters = showTtsCharFilters,
+        onCloseTtsCharFilters = { showTtsCharFilters = false },
+        showTtsConfirmDialog = showTtsConfirmDialog,
+        onCloseTtsConfirmDialog = { showTtsConfirmDialog = false },
+        showTtsVoicePicker = showTtsVoicePicker,
+        onCloseTtsVoicePicker = { showTtsVoicePicker = false },
+        showTtsOptions = showTtsOptions,
+        onCloseTtsOptions = { showTtsOptions = false },
+        editingNoteHighlight = editingNoteHighlight,
+        onClearEditingNoteHighlight = { editingNoteHighlight = null },
+        activeSelection = activeSelection,
+        onClearActiveSelection = { activeSelection = null },
+        activeNotePopup = activeNotePopup,
+        onClearActiveNotePopup = { activeNotePopup = null },
+        activeFootnotePopup = activeFootnotePopup,
+        onClearActiveFootnotePopup = { activeFootnotePopup = null },
+        showTopOverflowMenu = showTopOverflowMenu,
+        onCloseTopOverflowMenu = { showTopOverflowMenu = false },
+        showNameReplacement = showNameReplacement,
+        onCloseNameReplacement = { showNameReplacement = false },
+        showSearch = showSearch,
+        onCloseSearch = { showSearch = false },
+        showTypographySheet = showTypographySheet,
+        onCloseTypographySheet = { showTypographySheet = false },
+        showAutoScrollSheet = showAutoScrollSheet,
+        onCloseAutoScrollSheet = { showAutoScrollSheet = false },
+        navOverlayInitialTab = navOverlayInitialTab,
+        onCloseNavOverlay = { navOverlayInitialTab = null },
+        showBookInfo = showBookInfo,
+        onCloseBookInfo = { showBookInfo = false },
+        showOverlay = showOverlay,
+        onCloseOverlay = { showOverlay = false },
+        activeJumpSession = activeJumpSession,
+        onClearActiveJumpSession = { activeJumpSession = null },
+        showPositionHistoryPopup = showPositionHistoryPopup,
+        onShowPositionHistoryPopupChange = { showPositionHistoryPopup = it },
+        hasPositionHistory = positionHistory.isNotEmpty(),
+        ttsState = ttsState,
+        ttsController = ttsController,
+        isTtsScreenLocked = isTtsScreenLocked,
+        onShowTtsControlsChange = { showTtsControls = it },
+        onIsTtsScreenLockedChange = { isTtsScreenLocked = it }
+    )
     LaunchedEffect(currentChapter, compiledReplaceRules, compiledTtsFilters) {
         val ch = currentChapter ?: return@LaunchedEffect
         val autoCont = pendingTtsAutoContinue
@@ -631,33 +547,42 @@ fun OmniReaderScreen(
         bookmarks,
         currentChapterIndex,
         listState.firstVisibleItemIndex,
-        listState.firstVisibleItemScrollOffset
+        listState.firstVisibleItemScrollOffset,
+        readiumEnabled,
+        readiumState.locatorJson
     ) {
         derivedStateOf {
-            bookmarks.any {
-                it.chapterIndex == currentChapterIndex &&
-                    it.blockIndex == listState.firstVisibleItemIndex &&
-                    abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
+            if (readiumEnabled) {
+                readiumState.isPositionBookmarked(bookmarks)
+            } else {
+                bookmarks.any {
+                    it.chapterIndex == currentChapterIndex &&
+                        it.blockIndex == listState.firstVisibleItemIndex &&
+                        abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
+                }
             }
         }
     }
 
-    val overallProgressFraction by remember(session, currentChapter, currentChapterIndex, listState.firstVisibleItemIndex) {
+    val overallProgressFraction by remember(
+        session,
+        currentChapter,
+        currentChapterIndex,
+        listState.firstVisibleItemIndex,
+        readiumEnabled,
+        readiumState.progression
+    ) {
         derivedStateOf {
-            val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
-            val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
-            val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
-            ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+            if (readiumEnabled) {
+                readiumState.progression.coerceIn(0f, 1f)
+            } else {
+                val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
+                val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
+                val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
+                ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
+            }
         }
     }
-
-    // Updated state refs so gesture pointerInput blocks NEVER reset mid-pinch or mid-swipe!
-    val latestSettings by rememberUpdatedState(liveReaderSettings)
-    val latestSession by rememberUpdatedState(session)
-    val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
-    val latestSelection by rememberUpdatedState(activeSelection)
-    val latestTtsActive by rememberUpdatedState(ttsState.isActive)
-    val latestTtsLocked by rememberUpdatedState(isTtsScreenLocked)
 
     val boundaryPullRef = remember { BoundaryPullRef() }
     var gestureStartedAtBottom by remember { mutableStateOf(false) }
@@ -721,170 +646,28 @@ fun OmniReaderScreen(
         onShowRsvpOverlayChange = { showRsvpOverlay = it },
         rollingBlindFractionProvider = { rollingBlindFraction },
         onRollingBlindFractionChange = { rollingBlindFraction = it },
-        onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) }
+        onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) },
+        readiumEnabled = readiumEnabled
     )
 
-    fun resolveBoundaryThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
-        when {
-            startedAtEdge -> 72.dp.toPx()
-            latestSettings.chapterPullToSwitch -> 130.dp.toPx()
-            else -> 92.dp.toPx()
+    val chapterSwitchNestedScroll = rememberChapterSwitchNestedScroll(
+        densityLocal = densityLocal,
+        listState = listState,
+        haptic = haptic,
+        boundaryPullRef = boundaryPullRef,
+        liveReaderSettings = liveReaderSettings,
+        session = session,
+        currentChapterIndex = currentChapterIndex,
+        activeSelection = activeSelection,
+        ttsActive = ttsState.isActive,
+        gestureStartedAtBottomProvider = { gestureStartedAtBottom },
+        gestureStartedAtTopProvider = { gestureStartedAtTop },
+        lastChapterSwitchMsProvider = { lastChapterSwitchMs },
+        onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
+        onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
+            navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
         }
-    }
-
-    val chapterSwitchNestedScroll = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || latestSelection != null || latestTtsActive) {
-                    return Offset.Zero
-                }
-                val s = latestSession ?: return Offset.Zero
-                val canNext = latestChapterIndex < s.chapters.lastIndex
-                val canPrev = latestChapterIndex > 0
-                val atBottom = !listState.canScrollForward
-                val atTop = !listState.canScrollBackward
-
-                // Continue or start bottom pull for Next Chapter (no UI pill — zero recompositions!)
-                if (canNext && (boundaryPullRef.value < 0f || (atBottom && available.y < 0f))) {
-                    val next = (boundaryPullRef.value + available.y).coerceAtMost(0f)
-                    val threshold = resolveBoundaryThresholdPx(gestureStartedAtBottom)
-                    if (abs(next) >= threshold && !boundaryPullRef.didHaptic) {
-                        boundaryPullRef.didHaptic = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } else if (abs(next) < threshold) {
-                        boundaryPullRef.didHaptic = false
-                    }
-                    boundaryPullRef.value = next
-                    return Offset(0f, available.y)
-                }
-
-                // Continue or start top pull for Previous Chapter
-                if (canPrev && (boundaryPullRef.value > 0f || (atTop && available.y > 0f))) {
-                    val next = (boundaryPullRef.value + available.y).coerceAtLeast(0f)
-                    val threshold = resolveBoundaryThresholdPx(gestureStartedAtTop)
-                    if (next >= threshold && !boundaryPullRef.didHaptic) {
-                        boundaryPullRef.didHaptic = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } else if (next < threshold) {
-                        boundaryPullRef.didHaptic = false
-                    }
-                    boundaryPullRef.value = next
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (abs(consumed.y) > 1f && boundaryPullRef.value != 0f) {
-                    boundaryPullRef.value = 0f
-                    boundaryPullRef.didHaptic = false
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val pull = boundaryPullRef.value
-                boundaryPullRef.value = 0f
-                boundaryPullRef.didHaptic = false
-                val s = latestSession ?: return Velocity.Zero
-                val now = System.currentTimeMillis()
-                if (latestSelection == null && now - lastChapterSwitchMs > 500L) {
-                    val nextThresh = resolveBoundaryThresholdPx(gestureStartedAtBottom)
-                    val prevThresh = resolveBoundaryThresholdPx(gestureStartedAtTop)
-                    if (pull <= -nextThresh && latestChapterIndex < s.chapters.lastIndex) {
-                        lastChapterSwitchMs = now
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        navigateToChapter(latestChapterIndex + 1, 0)
-                        return available
-                    } else if (pull >= prevThresh && latestChapterIndex > 0) {
-                        lastChapterSwitchMs = now
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        navigateToChapter(latestChapterIndex - 1, 0, scrollToBottom = true)
-                        return available
-                    }
-                }
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                boundaryPullRef.value = 0f
-                boundaryPullRef.didHaptic = false
-                return Velocity.Zero
-            }
-        }
-    }
-
-    fun toggleBookmarkAtCurrentPosition() {
-        val ch = currentChapter ?: return
-        val curBlockIdx = listState.firstVisibleItemIndex
-        val curOffset = listState.firstVisibleItemScrollOffset
-        val existing = bookmarks.firstOrNull {
-            it.chapterIndex == currentChapterIndex &&
-                it.blockIndex == curBlockIdx &&
-                abs(it.scrollOffsetPx - curOffset) <= 60
-        }
-        scope.launch {
-            if (existing != null) {
-                repository.deleteReaderBookmarkById(existing.id)
-                Toast.makeText(context, "Bookmark removed", Toast.LENGTH_SHORT).show()
-            } else {
-                val snippetText = buildString {
-                    for (offset in 0..2) {
-                        val b = ch.blocks.getOrNull(curBlockIdx + offset) ?: break
-                        val txt = when (b) {
-                            is EpubBlock.Paragraph -> b.text.trim()
-                            is EpubBlock.Heading -> b.text.trim()
-                            else -> ""
-                        }
-                        if (txt.isBlank()) continue
-                        if (isNotEmpty()) append('\n')
-                        append(txt)
-                        if (length >= 260) break
-                    }
-                }.take(280)
-                repository.insertReaderBookmark(
-                    ReaderBookmarkEntity(
-                        epubUri = epubUri,
-                        mediaId = mediaId.takeIf { it > 0L },
-                        chapterIndex = currentChapterIndex,
-                        blockIndex = curBlockIdx,
-                        scrollOffsetPx = curOffset,
-                        progressPercent = overallProgressFraction,
-                        chapterTitle = ch.title,
-                        snippet = snippetText
-                    )
-                )
-                Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    fun handleLinkClick(rawHref: String, label: String, anchorOffset: Offset) {
-        val s = session ?: return
-        scope.launch {
-            when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
-                is EpubLinkTarget.Footnote -> activeFootnotePopup = FootnotePopupState(
-                    label = label.ifBlank { target.id },
-                    bodyText = target.text,
-                    anchorOffset = anchorOffset,
-                    targetChapterIndex = target.targetChapterIndex,
-                    targetAnchorId = target.targetAnchorId
-                )
-                is EpubLinkTarget.InternalChapter -> {
-                    recordCurrentPositionInHistory()
-                    val destCh = withContext(Dispatchers.IO) { s.loadChapter(target.chapterIndex) }
-                    val destBlock = target.anchorId?.let {
-                        destCh.anchorToBlockIndex[it] ?: destCh.anchorToBlockIndex[Uri.decode(it)]
-                    } ?: 0
-                    navigateToChapter(target.chapterIndex, destBlock)
-                }
-                is EpubLinkTarget.ExternalUrl -> runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
-                }
-                null -> Unit
-            }
-        }
-    }
+    )
 
     val effectiveCanvasBg = if (liveReaderSettings.useCinematicReaderBackground) Color.Transparent else canvasBgColor
 
@@ -925,6 +708,20 @@ fun OmniReaderScreen(
                         Text("Go Back", color = Color.Black, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+
+            session != null && currentChapter != null &&
+                readiumState.looksLikeEpub && !readiumState.readerEngineOverrideLoaded -> {
+                // Cold-open: don't mount native canvas until engine
+                // override is known (avoids native->Readium flash).
+                // No spinner: Room lookup is milliseconds, and an opaque
+                // box would cover the cinematic backdrop / vanish on
+                // light themes. effectiveCanvasBg is transparent in
+                // cinematic mode so the backdrop shows through.
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(effectiveCanvasBg)
+                )
             }
 
             session != null && currentChapter != null -> {
@@ -1056,8 +853,29 @@ fun OmniReaderScreen(
                         jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
                     },
                     onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
-                    onLinkClick = { href, label, anchor -> handleLinkClick(href, label, anchor) },
-                    onToggleBookmark = { toggleBookmarkAtCurrentPosition() },
+                    onLinkClick = { href, label, anchor ->
+                        handleNativeLinkClick(
+                            context, scope, session, currentChapterIndex,
+                            href, label, anchor,
+                            { recordCurrentPositionInHistory() },
+                            { ch, blk -> navigateToChapter(ch, blk) },
+                            { activeFootnotePopup = it }
+                        )
+                    },
+                    onToggleBookmark = {
+                        if (readiumEnabled) {
+                            readiumState.toggleBookmark(
+                                context, scope, repository, mediaId,
+                                bookmarks, session, currentChapter
+                            )
+                        } else {
+                            toggleNativeBookmarkAtCurrentPosition(
+                                context, scope, repository, epubUri, mediaId,
+                                currentChapter, currentChapterIndex, listState,
+                                overallProgressFraction, bookmarks
+                            )
+                        }
+                    },
                     onOpenDetails = onOpenDetails,
                     onOpenReaderSettings = onOpenReaderSettings,
                     onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
@@ -1082,7 +900,69 @@ fun OmniReaderScreen(
                     prefManager = prefManager,
                     repository = repository,
                     haptic = haptic,
-                    densityLocal = densityLocal
+                    densityLocal = densityLocal,
+                    readiumEnabled = readiumEnabled,
+                    showReadiumSwitch = readiumState.looksLikeEpub,
+                    readiumController = readiumState.controller,
+                    readiumInitialLocatorJson = readiumState.initialLocatorJson,
+                    onReadiumLocatorChanged = { prog, chIdx, json ->
+                        readiumState.onLocatorChanged(
+                            prog, chIdx, json, currentChapterIndex
+                        ) { currentChapterIndex = it }
+                    },
+                    onToggleReadiumEngine = { enabled ->
+                        readiumState.setEngineEnabled(
+                            enabled, readiumEnabled, scope, repository,
+                            currentChapterIndex,
+                            listState.firstVisibleItemIndex,
+                            listState.firstVisibleItemScrollOffset,
+                            overallProgressFraction,
+                            { activeSelection = null },
+                            { isAutoScrolling = false },
+                            { loadNativeChapterAt(it) }
+                        )
+                    },
+                    onReadiumFallbackToNative = {
+                        readiumState.fallbackToNative(
+                            scope, repository,
+                            { activeSelection = null },
+                            { isAutoScrolling = false },
+                            { loadNativeChapterAt(it) }
+                        )
+                    },
+                    onOpenReadiumIllustrationHref = { href ->
+                        readiumState.openIllustrationHref(
+                            context, scope, href, illustrations, session
+                        ) { viewerIllustrationPath = it }
+                    },
+                    readiumChapterIndex = readiumState.chapterIndex,
+                    readiumChapterProgression = {
+                        readiumState.controller.chapterProgression
+                    },
+                    onReadiumFootnoteHref = { href, label ->
+                        readiumState.handleFootnoteHref(
+                            context, scope, session, href, label,
+                            { currentChapterIndex },
+                            { recordCurrentPositionInHistory() },
+                            { activeSelection = null },
+                            { currentChapterIndex = it },
+                            { currentChapter = it },
+                            { activeFootnotePopup = it }
+                        )
+                    },
+                    onRestoreHistoryEntry = { entry ->
+                        val restored = entry.locatorJson
+                            ?.takeIf { it.isNotBlank() && readiumEnabled }
+                            ?.let { readiumState.controller.goLocatorJson(it) } == true
+                        if (!restored) {
+                            navigateToChapter(
+                                entry.chapterIndex, entry.blockIndex,
+                                entry.scrollOffsetPx, false)
+                        } else {
+                            currentChapterIndex = entry.chapterIndex
+                            readiumState.chapterIndex = entry.chapterIndex
+                        }
+                    }
                 )
             }
         }

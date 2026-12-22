@@ -37,7 +37,8 @@ data class ReaderPositionJumpPoint(
     val blockIndex: Int,
     val scrollOffsetPx: Int,
     val pageRatioLabel: String,
-    val snippet: String
+    val snippet: String,
+    val locatorJson: String? = null
 )
 
 /**

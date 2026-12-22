@@ -102,7 +102,10 @@ fun ReaderTtsDockHost(
     onLockScreen: () -> Unit,
     onUnlockScreen: () -> Unit,
     onStopCleanup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Readium: visible block derived from chapter progression, not the
+    // stale native listState. Null keeps native behavior.
+    visibleBlockProvider: (() -> Int)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var ttsSettingsSaveJob by remember { mutableStateOf<Job?>(null) }
@@ -197,12 +200,13 @@ fun ReaderTtsDockHost(
                     ttsController.stop()
                     onStopCleanup()
                 },
-                onPrevPage = { ttsController.prevPage(listState.firstVisibleItemIndex) },
+                onPrevPage = { ttsController.prevPage(visibleBlockProvider?.invoke() ?: listState.firstVisibleItemIndex) },
                 onPrevSentence = { ttsController.prevSentence() },
                 onPlayOrPause = { ttsController.playOrPause() },
                 onNextSentence = { ttsController.nextSentence() },
                 onNextPage = {
-                    val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                    val lastVis = visibleBlockProvider?.invoke()
+                        ?: listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
                         ?: listState.firstVisibleItemIndex
                     ttsController.nextPage(lastVis)
                 },

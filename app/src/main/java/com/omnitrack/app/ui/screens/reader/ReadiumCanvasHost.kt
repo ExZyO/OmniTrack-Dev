@@ -1,0 +1,2266 @@
+package com.omnitrack.app.ui.screens.reader
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Bundle
+import android.view.ActionMode
+import android.view.HapticFeedbackConstants
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.FragmentManager
+import com.omnitrack.app.data.preferences.ReaderThemeSettings
+import com.omnitrack.app.data.reader.CompiledReplaceRule
+import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.data.reader.ReadiumEpubEngine
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
+import com.omnitrack.app.data.reader.ReadiumParityLogic
+import com.omnitrack.app.data.reader.ReadiumTransformConfig
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.readium.r2.navigator.epub.EpubNavigatorFactory
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.navigator.preferences.Color as ReadiumColor
+import org.readium.r2.navigator.preferences.Theme
+import org.readium.r2.navigator.util.DirectionalNavigationAdapter
+import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.AbsoluteUrl
+
+private const val READIUM_CANVAS_TAG = "omnitrack_readium_canvas_navigator"
+
+// Spike tag: a process-death-restored dummy may still carry it if the spike
+// screen hosted the navigator last. Removed alongside ours before hosting.
+private const val READIUM_SPIKE_TAG = "omnitrack_readium_spike_navigator"
+
+private const val ILLUSTRATION_BRIDGE_PREFIX = "https://omnitrack.local/img"
+private const val FOOTNOTE_BRIDGE_PREFIX = "https://omnitrack.local/footnote"
+
+/**
+ * Empty selection ActionMode for the book WebView only (passed via
+ * EpubNavigatorFragment.Configuration.selectionActionModeCallback,
+ * verified in the 3.1.2 Dokka: createFragmentFactory(initialLocator,
+ * readingOrder, initialPreferences, listener, paginationListener,
+ * configuration)). Returning true with an empty menu suppresses the
+ * system toolbar while keeping selection handles alive; never calling
+ * mode.finish() is essential, and Compose text fields are untouched
+ * (unlike an Activity-level onActionModeStarted hook). The native
+ * ReaderSelectionToolbar is shown instead.
+ */
+private object EmptySelectionActionModeCallback : ActionMode.Callback {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        menu?.clear()
+        return true
+    }
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+        menu?.clear()
+        return true
+    }
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+    override fun onDestroyActionMode(mode: ActionMode?) = Unit
+}
+
+/**
+ * Imperative handle for the Readium canvas, owned by the caller and wired up
+ * by [ReadiumCanvasHost]. All navigation calls are safe before the navigator
+ * is ready: the latest target is queued and flushed on the first
+ * currentLocator emission (upstream bug #843 — go() before initial load
+ * freezes location tracking). Calls are expected on the main thread.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+class ReadiumReaderController {
+
+    private var navigator: EpubNavigatorFragment? = null
+    private var publication: Publication? = null
+
+    @Volatile
+    private var locatorReady: Boolean = false
+
+    @Volatile
+    private var lastLocator: Locator? = null
+
+    private var pendingTarget: ((EpubNavigatorFragment, Publication) -> Unit)? = null
+
+    /** Chapter landing to enforce after load (scroll mode): top or bottom. */
+    class LandingRequest(val id: Long, val href: String, val bottom: Boolean)
+    @Volatile var landingRequest: LandingRequest? = null
+        internal set
+    private var landingSeq: Long = 0L
+
+    /**
+     * Invoked on the main thread immediately BEFORE a go() that changes
+     * the spine resource, so the host can snapshot the outgoing chapter
+     * and hold it over the incoming WebView until first paint (the
+     * quarter-second blank/backdrop flash on chapter switch).
+     */
+    @Volatile var onBeforeChapterSwitch: (() -> Unit)? = null
+
+    /** Normalized href of the last emitted locator, or null. */
+    fun currentHref(): String? = lastLocator?.href?.toString()
+        ?.let(::normalizeHrefPath)
+
+    /**
+     * Call inside a dispatch lambda right before nav.go(): snapshots via
+     * [onBeforeChapterSwitch] when the resource actually changes, and
+     * records the landing to enforce ([bottom] null = exact position,
+     * no top/bottom enforcement). Any new navigation supersedes the
+     * previous landing.
+     */
+    private fun prepareChapterSwitch(targetHref: String, bottom: Boolean?) {
+        val target = normalizeHrefPath(targetHref)
+        if (target.isNotBlank() && target != currentHref()) {
+            runCatching { onBeforeChapterSwitch?.invoke() }
+        }
+        landingRequest = if (bottom != null && target.isNotBlank()) {
+            LandingRequest(++landingSeq, target, bottom)
+        } else {
+            null
+        }
+    }
+
+    /** User touched the canvas: stop enforcing / covering. */
+    fun cancelLanding() { landingRequest = null }
+
+    /**
+     * Normalized session chapter hrefs (EpubBookSession.chapters order),
+     * wired by the host. Session indices and readingOrder indices are NOT
+     * interchangeable: a ZIP-fallback session lists the full OPF spine,
+     * while Readium's readingOrder may drop spine items (e.g. linear="no"
+     * or items its parser rejects), shifting every later index. All
+     * chapter-index entry points therefore map by href.
+     */
+    internal var normalizedSessionChapterHrefs: List<String> = emptyList()
+    internal var chapterWordCounts: List<Int> = emptyList()
+    @Volatile var chapterProgression: Double = 0.0
+        internal set
+    @Volatile var selectionActive: Boolean = false
+        internal set
+
+    /** True once a navigator is attached and its first locator has emitted. */
+    val isReady: Boolean
+        get() = navigator != null && locatorReady
+
+    internal fun attach(nav: EpubNavigatorFragment, pub: Publication) {
+        navigator = nav
+        publication = pub
+        locatorReady = false
+    }
+
+    internal fun detach(nav: EpubNavigatorFragment) {
+        if (navigator === nav) {
+            navigator = null
+            publication = null
+            locatorReady = false
+        }
+    }
+
+    /** Full reset on host dispose / book switch. Drops any queued target. */
+    internal fun reset() {
+        navigator = null
+        publication = null
+        locatorReady = false
+        lastLocator = null
+        pendingTarget = null
+        landingRequest = null
+    }
+
+    internal fun onLocator(locator: Locator) {
+        lastLocator = locator
+        chapterProgression = (locator.locations.progression ?: 0.0).coerceIn(0.0, 1.0)
+        if (!locatorReady) {
+            locatorReady = true
+            val pending = pendingTarget
+            pendingTarget = null
+            val nav = navigator
+            val pub = publication
+            if (pending != null && nav != null && pub != null) {
+                runCatching { pending(nav, pub) }
+            }
+        }
+    }
+
+    private fun dispatch(action: (EpubNavigatorFragment, Publication) -> Unit) {
+        val nav = navigator
+        val pub = publication
+        if (nav != null && pub != null && locatorReady) {
+            runCatching { action(nav, pub) }
+        } else {
+            // Not ready yet (still opening, or pre-first-locator): queue the
+            // latest target only; flushed by onLocator.
+            pendingTarget = action
+        }
+    }
+
+    /**
+     * Jump to session chapter [index] (mapped to readingOrder by href).
+     * If that chapter has no readingOrder resource, land on the nearest
+     * mappable chapter in [direction] (+1 forward / -1 backward, so
+     * prev/next never dead-end on a dropped spine item), else the nearest
+     * in the opposite direction.
+     */
+    fun goChapter(index: Int, direction: Int = 1) {
+        // Capture hrefs at call time: a queued target must map against the
+        // book it was issued for, not a later book switch.
+        val chapterHrefs = normalizedSessionChapterHrefs
+        dispatch { nav, pub ->
+            val readingOrderIndex = mapSessionIndexToReadingOrderIndexNearest(
+                chapterHrefs, pub, index, direction
+            )
+            pub.readingOrder.getOrNull(readingOrderIndex)?.let { link ->
+                prepareChapterSwitch(link.href.toString(), bottom = false)
+                nav.go(link, animated = false)
+            }
+        }
+    }
+
+    /**
+     * Jump to a whole-book [fraction] (0..1). Approximated as an even split
+     * across reading-order resources plus inner-resource progression; Readium
+     * totalProgression is position-based, so this is close but not exact for
+     * books with uneven chapter lengths.
+     */
+    fun goFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val counts = chapterWordCounts
+        val hrefs = normalizedSessionChapterHrefs
+        dispatch { nav, pub ->
+            // Weighted by real per-chapter word counts when known.
+            // (publication.positions() exists in 3.1.2 but its extension
+            // import path could not be verified; weighted mapping is the
+            // documented fallback and is close for uneven chapters.)
+            val chapterCount = if (hrefs.isNotEmpty()) hrefs.size else pub.readingOrder.size
+            val (sessionIdx, inner) = ReadiumParityLogic.fractionToChapter(
+                clamped, counts, chapterCount
+            )
+            val roIdx = mapSessionIndexToReadingOrderIndexNearest(hrefs, pub, sessionIdx, 1)
+            val link = pub.readingOrder.getOrNull(roIdx) ?: return@dispatch
+            val base = pub.locatorFromLink(link) ?: return@dispatch
+            prepareChapterSwitch(link.href.toString(), bottom = null)
+            nav.go(
+                base.copy(locations = base.locations.copy(
+                    progression = inner, totalProgression = clamped.toDouble())),
+                animated = false
+            )
+        }
+    }
+
+    /**
+     * Jump to session chapter [index] at within-chapter [progression].
+     * [enforceLanding] true = pin to chapter END after load (pull-to-
+     * previous), false = pin to START, null = exact position, no JS
+     * landing loop. Never infer it from progression: TTS/block jumps
+     * near chapter start (progression <= 0.01) must not get pinned to
+     * scrollTo(0,0) for seconds.
+     */
+    fun goChapterProgression(
+        index: Int,
+        progression: Double,
+        direction: Int = 1,
+        enforceLanding: Boolean? = null
+    ) {
+        val hrefs = normalizedSessionChapterHrefs
+        dispatch { nav, pub ->
+            val roIdx = mapSessionIndexToReadingOrderIndexNearest(hrefs, pub, index, direction)
+            val link = pub.readingOrder.getOrNull(roIdx) ?: return@dispatch
+            val base = pub.locatorFromLink(link) ?: return@dispatch
+            prepareChapterSwitch(link.href.toString(), bottom = enforceLanding)
+            nav.go(
+                base.copy(locations = base.locations.copy(
+                    progression = progression.coerceIn(0.0, 1.0))),
+                animated = false
+            )
+        }
+    }
+
+    /**
+     * Jump via a text-context locator (href + progression + before/
+     * highlight/after), built as Locator JSON to avoid depending on the
+     * Locator constructor signature.
+     */
+    fun goTextContext(
+        sessionChapterIndex: Int,
+        progression: Double,
+        before: String,
+        highlight: String,
+        after: String
+    ) {
+        val hrefs = normalizedSessionChapterHrefs
+        dispatch { nav, pub ->
+            val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+                hrefs, pub, sessionChapterIndex, 1)
+            val link = pub.readingOrder.getOrNull(roIdx) ?: return@dispatch
+            val base = pub.locatorFromLink(link) ?: return@dispatch
+            val json = runCatching {
+                val obj = base.toJSON()
+                obj.put("locations", JSONObject().put(
+                    "progression", progression.coerceIn(0.0, 1.0)))
+                if (highlight.isNotBlank()) {
+                    obj.put("text", JSONObject()
+                        .put("before", before)
+                        .put("highlight", highlight)
+                        .put("after", after))
+                }
+                obj
+            }.getOrNull() ?: return@dispatch
+            val locator = runCatching { Locator.fromJSON(json) }.getOrNull()
+                ?: return@dispatch
+            prepareChapterSwitch(link.href.toString(), bottom = null)
+            nav.go(locator, animated = false)
+        }
+    }
+
+    suspend fun evaluateJs(script: String): String? =
+        runCatching { navigator?.evaluateJavascript(script) }.getOrNull()
+
+    fun clearSelection() {
+        // Clear the gesture gate immediately; waiting for the next
+        // selection poll tick left swipe/pull ignored for ~400ms.
+        selectionActive = false
+        runCatching { navigator?.clearSelection() }
+    }
+
+    /**
+     * Native selection (SelectableNavigator.currentSelection, verified
+     * 3.1.2: suspend, returns Selection(locator, rect)). The locator is
+     * properly anchored (cssSelector + text before/highlight/after), so
+     * highlights saved from it paint as decorations. Null when nothing
+     * is selected or the navigator is not attached.
+     */
+    suspend fun currentSelectionInfo(): Pair<String, String?>? {
+        val selection = runCatching { navigator?.currentSelection() }
+            .getOrNull() ?: return null
+        val text = selection.locator.text.highlight
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val json = runCatching { selection.locator.toJSON().toString() }
+            .getOrNull()
+        return text to json
+    }
+
+    /** Scroll the visible resource by [px] CSS px; true if at bottom. */
+    suspend fun scrollByJs(px: Double): Boolean {
+        val result = evaluateJs(
+            "(function(){if(document.readyState==='loading'||!document.body)return 'ok';" +
+            "var el=document.scrollingElement||document.documentElement;" +
+            "window.scrollBy(0," + px + ");" +
+            "return (el.scrollTop+window.innerHeight>=el.scrollHeight-2)?'end':'ok';})()"
+        )
+        return result?.contains("end") == true
+    }
+
+    suspend fun applyHighlightDecorations(highlights: List<ReaderHighlightEntity>) {
+        val nav = navigator ?: return
+        val decorations = highlights.mapNotNull { hl ->
+            val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+                ?: synthesizedLocator(hl) ?: return@mapNotNull null
+            // STRIKE/WAVY have no verified 3.1.2 style/template API
+            // (HtmlDecorationTemplate registration unverified), so they
+            // render as Underline; the stored style is unchanged.
+            val style = if (hl.style == "HIGHLIGHT" || hl.style == "SOLID") {
+                Decoration.Style.Highlight(tint = hl.colorArgb)
+            } else {
+                Decoration.Style.Underline(tint = hl.colorArgb)
+            }
+            Decoration(id = "hl-" + hl.id, locator = locator, style = style)
+        }
+        runCatching { nav.applyDecorations(decorations, "omnitrack-highlights") }
+    }
+
+    /**
+     * TTS sentence decoration anchored via readingOrder: session index
+     * mapped by href + locatorFromLink (session hrefs can carry a
+     * different OPF prefix and silently fail to paint).
+     */
+    suspend fun applyTtsDecoration(
+        sessionChapterIndex: Int,
+        progression: Double,
+        before: String,
+        highlight: String,
+        after: String,
+        tintArgb: Int
+    ) {
+        val pub = publication ?: return
+        val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+            normalizedSessionChapterHrefs, pub, sessionChapterIndex, 1)
+        val link = pub.readingOrder.getOrNull(roIdx) ?: return
+        val base = pub.locatorFromLink(link) ?: return
+        val json = runCatching {
+            base.toJSON()
+                .put("locations", JSONObject().put(
+                    "progression", progression.coerceIn(0.0, 1.0)))
+                .put("text", JSONObject()
+                    .put("before", before)
+                    .put("highlight", highlight)
+                    .put("after", after))
+                .toString()
+        }.getOrNull() ?: return
+        applyTtsDecoration(json, tintArgb)
+    }
+
+    suspend fun applyTtsDecoration(locatorJson: String?, tintArgb: Int) {
+        val nav = navigator ?: return
+        val locator = locatorJson?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+        val decorations = if (locator == null) emptyList() else listOf(
+            Decoration(
+                id = "tts-sentence", locator = locator,
+                style = Decoration.Style.Highlight(tint = tintArgb)
+            )
+        )
+        runCatching { nav.applyDecorations(decorations, "omnitrack-tts") }
+    }
+
+    private fun synthesizedLocator(hl: ReaderHighlightEntity): Locator? {
+        val pub = publication ?: return null
+        val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+            normalizedSessionChapterHrefs, pub, hl.chapterIndex, 1)
+        val link = pub.readingOrder.getOrNull(roIdx) ?: return null
+        val base = pub.locatorFromLink(link) ?: return null
+        if (hl.selectedText.isBlank()) return base
+        val json = runCatching {
+            base.toJSON().put("text", JSONObject()
+                .put("highlight", hl.selectedText.take(500)))
+        }.getOrNull() ?: return base
+        return runCatching { Locator.fromJSON(json) }.getOrNull() ?: base
+    }
+
+    /** Highlight text of the current locator, if any (bookmark snippet). */
+    fun currentLocatorText(): String? = lastLocator?.text?.highlight
+        ?.takeIf { it.isNotBlank() }
+
+    /**
+     * Jump to [href] (matched against the reading order by normalized path
+     * suffix, so TOC hrefs with/without the OPF folder prefix both resolve),
+     * optionally at [anchorId] within the resource. An anchor embedded in
+     * [href] as a fragment is used when [anchorId] is null.
+     */
+    fun goHref(href: String, anchorId: String? = null) {
+        dispatch { nav, pub ->
+            val index = matchReadingOrderIndex(pub, href)
+            if (index < 0) return@dispatch
+            val base = pub.locatorFromLink(pub.readingOrder[index]) ?: return@dispatch
+            val anchor = anchorId?.removePrefix("#")?.takeIf { it.isNotBlank() }
+                ?: href.substringAfter('#', "").substringBefore('?')
+                    .takeIf { it.isNotBlank() }
+            val locator = if (anchor != null) {
+                base.copy(locations = base.locations.copy(fragments = listOf(anchor)))
+            } else {
+                base
+            }
+            prepareChapterSwitch(
+                pub.readingOrder[index].href.toString(),
+                bottom = if (anchor == null) false else null
+            )
+            nav.go(locator, animated = false)
+        }
+    }
+
+    /**
+     * Jump to an exact serialized [Locator] (e.g. a bookmark's locatorJson).
+     * Returns false when [json] does not parse, so the caller can fall back
+     * to a chapter-level jump. Queued like other targets until the first
+     * locator emission.
+     */
+    fun goLocatorJson(json: String): Boolean {
+        val locator = runCatching { Locator.fromJSON(JSONObject(json)) }
+            .getOrNull() ?: return false
+        dispatch { nav, _ ->
+            prepareChapterSwitch(locator.href.toString(), bottom = null)
+            nav.go(locator, animated = false)
+        }
+        return true
+    }
+
+    fun goForward() {
+        dispatch { nav, _ -> nav.goForward(animated = false) }
+    }
+
+    fun goBackward() {
+        dispatch { nav, _ -> nav.goBackward(animated = false) }
+    }
+
+    /** Serialized last-known locator, or null before the first emission. */
+    fun currentLocatorJson(): String? =
+        lastLocator?.let { locator ->
+            runCatching { locator.toJSON().toString() }.getOrNull()
+        }
+}
+
+/** Mutable host refs shared between effects and dispose; main-thread only. */
+@OptIn(ExperimentalReadiumApi::class)
+private class ReadiumHostRefs {
+    var activity: FragmentActivity? = null
+    var publication: Publication? = null
+    var navigator: EpubNavigatorFragment? = null
+    var childFragmentLifecycleCallbacks: FragmentManager.FragmentLifecycleCallbacks? = null
+    var currentEpubUri: String? = null
+
+    /** Within-chapter progression (0..1) snapshot for pull-to-switch. */
+    var chapterProgression: Double = 0.0
+
+    /** Exact DOM scroll boundary flags refreshed via JS after locator/scroll settles. */
+    @Volatile var jsAtTop: Boolean = true
+    @Volatile var jsAtBottom: Boolean = false
+
+    /**
+     * Scroll mode the live navigator was created with. Live preference
+     * submissions pin to this value: a scroll-mode change is applied by
+     * reopening only, never submitted to the outgoing navigator.
+     */
+    var appliedScrollMode: Boolean = true
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+private fun teardownReadiumHost(refs: ReadiumHostRefs, controller: ReadiumReaderController) {
+    val nav = refs.navigator
+    val childCb = refs.childFragmentLifecycleCallbacks
+    if (nav != null && childCb != null) {
+        runCatching {
+            nav.childFragmentManager.unregisterFragmentLifecycleCallbacks(childCb)
+        }
+    }
+    refs.childFragmentLifecycleCallbacks = null
+
+    val act = refs.activity
+    if (act != null) {
+        runCatching {
+            val fm = act.supportFragmentManager
+            listOf(READIUM_CANVAS_TAG, READIUM_SPIKE_TAG).forEach { tag ->
+                fm.findFragmentByTag(tag)?.let { existing ->
+                    fm.beginTransaction().remove(existing).commitNowAllowingStateLoss()
+                }
+            }
+            // Reset factory so it never retains the closed Publication.
+            fm.fragmentFactory = ReadiumEpubEngine.createDummyNavigatorFactory()
+        }
+    }
+    refs.navigator?.let { controller.detach(it) }
+    refs.navigator = null
+    runCatching { refs.publication?.close() }
+    refs.publication = null
+    refs.chapterProgression = 0.0
+    refs.jsAtTop = true
+    refs.jsAtBottom = false
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+private suspend fun refreshJsScrollEdges(
+    controller: ReadiumReaderController,
+    refs: ReadiumHostRefs
+) {
+    val raw = controller.evaluateJs(
+        "(function(){if(document.readyState==='loading'||!document.body)return '';" +
+        "var el=document.scrollingElement||document.documentElement;" +
+        "if(!el)return '';" +
+        "var t=el.scrollTop<=2?1:0;" +
+        "var b=(el.scrollTop+window.innerHeight>=el.scrollHeight-4)?1:0;" +
+        "return t+'|'+b;})()"
+    )?.trim()?.removeSurrounding("\"").orEmpty()
+    val parts = raw.split("|")
+    if (parts.size == 2) {
+        refs.jsAtTop = parts[0] == "1"
+        refs.jsAtBottom = parts[1] == "1"
+    }
+}
+
+private fun normalizeHrefPath(raw: String): String {
+    val noFragment = raw.substringBefore('#').substringBefore('?')
+    val decoded = runCatching { Uri.decode(noFragment) }.getOrDefault(noFragment)
+    return decoded.replace('\\', '/').trimStart('/').lowercase()
+}
+
+/**
+ * Index of the reading-order resource matching [href], or -1. Exact and
+ * path-suffix matches win (longest candidate first, so "Vol2/ch01.xhtml"
+ * beats a bare "ch01.xhtml"); basename-only fallback requires uniqueness.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private fun matchReadingOrderIndex(publication: Publication, href: String): Int {
+    val target = normalizeHrefPath(href)
+    if (target.isBlank()) return -1
+    var bestIndex = -1
+    var bestLength = -1
+    publication.readingOrder.forEachIndexed { index, link ->
+        val candidate = normalizeHrefPath(link.href.toString())
+        if (candidate.isBlank()) return@forEachIndexed
+        val matches = candidate == target ||
+            candidate.endsWith("/$target") ||
+            target.endsWith("/$candidate")
+        if (matches && candidate.length > bestLength) {
+            bestIndex = index
+            bestLength = candidate.length
+        }
+    }
+    if (bestIndex >= 0) return bestIndex
+    val tail = target.substringAfterLast('/')
+    if (tail.isBlank()) return -1
+    val tailHits = publication.readingOrder.withIndex().filter { (_, link) ->
+        normalizeHrefPath(link.href.toString()).substringAfterLast('/') == tail
+    }
+    return if (tailHits.size == 1) tailHits.first().index else -1
+}
+
+private fun normalizedHrefsMatch(a: String, b: String): Boolean =
+    a.isNotBlank() && b.isNotBlank() &&
+        (a == b || a.endsWith("/$b") || b.endsWith("/$a"))
+
+/**
+ * Map [sourceIndex] from one href list to the other by normalized href,
+ * or -1 when the href has no counterpart. Exact matches win over
+ * path-suffix matches; duplicate hrefs (repeated spine entries) resolve
+ * by occurrence ordinal, so the nth copy maps to the nth copy.
+ */
+private fun mapIndexByNormalizedHref(
+    sourceNormalizedHrefs: List<String>,
+    targetNormalizedHrefs: List<String>,
+    sourceIndex: Int
+): Int {
+    val target = sourceNormalizedHrefs.getOrNull(sourceIndex)
+        ?.takeIf { it.isNotBlank() } ?: return -1
+    val occurrence = sourceNormalizedHrefs
+        .subList(0, sourceIndex)
+        .count { it == target }
+    val exact = targetNormalizedHrefs.withIndex()
+        .filter { it.value == target }
+        .map { it.index }
+    val candidates = exact.ifEmpty {
+        targetNormalizedHrefs.withIndex()
+            .filter { normalizedHrefsMatch(it.value, target) }
+            .map { it.index }
+    }
+    if (candidates.isEmpty()) return -1
+    return candidates.getOrElse(occurrence) { candidates.last() }
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+private fun normalizedReadingOrderHrefs(publication: Publication): List<String> =
+    publication.readingOrder.map { normalizeHrefPath(it.href.toString()) }
+
+/**
+ * Session chapter index -> readingOrder index. Identity only when no
+ * session hrefs were supplied (legacy callers); -1 when the chapter has
+ * no readingOrder resource.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private fun mapSessionIndexToReadingOrderIndex(
+    normalizedChapterHrefs: List<String>,
+    publication: Publication,
+    sessionIndex: Int
+): Int {
+    if (normalizedChapterHrefs.isEmpty()) {
+        return sessionIndex.takeIf { it in publication.readingOrder.indices } ?: -1
+    }
+    return mapIndexByNormalizedHref(
+        normalizedChapterHrefs,
+        normalizedReadingOrderHrefs(publication),
+        sessionIndex
+    )
+}
+
+/** As [mapSessionIndexToReadingOrderIndex], nearest mappable fallback. */
+@OptIn(ExperimentalReadiumApi::class)
+private fun mapSessionIndexToReadingOrderIndexNearest(
+    normalizedChapterHrefs: List<String>,
+    publication: Publication,
+    sessionIndex: Int,
+    direction: Int
+): Int {
+    if (normalizedChapterHrefs.isEmpty()) {
+        return sessionIndex.takeIf { it in publication.readingOrder.indices } ?: -1
+    }
+    val readingOrderHrefs = normalizedReadingOrderHrefs(publication)
+    val exact = mapIndexByNormalizedHref(
+        normalizedChapterHrefs, readingOrderHrefs, sessionIndex
+    )
+    if (exact >= 0) return exact
+    val step = if (direction < 0) -1 else 1
+    var i = sessionIndex + step
+    while (i in normalizedChapterHrefs.indices) {
+        val mapped = mapIndexByNormalizedHref(
+            normalizedChapterHrefs, readingOrderHrefs, i
+        )
+        if (mapped >= 0) return mapped
+        i += step
+    }
+    i = sessionIndex - step
+    while (i in normalizedChapterHrefs.indices) {
+        val mapped = mapIndexByNormalizedHref(
+            normalizedChapterHrefs, readingOrderHrefs, i
+        )
+        if (mapped >= 0) return mapped
+        i -= step
+    }
+    return -1
+}
+
+/**
+ * ReadingOrder index -> session chapter index, or -1 when that resource
+ * is not a session chapter (caller keeps its previous session index
+ * rather than persisting a readingOrder index as a session index).
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private fun mapReadingOrderIndexToSessionIndex(
+    normalizedChapterHrefs: List<String>,
+    publication: Publication,
+    readingOrderIndex: Int
+): Int {
+    if (normalizedChapterHrefs.isEmpty()) return readingOrderIndex
+    return mapIndexByNormalizedHref(
+        normalizedReadingOrderHrefs(publication),
+        normalizedChapterHrefs,
+        readingOrderIndex
+    )
+}
+
+/** Parse #RGB / #RRGGBB / #AARRGGBB into an ARGB int; [fallback] on failure. */
+private fun parseHexColorArgb(hex: String, fallback: Int): Int {
+    val cleaned = hex.trim().removePrefix("#")
+    return runCatching {
+        when (cleaned.length) {
+            3 -> {
+                val r = cleaned[0].digitToInt(16) * 17
+                val g = cleaned[1].digitToInt(16) * 17
+                val b = cleaned[2].digitToInt(16) * 17
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            6 -> (0xFF000000L or cleaned.toLong(16)).toInt()
+            8 -> cleaned.toLong(16).toInt()
+            else -> fallback
+        }
+    }.getOrDefault(fallback)
+}
+
+private fun isDarkBackground(effectiveBg: Color, settings: ReaderThemeSettings): Boolean {
+    val bg = if (effectiveBg.alpha > 0f) {
+        effectiveBg
+    } else {
+        // Cinematic/transparent canvas: judge darkness from the theme hex.
+        Color(parseHexColorArgb(settings.bgColorHex, android.graphics.Color.BLACK))
+    }
+    return bg.luminance() < 0.5f
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+private fun buildEpubPreferences(
+    settings: ReaderThemeSettings,
+    darkTheme: Boolean,
+    cinematic: Boolean = false
+): EpubPreferences = EpubPreferences(
+    theme = if (darkTheme) Theme.DARK else Theme.LIGHT,
+    // Cinematic: null (NOT ReadiumColor(0), which serializes to opaque
+    // #000000 in ReadiumCSS) so no --USER__backgroundColor is emitted;
+    // transformer CSS + transparent WebView let the backdrop through.
+    backgroundColor = if (cinematic) {
+        null
+    } else {
+        ReadiumColor(
+            parseHexColorArgb(settings.bgColorHex, android.graphics.Color.BLACK))
+    },
+    textColor = ReadiumColor(
+        parseHexColorArgb(settings.textColorHex, android.graphics.Color.WHITE)
+    ),
+    // Font/italic overrides are applied via transformer CSS (only when
+    // the user set an override), so publisher styles stay on otherwise.
+    publisherStyles = true,
+    scroll = settings.readiumScrollMode,
+    // Native defaults are 21sp / 22dp; Readium takes factors around 1.0.
+    fontSize = ReadiumParityLogic.fontSizeFactor(settings.fontSizeSp),
+    pageMargins = ReadiumParityLogic.pageMarginsFactor(settings.horizontalMarginDp)
+)
+
+/**
+ * Gesture wrapper around the fragment container. Observes touches in
+ * dispatchTouchEvent but never consumes them (always returns super), so the
+ * navigator WebView keeps full control of scrolling/taps/selection.
+ *
+ * - Pinch: ScaleGestureDetector -> live font size (12-42sp, throttled 80ms),
+ *   persisted on gesture end. Note: the WebView itself is not publicly
+ *   reachable through EpubNavigatorFragment, so its built-in zoom cannot be
+ *   disabled from here; Readium's navigator is expected to have it off.
+ * - Pull-at-boundary: single-finger vertical pull >72dp, starting (at
+ *   touch-down) at the chapter start/end, switches chapter once per
+ *   gesture. The boundary is read from the centered shown WebView's
+ *   canScrollVertically(-1/1) — adjacent ViewPager2 pages also host shown
+ *   WebViews, so the one centered in this wrapper is the active page —
+ *   falling back to the chapter progression snapshot when no WebView is
+ *   found (e.g. navigator not laid out yet).
+ */
+private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context) {
+
+    var currentFontSizeSp: () -> Float = { 21f }
+    var onPinchFontSize: ((Float) -> Unit)? = null
+    var onPinchEnd: ((Float) -> Unit)? = null
+
+    var pullEnabled: () -> Boolean = { false }
+    var chapterProgressionSnapshot: () -> Double = { 0.0 }
+    var onPullPrevious: (() -> Unit)? = null
+    var onPullNext: (() -> Unit)? = null
+    var swipeEnabled: () -> Boolean = { false }
+    var onSwipePrevious: (() -> Unit)? = null
+    var onSwipeNext: (() -> Unit)? = null
+    var gesturesBlocked: () -> Boolean = { false }
+    var onUserTouchDown: (() -> Unit)? = null
+    var jsAtTopSnapshot: () -> Boolean = { false }
+    var jsAtBottomSnapshot: () -> Boolean = { false }
+    var onUserTouchUp: (() -> Unit)? = null
+    var onPinchHud: ((Int?) -> Unit)? = null
+    @Volatile var lastTapUpFraction: Float = 0.5f
+    @Volatile var lastTapUpMs: Long = 0L
+    private var lastChapterGestureMs: Long = 0L
+
+    /**
+     * Background applied to EVERY WebView the moment it attaches
+     * (transparent for cinematic, theme bg otherwise). Newly inflated
+     * ViewPager2 pages otherwise paint default white for ~150-250ms
+     * before ReadiumCSS loads — the chapter-switch flash.
+     */
+    var desiredWebViewBgArgb: Int = android.graphics.Color.BLACK
+
+    /**
+     * Scroll mode: disable ViewPager2 user input so this wrapper's own
+     * swipe/pull handlers own chapter transitions (otherwise both fire
+     * and the chapter double-jumps). Paginated mode re-enables it.
+     */
+    var disablePagerSwipe: Boolean = false
+
+    // RecyclerViews (inside ViewPager2) already registered for
+    // child-attach callbacks, so repeat syncs never double-register.
+    private val registeredRecyclerViews =
+        java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<View, Boolean>())
+
+    fun syncChildViews() {
+        applyToTree(this)
+    }
+
+    fun syncViewTree(view: View, styleRoot: Boolean = false) {
+        if (styleRoot) {
+            view.setBackgroundColor(desiredWebViewBgArgb)
+        }
+        applyToTree(view)
+    }
+
+    // Superclass walk, not exact name: ViewPager2's internal recycler
+    // is a private subclass (ViewPager2$RecyclerViewImpl), so an exact
+    // class-name check never matches it.
+    private fun isSubclassOf(view: View, className: String): Boolean {
+        var cls: Class<*>? = view.javaClass
+        while (cls != null) {
+            if (cls.name == className) return true
+            cls = cls.superclass
+        }
+        return false
+    }
+
+    private fun applyToTree(view: View) {
+        if (view is WebView) {
+            // Background only: never force a layer type. Software layers
+            // drop cinematic scrolling to CPU rasterisation; forced
+            // hardware layers waste GPU memory on offscreen pages.
+            // Transparency comes from this background + :root CSS vars.
+            view.setBackgroundColor(desiredWebViewBgArgb)
+        } else if (isSubclassOf(
+                view, "androidx.viewpager2.widget.ViewPager2")
+        ) {
+            runCatching {
+                view.javaClass
+                    .getMethod("setUserInputEnabled", Boolean::class.javaPrimitiveType)
+                    .invoke(view, !disablePagerSwipe)
+            }
+        }
+        if (isSubclassOf(
+                view, "androidx.recyclerview.widget.RecyclerView")
+        ) {
+            registerChildAttachListener(view)
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) applyToTree(view.getChildAt(i))
+        }
+    }
+
+    /**
+     * Additive child-attach callback on the pager's RecyclerView: every
+     * newly attached page gets the WebView background before first
+     * paint. Deliberately NOT setOnHierarchyChangeListener, which would
+     * clobber ViewPager2/RecyclerView/FragmentContainerView internal
+     * listeners. Reflective proxy for the same classpath reason as
+     * ViewPager2 above.
+     */
+    private fun registerChildAttachListener(recyclerView: View) {
+        if (!registeredRecyclerViews.add(recyclerView)) return
+        runCatching {
+            val listenerClass = Class.forName(
+                "androidx.recyclerview.widget.RecyclerView" +
+                    "\$OnChildAttachStateChangeListener")
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass)
+            ) { proxy, method, args ->
+                return@newProxyInstance when (method.name) {
+                    "onChildViewAttachedToWindow" ->
+                        (args?.firstOrNull() as? View)?.let { applyToTree(it) }
+                    // Object methods: identity semantics, so a future
+                    // remove path / set membership behaves sanely
+                    // instead of returning null (equals would NPE on
+                    // unboxing, hashCode likewise).
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" ->
+                        "OmniTrackChildAttachListener@" +
+                            Integer.toHexString(System.identityHashCode(proxy))
+                    else -> null
+                }
+            }
+            recyclerView.javaClass
+                .getMethod("addOnChildAttachStateChangeListener", listenerClass)
+                .invoke(recyclerView, proxy)
+        }.onFailure {
+            // Registration failed (API drift): initial tree walks on
+            // sync/update still cover already-attached pages.
+            registeredRecyclerViews.remove(recyclerView)
+        }
+    }
+
+    private var pinchStartFontSp: Float = 21f
+    private var pinchAccumulatedFactor: Float = 1f
+    private var pinchTargetFontSp: Float = 21f
+    private var lastPinchEmitMs: Long = 0L
+    private var pinching: Boolean = false
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                pinching = true
+                pinchStartFontSp = currentFontSizeSp().coerceIn(12f, 42f)
+                pinchAccumulatedFactor = 1f
+                pinchTargetFontSp = pinchStartFontSp
+                lastPinchEmitMs = 0L
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                if (factor.isNaN() || factor <= 0f) return true
+                // Stepped 1sp per 6% like native, remainder carried.
+                pinchAccumulatedFactor *= factor
+                val (stepped, remainder) = ReadiumParityLogic.steppedPinchFont(
+                    pinchTargetFontSp.roundToInt(), pinchAccumulatedFactor
+                )
+                pinchAccumulatedFactor = remainder
+                if (stepped.toFloat() != pinchTargetFontSp) {
+                    pinchTargetFontSp = stepped.toFloat()
+                    onPinchHud?.invoke(stepped)
+                    onPinchFontSize?.invoke(pinchTargetFontSp)
+                }
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                pinching = false
+                // Round-persist the stepped integer size; HUD clears in host.
+                onPinchEnd?.invoke(pinchTargetFontSp.roundToInt().toFloat())
+            }
+        }
+    )
+
+    private var pullDownX: Float = 0f
+    private var pullDownY: Float = 0f
+    private var pullWebView: WebView? = null
+    private var pullDownScrollY: Int = -1
+    private var pullScrollMoved: Boolean = false
+    private var pullScrollYTracksDom: Boolean = false
+    private var pullDownProgression: Double = 0.0
+    private var pullAtChapterStart: Boolean = false
+    private var pullAtChapterEnd: Boolean = false
+    private var pullTracking: Boolean = false
+    private var pullArmed: Int = 0 // -1 prev, +1 next (fires on release)
+    private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        trackPull(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun trackPull(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                onUserTouchDown?.invoke()
+                pullDownX = event.x
+                pullDownY = event.y
+                val webView = findCenteredShownWebView()
+                pullWebView = webView
+                pullDownScrollY = webView?.scrollY ?: -1
+                pullScrollMoved = false
+                val progression = chapterProgressionSnapshot()
+                pullDownProgression = progression
+                // scrollY is only a trustworthy DOM-scroll proxy once it
+                // is > 2px. At scrollY == 0 Chromium can scroll the DOM
+                // while View.scrollY stays 0, so trusting it near the
+                // top falsely arms a next-chapter pull while the user
+                // is just dragging up to read down the chapter.
+                pullScrollYTracksDom = webView != null && pullDownScrollY > 2
+                if (webView != null) {
+                    val scrollYAtTop = pullScrollYTracksDom && webView.scrollY <= 2
+                    pullAtChapterStart = !webView.canScrollVertically(-1) ||
+                        scrollYAtTop ||
+                        jsAtTopSnapshot()
+                    pullAtChapterEnd = !webView.canScrollVertically(1) ||
+                        jsAtBottomSnapshot()
+                } else {
+                    pullAtChapterStart = progression <= 0.002 || jsAtTopSnapshot()
+                    pullAtChapterEnd = progression >= 0.998 || jsAtBottomSnapshot()
+                }
+                pullTracking = true
+                pullArmed = 0
+                swipeLock = 0
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                pullTracking = false
+                pullArmed = 0
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!pullTracking || pinching || event.pointerCount != 1) return
+                if (gesturesBlocked()) return
+                val dx = event.x - pullDownX
+                val dy = event.y - pullDownY
+                val density = resources.displayMetrics.density
+                val wv = pullWebView
+                if (wv != null && pullDownScrollY >= 0 &&
+                    kotlin.math.abs(wv.scrollY - pullDownScrollY) > 2
+                ) {
+                    // Page scrolled during this drag: never trigger a chapter switch.
+                    pullScrollMoved = true
+                    pullArmed = 0
+                }
+                if (swipeLock == 0) {
+                    swipeLock = when {
+                        kotlin.math.abs(dx) > 24f * density &&
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f -> 1
+                        kotlin.math.abs(dy) > 24f * density -> 2
+                        else -> 0
+                    }
+                }
+                // Pull arms past 72dp (diagonal/horizontal rejected), fires on release.
+                if (pullEnabled() && swipeLock != 1 && !pullScrollMoved &&
+                    kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f
+                ) {
+                    val thresholdPx = 72f * density
+                    val stuckAtEdge = wv != null && pullScrollYTracksDom &&
+                        kotlin.math.abs(wv.scrollY - pullDownScrollY) <= 2
+                    val canPullPrev = pullAtChapterStart || (stuckAtEdge && dy > thresholdPx)
+                    // Stuck-scrollY next-pulls additionally require being
+                    // meaningfully into the chapter: near the top a stuck
+                    // scrollY means DOM scrolling, not the chapter end.
+                    val canPullNext = pullAtChapterEnd ||
+                        (stuckAtEdge && pullDownProgression > 0.05 && dy < -thresholdPx)
+                    val armed = when {
+                        canPullPrev && dy > thresholdPx -> -1
+                        canPullNext && dy < -thresholdPx -> 1
+                        else -> 0
+                    }
+                    if (armed != 0 && pullArmed == 0) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    }
+                    pullArmed = armed
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (width > 0) lastTapUpFraction = event.x / width
+                lastTapUpMs = System.currentTimeMillis()
+                val dx = event.x - pullDownX
+                val dy = event.y - pullDownY
+                val now = System.currentTimeMillis()
+                val cooled = now - lastChapterGestureMs > 500L
+                var switched = false
+                if (pullTracking && !pinching && cooled && !gesturesBlocked()) {
+                    when {
+                        pullArmed == -1 && pullEnabled() -> {
+                            lastChapterGestureMs = now
+                            switched = true
+                            onPullPrevious?.invoke()
+                        }
+                        pullArmed == 1 && pullEnabled() -> {
+                            lastChapterGestureMs = now
+                            switched = true
+                            onPullNext?.invoke()
+                        }
+                        swipeEnabled() && swipeLock == 1 &&
+                            kotlin.math.abs(dx) > 56f * resources.displayMetrics.density &&
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) -> {
+                            lastChapterGestureMs = now
+                            switched = true
+                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            if (dx < 0) onSwipeNext?.invoke()
+                            else onSwipePrevious?.invoke()
+                        }
+                    }
+                }
+                pullWebView = null
+                pullTracking = false
+                pullArmed = 0
+                pullScrollMoved = false
+                if (!switched) onUserTouchUp?.invoke()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pullWebView = null
+                pullTracking = false
+                pullArmed = 0
+                pullScrollMoved = false
+            }
+        }
+    }
+
+    /**
+     * The active page's WebView: shown, laid out, at least partly visible
+     * on screen, and centered closest to this wrapper's center. Adjacent
+     * ViewPager2 pages keep their WebViews shown but off-center, so the
+     * centered one wins. Null when no WebView qualifies.
+     */
+    private fun findCenteredShownWebView(): WebView? {
+        val candidates = mutableListOf<WebView>()
+        collectShownWebViews(this, candidates)
+        if (candidates.isEmpty()) return null
+        val wrapperLocation = IntArray(2)
+        getLocationOnScreen(wrapperLocation)
+        val centerX = wrapperLocation[0] + width / 2f
+        val centerY = wrapperLocation[1] + height / 2f
+        val visibleRect = Rect()
+        return candidates
+            .filter { webView ->
+                webView.getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty
+            }
+            .minByOrNull { webView ->
+                val location = IntArray(2)
+                webView.getLocationOnScreen(location)
+                val dx = location[0] + webView.width / 2f - centerX
+                val dy = location[1] + webView.height / 2f - centerY
+                dx * dx + dy * dy
+            }
+    }
+
+    private fun collectShownWebViews(view: View, out: MutableList<WebView>) {
+        if (view.visibility != View.VISIBLE || !view.isShown) return
+        if (view is WebView) {
+            if (view.width > 0 && view.height > 0) out.add(view)
+            return
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                collectShownWebViews(view.getChildAt(index), out)
+            }
+        }
+    }
+}
+
+/**
+ * Build 1 Readium canvas: hosts EpubNavigatorFragment inside the existing
+ * reader chrome. The WebView container statically reserves the status bar,
+ * navigation bar, and status-footer height, so toggling the reader overlay
+ * never resizes (reflows) it. Position is reported via [onLocatorChanged];
+ * the caller debounces persistence.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+@Composable
+fun ReadiumCanvasHost(
+    epubUri: String,
+    controller: ReadiumReaderController,
+    settings: ReaderThemeSettings,
+    onUpdateLiveSettings: (ReaderThemeSettings) -> Unit,
+    onPersistSettings: (ReaderThemeSettings) -> Unit,
+    effectiveBg: Color,
+    compiledReplaceRules: List<CompiledReplaceRule>,
+    initialLocatorJson: String?,
+    initialChapterIndex: Int,
+    chapterTitles: List<String>,
+    // Session chapter hrefs in session-index order; used to map between
+    // session indices and readingOrder indices by href (they can differ).
+    chapterHrefs: List<String> = emptyList(),
+    totalWords: Int,
+    isCurrentPositionBookmarked: Boolean,
+    onToggleBookmark: () -> Unit,
+    onToggleOverlayOrStopScroll: () -> Unit,
+    onOpenIllustrationHref: (String) -> Unit,
+    onLocatorChanged: (progression: Float, chapterIndex: Int, locatorJson: String) -> Unit,
+    onFallbackToNative: () -> Unit,
+    chapterWordCounts: List<Int> = emptyList(),
+    highlights: List<ReaderHighlightEntity> = emptyList(),
+    onHighlightTap: (ReaderHighlightEntity) -> Unit = {},
+    onFootnoteHref: (href: String, label: String) -> Unit = { _, _ -> },
+    onSelectionText: (text: String, locatorJson: String?) -> Unit = { _, _ -> },
+    onSelectionCleared: () -> Unit = {},
+    onPinchHud: (Int?) -> Unit = {},
+    onChapterGesture: (targetIndex: Int, toBottom: Boolean) -> Unit = { _, _ -> },
+    gesturesBlocked: () -> Boolean = { false },
+    isAutoScrolling: Boolean = false,
+    onAutoScrollChapterEnd: () -> Unit = {},
+    onStopAutoScroll: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val appContext = remember(context) { context.applicationContext }
+
+    val refs = remember { ReadiumHostRefs() }
+    SideEffect { refs.activity = activity }
+
+    val normalizedChapterHrefs = remember(chapterHrefs) {
+        chapterHrefs.map(::normalizeHrefPath)
+    }
+    val normalizedChapterHrefsState = rememberUpdatedState(normalizedChapterHrefs)
+    SideEffect {
+        controller.normalizedSessionChapterHrefs = normalizedChapterHrefs
+        controller.chapterWordCounts = chapterWordCounts
+    }
+
+    // Latest-value holders for long-lived callbacks/effects.
+    val settingsState = rememberUpdatedState(settings)
+    val effectiveBgState = rememberUpdatedState(effectiveBg)
+    val rulesState = rememberUpdatedState(compiledReplaceRules)
+    val initialLocatorJsonState = rememberUpdatedState(initialLocatorJson)
+    val initialChapterIndexState = rememberUpdatedState(initialChapterIndex)
+    val onUpdateLiveSettingsState = rememberUpdatedState(onUpdateLiveSettings)
+    val onPersistSettingsState = rememberUpdatedState(onPersistSettings)
+    val onToggleOverlayState = rememberUpdatedState(onToggleOverlayOrStopScroll)
+    val onOpenIllustrationState = rememberUpdatedState(onOpenIllustrationHref)
+    val onLocatorChangedState = rememberUpdatedState(onLocatorChanged)
+    val onFootnoteState = rememberUpdatedState(onFootnoteHref)
+    val onSelectionTextState = rememberUpdatedState(onSelectionText)
+    val onSelectionClearedState = rememberUpdatedState(onSelectionCleared)
+    val onHighlightTapState = rememberUpdatedState(onHighlightTap)
+    val highlightsState = rememberUpdatedState(highlights)
+    val gesturesBlockedState = rememberUpdatedState(gesturesBlocked)
+    val onChapterGestureState = rememberUpdatedState(onChapterGesture)
+    val onAutoScrollChapterEndState =
+        rememberUpdatedState(onAutoScrollChapterEnd)
+    val cinematic = effectiveBg.alpha == 0f
+
+    var navigatorState by remember { mutableStateOf<EpubNavigatorFragment?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var progression by remember { mutableFloatStateOf(0f) }
+    var chapterProgression by remember { mutableFloatStateOf(0f) }
+    var chapterIndexState by remember { mutableIntStateOf(initialChapterIndex) }
+    // Latest-value holders for the pull-to-switch callbacks wired into the
+    // AndroidView below (they read these at gesture time).
+    val chapterIndexStateUpdated = rememberUpdatedState(chapterIndexState)
+    val chapterCountStateUpdated = rememberUpdatedState(chapterTitles.size)
+
+    val containerId = remember { View.generateViewId() }
+    val rulesFingerprint = remember(compiledReplaceRules) {
+        ReaderTextReplacer.computeRulesFingerprint(compiledReplaceRules)
+    }
+    // Cinematic: every layer transparent so the cover backdrop shows.
+    val containerBgArgb = if (effectiveBg.alpha > 0f) {
+        effectiveBg.toArgb()
+    } else {
+        android.graphics.Color.TRANSPARENT
+    }
+
+    val navigatorListener = remember {
+        object : EpubNavigatorFragment.Listener {
+            override fun onExternalLinkActivated(url: AbsoluteUrl) {
+                val urlString = url.toString()
+                if (urlString.startsWith(FOOTNOTE_BRIDGE_PREFIX)) {
+                    val uri = runCatching { Uri.parse(urlString) }.getOrNull()
+                    val href = uri?.getQueryParameter("href").orEmpty()
+                    val label = uri?.getQueryParameter("label").orEmpty()
+                    if (href.isNotBlank()) onFootnoteState.value(href, label)
+                } else if (urlString.startsWith(ILLUSTRATION_BRIDGE_PREFIX)) {
+                    // Injected image-tap script: href is the raw img src.
+                    val href = runCatching {
+                        Uri.parse(urlString).getQueryParameter("href")
+                    }.getOrNull()
+                    if (!href.isNullOrBlank()) {
+                        onOpenIllustrationState.value(href)
+                    }
+                } else {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlString))
+                        val host = refs.activity
+                        if (host != null) {
+                            host.startActivity(intent)
+                        } else {
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            appContext.startActivity(intent)
+                        }
+                    }
+                }
+                // Internal links (incl. footnotes) never reach here; the
+                // navigator follows them by default for Build 1.
+            }
+        }
+    }
+
+    var gestureFrameRef by remember { mutableStateOf<ReadiumGestureFrameLayout?>(null) }
+
+    // Chapter-switch cover: snapshot of the outgoing chapter held over
+    // the canvas until the incoming resource has painted and landed.
+    // Without it the new WebView shows blank (theme bg, or bare
+    // cinematic backdrop, or default white before CSS) for ~250ms.
+    var coverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var coverFading by remember { mutableStateOf(false) }
+    var locatorEmissions by remember { mutableIntStateOf(0) }
+    var hasFirstLocator by remember(navigatorState) { mutableStateOf(false) }
+    var scrollEdgeRefreshTick by remember { mutableIntStateOf(0) }
+    var coverEmissionsAtCapture by remember { mutableIntStateOf(0) }
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (coverFading) 0f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "readiumCoverAlpha"
+    )
+    fun captureCover() {
+        // Cinematic: skip the snapshot. The backdrop is already
+        // continuous across chapters (transparent WebView), and a
+        // captured frame would double-darken it during the fade.
+        if (effectiveBgState.value.alpha == 0f) return
+        val frame = gestureFrameRef ?: return
+        if (!frame.isShown || frame.width <= 0 || frame.height <= 0 ||
+            frame.width > 4096 || frame.height > 4096
+        ) {
+            return
+        }
+        runCatching {
+            val bitmap = Bitmap.createBitmap(
+                frame.width, frame.height, Bitmap.Config.ARGB_8888)
+            // Synchronous draw: cannot be timed out, so keep it to one
+            // frame-sized bitmap and verify the result below. WebView
+            // draw() can come back blank on some devices (hardware
+            // layers); if device testing shows blank covers, switch to
+            // PixelCopy pre-capture instead.
+            frame.draw(Canvas(bitmap))
+            // Blank guard: a uniform-color capture (all sampled pixels
+            // identical) is a failed draw, not a chapter; discard it
+            // rather than freezing a blank page over the switch.
+            val sample = intArrayOf(
+                bitmap.getPixel(bitmap.width / 4, bitmap.height / 4),
+                bitmap.getPixel(bitmap.width / 2, bitmap.height / 4),
+                bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 4),
+                bitmap.getPixel(bitmap.width / 4, bitmap.height / 2),
+                bitmap.getPixel(bitmap.width / 2, bitmap.height / 2),
+                bitmap.getPixel(3 * bitmap.width / 4, bitmap.height / 2),
+                bitmap.getPixel(bitmap.width / 4, 3 * bitmap.height / 4),
+                bitmap.getPixel(bitmap.width / 2, 3 * bitmap.height / 4),
+                bitmap.getPixel(3 * bitmap.width / 4, 3 * bitmap.height / 4)
+            )
+            if (sample.all { it == sample[0] }) {
+                bitmap.recycle()
+                return@runCatching
+            }
+            coverFading = false
+            coverEmissionsAtCapture = locatorEmissions
+            // No explicit recycle(): RenderThread may still draw the
+            // previous ImageBitmap this frame; minSdk 26 native memory
+            // is reclaimed once unreferenced.
+            coverBitmap = bitmap.asImageBitmap()
+        }
+    }
+    fun dismissCover() {
+        // Never recycle a bitmap handed to Compose (see captureCover).
+        coverBitmap = null
+        coverFading = false
+    }
+    val captureCoverState = rememberUpdatedState(::captureCover)
+    SideEffect {
+        controller.onBeforeChapterSwitch = {
+            // Scroll mode only: paginated page turns keep their own feel.
+            if (settingsState.value.readiumScrollMode) {
+                captureCoverState.value()
+            }
+        }
+    }
+    val tapListener = remember {
+        object : InputListener {
+            override fun onTap(event: TapEvent): Boolean {
+                if (controller.selectionActive) {
+                    // Tap while selecting clears only, no overlay toggle.
+                    controller.clearSelection()
+                    controller.selectionActive = false
+                    onSelectionClearedState.value()
+                    return true
+                }
+                if (!settingsState.value.readiumScrollMode) {
+                    // Paginated edge taps turn pages (Directional adapter);
+                    // don't also toggle the overlay.
+                    val frame = gestureFrameRef
+                    val frac = frame?.lastTapUpFraction ?: 0.5f
+                    val fresh = frame != null &&
+                        System.currentTimeMillis() - frame.lastTapUpMs < 600L
+                    if (fresh && (frac < 0.15f || frac > 0.85f)) return true
+                }
+                onToggleOverlayState.value()
+                return true
+            }
+        }
+    }
+
+    // Open (and reopen) the Publication. Transform-affecting settings are
+    // baked into the XHTML transformer, so changing them reopens the book
+    // at the preserved locator: that includes the theme colors and the
+    // effective background's darkness (both feed ReadiumTransformConfig),
+    // and the scroll mode, which is applied by reopen only. Font/margin
+    // (and theme colors, for instant feedback) also flow through live
+    // EpubPreferences below. Reopens are debounced so slider drags in the
+    // typography sheet don't thrash the navigator.
+    LaunchedEffect(
+        epubUri,
+        settings.lineHeightMultiplier,
+        settings.textJustified,
+        settings.paragraphIndent,
+        settings.readiumScrollMode,
+        isDarkBackground(effectiveBg, settings),
+        settings.bgColorHex,
+        settings.textColorHex,
+        settings.paragraphSpacingDp,
+        settings.italicBody,
+        settings.overrideFontName,
+        effectiveBg.alpha == 0f,
+        rulesFingerprint
+    ) {
+        val act = activity
+        if (act == null) {
+            error = "Readium beta needs a FragmentActivity host."
+            loading = false
+            return@LaunchedEffect
+        }
+        val sameBook = refs.currentEpubUri == epubUri
+        val liveLocatorJson = if (sameBook) controller.currentLocatorJson() else null
+        val preserveLocatorJson = liveLocatorJson ?: initialLocatorJsonState.value
+        if (!sameBook) {
+            controller.reset()
+            progression = 0f
+            chapterProgression = 0f
+            chapterIndexState = initialChapterIndexState.value
+        }
+        refs.currentEpubUri = epubUri
+
+        if (refs.publication != null) {
+            // Reopen path only: let rapid setting changes settle first.
+            delay(300L)
+        }
+
+        if (sameBook && refs.navigator != null &&
+            settingsState.value.readiumScrollMode
+        ) {
+            captureCoverState.value()
+        }
+        teardownReadiumHost(refs, controller)
+        navigatorState = null
+        error = null
+        loading = true
+
+        val currentSettings = settingsState.value
+        val transformConfig = ReadiumTransformConfig(
+            replaceRules = rulesState.value,
+            lineHeight = currentSettings.lineHeightMultiplier.toDouble(),
+            textJustified = currentSettings.textJustified,
+            paragraphIndent = currentSettings.paragraphIndent,
+            darkTheme = isDarkBackground(effectiveBgState.value, currentSettings),
+            scrollMode = currentSettings.readiumScrollMode,
+            bgColorHex = currentSettings.bgColorHex,
+            textColorHex = currentSettings.textColorHex,
+            paragraphSpacingDp = currentSettings.paragraphSpacingDp,
+            fontSizeSp = currentSettings.fontSizeSp,
+            italicBody = currentSettings.italicBody,
+            fontFamilyOverride = currentSettings.overrideFontName
+                ?.takeIf { it in setOf("SERIF", "SANS", "MONOSPACE") },
+            transparentBackground = effectiveBgState.value.alpha == 0f
+        )
+        val publication = withContext(Dispatchers.IO) {
+            val file = ReadiumEpubEngine.localCachedEpubFile(appContext, epubUri)
+                ?: return@withContext null
+            ReadiumEpubEngine.openPublication(appContext, file, transformConfig)
+        }
+        if (!isActive) {
+            // Superseded by a newer reopen/dispose while opening.
+            runCatching { publication?.close() }
+            return@LaunchedEffect
+        }
+        if (publication == null) {
+            error = "Could not open this EPUB with Readium. " +
+                "Turn off Reader Engine: Readium (Beta) in Reader Settings to use the Native reader."
+            loading = false
+            return@LaunchedEffect
+        }
+        refs.publication = publication
+
+        runCatching {
+            val fm = act.supportFragmentManager
+            // Remove any restored/dummy fragment from process death first.
+            listOf(READIUM_CANVAS_TAG, READIUM_SPIKE_TAG).forEach { tag ->
+                fm.findFragmentByTag(tag)?.let { existing ->
+                    fm.beginTransaction().remove(existing).commitNowAllowingStateLoss()
+                }
+            }
+            val parsedLocator = preserveLocatorJson
+                ?.let { json ->
+                    runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull()
+                }
+            // Stale-locator guard (first open / toggle-on only; a live
+            // locator from this canvas session is always trusted): native
+            // saves keep the stored Readium locator, so if native reading
+            // advanced to another chapter since, the locator's href chapter
+            // disagrees with initialChapterIndex and must not drag the
+            // reader backwards. Fall back to that chapter's start.
+            // Compare in session-index space: the locator's readingOrder
+            // index is mapped back by href before comparing with
+            // initialChapterIndex (a session index).
+            val initialLocator = parsedLocator
+                ?.takeIf { locator ->
+                    liveLocatorJson != null ||
+                        mapReadingOrderIndexToSessionIndex(
+                            normalizedChapterHrefsState.value,
+                            publication,
+                            matchReadingOrderIndex(
+                                publication,
+                                locator.href.toString()
+                            )
+                        ) == initialChapterIndexState.value
+                }
+                ?: publication.readingOrder
+                    .getOrNull(
+                        mapSessionIndexToReadingOrderIndexNearest(
+                            normalizedChapterHrefsState.value,
+                            publication,
+                            initialChapterIndexState.value,
+                            direction = 1
+                        )
+                    )
+                    ?.let { link -> publication.locatorFromLink(link) }
+            // Pin the scroll mode this navigator is created with; live
+            // preference submissions below reuse it so a pending scroll
+            // change is never submitted to the outgoing navigator.
+            refs.appliedScrollMode = settingsState.value.readiumScrollMode
+            fm.fragmentFactory = EpubNavigatorFactory(publication).createFragmentFactory(
+                initialLocator = initialLocator,
+                initialPreferences = buildEpubPreferences(
+                    settingsState.value,
+                    isDarkBackground(effectiveBgState.value, settingsState.value),
+                    cinematic = effectiveBgState.value.alpha == 0f
+                ),
+                listener = navigatorListener,
+                // .apply{} compiles whether these flags are primary
+                // constructor params or body vars in 3.1.2 (Configuration
+                // has historically mixed both).
+                configuration = EpubNavigatorFragment.Configuration().apply {
+                    selectionActionModeCallback =
+                        EmptySelectionActionModeCallback
+                    // Host already applies status/nav bar padding.
+                    shouldApplyInsetsPadding = false
+                    // First-party scroll-mode swipe lock (since
+                    // Readium 3.1.0): horizontal swipes must not turn
+                    // resources while scrolling; our gesture layer
+                    // owns chapter swipes. Reflective ViewPager2
+                    // disable kept as belt-and-braces.
+                    disablePageTurnsWhileScrolling = true
+                }
+            )
+            val fragment = fm.fragmentFactory.instantiate(
+                act.classLoader,
+                EpubNavigatorFragment::class.java.name
+            ) as EpubNavigatorFragment
+            fm.beginTransaction()
+                .add(containerId, fragment, READIUM_CANVAS_TAG)
+                .commitNowAllowingStateLoss()
+            val childCallbacks = object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(
+                    fm: FragmentManager,
+                    f: Fragment,
+                    v: View,
+                    savedInstanceState: Bundle?
+                ) {
+                    gestureFrameRef?.syncViewTree(v, styleRoot = true)
+                    v.post { gestureFrameRef?.syncViewTree(v, styleRoot = true) }
+                }
+
+                override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
+                    f.view?.let { gestureFrameRef?.syncViewTree(it, styleRoot = true) }
+                }
+            }
+            runCatching {
+                fragment.childFragmentManager.registerFragmentLifecycleCallbacks(
+                    childCallbacks,
+                    true
+                )
+                refs.childFragmentLifecycleCallbacks = childCallbacks
+            }
+            if (!settingsState.value.readiumScrollMode) {
+                // Paginated edge taps only. In scroll mode taps fall through
+                // to the overlay toggle instead of jumping chapters.
+                fragment.addInputListener(
+                    DirectionalNavigationAdapter(
+                        fragment,
+                        animatedTransition = true
+                    )
+                )
+            }
+            fragment.addInputListener(tapListener)
+            runCatching {
+                fragment.addDecorationListener(
+                    "omnitrack-highlights",
+                    object : org.readium.r2.navigator.DecorableNavigator.Listener {
+                        override fun onDecorationActivated(
+                            event: org.readium.r2.navigator.DecorableNavigator
+                                .OnActivatedEvent
+                        ): Boolean {
+                            val id = event.decoration.id
+                                .removePrefix("hl-").toLongOrNull()
+                            val hl = highlightsState.value
+                                .firstOrNull { it.id == id } ?: return false
+                            onHighlightTapState.value(hl)
+                            return true
+                        }
+                    }
+                )
+            }
+            refs.navigator = fragment
+            // Paint/disable-pager on the just-attached tree too; the
+            // RecyclerView child-attach catches later-inflated pages.
+            gestureFrameRef?.syncChildViews()
+            controller.attach(fragment, publication)
+            navigatorState = fragment
+        }.onFailure {
+            teardownReadiumHost(refs, controller)
+            navigatorState = null
+            error = "Readium navigator failed to start: " +
+                (it.message ?: it.javaClass.simpleName)
+        }
+        loading = false
+    }
+
+    // Track position; first emission also flushes any queued controller
+    // target (bug #843 guard lives in the controller).
+    LaunchedEffect(navigatorState) {
+        val nav = navigatorState ?: return@LaunchedEffect
+        nav.currentLocator.collect { locator ->
+            locatorEmissions++
+            hasFirstLocator = true
+            gestureFrameRef?.syncChildViews()
+            scrollEdgeRefreshTick++
+            controller.onLocator(locator)
+            val total = (locator.locations.totalProgression ?: 0.0).coerceIn(0.0, 1.0)
+            val withinChapter = (locator.locations.progression ?: 0.0).coerceIn(0.0, 1.0)
+            refs.chapterProgression = withinChapter
+            progression = total.toFloat()
+            chapterProgression = withinChapter.toFloat()
+            refs.publication?.let { pub ->
+                // chapterIndexState (footer title + onLocatorChanged) is a
+                // session index; map the locator's readingOrder index back
+                // by href. Unmappable resources keep the previous index.
+                val sessionIndex = mapReadingOrderIndexToSessionIndex(
+                    normalizedChapterHrefsState.value,
+                    pub,
+                    matchReadingOrderIndex(pub, locator.href.toString())
+                )
+                if (sessionIndex >= 0) chapterIndexState = sessionIndex
+            }
+            val locatorJson = runCatching { locator.toJSON().toString() }
+                .getOrNull().orEmpty()
+            onLocatorChangedState.value(total.toFloat(), chapterIndexState, locatorJson)
+        }
+    }
+
+    LaunchedEffect(navigatorState, hasFirstLocator, scrollEdgeRefreshTick) {
+        if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
+        delay(120L)
+        refreshJsScrollEdges(controller, refs)
+        // Second check ~480ms after the triggering touch-up/locator:
+        // fast flings are still moving at 120ms, so jsAtTop/jsAtBottom
+        // only settle reliably once momentum has died down. A newer
+        // tick cancels and restarts this effect.
+        delay(360L)
+        refreshJsScrollEdges(controller, refs)
+    }
+
+    // Landing enforcement (scroll mode): a progression locator alone
+    // lands wherever the resource height was when Readium applied it;
+    // images/fonts loading afterwards shift the end. Re-scroll to the
+    // very top/bottom until scrollHeight is stable across checks and
+    // no images are pending (deadline 3s). User touch cancels.
+    LaunchedEffect(navigatorState) {
+        if (navigatorState == null) return@LaunchedEffect
+        var handledId = -1L
+        while (isActive) {
+            val request = controller.landingRequest
+            if (request == null || request.id == handledId) {
+                delay(50L)
+                continue
+            }
+            if (!settingsState.value.readiumScrollMode) {
+                // Paginated: progression locator already lands on the
+                // first/last page; no JS enforcement.
+                controller.cancelLanding()
+                handledId = request.id
+                continue
+            }
+            // Wait for the target resource to become current.
+            val waitDeadline = System.currentTimeMillis() + 3000L
+            while (isActive && controller.currentHref() != request.href &&
+                System.currentTimeMillis() < waitDeadline &&
+                controller.landingRequest?.id == request.id
+            ) {
+                delay(40L)
+            }
+            if (controller.landingRequest?.id != request.id) continue
+            val script = if (request.bottom) {
+                "(function(){if(document.readyState==='loading'||!document.body)return '';" +
+                "var el=document.scrollingElement||" +
+                "document.documentElement;window.scrollTo(0,el.scrollHeight);" +
+                "var p=0;for(var i=0;i<document.images.length;i++)" +
+                "{if(!document.images[i].complete)p++;}" +
+                "return el.scrollHeight+'|'+el.scrollTop+'|'+window.innerHeight+'|'+p;})()"
+            } else {
+                "(function(){if(document.readyState==='loading'||!document.body)return '';" +
+                "var el=document.scrollingElement||" +
+                "document.documentElement;window.scrollTo(0,0);" +
+                "var p=0;for(var i=0;i<document.images.length;i++)" +
+                "{if(!document.images[i].complete)p++;}" +
+                "return el.scrollHeight+'|'+el.scrollTop+'|'+window.innerHeight+'|'+p;})()"
+            }
+            var lastHeight = -1.0
+            var stableChecks = 0
+            val deadline = System.currentTimeMillis() + 3000L
+            while (isActive && System.currentTimeMillis() < deadline &&
+                controller.landingRequest?.id == request.id
+            ) {
+                val raw = controller.evaluateJs(script)
+                    ?.trim()?.removeSurrounding("\"").orEmpty()
+                val parts = raw.split("|").mapNotNull { it.toDoubleOrNull() }
+                if (parts.size == 4) {
+                    val (height, top, inner, pending) = parts
+                    val atTarget = if (request.bottom) {
+                        top + inner >= height - 2.0
+                    } else {
+                        top <= 1.0
+                    }
+                    stableChecks = if (height == lastHeight && atTarget) {
+                        stableChecks + 1
+                    } else {
+                        0
+                    }
+                    lastHeight = height
+                    // Settled: height stable, at target, images done
+                    // (or stable long enough that pending images are
+                    // not changing layout).
+                    if (stableChecks >= 2 && pending == 0.0) break
+                    if (stableChecks >= 6) break
+                }
+                delay(40L)
+            }
+            if (controller.landingRequest?.id == request.id) {
+                controller.cancelLanding()
+            }
+            handledId = request.id
+        }
+    }
+
+    // Cover reveal: fade once a new locator has emitted since capture,
+    // the incoming document has content, and landing has settled.
+    // Hard 550ms cap: a fast/weird chapter can never leave the old
+    // page frozen on screen. The overlay Image has no pointer input,
+    // so touches pass through to the canvas (and touch-down dismisses).
+    LaunchedEffect(coverBitmap) {
+        if (coverBitmap == null) return@LaunchedEffect
+        val emissionsAtCapture = coverEmissionsAtCapture
+        val deadline = System.currentTimeMillis() + 550L
+        while (isActive && System.currentTimeMillis() < deadline) {
+            val painted = locatorEmissions > emissionsAtCapture &&
+                controller.landingRequest == null
+            if (painted) {
+                val ready = controller.evaluateJs(
+                    "(function(){var el=document.scrollingElement||" +
+                    "document.documentElement;" +
+                    "return (document.readyState!=='loading'&&" +
+                    "el.scrollHeight>0)?'ready':'wait';})()"
+                )?.contains("ready") == true
+                if (ready) break
+            }
+            delay(40L)
+        }
+        // One frame for the revealed WebView to composite under us.
+        delay(50L)
+        coverFading = true
+        delay(180L)
+        dismissCover()
+    }
+
+    // Live preferences for font/margin/theme. Scroll mode is deliberately
+    // absent: it is applied by the reopen above only, and submitting it
+    // here would race that reopen (new mode on the outgoing navigator).
+    // The submitted preferences also pin scroll to the mode the live
+    // navigator was created with, so an unrelated font/margin/theme change
+    // made while a scroll change is pending cannot smuggle it in. Skip the
+    // first fire per navigator: initialPreferences already applied via
+    // createFragmentFactory, resubmitting would double-reflow on open.
+    var appliedInitialPrefs by remember(navigatorState) { mutableStateOf(false) }
+    LaunchedEffect(
+        settings.fontSizeSp,
+        settings.horizontalMarginDp,
+        settings.bgColorHex,
+        settings.textColorHex,
+        effectiveBg,
+        navigatorState
+    ) {
+        val nav = navigatorState ?: return@LaunchedEffect
+        if (!appliedInitialPrefs) {
+            appliedInitialPrefs = true
+            return@LaunchedEffect
+        }
+        nav.submitPreferences(
+            buildEpubPreferences(
+                settingsState.value.copy(
+                    readiumScrollMode = refs.appliedScrollMode
+                ),
+                isDarkBackground(effectiveBgState.value, settingsState.value),
+                cinematic = effectiveBgState.value.alpha == 0f
+            )
+        )
+    }
+
+    // Highlight decorations follow the entity list + navigator.
+    LaunchedEffect(navigatorState, hasFirstLocator, highlights) {
+        if (navigatorState != null && hasFirstLocator) {
+            controller.applyHighlightDecorations(highlights)
+        }
+    }
+
+    // Selection: native currentSelection() first (anchored locator, so
+    // saved highlights paint); JS poller fallback extracting
+    // text/before/after and injecting them into the locator JSON.
+    // Shows the native toolbar via callback.
+    LaunchedEffect(navigatorState, hasFirstLocator) {
+        if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
+        var lastKey = ""
+        while (isActive) {
+            delay(400L)
+            if (controller.landingRequest != null) continue
+            // Safe DOM check first: never call navigator.currentSelection()
+            // (which invokes readium.getCurrentSelection()) unless text is
+            // actually selected and window.readium is defined (r=1). The
+            // probe always returns the JS range context {t,b,a,r} too, so
+            // if currentSelectionInfo() returns null we can still fall
+            // back to it instead of dropping the selection entirely.
+            val probeRaw = controller.evaluateJs(
+                "(function(){if(document.readyState==='loading'||!document.body)return 'wait';" +
+                "var s=window.getSelection();" +
+                "if(!s||s.rangeCount===0||s.isCollapsed)return '';" +
+                "var t=s.toString();if(!t||!t.trim())return '';" +
+                "var r=s.getRangeAt(0);var c=r.commonAncestorContainer;" +
+                "var root=(c.nodeType===3?c.parentNode:c);" +
+                "var pre=document.createRange();pre.selectNodeContents(root);" +
+                "pre.setEnd(r.startContainer,r.startOffset);" +
+                "var post=document.createRange();post.selectNodeContents(root);" +
+                "post.setStart(r.endContainer,r.endOffset);" +
+                "return JSON.stringify({t:t,b:pre.toString().slice(-80)," +
+                "a:post.toString().slice(0,80)," +
+                "r:(typeof window.readium!=='undefined'?1:0)});})()"
+            )
+            val decoded = runCatching {
+                if (probeRaw.isNullOrBlank() || probeRaw == "null") ""
+                else JSONTokener(probeRaw).nextValue() as? String ?: ""
+            }.getOrDefault("")
+            if (decoded == "wait") continue
+
+            var selected = ""
+            var locatorJson: String? = null
+            if (decoded.startsWith("{")) {
+                val obj = runCatching { JSONObject(decoded) }.getOrNull()
+                // Native anchored locator first when readium is present;
+                // JS range context below is the fallback if it is null.
+                val native = if (obj?.optInt("r", 0) == 1) {
+                    controller.currentSelectionInfo()
+                } else {
+                    null
+                }
+                if (native != null) {
+                    selected = native.first
+                    locatorJson = native.second
+                } else {
+                    selected = obj?.optString("t").orEmpty()
+                }
+                if (native == null && selected.isNotBlank()) {
+                    locatorJson = controller.currentLocatorJson()?.let { base ->
+                        runCatching {
+                            JSONObject(base).put(
+                                "text",
+                                JSONObject()
+                                    .put("before", obj?.optString("b").orEmpty())
+                                    .put("highlight", selected.take(500))
+                                    .put("after", obj?.optString("a").orEmpty())
+                            ).toString()
+                        }.getOrDefault(base)
+                    }
+                }
+            }
+            val key = if (selected.isBlank()) "" else
+                selected + "|" + locatorJson.orEmpty()
+            if (key.isNotBlank() && key != lastKey) {
+                lastKey = key
+                controller.selectionActive = true
+                onSelectionTextState.value(selected, locatorJson)
+            } else if (key.isBlank() && lastKey.isNotBlank()) {
+                lastKey = ""
+                if (controller.selectionActive) {
+                    controller.selectionActive = false
+                    onSelectionClearedState.value()
+                }
+            }
+        }
+    }
+
+    // Auto-scroll via JS, speeds mirroring ReaderSideEffectsHost native
+    // engine. Rolling-blind modes advance the page when the blind fills
+    // (overlay hosted below); RSVP is handled by the overlay host.
+    var rollingBlind by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isAutoScrolling, settings.autoScrollMode, settings.autoScrollSpeed, navigatorState) {
+        if (!isAutoScrolling || navigatorState == null) {
+            rollingBlind = 0f
+            return@LaunchedEffect
+        }
+        val mode = AutoScrollMode.fromKey(settings.autoScrollMode)
+        if (mode == AutoScrollMode.RSVP) return@LaunchedEffect
+        val speed = settings.autoScrollSpeed.coerceIn(1, 100)
+        while (isActive) {
+            val atEnd = when (mode) {
+                AutoScrollMode.SCROLL_PIXEL -> {
+                    delay(16L)
+                    controller.scrollByJs((0.4 + (speed / 100.0) * 5.2) * 2.0)
+                }
+                AutoScrollMode.SCROLL_LINE -> {
+                    delay((1600L - speed * 14L).coerceIn(180L, 1600L))
+                    controller.scrollByJs(56.0)
+                }
+                AutoScrollMode.SCROLL_PAGE -> {
+                    delay((12000L - speed * 100L).coerceIn(1800L, 12000L))
+                    val h = controller.evaluateJs("window.innerHeight")
+                        ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                    controller.scrollByJs(h * 0.88)
+                }
+                AutoScrollMode.ROLLING_BLIND_PIXEL -> {
+                    delay(16L)
+                    rollingBlind += 0.0008f + (speed / 100f) * 0.005f
+                    if (rollingBlind >= 1f) {
+                        rollingBlind = 0f
+                        val h = controller.evaluateJs("window.innerHeight")
+                            ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                        controller.scrollByJs(h * 0.9)
+                    } else false
+                }
+                AutoScrollMode.ROLLING_BLIND_LINE -> {
+                    delay((1200L - speed * 10L).coerceIn(160L, 1200L))
+                    rollingBlind += 0.055f
+                    if (rollingBlind >= 1f) {
+                        rollingBlind = 0f
+                        val h = controller.evaluateJs("window.innerHeight")
+                            ?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 800.0
+                        controller.scrollByJs(h * 0.9)
+                    } else false
+                }
+                AutoScrollMode.RSVP -> false
+            }
+            if (atEnd) {
+                val idx = chapterIndexStateUpdated.value
+                if (idx < chapterCountStateUpdated.value - 1) {
+                    onAutoScrollChapterEndState.value()
+                    delay(600L)
+                } else {
+                    onStopAutoScroll()
+                    break
+                }
+            }
+        }
+    }
+
+    // Final teardown only; book switches/reopens tear down in the open
+    // effect above, so this must not key on epubUri (it could otherwise
+    // race and close the freshly reopened publication).
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.onBeforeChapterSwitch = null
+            teardownReadiumHost(refs, controller)
+            controller.reset()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(containerBgArgb))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        ReadiumGestureFrameLayout(ctx).apply {
+                            gestureFrameRef = this
+                            desiredWebViewBgArgb = containerBgArgb
+                            disablePagerSwipe = settings.readiumScrollMode
+                            setBackgroundColor(containerBgArgb)
+                            addView(
+                                FragmentContainerView(ctx).apply {
+                                    id = containerId
+                                    setBackgroundColor(containerBgArgb)
+                                },
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    update = { wrapper ->
+                        gestureFrameRef = wrapper
+                        wrapper.setBackgroundColor(containerBgArgb)
+                        wrapper.desiredWebViewBgArgb = containerBgArgb
+                        wrapper.disablePagerSwipe =
+                            settingsState.value.readiumScrollMode
+                        wrapper.syncChildViews()
+                        (wrapper.getChildAt(0) as? FragmentContainerView)
+                            ?.setBackgroundColor(containerBgArgb)
+                        wrapper.currentFontSizeSp = { settingsState.value.fontSizeSp }
+                        wrapper.onPinchFontSize = { fontSp ->
+                            onUpdateLiveSettingsState.value(
+                                settingsState.value.copy(fontSizeSp = fontSp)
+                            )
+                        }
+                        wrapper.onPinchEnd = { fontSp ->
+                            val next = settingsState.value.copy(
+                                fontSizeSp = fontSp.roundToInt().toFloat()
+                            )
+                            onUpdateLiveSettingsState.value(next)
+                            onPersistSettingsState.value(next)
+                        }
+                        wrapper.pullEnabled = {
+                            settingsState.value.readiumScrollMode &&
+                                settingsState.value.chapterPullToSwitch &&
+                                controller.isReady
+                        }
+                        wrapper.chapterProgressionSnapshot = { refs.chapterProgression }
+                        wrapper.jsAtTopSnapshot = { refs.jsAtTop }
+                        wrapper.jsAtBottomSnapshot = { refs.jsAtBottom }
+                        wrapper.gesturesBlocked = {
+                            gesturesBlockedState.value() || controller.selectionActive
+                        }
+                        wrapper.onUserTouchDown = {
+                            controller.cancelLanding()
+                            dismissCover()
+                        }
+                        wrapper.onUserTouchUp = {
+                            scrollEdgeRefreshTick++
+                        }
+                        wrapper.onPinchHud = onPinchHud
+                        wrapper.onPullPrevious = {
+                            val index = chapterIndexStateUpdated.value
+                            if (index > 0) onChapterGestureState.value(index - 1, true)
+                        }
+                        wrapper.onPullNext = {
+                            val index = chapterIndexStateUpdated.value
+                            if (index < chapterCountStateUpdated.value - 1) {
+                                onChapterGestureState.value(index + 1, false)
+                            }
+                        }
+                        wrapper.swipeEnabled = {
+                            settingsState.value.readiumScrollMode &&
+                                settingsState.value.chapterSwipeToSwitch
+                        }
+                        wrapper.onSwipePrevious = {
+                            val index = chapterIndexStateUpdated.value
+                            if (index > 0) onChapterGestureState.value(index - 1, false)
+                        }
+                        wrapper.onSwipeNext = {
+                            val index = chapterIndexStateUpdated.value
+                            if (index < chapterCountStateUpdated.value - 1) {
+                                onChapterGestureState.value(index + 1, false)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                when {
+                    error != null -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.82f))
+                                .padding(20.dp)
+                        ) {
+                            Text(
+                                text = "Readium (Beta) couldn't open this book",
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.padding(top = 8.dp))
+                            Text(
+                                text = error.orEmpty(),
+                                color = Color(0xFFB8BCC6),
+                                fontSize = 14.sp
+                            )
+                            Spacer(Modifier.padding(top = 16.dp))
+                            TextButton(onClick = onFallbackToNative) {
+                                Text("Open in Native Reader")
+                            }
+                        }
+                    }
+                    loading && coverBitmap == null -> {
+                        var showSpinner by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) {
+                            delay(450L)
+                            showSpinner = true
+                        }
+                        if (showSpinner) CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = Color.White
+                        )
+                    }
+                }
+
+                coverBitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = coverAlpha }
+                    )
+                }
+
+                if (error == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(56.dp)
+                            .clickable { onToggleBookmark() },
+                        contentAlignment = Alignment.TopEnd
+                    ) {
+                        if (isCurrentPositionBookmarked) Icon(
+                            imageVector = Icons.Filled.Bookmark,
+                            contentDescription = "Bookmarked",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(top = 6.dp, end = 10.dp)
+                                .size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            if (error == null) {
+                val chapterCount = chapterTitles.size.coerceAtLeast(1)
+                val effectiveTotalWords = if (totalWords > 0) {
+                    totalWords
+                } else {
+                    chapterCount * 250
+                }
+                val totalPages = (effectiveTotalWords / 250.0).roundToInt().coerceAtLeast(1)
+                val currentPage = (totalPages * progression).roundToInt()
+                    .coerceIn(1, totalPages)
+                val chapterWords = chapterWordCounts
+                    .getOrNull(chapterIndexState)?.takeIf { it > 0 }
+                    ?: (effectiveTotalWords / chapterCount).coerceAtLeast(1)
+                val chPages = (chapterWords / 250.0).roundToInt().coerceAtLeast(1)
+                val curChPage = (chPages * chapterProgression).roundToInt()
+                    .coerceIn(1, chPages)
+                val chMinsLeft = ((chapterWords * (1f - chapterProgression)) / 260.0)
+                    .roundToInt().coerceAtLeast(1)
+                val bookMinsLeft = ((effectiveTotalWords * (1f - progression)) / 260.0)
+                    .roundToInt().coerceAtLeast(1)
+                ReaderBottomStatusFooter(
+                    chapterTitle = chapterTitles.getOrNull(chapterIndexState)
+                        ?: "Chapter ${chapterIndexState + 1}",
+                    chMinsLeft = chMinsLeft,
+                    bookMinsLeft = bookMinsLeft,
+                    curChPage = curChPage,
+                    chPages = chPages,
+                    currentPage = currentPage,
+                    totalPages = totalPages,
+                    backgroundColor = if (cinematic) Color.Transparent else Color(containerBgArgb)
+                )
+            }
+        }
+        if (isAutoScrolling && rollingBlind > 0f) {
+            ReaderRollingBlindOverlay(progressFraction = rollingBlind)
+        }
+    }
+}

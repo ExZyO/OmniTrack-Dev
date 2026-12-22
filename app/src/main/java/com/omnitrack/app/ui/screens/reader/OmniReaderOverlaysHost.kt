@@ -10,6 +10,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -123,11 +124,20 @@ fun OmniReaderOverlaysHost(
     isPreviewLoading: Boolean = false,
     onPreviewTtsVoice: (String) -> Unit = {},
     onStopPreviewTtsVoice: () -> Unit = {},
-    onOpenSystemTtsSettings: () -> Unit = {}
+    onOpenSystemTtsSettings: () -> Unit = {},
+    // Readium parity: RSVP seed fraction + history locator restore.
+    rsvpSeedFraction: Float = 0f,
+    onRestoreHistoryEntry: ((ReaderPositionJumpPoint) -> Unit)? = null,
+    onSelectionDismissed: () -> Unit = {}
 ) {
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
     if (activeSelection != null && !hideSelectionToolbar) {
         val curSel = activeSelection
+        // Menu actions (highlight/note/copy) dismiss right after firing;
+        // the async save below must not resurrect the selection (which
+        // would leave controller.selectionActive stuck, blocking
+        // pull/swipe gestures in Readium mode).
+        val selectionDismissed = remember(curSel) { mutableStateOf(false) }
         val matchedSourceHl = if (curSel.matchesSourceHighlightBounds()) curSel.sourceHighlight else null
 
         fun saveSelectionHighlight(
@@ -141,7 +151,7 @@ fun OmniReaderOverlaysHost(
             val resolved = resolveSelectionHighlightSave(
                 selection = curSel,
                 epubUri = epubUri,
-                chapterIndex = currentChapterIndex,
+                chapterIndex = curSel.chapterIndexOverride.takeIf { it >= 0 } ?: currentChapterIndex,
                 chapterTitle = activeChapter.title,
                 overallProgressFraction = overallProgressFraction,
                 style = style,
@@ -166,18 +176,20 @@ fun OmniReaderOverlaysHost(
                 val savedId = repository.upsertReaderHighlight(resolved.entity)
                 val finalId = if (resolved.isUpdatingExisting && resolved.entity.id > 0L) resolved.entity.id else savedId
                 val savedEntity = resolved.entity.copy(id = finalId)
-                onActiveSelectionChange(
-                    curSel.copy(
-                        style = normStyle,
-                        colorArgb = colorArgb,
-                        existingHighlight = savedEntity,
-                        sourceHighlight = savedEntity,
-                        sourceStartBlockIndex = curSel.blockIndex,
-                        sourceStartOffset = curSel.startOffset,
-                        sourceEndBlockIndex = curSel.endBlockIndex,
-                        sourceEndBlockOffset = curSel.endBlockOffset
+                if (!selectionDismissed.value) {
+                    onActiveSelectionChange(
+                        curSel.copy(
+                            style = normStyle,
+                            colorArgb = colorArgb,
+                            existingHighlight = savedEntity,
+                            sourceHighlight = savedEntity,
+                            sourceStartBlockIndex = curSel.blockIndex,
+                            sourceStartOffset = curSel.startOffset,
+                            sourceEndBlockIndex = curSel.endBlockIndex,
+                            sourceEndBlockOffset = curSel.endBlockOffset
+                        )
                     )
-                )
+                }
                 if (showToast) {
                     Toast.makeText(context, "Highlighted", Toast.LENGTH_SHORT).show()
                 }
@@ -200,6 +212,7 @@ fun OmniReaderOverlaysHost(
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(ClipData.newPlainText("Quote", slice))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                onSelectionDismissed()
             },
             onHighlight = { startOff, endOff, slice, style, colorArgb ->
                 saveSelectionHighlight(
@@ -210,6 +223,7 @@ fun OmniReaderOverlaysHost(
                     colorArgb = colorArgb,
                     showToast = true
                 )
+                onSelectionDismissed()
             },
             onDictionary = { slice ->
                 val word = slice.trim().substringBefore(' ')
@@ -242,6 +256,7 @@ fun OmniReaderOverlaysHost(
                         )
                     )
                 }
+                onSelectionDismissed()
             },
             onShare = { slice ->
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -280,7 +295,11 @@ fun OmniReaderOverlaysHost(
             onDelete = matchedSourceHl?.let { hl ->
                 { scope.launch { repository.deleteReaderHighlight(hl.id) } }
             },
-            onDismiss = { onActiveSelectionChange(null) }
+            onDismiss = {
+                selectionDismissed.value = true
+                onActiveSelectionChange(null)
+                onSelectionDismissed()
+            }
         )
     }
 
@@ -360,7 +379,8 @@ fun OmniReaderOverlaysHost(
             onSelectPosition = { entry ->
                 onShowPositionHistoryPopupChange(false)
                 onRecordCurrentPositionInHistory()
-                onNavigateToChapter(entry.chapterIndex, entry.blockIndex, entry.scrollOffsetPx, false)
+                if (onRestoreHistoryEntry != null) onRestoreHistoryEntry(entry)
+                else onNavigateToChapter(entry.chapterIndex, entry.blockIndex, entry.scrollOffsetPx, false)
             },
             onExitReader = {
                 onShowPositionHistoryPopupChange(false)
@@ -540,18 +560,25 @@ fun OmniReaderOverlaysHost(
 
     // RSVP Overlay
     if (showRsvpOverlay) {
-        val chapterWords = remember(activeChapter) {
-            activeChapter.blocks.mapNotNull { b ->
+        val chapterWords = remember(activeChapter, compiledReplaceRules) {
+            val joined = activeChapter.blocks.mapNotNull { b ->
                 when (b) {
                     is EpubBlock.Paragraph -> b.text
                     is EpubBlock.Heading -> b.text
                     is EpubBlock.StyledBox -> b.lines.joinToString(" ") { it.text }
                     else -> null
                 }
-            }.joinToString(" ").split(Regex("\\s+")).filter { it.isNotBlank() }
+            }.joinToString(" ")
+            val replaced = if (compiledReplaceRules.isEmpty()) joined
+                else com.omnitrack.app.data.reader.ReaderTextReplacer
+                    .apply(joined, compiledReplaceRules)
+            replaced.split(Regex("\\s+")).filter { it.isNotBlank() }
         }
         ReaderRsvpOverlay(
             words = chapterWords,
+            initialCursor = (rsvpSeedFraction.coerceIn(0f, 1f) *
+                chapterWords.size).toInt()
+                .coerceIn(0, (chapterWords.size - 1).coerceAtLeast(0)),
             wpm = liveReaderSettings.rsvpWpm,
             wordsPerChunk = liveReaderSettings.rsvpWordsPerChunk,
             onClose = { onShowRsvpOverlayChange(false) }

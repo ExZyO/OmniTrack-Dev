@@ -326,10 +326,13 @@ fun ReaderRsvpOverlay(
     words: List<String>,
     wpm: Int,
     wordsPerChunk: Int,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    initialCursor: Int = 0
 ) {
     var isPaused by remember { mutableStateOf(false) }
-    var cursor by remember { mutableIntStateOf(0) }
+    var cursor by remember(words) {
+        mutableIntStateOf(initialCursor.coerceIn(0, (words.size - 1).coerceAtLeast(0)))
+    }
     val step = wordsPerChunk.coerceIn(1, 3)
 
     LaunchedEffect(isPaused, wpm, step, words.size) {

@@ -5,8 +5,14 @@ import android.net.Uri
 import java.io.File
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.Try
+import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.data.Container
+import org.readium.r2.shared.util.data.ReadError
 import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.resource.Resource
+import org.readium.r2.shared.util.resource.TransformingResource
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 
@@ -99,7 +105,21 @@ internal object ReadiumEpubEngine {
      * Caller owns it and MUST close it (after detaching the navigator fragment,
      * see upstream bug #835). Returns null on any failure; never throws.
      */
-    suspend fun openPublication(context: Context, localEpubFile: File): Publication? {
+    suspend fun openPublication(context: Context, localEpubFile: File): Publication? =
+        openPublication(context, localEpubFile, transformConfig = null)
+
+    /**
+     * As [openPublication], but when [transformConfig] is non-null the
+     * publication container is wrapped in an [XhtmlTransformingContainer] that
+     * rewrites XHTML resources via [ReadiumXhtmlTransformer] (replace rules,
+     * Balanced CSS, image-tap script). Non-XHTML resources pass through
+     * untouched. A null config keeps the original untransformed behaviour.
+     */
+    suspend fun openPublication(
+        context: Context,
+        localEpubFile: File,
+        transformConfig: ReadiumTransformConfig?
+    ): Publication? {
         return runCatching {
             val appContext = context.applicationContext
             val client = httpClient()
@@ -115,7 +135,26 @@ internal object ReadiumEpubEngine {
             )
             val opener = PublicationOpener(publicationParser = parser)
             val asset = assetRetriever.retrieve(localEpubFile).getOrNull() ?: return null
-            opener.open(asset, allowUserInteraction = false).getOrNull()
+            // Upstream bug #853: pass onCreatePublication to open(), not the
+            // PublicationOpener constructor — the constructor callback may
+            // never fire (or be shadowed), silently dropping the transform.
+            opener.open(
+                asset,
+                allowUserInteraction = false,
+                onCreatePublication = {
+                    if (transformConfig != null &&
+                        container !is XhtmlTransformingContainer
+                    ) {
+                        // onCreatePublication may run twice for one open
+                        // (upstream bug #853); never stack a second
+                        // XhtmlTransformingContainer on an already-wrapped one.
+                        container = XhtmlTransformingContainer(
+                            container,
+                            transformConfig
+                        )
+                    }
+                }
+            ).getOrNull()
                 ?: run {
                     asset.close()
                     null
@@ -160,6 +199,61 @@ internal object ReadiumEpubEngine {
             localEpubFile.takeIf { it.exists() && it.length() > 0L }
         }.getOrNull()
     }
+}
+
+/**
+ * Wraps the publication [Container] by delegation (entries, sourceUrl and
+ * close() forward to [delegate] untouched) and rewrites only XHTML/HTML
+ * resources on access; every other resource passes through as-is.
+ *
+ * Custom instead of Readium's TransformingContainer/EntryTransformer: in
+ * 3.1.2 those live in org.readium.r2.shared.util.resource, but ReadError
+ * lives in org.readium.r2.shared.util.data (not .resource), and this
+ * container only needs the verified Container/Resource/TransformingResource
+ * surface. Guard against double-wrapping at the call site with
+ * `container !is XhtmlTransformingContainer`.
+ */
+private class XhtmlTransformingContainer(
+    private val delegate: Container<Resource>,
+    private val config: ReadiumTransformConfig
+) : Container<Resource> by delegate {
+
+    override fun get(url: Url): Resource? {
+        val resource = delegate[url] ?: return null
+        val path = url.toString()
+            .substringBefore('#')
+            .substringBefore('?')
+            .lowercase()
+        return if (path.endsWith(".xhtml") ||
+            path.endsWith(".html") ||
+            path.endsWith(".htm")
+        ) {
+            xhtmlTransformingResource(resource)
+        } else {
+            resource
+        }
+    }
+
+    private fun xhtmlTransformingResource(resource: Resource): Resource =
+        object : TransformingResource(resource, cacheBytes = true) {
+            override suspend fun transform(
+                data: Try<ByteArray, ReadError>
+            ): Try<ByteArray, ReadError> {
+                // Failure (or any transform error) returns the original Try
+                // so the navigator sees the publisher bytes / original
+                // ReadError, never a half-transformed document.
+                val raw = data.getOrNull() ?: return data
+                return try {
+                    val transformed = ReadiumXhtmlTransformer.transformXhtml(
+                        raw.toString(Charsets.UTF_8),
+                        config
+                    )
+                    Try.success(transformed.toByteArray(Charsets.UTF_8))
+                } catch (e: Exception) {
+                    data
+                }
+            }
+        }
 }
 
 private class ReadiumPublicationSource(

@@ -18,5 +18,7 @@ data class ReaderPendingPositionEntity(
     val chapterIndex: Int = 0,
     val charOffset: Int = 0,
     val progressPercent: Float = 0f,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    /** Serialized Readium Locator JSON carried through claim; null for native positions. */
+    val locatorJson: String? = null
 )

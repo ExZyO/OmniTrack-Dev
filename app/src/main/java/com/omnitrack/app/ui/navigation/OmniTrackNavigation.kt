@@ -15,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -44,9 +43,7 @@ import com.omnitrack.app.ui.screens.settings.ExternalAppsSettingsScreen
 import com.omnitrack.app.ui.screens.settings.ChimanewBridgeSettingsScreen
 import com.omnitrack.app.ui.screens.settings.DetailsPageLayoutScreen
 import com.omnitrack.app.ui.screens.reader.LocalBookPickerScreen
-import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.screens.reader.OmniReaderScreen
-import com.omnitrack.app.ui.screens.reader.ReadiumSpikeReaderScreen
 import com.omnitrack.app.ui.screens.reader.ReaderBackupImportScreen
 import com.omnitrack.app.ui.screens.reader.ReaderNameReplacementScreen
 import com.omnitrack.app.ui.screens.settings.LocalBooksSettingsScreen
@@ -606,39 +603,19 @@ fun OmniTrackNavigation(
                 }.getOrDefault(rawUri)
             }
             val mId = backStackEntry.arguments?.getLong("mediaId") ?: -1L
-            val readerContext = LocalContext.current
-            val readerApp = readerContext.applicationContext as OmniTrackApplication
-            val readerSettings by readerApp.preferenceManager.readerThemeSettings
-                .collectAsState(initial = PreferenceManager.cachedReaderThemeSettings)
-            // Readium beta only for EPUBs: explicit non-EPUB extensions
-            // (.txt/.pdf/...) stay Native; extensionless content:// SAF URIs
-            // are allowed since the filename often isn't in the URI.
-            val uriPath = decodedUri.substringBefore('?').substringBefore('#')
-                .lowercase()
-            val uriExtension = uriPath.substringAfterLast('.', "")
-                .takeIf { it.length in 1..5 && !it.contains('/') }
-            val looksLikeEpub = uriExtension == null || uriExtension == "epub"
-            var forceNative by remember(decodedUri) { mutableStateOf(false) }
-            if (readerSettings.useReadiumBetaEngine && looksLikeEpub && !forceNative) {
-                ReadiumSpikeReaderScreen(
-                    epubUri = decodedUri,
-                    mediaId = mId,
-                    onBack = { navController.popBackStack() },
-                    onFallbackToNative = { forceNative = true }
-                )
-            } else {
-                OmniReaderScreen(
-                    epubUri = decodedUri,
-                    mediaId = mId,
-                    onBack = { navController.popBackStack() },
-                    onOpenDetails = { targetMediaId ->
-                        navigateDebounced(Routes.detail(targetMediaId))
-                    },
-                    onOpenReaderSettings = {
-                        navigateDebounced(Routes.READER_SETTINGS)
-                    }
-                )
-            }
+            // Build 1: Readium is a canvas inside OmniReaderScreen (per-book
+            // override + global default resolved there), not a whole screen.
+            OmniReaderScreen(
+                epubUri = decodedUri,
+                mediaId = mId,
+                onBack = { navController.popBackStack() },
+                onOpenDetails = { targetMediaId ->
+                    navigateDebounced(Routes.detail(targetMediaId))
+                },
+                onOpenReaderSettings = {
+                    navigateDebounced(Routes.READER_SETTINGS)
+                }
+            )
         }
 
         composable(

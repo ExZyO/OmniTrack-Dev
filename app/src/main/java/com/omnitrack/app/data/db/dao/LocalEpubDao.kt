@@ -42,15 +42,22 @@ interface LocalEpubDao {
     @Query("UPDATE local_epub_files SET isPinned = :isPinned WHERE uri = :uri")
     suspend fun updatePinState(uri: String, isPinned: Boolean)
 
-    @Query("UPDATE local_epub_files SET readerChapterIndex = :chapterIndex, readerBlockIndex = :blockIndex, readerScrollOffsetPx = :scrollOffsetPx, readerProgressPercent = :progressPercent, readerLastOpenedMs = :lastOpenedMs WHERE uri = :uri")
+    // locatorJson null = keep the stored Readium locator (native-engine saves
+    // must not erase it); non-null replaces it.
+    @Query("UPDATE local_epub_files SET readerChapterIndex = :chapterIndex, readerBlockIndex = :blockIndex, readerScrollOffsetPx = :scrollOffsetPx, readerProgressPercent = :progressPercent, readerLastOpenedMs = :lastOpenedMs, readerLocatorJson = COALESCE(:locatorJson, readerLocatorJson) WHERE uri = :uri")
     suspend fun updateReaderPosition(
         uri: String,
         chapterIndex: Int,
         blockIndex: Int,
         scrollOffsetPx: Int,
         progressPercent: Float,
-        lastOpenedMs: Long
+        lastOpenedMs: Long,
+        locatorJson: String?
     )
+
+    // engineOverride: null = inherit global useReadiumBetaEngine, 1 = Readium, 0 = Native.
+    @Query("UPDATE local_epub_files SET readerEngineOverride = :engineOverride WHERE uri = :uri")
+    suspend fun updateReaderEngineOverride(uri: String, engineOverride: Int?)
 
     @Query("UPDATE local_epub_files SET wordCount = :wordCount, readablePath = COALESCE(:readablePath, readablePath) WHERE uri = :uri")
     suspend fun updateWordCountAndPath(uri: String, wordCount: Int?, readablePath: String?)
