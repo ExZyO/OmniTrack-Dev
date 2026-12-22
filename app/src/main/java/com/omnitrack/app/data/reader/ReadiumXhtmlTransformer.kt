@@ -20,7 +20,14 @@ data class ReadiumTransformConfig(
     val darkTheme: Boolean = false,
     val scrollMode: Boolean = false,
     val bgColorHex: String = "#121212",
-    val textColorHex: String = "#E8E8E8"
+    val textColorHex: String = "#E8E8E8",
+    val paragraphSpacingDp: Float = 18f,
+    val fontSizeSp: Float = 21f,
+    val italicBody: Boolean = false,
+    // SERIF / SANS / MONOSPACE override only; null keeps publisher fonts.
+    val fontFamilyOverride: String? = null,
+    // Cinematic backdrop: html/body must not paint an opaque page.
+    val transparentBackground: Boolean = false
 )
 
 object ReadiumXhtmlTransformer {
@@ -260,7 +267,49 @@ object ReadiumXhtmlTransformer {
             )
             css.append("body svg{max-width:100%;max-height:92vh;}")
         }
-        if (config.darkTheme) {
+        // Paragraph spacing (native paragraphSpacingDp, previously unwired).
+        val spacingEm = ReadiumParityLogic.paragraphSpacingEm(
+            config.paragraphSpacingDp, config.fontSizeSp
+        )
+        val spacingText = "%.3f".format(java.util.Locale.US, spacingEm)
+            .trimEnd('0').trimEnd('.')
+        // TOC/nav list items keep publisher spacing (tight 6pt in
+        // commercial EPUBs); only prose lists get paragraph spacing.
+        css.append(proseP)
+            .append(",body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:")
+            .append(spacingText).append("em !important;}")
+        if (config.italicBody) {
+            css.append(proseP).append(",body li,body blockquote{font-style:italic !important;}")
+        }
+        when (config.fontFamilyOverride?.uppercase()) {
+            "SERIF" -> css.append("body,body p,body li,body div,body span{font-family:serif !important;}")
+            "SANS" -> css.append("body,body p,body li,body div,body span{font-family:sans-serif !important;}")
+            "MONOSPACE", "MONO" -> css.append("body,body p,body li,body div,body span{font-family:monospace !important;}")
+        }
+        // Image long-press viewer must not trigger selection/callout.
+        css.append("body img,body svg{-webkit-touch-callout:none !important;")
+            .append("-webkit-user-select:none !important;user-select:none !important;}")
+        if (config.transparentBackground) {
+            val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#E8E8E8"
+            // Override ReadiumCSS variables too: :root[style*=--USER__...]
+            // outranks a plain html,body rule, and ReadiumColor(0) would
+            // serialize as opaque #000000 (host passes null instead).
+            css.append(":root,html,body{--RS__backgroundColor:transparent !important;")
+                .append("--USER__backgroundColor:transparent !important;")
+                .append("background:transparent !important;")
+                .append("background-color:transparent !important;color:")
+                .append(text).append(" !important;}")
+            css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
+                .append(text).append(" !important;}")
+            if (config.darkTheme) {
+                // Dark cinematic: same link styling as opaque dark,
+                // else TOC links are default dark blue on dark scrim.
+                css.append("body a{color:#6cb2f5 !important;}")
+                css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
+                    .append(text).append(" !important;}")
+            }
+        }
+        if (config.darkTheme && !config.transparentBackground) {
             val bg = config.bgColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#121212"
             val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#E8E8E8"
             // Compromise: force page + headings + links, let body color
@@ -284,22 +333,60 @@ object ReadiumXhtmlTransformer {
     // --------------------------------------------------------------- script
 
     private fun injectScript(xhtml: String): String {
-        // Capture phase + stopPropagation so the navigator's own tap
-        // handling does not also fire; navigation to omnitrack.local is
-        // intercepted by the host screen to open the image viewer.
-        // Tiny images (both natural dimensions < 120px: ornaments, rules,
-        // drop-cap glyphs) are skipped BEFORE preventDefault, so the tap
-        // falls through to the navigator and toggles the overlay instead
-        // of opening the viewer on a decorative speck.
+        // Native parity: image TAP toggles the overlay (falls through, no
+        // preventDefault), image LONG-PRESS (~450ms, cancelled by move)
+        // opens the viewer via omnitrack.local/img. Footnote/noteref and
+        // fragment footnote links go to omnitrack.local/footnote so the
+        // host can show the native popover instead of jumping.
+        // Note: replace rules are applied per text segment above, so a
+        // phrase split across inline tags (<em>/<span>) cannot match;
+        // a JS DOM walk was judged too risky for layout/selection.
         val script = "<script type=\"text/javascript\">//<![CDATA[\n" +
-            "(function(){document.addEventListener('click',function(e){" +
-            "var t=e.target;var img=(t&&t.closest)?t.closest('img'):null;" +
-            "if(!img)return;" +
-            "if(img.naturalWidth<120&&img.naturalHeight<120)return;" +
-            "e.preventDefault();e.stopPropagation();" +
-            "var href=img.getAttribute('src')||img.src||'';" +
+            "(function(){" +
+            "var timer=null,held=false,sx=0,sy=0;" +
+            "function imgOf(t){if(!t||!t.closest)return null;" +
+            "var i=t.closest('img');if(i)return i;" +
+            "var v=t.closest('svg');if(v){var im=v.querySelector('image');" +
+            "if(im)return im;}return null;}" +
+            "function hrefOf(i){return i.getAttribute('src')||" +
+            "i.getAttribute('xlink:href')||i.getAttribute('href')||i.src||'';}" +
+            "function bigEnough(i){var r=i.getBoundingClientRect?" +
+            "i.getBoundingClientRect():null;" +
+            "var w=i.naturalWidth||i.clientWidth||(r?r.width:0)||0;" +
+            "var h=i.naturalHeight||i.clientHeight||(r?r.height:0)||0;" +
+            "return !(w<120&&h<120);}" +
+            "document.addEventListener('touchstart',function(e){" +
+            "if(e.touches&&e.touches.length>1){" +
+            "if(timer)clearTimeout(timer);timer=null;held=false;return;}" +
+            "var img=imgOf(e.target);held=false;if(!img||!bigEnough(img))return;" +
+            "var t=e.touches&&e.touches[0];sx=t?t.clientX:0;sy=t?t.clientY:0;" +
+            "timer=setTimeout(function(){held=true;var href=hrefOf(img);" +
             "if(href){location.href='https://omnitrack.local/img?href='" +
-            "+encodeURIComponent(href);}},true);})();\n//]]></script>"
+            "+encodeURIComponent(href);}},450);},true);" +
+            "document.addEventListener('touchmove',function(e){" +
+            "if(e.touches&&e.touches.length>1){" +
+            "if(timer)clearTimeout(timer);timer=null;return;}" +
+            "var t=e.touches&&e.touches[0];if(!t)return;" +
+            "if(Math.abs(t.clientX-sx)>12||Math.abs(t.clientY-sy)>12){" +
+            "if(timer)clearTimeout(timer);timer=null;}},true);" +
+            "function endTouch(){if(timer)clearTimeout(timer);timer=null;}" +
+            "document.addEventListener('touchend',endTouch,true);" +
+            "document.addEventListener('touchcancel',endTouch,true);" +
+            "document.addEventListener('click',function(e){" +
+            "if(held){e.preventDefault();e.stopPropagation();held=false;return;}" +
+            "var a=(e.target&&e.target.closest)?e.target.closest('a'):null;" +
+            "if(!a)return;var href=a.getAttribute('href')||'';" +
+            "var type=a.getAttribute('epub:type')||a.getAttribute('type')||'';" +
+            "var cls=a.getAttribute('class')||'';" +
+            "var frag=href.indexOf('#')>=0?href.split('#')[1]:'';" +
+            "var isNote=type.indexOf('noteref')>=0||" +
+            "cls.indexOf('noteref')>=0||cls.indexOf('footnote')>=0||" +
+            "/^(fn|note|endnote|foot)/i.test(frag);" +
+            "if(isNote&&href){e.preventDefault();e.stopPropagation();" +
+            "location.href='https://omnitrack.local/footnote?href='" +
+            "+encodeURIComponent(href)+'&label='" +
+            "+encodeURIComponent((a.textContent||'').trim());}" +
+            "},true);})();\n//]]></script>"
         val bodyClose = xhtml.indexOf("</body>", ignoreCase = true)
         if (bodyClose >= 0) {
             return xhtml.substring(0, bodyClose) + script + xhtml.substring(bodyClose)

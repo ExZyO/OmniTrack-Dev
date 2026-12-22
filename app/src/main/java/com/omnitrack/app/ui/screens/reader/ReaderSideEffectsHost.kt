@@ -438,6 +438,8 @@ fun ReaderSideEffectsHost(
             onIsAutoScrollingChange(false)
             return@LaunchedEffect
         }
+        // Readium canvas drives its own JS auto-scroll/rolling blind.
+        if (readiumEnabled) return@LaunchedEffect
         val speed = liveReaderSettings.autoScrollSpeed.coerceIn(1, 100)
         while (isAutoScrolling) {
             val viewport = listState.layoutInfo.viewportSize.height.coerceAtLeast(400)

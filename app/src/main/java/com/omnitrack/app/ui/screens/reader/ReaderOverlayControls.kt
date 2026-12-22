@@ -6,8 +6,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
@@ -56,8 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -203,81 +202,6 @@ fun ReaderBottomControlsOverlay(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showReadiumSwitch) {
-                        // Compact pill toggle instead of a scaled Switch:
-                        // scale(0.8f) still reserved the Switch's full
-                        // 52dp layout width next to its label, crowding the
-                        // chapter title on phone widths. The pill is only
-                        // as wide as its label + state dot, keeping the
-                        // same per-book toggle behavior and switch
-                        // semantics (role + checked state) for accessibility.
-                        // The 32dp-tall outer box preserves the old touch
-                        // height without growing the row.
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .height(32.dp)
-                                .semantics(mergeDescendants = true) {}
-                                .toggleable(
-                                    value = readiumEnabled,
-                                    role = Role.Switch,
-                                    onValueChange = onToggleReadium
-                                )
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (readiumEnabled) {
-                                            Color.White
-                                        } else {
-                                            Color.White.copy(alpha = 0.14f)
-                                        }
-                                    )
-                                    .border(
-                                        width = 0.8.dp,
-                                        color = if (readiumEnabled) {
-                                            Color.Transparent
-                                        } else {
-                                            Color.White.copy(alpha = 0.18f)
-                                        },
-                                        shape = RoundedCornerShape(999.dp)
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            if (readiumEnabled) {
-                                                Color(0xFF121212)
-                                            } else {
-                                                Color.White.copy(alpha = 0.45f)
-                                            }
-                                        )
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Readium",
-                                    color = if (readiumEnabled) {
-                                        Color(0xFF121212)
-                                    } else {
-                                        Color.White.copy(alpha = 0.75f)
-                                    },
-                                    fontSize = 10.sp,
-                                    fontWeight = if (readiumEnabled) {
-                                        FontWeight.SemiBold
-                                    } else {
-                                        FontWeight.Medium
-                                    },
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
                     Text(
                         text = targetTitle,
                         color = if (preview != null) Color.White else Color.White.copy(alpha = 0.70f),
@@ -353,7 +277,20 @@ fun ReaderBottomControlsOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ReaderBottomActionIcon(Icons.Filled.MoreHoriz, "More", onOpenMore, Modifier.weight(1f))
+                if (showReadiumSwitch) {
+                    // Readium toggle replaces the More slot (EPUB only);
+                    // long-press still opens Reader Settings (old More).
+                    ReaderBottomActionIcon(
+                        icon = Icons.Filled.MenuBook,
+                        label = if (readiumEnabled) "Readium On" else "Readium",
+                        onClick = { onToggleReadium(!readiumEnabled) },
+                        modifier = Modifier.weight(1f),
+                        active = readiumEnabled,
+                        onLongClick = onOpenMore
+                    )
+                } else {
+                    ReaderBottomActionIcon(Icons.Filled.MoreHoriz, "More", onOpenMore, Modifier.weight(1f))
+                }
                 ReaderBottomActionIcon(Icons.Filled.FindReplace, "Replace", onOpenNameReplacement, Modifier.weight(1f))
                 ReaderBottomActionIcon(Icons.Filled.Collections, "Art", onOpenArt, Modifier.weight(1f))
                 ReaderBottomActionIcon(Icons.Filled.TextFields, "Font", onOpenFont, Modifier.weight(1f))
@@ -454,16 +391,20 @@ fun ReaderBottomStatusFooter(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderBottomActionIcon(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
+    val tint = if (active) Color(0xFFF3E58D) else Color.White
     Column(
         modifier = modifier
-            .clickable { onClick() }
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -471,13 +412,14 @@ private fun ReaderBottomActionIcon(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = Color.White,
+            tint = tint,
             modifier = Modifier.size(22.dp)
         )
         Spacer(Modifier.height(3.dp))
         Text(
             text = label,
-            color = Color.White,
+            color = tint,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             fontSize = 10.sp,
             maxLines = 1
         )

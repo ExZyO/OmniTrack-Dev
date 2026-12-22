@@ -1,16 +1,21 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -428,7 +433,11 @@ internal fun BoxScope.OmniReaderLoadedContent(
         { _, _, _ -> },
     onToggleReadiumEngine: (Boolean) -> Unit = {},
     onReadiumFallbackToNative: () -> Unit = {},
-    onOpenReadiumIllustrationHref: (String) -> Unit = {}
+    onOpenReadiumIllustrationHref: (String) -> Unit = {},
+    readiumChapterIndex: Int = 0,
+    readiumChapterProgression: () -> Double = { 0.0 },
+    onReadiumFootnoteHref: (String, String) -> Unit = { _, _ -> },
+    onRestoreHistoryEntry: ((ReaderPositionJumpPoint) -> Unit)? = null
 ) {
     val blocks = activeChapter.blocks
     val chapterHighlightIndex = remember(blocks, currentChapterHighlights, compiledReplaceRules) {
@@ -450,6 +459,63 @@ internal fun BoxScope.OmniReaderLoadedContent(
     // fallback session = full OPF spine; Readium may drop spine items).
     val readiumChapterHrefs = remember(activeSession) {
         activeSession.chapters.map { it.href }
+    }
+    // Readium text-context jump: load native chapter, build locator
+    // context around match, go. Falls back to chapter start.
+    fun readiumTextJump(
+        chIdx: Int,
+        matchText: String,
+        recordHistory: Boolean = true,
+        occurrenceInChapter: Int = -1
+    ) {
+        val controller = readiumController ?: return
+        if (recordHistory) onRecordCurrentPositionInHistory()
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                activeSession.loadChapter(chIdx)
+            }
+            onLoadedChapter(chIdx, loaded, 0)
+            val chapterText = loaded.blocks.joinToString("\n") { b ->
+                ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules)
+                    .orEmpty()
+            }
+            val logic = com.omnitrack.app.data.reader.ReadiumParityLogic
+            // Same-chapter search Next/Prev: anchor at the Nth query
+            // occurrence, not always the first match in the chapter.
+            val occIdx = logic.occurrenceIndex(
+                chapterText, matchText, occurrenceInChapter)
+            val ctx = logic.textContext(
+                chapterText, matchText, startIndex = occIdx)
+            val prog = if (chapterText.isEmpty()) 0.0 else
+                (if (occIdx >= 0) occIdx
+                 else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
+                    .toDouble() / chapterText.length
+            controller.goTextContext(chIdx, prog, ctx.before, ctx.highlight, ctx.after)
+        }
+    }
+    // Jump-bar prev/next: exact locator if stored, else text-context
+    // jump (loads native chapter via onLoadedChapter, query fallback).
+    fun readiumJumpToTarget(t: ReaderJumpTarget, fallbackQuery: String) {
+        val restored = t.locatorJson
+            ?.takeIf { it.isNotBlank() }
+            ?.let { readiumController?.goLocatorJson(it) } == true
+        if (!restored) {
+            // occurrenceInChapter counts query occurrences, so jump by
+            // query (not snippet) when it is known.
+            if (t.occurrenceInChapter >= 0 && fallbackQuery.isNotBlank()) {
+                readiumTextJump(
+                    t.chapterIndex, fallbackQuery,
+                    recordHistory = false,
+                    occurrenceInChapter = t.occurrenceInChapter
+                )
+            } else {
+                readiumTextJump(
+                    t.chapterIndex,
+                    t.matchText.ifBlank { fallbackQuery },
+                    recordHistory = false
+                )
+            }
+        }
     }
     val toggleOverlayOrStopScroll: () -> Unit = {
         when {
@@ -491,8 +557,133 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onOpenIllustrationHref = onOpenReadiumIllustrationHref,
             onLocatorChanged = onReadiumLocatorChanged,
             onFallbackToNative = onReadiumFallbackToNative,
+            chapterWordCounts = bookIndex?.chapterWordCounts?.toList() ?: emptyList(),
+            highlights = highlights,
+            onHighlightTap = { hl ->
+                if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                    onActiveNotePopupChange(hl to null)
+                } else {
+                    onActiveSelectionChange(
+                        ActiveInPlaceSelection(
+                            blockIndex = hl.blockIndex,
+                            paragraphText = hl.selectedText,
+                            startOffset = 0,
+                            endOffset = hl.selectedText.length,
+                            style = hl.style,
+                            colorArgb = hl.colorArgb,
+                            existingHighlight = hl,
+                            locatorJson = hl.locatorJson,
+                            chapterIndexOverride = hl.chapterIndex
+                        )
+                    )
+                }
+            },
+            onFootnoteHref = onReadiumFootnoteHref,
+            onSelectionText = { text, locatorJson ->
+                onShowOverlayChange(false)
+                onActiveSelectionChange(
+                    ActiveInPlaceSelection(
+                        blockIndex = 0,
+                        paragraphText = text,
+                        startOffset = 0,
+                        endOffset = text.length,
+                        colorArgb = liveReaderSettings.customHighlightColorArgb,
+                        locatorJson = locatorJson,
+                        chapterIndexOverride = readiumChapterIndex
+                    )
+                )
+            },
+            onSelectionCleared = {
+                // Null-locator selections must dismiss too; existing-
+                // highlight selections (tap on decoration) stay until
+                // the toolbar itself dismisses them.
+                if (activeSelection != null &&
+                    activeSelection.existingHighlight == null) {
+                    onActiveSelectionChange(null)
+                }
+            },
+            onPinchHud = { size ->
+                onPinchHudFontSizeChange(size)
+                if (size != null) {
+                    scope.launch {
+                        kotlinx.coroutines.delay(900L)
+                        onPinchHudFontSizeChange(null)
+                    }
+                }
+            },
+            onChapterGesture = { target, toBottom ->
+                onNavigateToChapter(target, 0, 0, toBottom)
+            },
+            gesturesBlocked = { activeSelection != null || ttsState.isActive },
+            isAutoScrolling = isAutoScrolling,
+            onAutoScrollChapterEnd = {
+                if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                    onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+                }
+            },
+            onStopAutoScroll = { onIsAutoScrollingChange(false) },
             modifier = Modifier.fillMaxSize()
         )
+        // Pinch HUD + jump session bar hosted over Readium (native parity).
+        if (pinchHudFontSize != null) {
+            Box(
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "Font Size $pinchHudFontSize",
+                    color = Color.White
+                )
+            }
+        }
+        activeJumpSession?.let { jumpSes ->
+            ReaderJumpNavigatorBar(
+                session = jumpSes,
+                onPrevious = {
+                    val idx = jumpSes.currentIndex - 1
+                    if (idx >= 0) {
+                        onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
+                        jumpSes.targetAt(idx)?.let { t ->
+                            readiumJumpToTarget(t, jumpSes.query)
+                        }
+                    }
+                },
+                onNext = {
+                    val idx = jumpSes.currentIndex + 1
+                    if (idx < jumpSes.totalCount) {
+                        onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
+                        jumpSes.targetAt(idx)?.let { t ->
+                            readiumJumpToTarget(t, jumpSes.query)
+                        }
+                    }
+                },
+                onReturnToList = {
+                    when (jumpSes.mode) {
+                        ReaderJumpMode.SEARCH -> {
+                            onSearchInitialQueryChange(jumpSes.query)
+                            onShowSearchChange(true)
+                        }
+                        ReaderJumpMode.BOOKMARKS -> onNavOverlayInitialTabChange(1)
+                        ReaderJumpMode.HIGHLIGHTS -> onNavOverlayInitialTabChange(2)
+                        ReaderJumpMode.NOTES -> onNavOverlayInitialTabChange(3)
+                    }
+                },
+                onReturnToOrigin = {
+                    val restored = jumpSes.originLocatorJson
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { readiumController.goLocatorJson(it) } == true
+                    if (!restored) {
+                        onNavigateToChapter(
+                            jumpSes.originChapterIndex,
+                            jumpSes.originBlockIndex, 0, false)
+                    }
+                },
+                onDismiss = { onActiveJumpSessionChange(null) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp)
+            )
+        }
     } else {
     ReaderCanvasHost(
         activeSession = activeSession,
@@ -638,14 +829,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
         isCurrentPositionBookmarked = isCurrentPositionBookmarked,
         onPrevChapter = {
             if (currentChapterIndex > 0) {
-                if (readiumEnabled) readiumController?.goChapter(currentChapterIndex - 1, direction = -1)
-                else onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+                onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
             }
         },
         onNextChapter = {
             if (currentChapterIndex < activeSession.chapters.lastIndex) {
-                if (readiumEnabled) readiumController?.goChapter(currentChapterIndex + 1)
-                else onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+                onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
             }
         },
         onCommitScrubFraction = { frac ->
@@ -681,7 +870,31 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onShowOverlayChange(false)
             onIsTtsScreenLockedChange(false)
             onIsAutoScrollingChange(false)
-            if (liveReaderSettings.ttsConfirmBeforeSpeak) {
+            if (readiumEnabled) {
+                // Fix stale chapter: load native chapter for the Readium
+                // index, start at progression-mapped block.
+                scope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        activeSession.loadChapter(readiumChapterIndex)
+                    }
+                    onLoadedChapter(readiumChapterIndex, loaded, 0)
+                    val startBlock = com.omnitrack.app.data.reader
+                        .ReadiumParityLogic.blockIndexForProgression(
+                            readiumChapterProgression(), loaded.blocks.size)
+                    if (liveReaderSettings.ttsConfirmBeforeSpeak) {
+                        onShowTtsConfirmDialogChange(true)
+                    } else {
+                        onShowTtsControlsChange(true)
+                        ttsController.startFromBlock(
+                            blocks = loaded.blocks,
+                            startBlockIndex = startBlock,
+                            initialSettings = liveReaderSettings,
+                            replaceRules = compiledReplaceRules,
+                            ttsFilters = compiledTtsFilters
+                        )
+                    }
+                }
+            } else if (liveReaderSettings.ttsConfirmBeforeSpeak) {
                 onShowTtsConfirmDialogChange(true)
             } else {
                 onShowTtsControlsChange(true)
@@ -705,17 +918,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             scope.launch { prefManager.setReaderThemeSettings(updated) }
         },
         onOpenAutoScroll = {
-            if (readiumEnabled) {
-                // Auto-scroll drives the native listState; no visual effect
-                // on the Readium canvas, so don't open a misleading sheet.
-                Toast.makeText(
-                    context,
-                    "Auto-scroll isn't available in Readium mode yet",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                onShowOverlayChange(false); onShowAutoScrollSheetChange(true)
-            }
+            onShowOverlayChange(false); onShowAutoScrollSheetChange(true)
         },
         onOpenBookmarks = { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) },
         onOpenContents = { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) },
@@ -747,7 +950,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onShowTtsControlsChange(false)
             onIsTtsScreenLockedChange(false)
         },
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
+        visibleBlockProvider = if (readiumEnabled) {
+            {
+                com.omnitrack.app.data.reader.ReadiumParityLogic
+                    .blockIndexForProgression(
+                        readiumChapterProgression(), blocks.size)
+            }
+        } else null
     )
 
     OmniReaderOverlaysHost(
@@ -820,7 +1030,20 @@ internal fun BoxScope.OmniReaderLoadedContent(
         showAutoScrollSheet = showAutoScrollSheet,
         onShowAutoScrollSheetChange = onShowAutoScrollSheetChange,
         isAutoScrolling = isAutoScrolling,
-        onToggleAutoScrolling = { onIsAutoScrollingChange(!isAutoScrolling) },
+        onToggleAutoScrolling = {
+            if (readiumEnabled && !isAutoScrolling) {
+                // Load native chapter for RSVP words / seed first.
+                scope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        activeSession.loadChapter(readiumChapterIndex)
+                    }
+                    onLoadedChapter(readiumChapterIndex, loaded, 0)
+                    onIsAutoScrollingChange(true)
+                }
+            } else {
+                onIsAutoScrollingChange(!isAutoScrolling)
+            }
+        },
         showRsvpOverlay = showRsvpOverlay,
         onShowRsvpOverlayChange = onShowRsvpOverlayChange,
         viewerIllustrationPath = viewerIllustrationPath,
@@ -837,9 +1060,24 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         onJumpToSearchHitTable = { hitIdx, table, cleanQ, caseSens, whole, totalCh, titles ->
             if (readiumEnabled) {
-                // Chapter-level jump; no native jump session in Readium mode.
                 table.chapterIndices.getOrNull(hitIdx)?.let { chIdx ->
-                    onNavigateToChapter(chIdx, 0, 0, false)
+                    onActiveJumpSessionChange(
+                        ReaderJumpSession(
+                            mode = ReaderJumpMode.SEARCH, query = cleanQ,
+                            targets = emptyList(), currentIndex = hitIdx,
+                            originChapterIndex = currentChapterIndex,
+                            originBlockIndex = 0, originScrollOffsetPx = 0,
+                            caseSensitive = caseSens, wholeWord = whole,
+                            searchHitTable = table, totalChapters = totalCh,
+                            searchChapterTitles = titles,
+                            originLocatorJson = readiumController
+                                ?.currentLocatorJson()
+                        )
+                    )
+                    readiumTextJump(
+                        chIdx, cleanQ,
+                        occurrenceInChapter =
+                            table.occurrencesInChapter.getOrNull(hitIdx) ?: -1)
                 }
             } else launchSearchHitTableJump(
                 hitIdx = hitIdx,
@@ -863,7 +1101,30 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         onJumpToSearchMatchWithContext = { match, allMatches, cleanQ, caseSens, whole ->
             if (readiumEnabled) {
-                onNavigateToChapter(match.chapterIndex, 0, 0, false)
+                onActiveJumpSessionChange(
+                    ReaderJumpSession(
+                        mode = ReaderJumpMode.SEARCH, query = cleanQ,
+                        targets = allMatches.map { m ->
+                            ReaderJumpTarget(
+                                chapterIndex = m.chapterIndex, blockIndex = 0,
+                                matchText = m.snippet, label = m.chapterTitle,
+                                occurrenceInChapter = m.matchOccurrenceInChapter)
+                        },
+                        currentIndex = allMatches.indexOfFirst {
+                            it.chapterIndex == match.chapterIndex &&
+                                it.matchOccurrenceInChapter ==
+                                match.matchOccurrenceInChapter
+                        }.coerceAtLeast(0),
+                        originChapterIndex = currentChapterIndex,
+                        originBlockIndex = 0, originScrollOffsetPx = 0,
+                        caseSensitive = caseSens, wholeWord = whole,
+                        originLocatorJson = readiumController
+                            ?.currentLocatorJson()
+                    )
+                )
+                readiumTextJump(
+                    match.chapterIndex, cleanQ,
+                    occurrenceInChapter = match.matchOccurrenceInChapter)
             } else launchLegacySearchMatchJump(
                 match = match,
                 allMatches = allMatches,
@@ -884,15 +1145,29 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         onJumpToBookmarkWithContext = { bm, allBm ->
             if (readiumEnabled) {
-                // Exact locator restore when the bookmark was created in
-                // Readium mode; chapter state follows via onLocatorChanged.
-                // Native/imported bookmarks have no locator: chapter start.
+                onActiveJumpSessionChange(
+                    ReaderJumpSession(
+                        mode = ReaderJumpMode.BOOKMARKS, query = "",
+                        targets = allBm.map { b ->
+                            ReaderJumpTarget(
+                                chapterIndex = b.chapterIndex,
+                                blockIndex = b.blockIndex,
+                                scrollOffsetPx = b.scrollOffsetPx,
+                                matchText = b.snippet, label = b.chapterTitle,
+                                bookmarkId = b.id, locatorJson = b.locatorJson)
+                        },
+                        currentIndex = allBm.indexOfFirst { it.id == bm.id }
+                            .coerceAtLeast(0),
+                        originChapterIndex = currentChapterIndex,
+                        originBlockIndex = 0, originScrollOffsetPx = 0,
+                        originLocatorJson = readiumController
+                            ?.currentLocatorJson()
+                    )
+                )
                 val restored = bm.locatorJson
                     ?.takeIf { it.isNotBlank() }
                     ?.let { readiumController?.goLocatorJson(it) } == true
-                if (!restored) {
-                    onNavigateToChapter(bm.chapterIndex, 0, 0, false)
-                }
+                if (!restored) readiumTextJump(bm.chapterIndex, bm.snippet)
             } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex
@@ -932,7 +1207,33 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         onJumpToHighlightWithContext = { hl, allItems, isNotes ->
             if (readiumEnabled) {
-                onNavigateToChapter(hl.chapterIndex, 0, 0, false)
+                onActiveJumpSessionChange(
+                    ReaderJumpSession(
+                        mode = if (isNotes) ReaderJumpMode.NOTES
+                            else ReaderJumpMode.HIGHLIGHTS,
+                        query = "",
+                        targets = allItems.map { h ->
+                            ReaderJumpTarget(
+                                chapterIndex = h.chapterIndex,
+                                blockIndex = h.blockIndex,
+                                matchText = h.selectedText,
+                                label = h.chapterTitle, highlightId = h.id,
+                                startOffset = h.startOffset,
+                                endOffset = h.endOffset,
+                                locatorJson = h.locatorJson)
+                        },
+                        currentIndex = allItems.indexOfFirst { it.id == hl.id }
+                            .coerceAtLeast(0),
+                        originChapterIndex = currentChapterIndex,
+                        originBlockIndex = 0, originScrollOffsetPx = 0,
+                        originLocatorJson = readiumController
+                            ?.currentLocatorJson()
+                    )
+                )
+                val restored = hl.locatorJson
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { readiumController?.goLocatorJson(it) } == true
+                if (!restored) readiumTextJump(hl.chapterIndex, hl.selectedText)
             } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex
@@ -991,7 +1292,11 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onIsTtsScreenLockedChange(false)
             ttsController.startFromBlock(
                 blocks = blocks,
-                startBlockIndex = listState.firstVisibleItemIndex,
+                startBlockIndex = if (readiumEnabled) {
+                    com.omnitrack.app.data.reader.ReadiumParityLogic
+                        .blockIndexForProgression(
+                            readiumChapterProgression(), blocks.size)
+                } else listState.firstVisibleItemIndex,
                 initialSettings = liveReaderSettings,
                 replaceRules = compiledReplaceRules,
                 ttsFilters = compiledTtsFilters
@@ -1001,6 +1306,11 @@ internal fun BoxScope.OmniReaderLoadedContent(
         isPreviewLoading = ttsState.isPreviewLoading,
         onPreviewTtsVoice = { voiceShortName -> ttsController.previewEdgeVoice(voiceShortName) },
         onStopPreviewTtsVoice = { ttsController.stopPreview() },
-        onOpenSystemTtsSettings = { openAndroidTtsSettings(context) }
+        onOpenSystemTtsSettings = { openAndroidTtsSettings(context) },
+        rsvpSeedFraction = if (readiumEnabled) {
+            readiumChapterProgression().toFloat()
+        } else 0f,
+        onRestoreHistoryEntry = onRestoreHistoryEntry,
+        onSelectionDismissed = { readiumController?.clearSelection() }
     )
 }

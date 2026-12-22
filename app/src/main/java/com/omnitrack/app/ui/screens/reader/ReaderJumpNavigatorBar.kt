@@ -61,7 +61,8 @@ data class ReaderJumpTarget(
     val highlightId: Long = 0L,
     val startOffset: Int = -1,
     val endOffset: Int = -1,
-    val bookmarkId: Long = 0L
+    val bookmarkId: Long = 0L,
+    val locatorJson: String? = null
 )
 
 data class ReaderJumpSession(
@@ -79,7 +80,8 @@ data class ReaderJumpSession(
     val activeMatchEnd: Int = -1,
     val searchHitTable: SearchHitTable? = null,
     val totalChapters: Int = 1,
-    val searchChapterTitles: List<String> = emptyList()
+    val searchChapterTitles: List<String> = emptyList(),
+    val originLocatorJson: String? = null
 ) {
     val totalCount: Int
         get() = searchHitTable?.size ?: targets.size

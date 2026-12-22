@@ -173,6 +173,9 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("text-indent:1.2em"))
         assertTrue(result.contains(":not([class*=\"center\"])"))
         assertTrue(result.contains(":not(:first-of-type)"))
+        // Paragraph spacing must not stretch TOC/nav list items.
+        assertTrue(result.contains(
+            "body li:not(nav li):not([class*=\"toc\"]),body blockquote{margin-bottom:"))
 
         val plain = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
         assertTrue(plain.contains("text-align:left"))
@@ -198,13 +201,35 @@ class ReadiumXhtmlTransformerTest {
     }
 
     @Test
-    fun imageTapScript_skipsTinyOrnamentsBeforePreventDefault() {
+    fun imageHoldScript_tapFallsThroughHoldOpensViewer() {
         val result = ReadiumXhtmlTransformer.transformXhtml(doc("<p>x</p>"), config())
-        val guard = "if(img.naturalWidth<120&&img.naturalHeight<120)return;"
-        assertTrue(result.contains(guard))
-        // Guard returns before preventDefault/stopPropagation so a tap on a
-        // tiny ornament falls through to the navigator overlay toggle.
-        assertTrue(result.indexOf(guard) < result.indexOf("e.preventDefault()"))
-        assertTrue(result.indexOf(guard) < result.indexOf("e.stopPropagation()"))
+        // Long-press (~450ms) opens viewer; tap has no preventDefault on
+        // the image path so it falls through to overlay toggle.
+        assertTrue(result.contains("450"))
+        assertTrue(result.contains("touchstart"))
+        assertTrue(result.contains("omnitrack.local/footnote"))
+        assertTrue(result.contains("-webkit-touch-callout:none"))
+        // Pinch over an illustration must not trigger the viewer, and
+        // SVG <image> (naturalWidth 0) falls back to rendered size.
+        assertTrue(result.contains("e.touches.length>1"))
+        assertTrue(result.contains("getBoundingClientRect"))
+    }
+
+    @Test
+    fun cinematicCss_overridesReadiumCssVariables() {
+        val result = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>x</p>"),
+            config().copy(transparentBackground = true)
+        )
+        assertTrue(result.contains("--RS__backgroundColor:transparent"))
+        assertTrue(result.contains("--USER__backgroundColor:transparent"))
+        assertTrue(result.contains("background-color:transparent"))
+        // Dark cinematic keeps dark link styling (not default dark blue).
+        val dark = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>x</p>"),
+            config(darkTheme = true).copy(transparentBackground = true)
+        )
+        assertTrue(dark.contains("body a{color:#6cb2f5"))
+        assertTrue(dark.contains("body h1 a"))
     }
 }

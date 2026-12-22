@@ -113,7 +113,10 @@ data class ActiveInPlaceSelection(
     val sourceStartBlockIndex: Int = blockIndex,
     val sourceStartOffset: Int = startOffset,
     val sourceEndBlockIndex: Int = endBlockIndex,
-    val sourceEndBlockOffset: Int = endBlockOffset
+    val sourceEndBlockOffset: Int = endBlockOffset,
+    // Readium selection provenance: serialized locator + session chapter.
+    val locatorJson: String? = null,
+    val chapterIndexOverride: Int = -1
 ) {
     val isMultiParagraph: Boolean
         get() = endBlockIndex != blockIndex && !multiParagraphText.isNullOrBlank()
@@ -161,7 +164,8 @@ fun resolveSelectionHighlightSave(
     colorArgb: Int,
     startOffsetOverride: Int = selection.startOffset,
     endOffsetOverride: Int = if (selection.isMultiParagraph) selection.endBlockOffset else selection.endOffset,
-    sliceOverride: String = selection.selectedText
+    sliceOverride: String = selection.selectedText,
+    locatorJson: String? = selection.locatorJson
 ): ResolvedHighlightSave {
     val normStyle = if (style == "SOLID") "HIGHLIGHT" else style
     val effectiveSel = if (!selection.isMultiParagraph &&
@@ -188,7 +192,8 @@ fun resolveSelectionHighlightSave(
         colorArgb = colorArgb,
         style = normStyle,
         progressPercent = src?.progressPercent ?: (overallProgressFraction * 100f),
-        chapterTitle = src?.chapterTitle ?: chapterTitle
+        chapterTitle = src?.chapterTitle ?: chapterTitle,
+        locatorJson = locatorJson ?: src?.locatorJson
     )
     return ResolvedHighlightSave(entity = entity, isUpdatingExisting = updateExisting)
 }

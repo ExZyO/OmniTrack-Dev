@@ -106,6 +106,8 @@ import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
+import com.omnitrack.app.data.reader.ReadiumParityLogic
+import org.json.JSONObject
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.util.AppLogger
 import java.io.File
@@ -128,6 +130,17 @@ data class FootnotePopupState(
     val targetChapterIndex: Int?,
     val targetAnchorId: String?
 )
+
+private fun locatorHrefAndProgression(json: String?): Pair<String?, Double?> {
+    if (json.isNullOrBlank()) return null to null
+    return runCatching {
+        val obj = JSONObject(json)
+        val href = obj.optString("href").takeIf { it.isNotBlank() }
+        val prog = obj.optJSONObject("locations")
+            ?.takeIf { it.has("progression") }?.optDouble("progression")
+        href to prog
+    }.getOrDefault(null to null)
+}
 
 private class BoundaryPullRef(var value: Float = 0f, var didHaptic: Boolean = false)
 
@@ -292,6 +305,30 @@ fun OmniReaderScreen(
     }
 
     fun recordCurrentPositionInHistory() {
+        if (readiumEnabled) {
+            val locatorJson = readiumController.currentLocatorJson()
+                ?: readiumLocatorJson
+            val top = positionHistory.firstOrNull()
+            if (top != null && top.locatorJson == locatorJson &&
+                locatorJson != null) return
+            val title = session?.chapters?.getOrNull(readiumChapterIndex)
+                ?.title ?: currentChapter?.title.orEmpty()
+            val entry = ReaderPositionJumpPoint(
+                timestampMs = System.currentTimeMillis(),
+                chapterIndex = readiumChapterIndex,
+                blockIndex = ReadiumParityLogic.blockIndexForProgression(
+                    readiumController.chapterProgression,
+                    currentChapter?.blocks?.size ?: 0),
+                scrollOffsetPx = 0,
+                pageRatioLabel = "${(readiumProgression * 100).roundToInt()}%",
+                snippet = readiumController.currentLocatorText() ?: title,
+                locatorJson = locatorJson
+            )
+            positionHistory = (listOf(entry) + positionHistory.filterNot {
+                it.locatorJson == entry.locatorJson && entry.locatorJson != null
+            }).take(10)
+            return
+        }
         val s = session ?: return
         val ch = currentChapter ?: return
         val curBlk = listState.firstVisibleItemIndex.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
@@ -359,12 +396,25 @@ fun OmniReaderScreen(
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
         if (readiumEnabled) {
-            // Canvas jump; native chapter state follows lightly so chrome
-            // title / TTS data stay on the same chapter. Block/offset/bottom
-            // have no Readium equivalent here (chapter start only).
             currentChapterIndex = safeIdx
             readiumChapterIndex = safeIdx
-            readiumController.goChapter(safeIdx)
+            if (scrollToBottom) {
+                readiumController.goChapterProgression(
+                    safeIdx, 0.999, -1, enforceLanding = true)
+            } else if (blockIdx > 0) {
+                scope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        s.loadChapter(safeIdx)
+                    }
+                    if (currentChapterIndex == safeIdx) currentChapter = loaded
+                    val prog = if (loaded.blocks.isEmpty()) 0.0 else
+                        blockIdx.toDouble() / loaded.blocks.size
+                    readiumController.goChapterProgression(safeIdx, prog)
+                }
+                return
+            } else {
+                readiumController.goChapter(safeIdx)
+            }
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
                 if (currentChapterIndex == safeIdx) currentChapter = loaded
@@ -445,8 +495,23 @@ fun OmniReaderScreen(
         val s = session ?: return
         if (s.chapters.isEmpty()) return
         if (readiumEnabled) {
-            // No native blocks to locate/repair against; chapter-level jump.
-            navigateToChapter(chapterIdx)
+            val safe = chapterIdx.coerceIn(0, s.chapters.lastIndex)
+            currentChapterIndex = safe
+            readiumChapterIndex = safe
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) { s.loadChapter(safe) }
+                if (currentChapterIndex == safe) currentChapter = loaded
+                val chapterText = loaded.blocks.joinToString("\n") { b ->
+                    ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules)
+                        .orEmpty()
+                }
+                val ctx = ReadiumParityLogic.textContext(chapterText, matchText)
+                val prog = if (chapterText.isEmpty()) 0.0 else
+                    chapterText.indexOf(ctx.highlight).coerceAtLeast(0)
+                        .toDouble() / chapterText.length
+                readiumController.goTextContext(
+                    safe, prog, ctx.before, ctx.highlight, ctx.after)
+            }
             return
         }
         activeSelection = null
@@ -731,15 +796,13 @@ fun OmniReaderScreen(
     ) {
         derivedStateOf {
             if (readiumEnabled) {
-                // Same chapter and whole-book progression within ±0.01.
-                // Bookmark progressPercent is a 0..1 fraction for native/
-                // Readium inserts; imported rows may hold 0..100.
+                val (curHref, curProg) = locatorHrefAndProgression(
+                    readiumLocatorJson)
                 bookmarks.any { bm ->
-                    bm.chapterIndex == readiumChapterIndex &&
-                        abs(
-                            (if (bm.progressPercent > 1f) bm.progressPercent / 100f
-                            else bm.progressPercent) - readiumProgression
-                        ) <= 0.01f
+                    val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+                    ReadiumParityLogic.bookmarkMatches(
+                        bmHref, bmProg, bm.locatorJson,
+                        curHref, curProg, readiumLocatorJson)
                 }
             } else {
                 bookmarks.any {
@@ -1122,12 +1185,13 @@ fun OmniReaderScreen(
     fun toggleBookmarkAtCurrentPosition() {
         if (readiumEnabled) {
             val chIdx = readiumChapterIndex
+            val curLocator = readiumController.currentLocatorJson()
+                ?: readiumLocatorJson
+            val (curHref, curProg) = locatorHrefAndProgression(curLocator)
             val existing = bookmarks.firstOrNull { bm ->
-                bm.chapterIndex == chIdx &&
-                    abs(
-                        (if (bm.progressPercent > 1f) bm.progressPercent / 100f
-                        else bm.progressPercent) - readiumProgression
-                    ) <= 0.01f
+                val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+                ReadiumParityLogic.bookmarkMatches(
+                    bmHref, bmProg, bm.locatorJson, curHref, curProg, curLocator)
             }
             scope.launch {
                 if (existing != null) {
@@ -1136,20 +1200,23 @@ fun OmniReaderScreen(
                 } else {
                     val title = session?.chapters?.getOrNull(chIdx)?.title
                         ?: currentChapter?.title.orEmpty()
+                    val snippet = readiumController.currentLocatorText()
+                        ?.replace(Regex("\\s+"), " ")?.trim()?.take(280)
+                        ?.takeIf { it.isNotBlank() } ?: title
                     repository.insertReaderBookmark(
                         ReaderBookmarkEntity(
                             epubUri = epubUri,
                             mediaId = mediaId.takeIf { it > 0L },
                             chapterIndex = chIdx,
-                            blockIndex = 0,
+                            blockIndex = ReadiumParityLogic
+                                .blockIndexForProgression(
+                                    readiumController.chapterProgression,
+                                    currentChapter?.blocks?.size ?: 0),
                             scrollOffsetPx = 0,
-                            // Bookmark progressPercent is a 0..1 fraction,
-                            // matching the native insert below.
                             progressPercent = readiumProgression,
                             chapterTitle = title,
-                            snippet = title,
-                            locatorJson = readiumController.currentLocatorJson()
-                                ?: readiumLocatorJson
+                            snippet = snippet,
+                            locatorJson = curLocator
                         )
                     )
                     Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
@@ -1228,6 +1295,84 @@ fun OmniReaderScreen(
         }
     }
 
+    fun handleReadiumFootnoteHref(href: String, label: String) {
+        val s = session ?: return
+        scope.launch {
+            when (val target = s.resolveHrefToTarget(readiumChapterIndex, href)) {
+                is EpubLinkTarget.Footnote -> activeFootnotePopup =
+                    FootnotePopupState(
+                        label = label.ifBlank { target.id },
+                        bodyText = target.text,
+                        anchorOffset = null,
+                        targetChapterIndex = target.targetChapterIndex,
+                        targetAnchorId = target.targetAnchorId
+                    )
+                is EpubLinkTarget.InternalChapter -> {
+                    // Single goHref (anchor-exact); navigateToChapter here
+                    // would fire a second nav.go() to chapter top first.
+                    recordCurrentPositionInHistory()
+                    activeSelection = null
+                    currentChapterIndex = target.chapterIndex
+                    readiumChapterIndex = target.chapterIndex
+                    readiumController.goHref(href)
+                    scope.launch {
+                        val loaded = withContext(Dispatchers.IO) {
+                            s.loadChapter(target.chapterIndex)
+                        }
+                        if (currentChapterIndex == target.chapterIndex) {
+                            currentChapter = loaded
+                        }
+                    }
+                }
+                is EpubLinkTarget.ExternalUrl -> runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+                }
+                null -> {
+                    // Unresolved footnote: still record + jump by href.
+                    recordCurrentPositionInHistory()
+                    readiumController.goHref(href)
+                }
+            }
+        }
+    }
+
+    // TTS follow in Readium: segment change -> progression locator +
+    // sentence decoration. Interim over publication.content() (experimental,
+    // unverified element API); native chapter text is the source.
+    LaunchedEffect(
+        readiumEnabled, ttsState.isActive,
+        ttsState.currentSegment?.index, currentChapter
+    ) {
+        if (!readiumEnabled) return@LaunchedEffect
+        if (!ttsState.isActive) {
+            // Clear the sentence decoration on stop, else the last
+            // spoken sentence stays highlighted forever.
+            readiumController.applyTtsDecoration(null, 0)
+            return@LaunchedEffect
+        }
+        val seg = ttsState.currentSegment ?: return@LaunchedEffect
+        val ch = currentChapter ?: return@LaunchedEffect
+        val blockTexts = ch.blocks.map { b ->
+            ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+        }
+        val chapterChars = blockTexts.sumOf { it.length + 1 }.coerceAtLeast(1)
+        val segChar = blockTexts.take(seg.blockIndex)
+            .sumOf { it.length + 1 } + seg.startOffsetInBlock
+        val prog = ReadiumParityLogic.progressionForChar(segChar, chapterChars)
+        if (kotlin.math.abs(prog - readiumController.chapterProgression) > 0.05 ||
+            readiumChapterIndex != currentChapterIndex) {
+            readiumController.goChapterProgression(currentChapterIndex, prog)
+        }
+        val ctx = ReadiumParityLogic.textContext(
+            blockTexts.joinToString("\n"), seg.displayText)
+        // Locator built inside the controller from readingOrder (session
+        // hrefs can differ in OPF prefix and fail to paint).
+        readiumController.applyTtsDecoration(
+            currentChapterIndex, prog, ctx.before, ctx.highlight, ctx.after,
+            liveReaderSettings.ttsHighlightColorArgb)
+    }
+
     val effectiveCanvasBg = if (liveReaderSettings.useCinematicReaderBackground) Color.Transparent else canvasBgColor
 
     Box(
@@ -1267,6 +1412,20 @@ fun OmniReaderScreen(
                         Text("Go Back", color = Color.Black, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+
+            session != null && currentChapter != null &&
+                looksLikeEpub && !readerEngineOverrideLoaded -> {
+                // Cold-open: don't mount native canvas until engine
+                // override is known (avoids native->Readium flash).
+                // No spinner: Room lookup is milliseconds, and an opaque
+                // box would cover the cinematic backdrop / vanish on
+                // light themes. effectiveCanvasBg is transparent in
+                // cinematic mode so the backdrop shows through.
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(effectiveCanvasBg)
+                )
             }
 
             session != null && currentChapter != null -> {
@@ -1443,7 +1602,27 @@ fun OmniReaderScreen(
                     },
                     onToggleReadiumEngine = { setReadiumEngineEnabled(it) },
                     onReadiumFallbackToNative = { fallbackToNativeFromReadium() },
-                    onOpenReadiumIllustrationHref = { openReadiumIllustrationHref(it) }
+                    onOpenReadiumIllustrationHref = { openReadiumIllustrationHref(it) },
+                    readiumChapterIndex = readiumChapterIndex,
+                    readiumChapterProgression = {
+                        readiumController.chapterProgression
+                    },
+                    onReadiumFootnoteHref = { href, label ->
+                        handleReadiumFootnoteHref(href, label)
+                    },
+                    onRestoreHistoryEntry = { entry ->
+                        val restored = entry.locatorJson
+                            ?.takeIf { it.isNotBlank() && readiumEnabled }
+                            ?.let { readiumController.goLocatorJson(it) } == true
+                        if (!restored) {
+                            navigateToChapter(
+                                entry.chapterIndex, entry.blockIndex,
+                                entry.scrollOffsetPx, false)
+                        } else {
+                            currentChapterIndex = entry.chapterIndex
+                            readiumChapterIndex = entry.chapterIndex
+                        }
+                    }
                 )
             }
         }
