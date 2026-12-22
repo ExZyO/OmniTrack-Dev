@@ -207,4 +207,4 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Android Lint (Non-Blocking Report)
-                run: ./gradlew lintDebug --max-workers=2 || true
+        run: ./gradlew lintDebug --max-workers=2 || true
