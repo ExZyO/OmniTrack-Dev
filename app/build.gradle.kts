@@ -186,6 +186,8 @@ dependencies {
     implementation(libs.telephoto.zoomable.coil3)
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
+    implementation(libs.readium.navigator)
+    implementation(libs.androidx.fragment.ktx)
     implementation(libs.commons.compress)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.okhttp)

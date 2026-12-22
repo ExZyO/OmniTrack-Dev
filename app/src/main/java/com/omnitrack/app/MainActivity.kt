@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -77,10 +77,19 @@ object SharedFanficUrlBus {
     }
 }
 
-class MainActivity : ComponentActivity() {
+// FragmentActivity (not ComponentActivity) so the Readium beta reader can host
+// EpubNavigatorFragment via supportFragmentManager. setContent works unchanged.
+class MainActivity : FragmentActivity() {
     private val startDestinationState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Process-death guard for the Readium beta reader: EpubNavigatorFragment
+        // has no no-arg constructor, so fragment restoration after process death
+        // would crash. Return a plain dummy Fragment for it; the spike screen
+        // removes the dummy by tag and adds a real navigator once the
+        // Publication is reopened. Must be set before super.onCreate().
+        supportFragmentManager.fragmentFactory =
+            com.omnitrack.app.data.reader.ReadiumEpubEngine.createDummyNavigatorFactory()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 

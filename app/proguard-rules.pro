@@ -57,3 +57,9 @@
 -dontwarn org.apache.commons.compress.**
 -keep class com.omnitrack.app.data.fanfic.** { *; }
 -keep class com.omnitrack.app.data.reader.NativeBookSearchBridge { *; }
+
+# Readium (Phase 0 beta reader): WebView JS bridges + Locator/preferences
+# serialization must survive R8. Keepattributes already declared at top.
+-keep class org.readium.** { *; }
+-keep interface org.readium.** { *; }
+-dontwarn org.readium.**

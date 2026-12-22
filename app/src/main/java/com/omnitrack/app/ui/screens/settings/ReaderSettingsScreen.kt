@@ -299,6 +299,12 @@ fun ReaderSettingsScreen(
                 checked = live.useBuiltInReaderByDefault,
                 onToggle = { commit(live.copy(useBuiltInReaderByDefault = it)) }
             )
+            ReaderSettingsToggleRow(
+                title = "Reader Engine: Readium (Beta)",
+                subtitle = "Off = Native reader (default). On = Readium WebView engine with publisher formatting; highlights/TTS/replace rules not wired yet",
+                checked = live.useReadiumBetaEngine,
+                onToggle = { commit(live.copy(useReadiumBetaEngine = it)) }
+            )
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

@@ -846,6 +846,8 @@ data class ReaderThemeSettings(
     val italicBody: Boolean = false,
     val fontWeight: Int = 400,
     val useBuiltInReaderByDefault: Boolean = true,
+    /** Phase 0 spike: render EPUBs with Readium EpubNavigatorFragment instead of the native Compose reader. */
+    val useReadiumBetaEngine: Boolean = false,
     val textJustified: Boolean = true,
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,

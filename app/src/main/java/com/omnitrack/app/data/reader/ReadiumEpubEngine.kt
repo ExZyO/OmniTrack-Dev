@@ -36,6 +36,30 @@ internal interface EpubContainerSource : AutoCloseable {
 
 internal object ReadiumEpubEngine {
 
+    /**
+     * Dummy factory for process-death restoration: EpubNavigatorFragment has
+     * no no-arg constructor, so restoring it would crash. Returns a plain
+     * Fragment for it; the spike screen removes the dummy by tag and adds a
+     * real navigator once the Publication is reopened. Shared by MainActivity
+     * (installed before super.onCreate) and the spike screen teardown (reset
+     * after exit so the factory never retains a closed Publication).
+     */
+    fun createDummyNavigatorFactory(): androidx.fragment.app.FragmentFactory =
+        object : androidx.fragment.app.FragmentFactory() {
+            override fun instantiate(
+                classLoader: ClassLoader,
+                className: String
+            ): androidx.fragment.app.Fragment {
+                return if (className ==
+                    "org.readium.r2.navigator.epub.EpubNavigatorFragment"
+                ) {
+                    androidx.fragment.app.Fragment()
+                } else {
+                    super.instantiate(classLoader, className)
+                }
+            }
+        }
+
     @Volatile
     private var cachedHttpClient: DefaultHttpClient? = null
 
@@ -67,6 +91,73 @@ internal object ReadiumEpubEngine {
                     return null
                 }
             ReadiumPublicationSource(publication)
+        }.getOrNull()
+    }
+
+    /**
+     * Phase 0 spike: open the raw Readium [Publication] for EpubNavigatorFragment.
+     * Caller owns it and MUST close it (after detaching the navigator fragment,
+     * see upstream bug #835). Returns null on any failure; never throws.
+     */
+    suspend fun openPublication(context: Context, localEpubFile: File): Publication? {
+        return runCatching {
+            val appContext = context.applicationContext
+            val client = httpClient()
+            val assetRetriever = AssetRetriever(
+                contentResolver = appContext.contentResolver,
+                httpClient = client
+            )
+            val parser = DefaultPublicationParser(
+                context = appContext,
+                httpClient = client,
+                assetRetriever = assetRetriever,
+                pdfFactory = null
+            )
+            val opener = PublicationOpener(publicationParser = parser)
+            val asset = assetRetriever.retrieve(localEpubFile).getOrNull() ?: return null
+            opener.open(asset, allowUserInteraction = false).getOrNull()
+                ?: run {
+                    asset.close()
+                    null
+                }
+        }.getOrNull()
+    }
+
+    /**
+     * Resolve [uriString] to the same local cached EPUB file the native reader
+     * uses (cacheDir/omnitrack_epub_cache/<sha256(uri).take(20)>/book.epub),
+     * copying from SAF only when missing or size-mismatched. Null on failure.
+     * Call from Dispatchers.IO.
+     */
+    fun localCachedEpubFile(context: Context, uriString: String): File? {
+        return runCatching {
+            val uri = NativeEpubParser.resolveReadableUri(context, uriString)
+            val cacheKey = NativeEpubParser.sha256(uriString).take(20)
+            val cacheRoot = File(context.cacheDir, "omnitrack_epub_cache/$cacheKey")
+                .apply { mkdirs() }
+            val localEpubFile = File(cacheRoot, "book.epub")
+            val sourceSize = NativeEpubParser.queryFileSize(context, uri)
+            if (!localEpubFile.exists() ||
+                localEpubFile.length() == 0L ||
+                (sourceSize > 0L && localEpubFile.length() != sourceSize)
+            ) {
+                val input = NativeEpubParser.openReadableStream(context, uriString, uri)
+                    ?: return null
+                // Atomic copy: write to .tmp then rename, so a kill mid-copy
+                // never leaves a half-written book.epub behind.
+                val tmpFile = File(cacheRoot, "book.epub.tmp")
+                input.use { stream ->
+                    java.io.FileOutputStream(tmpFile).use { out ->
+                        stream.copyTo(out, bufferSize = 64 * 1024)
+                    }
+                }
+                if (localEpubFile.exists()) localEpubFile.delete()
+                if (!tmpFile.renameTo(localEpubFile)) {
+                    tmpFile.copyTo(localEpubFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            }
+            localEpubFile.takeIf { it.exists() && it.length() > 0L }
         }.getOrNull()
     }
 }
