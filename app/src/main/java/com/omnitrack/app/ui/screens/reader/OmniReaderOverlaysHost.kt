@@ -128,7 +128,8 @@ fun OmniReaderOverlaysHost(
     // Readium parity: RSVP seed fraction + history locator restore.
     rsvpSeedFraction: Float = 0f,
     onRestoreHistoryEntry: ((ReaderPositionJumpPoint) -> Unit)? = null,
-    onSelectionDismissed: () -> Unit = {}
+    onSelectionDismissed: () -> Unit = {},
+    onSelectParagraphOverride: (() -> Unit)? = null
 ) {
     // Floating In-Place 3-Tier Selection Toolbar (hidden while dragging handles for clear visibility!)
     if (activeSelection != null && !hideSelectionToolbar) {
@@ -235,7 +236,7 @@ fun OmniReaderOverlaysHost(
                 val resolved = resolveSelectionHighlightSave(
                     selection = curSel,
                     epubUri = epubUri,
-                    chapterIndex = currentChapterIndex,
+                    chapterIndex = curSel.chapterIndexOverride.takeIf { it >= 0 } ?: currentChapterIndex,
                     chapterTitle = activeChapter.title,
                     overallProgressFraction = overallProgressFraction,
                     style = style,
@@ -282,15 +283,19 @@ fun OmniReaderOverlaysHost(
                 }
             },
             onSelectParagraph = {
-                onActiveSelectionChange(
-                    curSel.copy(
-                        startOffset = 0,
-                        endOffset = curSel.paragraphText.length,
-                        endBlockIndex = curSel.blockIndex,
-                        endBlockOffset = curSel.paragraphText.length,
-                        multiParagraphText = null
+                if (onSelectParagraphOverride != null) {
+                    onSelectParagraphOverride()
+                } else {
+                    onActiveSelectionChange(
+                        curSel.copy(
+                            startOffset = 0,
+                            endOffset = curSel.paragraphText.length,
+                            endBlockIndex = curSel.blockIndex,
+                            endBlockOffset = curSel.paragraphText.length,
+                            multiParagraphText = null
+                        )
                     )
-                )
+                }
             },
             onDelete = matchedSourceHl?.let { hl ->
                 { scope.launch { repository.deleteReaderHighlight(hl.id) } }

@@ -64,6 +64,11 @@
 -keep interface org.readium.** { *; }
 -dontwarn org.readium.**
 
+# Preserve Readium selection JS bridge methods
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Reflective ViewPager2/RecyclerView calls from ReadiumCanvasHost
 # (transitive deps, matched by class name): keep names for R8 release.
 -keep class androidx.viewpager2.widget.ViewPager2 { *; }

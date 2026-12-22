@@ -334,7 +334,7 @@ object ReadiumXhtmlTransformer {
         // Generous invisible tap padding on tiny footnote markers (*, 1, 2)
         // without shifting surrounding inline text layout.
         css.append("body a[class*=\"noteref\"],body a[class*=\"footnote\"],")
-            .append("body a[type*=\"noteref\"],body a[epub\\:type*=\"noteref\"],body sup>a,")
+            .append("body a[type*=\"noteref\"],body a[epub\\:type*=\"noteref\"],body a[*|type*=\"noteref\"],body sup>a,")
             .append("body a[href*=\"#fn\"],body a[href*=\"#note\"],")
             .append("body a[href*=\"#endnote\"],body a[href*=\"#foot\"]{")
             .append("padding:6px 7px !important;margin:-6px -7px !important;")
@@ -432,6 +432,33 @@ object ReadiumXhtmlTransformer {
             "location.href='https://omnitrack.local/footnote?href='" +
             "+encodeURIComponent(href)+'&label='" +
             "+encodeURIComponent((a.textContent||'').trim());}" +
+            "},true);" +
+            "var selTimer=null,lastSelSent='';" +
+            "function emitSel(forceClear){" +
+            "var br=window.OmniTrackSelectionBridge;" +
+            "if(!br||!br.onSelectionChanged)return;" +
+            "if(forceClear){if(lastSelSent!==''){lastSelSent='';br.onSelectionChanged('');}return;}" +
+            "var s=window.getSelection();" +
+            "if(!s||s.rangeCount===0||s.isCollapsed){if(lastSelSent!==''){lastSelSent='';br.onSelectionChanged('');}return;}" +
+            "var t=s.toString();if(!t||!t.trim()){if(lastSelSent!==''){lastSelSent='';br.onSelectionChanged('');}return;}" +
+            "var r=s.getRangeAt(0);var rect=r.getBoundingClientRect();" +
+            "var c=r.commonAncestorContainer;var root=(c.nodeType===3?c.parentNode:c);" +
+            "var pre=document.createRange();pre.selectNodeContents(root);pre.setEnd(r.startContainer,r.startOffset);" +
+            "var post=document.createRange();post.selectNodeContents(root);post.setStart(r.endContainer,r.endOffset);" +
+            "var payload=JSON.stringify({t:t,b:pre.toString().slice(-80),a:post.toString().slice(0,80)," +
+            "l:rect.left,tp:rect.top,rt:rect.right,bt:rect.bottom," +
+            "vw:window.innerWidth||0,vh:window.innerHeight||0," +
+            "r:(typeof window.readium!=='undefined'?1:0)});" +
+            "lastSelSent=payload;br.onSelectionChanged(payload);}" +
+            "document.addEventListener('selectionchange',function(){" +
+            "if(window.__otExpanding)return;" +
+            "var br=window.OmniTrackSelectionBridge;" +
+            "if(!br||!br.onSelectionChanged)return;" +
+            "var s=window.getSelection();" +
+            "if(!s||s.rangeCount===0||s.isCollapsed){if(selTimer)clearTimeout(selTimer);selTimer=null;emitSel(true);return;}" +
+            "if(br.onSelectionChanging){br.onSelectionChanging();}" +
+            "if(selTimer)clearTimeout(selTimer);" +
+            "selTimer=setTimeout(function(){selTimer=null;emitSel(false);},90);" +
             "},true);})();\n//]]></script>"
         val bodyClose = xhtml.indexOf("</body>", ignoreCase = true)
         if (bodyClose >= 0) {

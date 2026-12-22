@@ -567,9 +567,10 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onFallbackToNative = onReadiumFallbackToNative,
             chapterWordCounts = bookIndex?.chapterWordCounts?.toList() ?: emptyList(),
             highlights = highlights,
-            onHighlightTap = { hl ->
+            onHighlightTap = { hl, anchorOffset ->
+                onDraggingSelectionHandleChange(false)
                 if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
-                    onActiveNotePopupChange(hl to null)
+                    onActiveNotePopupChange(hl to anchorOffset)
                 } else {
                     onActiveSelectionChange(
                         ActiveInPlaceSelection(
@@ -580,6 +581,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                             style = hl.style,
                             colorArgb = hl.colorArgb,
                             existingHighlight = hl,
+                            anchorOffset = anchorOffset,
                             locatorJson = hl.locatorJson,
                             chapterIndexOverride = hl.chapterIndex
                         )
@@ -587,21 +589,49 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             },
             onFootnoteHref = onReadiumFootnoteHref,
-            onSelectionText = { text, locatorJson ->
+            onSelectionChanging = {
+                onDraggingSelectionHandleChange(true)
+            },
+            onSelectionText = { text, locatorJson, anchorOffset ->
+                onDraggingSelectionHandleChange(false)
                 onShowOverlayChange(false)
+                val extractBA: (String?) -> Pair<String?, String?> = { json ->
+                    if (json.isNullOrBlank()) null to null
+                    else runCatching {
+                        val t = org.json.JSONObject(json).optJSONObject("text")
+                        t?.optString("before") to t?.optString("after")
+                    }.getOrDefault(null to null)
+                }
+                val (selBefore, selAfter) = extractBA(locatorJson)
+                val existingMatch = com.omnitrack.app.data.reader.ReadiumParityLogic.findExactHighlightMatch(
+                    chapterIndex = readiumChapterIndex,
+                    selectedText = text,
+                    selectionBefore = selBefore,
+                    selectionAfter = selAfter,
+                    selectionLocatorJson = locatorJson,
+                    highlights = highlights,
+                    hlChapterIndex = { it.chapterIndex },
+                    hlSelectedText = { it.selectedText },
+                    hlLocatorJson = { it.locatorJson },
+                    extractBeforeAfter = extractBA
+                )
                 onActiveSelectionChange(
                     ActiveInPlaceSelection(
-                        blockIndex = 0,
+                        blockIndex = existingMatch?.blockIndex ?: 0,
                         paragraphText = text,
                         startOffset = 0,
                         endOffset = text.length,
-                        colorArgb = liveReaderSettings.customHighlightColorArgb,
-                        locatorJson = locatorJson,
-                        chapterIndexOverride = readiumChapterIndex
+                        style = existingMatch?.style ?: "HIGHLIGHT",
+                        colorArgb = existingMatch?.colorArgb ?: liveReaderSettings.customHighlightColorArgb,
+                        existingHighlight = existingMatch,
+                        anchorOffset = anchorOffset,
+                        locatorJson = locatorJson ?: existingMatch?.locatorJson,
+                        chapterIndexOverride = existingMatch?.chapterIndex ?: readiumChapterIndex
                     )
                 )
             },
             onSelectionCleared = {
+                onDraggingSelectionHandleChange(false)
                 // Null-locator selections must dismiss too; existing-
                 // highlight selections (tap on decoration) stay until
                 // the toolbar itself dismisses them or the user scrolls.
@@ -611,6 +641,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             },
             onContentScrolled = {
+                onDraggingSelectionHandleChange(false)
                 if (activeNotePopup != null) onActiveNotePopupChange(null)
                 if (activeFootnotePopup != null) onActiveFootnotePopupChange(null)
                 if (activeSelection != null) {
@@ -1340,6 +1371,42 @@ internal fun BoxScope.OmniReaderLoadedContent(
             readiumChapterProgression().toFloat()
         } else 0f,
         onRestoreHistoryEntry = onRestoreHistoryEntry,
-        onSelectionDismissed = { readiumController?.clearSelection() }
+        onSelectionDismissed = { readiumController?.clearSelection() },
+        onSelectParagraphOverride = if (readiumEnabled && readiumController != null) {
+            {
+                scope.launch {
+                    val expanded = readiumController.selectCurrentParagraph() ?: return@launch
+                    val (paraText, paraLocator, _) = expanded
+                    // Bridge re-emits the final paragraph selection (with its
+                    // new anchor) once the expand guard settles; update now too,
+                    // building a fresh selection if the toolbar state raced to null.
+                    val cur = activeSelection ?: ActiveInPlaceSelection(
+                        blockIndex = 0,
+                        paragraphText = paraText,
+                        startOffset = 0,
+                        endOffset = paraText.length
+                    )
+                    onActiveSelectionChange(
+                        cur.copy(
+                            blockIndex = 0,
+                            paragraphText = paraText,
+                            startOffset = 0,
+                            endOffset = paraText.length,
+                            endBlockIndex = 0,
+                            endBlockOffset = paraText.length,
+                            multiParagraphText = null,
+                            existingHighlight = null,
+                            sourceHighlight = null,
+                            sourceStartBlockIndex = 0,
+                            sourceStartOffset = 0,
+                            sourceEndBlockIndex = 0,
+                            sourceEndBlockOffset = paraText.length,
+                            locatorJson = paraLocator ?: cur.locatorJson,
+                            chapterIndexOverride = readiumChapterIndex
+                        )
+                    )
+                }
+            }
+        } else null
     )
 }

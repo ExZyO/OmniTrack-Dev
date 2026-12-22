@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.ActionMode
 import android.view.HapticFeedbackConstants
 import android.view.Menu
@@ -15,8 +17,12 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -85,6 +91,8 @@ import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.html.HtmlDecorationTemplate
+import org.readium.r2.navigator.html.HtmlDecorationTemplates
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.preferences.Color as ReadiumColor
@@ -408,6 +416,52 @@ class ReadiumReaderController {
         return text to json
     }
 
+    /**
+     * Expands the current WebView selection to its enclosing block element
+     * (`p`, `li`, `blockquote`, heading, cell, `pre`) and returns
+     * `(selectedText, locatorJson, rawJsProbeJson)`.
+     */
+    suspend fun selectCurrentParagraph(): Triple<String, String?, String>? {
+        val probeRaw = evaluateJs(
+            "(function(){var s=window.getSelection();" +
+            "if(!s||s.rangeCount===0)return '';" +
+            "var r=s.getRangeAt(0);var n=r.commonAncestorContainer;" +
+            "if(n&&n.nodeType===3)n=n.parentElement;" +
+            "var blk=(n&&n.closest)?n.closest('p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,pre'):null;" +
+            "if(!blk)return '';" +
+            "var nr=document.createRange();nr.selectNodeContents(blk);" +
+            "window.__otExpanding=true;" +
+            "s.removeAllRanges();s.addRange(nr);" +
+            "setTimeout(function(){window.__otExpanding=false;" +
+            "document.dispatchEvent(new Event('selectionchange'));},350);" +
+            "var t=s.toString();if(!t||!t.trim())return '';" +
+            "var rect=nr.getBoundingClientRect();" +
+            "return JSON.stringify({t:t,b:'',a:'',l:rect.left,tp:rect.top,rt:rect.right,bt:rect.bottom," +
+            "vw:window.innerWidth||0,vh:window.innerHeight||0," +
+            "r:(typeof window.readium!=='undefined'?1:0)});})()"
+        )
+        val decoded = runCatching {
+            if (probeRaw.isNullOrBlank() || probeRaw == "null") ""
+            else JSONTokener(probeRaw).nextValue() as? String ?: ""
+        }.getOrDefault("")
+        if (!decoded.startsWith("{")) return null
+        val obj = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
+        val native = if (obj.optInt("r", 0) == 1) currentSelectionInfo() else null
+        val text = native?.first ?: obj.optString("t").takeIf { it.isNotBlank() } ?: return null
+        val locator = native?.second ?: currentLocatorJson()?.let { base ->
+            runCatching {
+                JSONObject(base).put(
+                    "text",
+                    JSONObject()
+                        .put("before", "")
+                        .put("highlight", text.take(500))
+                        .put("after", "")
+                ).toString()
+            }.getOrDefault(base)
+        }
+        return Triple(text, locator, decoded)
+    }
+
     /** Scroll the visible resource by [px] CSS px; true if at bottom. */
     suspend fun scrollByJs(px: Double): Boolean {
         lastProgrammaticScrollMs = System.currentTimeMillis()
@@ -423,38 +477,44 @@ class ReadiumReaderController {
     suspend fun applyHighlightDecorations(highlights: List<ReaderHighlightEntity>) {
         val nav = navigator ?: return
         // Outer -> inner, plain -> notes on top so smaller nested highlights
-        // and noted highlights paint above larger outer highlights.
+        // and noted highlights always paint above larger outer highlights.
         val ordered = ReadiumParityLogic.sortHighlightsOuterToInnerNotesOnTop(
             highlights = highlights,
             hasNoteOrImage = { !it.noteText.isNullOrBlank() || !it.imagePath.isNullOrBlank() },
             spanLength = { it.selectedText.length },
             id = { it.id }
         )
-        val decorations = ArrayList<Decoration>(ordered.size * 2)
-        ordered.forEach { hl ->
+        val decorations = ArrayList<Decoration>(ordered.size)
+        ordered.forEachIndexed { idx, hl ->
             val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
                 ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
-                ?: synthesizedLocator(hl) ?: return@forEach
+                ?: synthesizedLocator(hl) ?: return@forEachIndexed
             val hasNote = !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
-            // STRIKE/WAVY have no verified 3.1.2 style/template API yet
-            // (custom HtmlDecorationTemplate comes in Pass 2), so they
-            // render as Underline; the stored style is unchanged.
-            val style = if (hl.style == "HIGHLIGHT" || hl.style == "SOLID") {
+            val normStyle = if (hl.style == "SOLID") "HIGHLIGHT" else hl.style
+            val isBg = normStyle == "HIGHLIGHT"
+            val style = if (isBg) {
                 Decoration.Style.Highlight(tint = hl.colorArgb)
             } else {
                 Decoration.Style.Underline(tint = hl.colorArgb)
             }
-            decorations.add(Decoration(id = "hl-" + hl.id, locator = locator, style = style))
-            // Keep a distinct warm yellow underline cue on highlights with a note/photo.
-            if (hasNote) {
-                decorations.add(
-                    Decoration(
-                        id = "hl-note-" + hl.id,
-                        locator = locator,
-                        style = Decoration.Style.Underline(tint = 0xFFF3E68F.toInt())
-                    )
+            val spanLen = hl.selectedText.length.coerceAtLeast(1)
+            val isTiny = hl.selectedText.trim().length <= 2
+            val zIndex = (if (hasNote) 500 else 10) + idx.coerceAtMost(480)
+            val extras = mapOf<String, Any>(
+                "otStyle" to normStyle,
+                "otHasNote" to hasNote,
+                "otLen" to spanLen,
+                "otTiny" to isTiny,
+                "otZ" to zIndex
+            )
+            decorations.add(
+                Decoration(
+                    id = "hl-" + hl.id,
+                    locator = locator,
+                    style = style,
+                    extras = extras
                 )
-            }
+            )
         }
         runCatching { nav.applyDecorations(decorations, "omnitrack-highlights") }
     }
@@ -878,6 +938,216 @@ private fun buildEpubPreferences(
  *   falling back to the chapter progression snapshot when no WebView is
  *   found (e.g. navigator not laid out yet).
  */
+/**
+ * Builds Readium 3.1.2 HTML decoration templates for tight per-line rounded
+ * pills (with thin line gaps & translucent overlap brightening), real
+ * strikethrough, real SVG wavy underline, inline z-index layering, and
+ * `data-ot-hl-*` metadata for deterministic smallest-wins hit-testing.
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
+    val baseSheet = """
+        .ot-hl-box {
+            box-sizing: content-box;
+            pointer-events: none;
+        }
+        .ot-hl-pill {
+            border-radius: 5px;
+            padding: 0 3px;
+            margin: 0 0 0 -3px;
+        }
+        .ot-hl-line {
+            margin: 0;
+            padding: 0;
+        }
+    """.trimIndent()
+
+    fun buildElement(decoration: Decoration, isHighlightDefault: Boolean): String {
+        val rawTint = (decoration.style as? Decoration.Style.Tinted)?.tint
+            ?: android.graphics.Color.YELLOW
+        val otStyle = (decoration.extras["otStyle"] as? String)
+            ?: if (isHighlightDefault) "HIGHLIGHT" else "UNDERLINE"
+        val hasNote = (decoration.extras["otHasNote"] as? Boolean) == true
+        val spanLen = (decoration.extras["otLen"] as? Number)?.toInt() ?: 999999
+        val isTiny = (decoration.extras["otTiny"] as? Boolean) == true
+        val zIndex = (decoration.extras["otZ"] as? Number)?.toInt() ?: 10
+        val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-")
+        val cls = if (otStyle == "HIGHLIGHT" || otStyle == "SOLID") {
+            "ot-hl-box ot-hl-pill"
+        } else {
+            "ot-hl-box ot-hl-line"
+        }
+        val solidCss = ReadiumParityLogic.cssColorRgb(rawTint)
+        val css = buildString {
+            append("z-index:").append(zIndex).append(";")
+            when (otStyle) {
+                "HIGHLIGHT", "SOLID" -> {
+                    append("background-color:")
+                        .append(ReadiumParityLogic.cssColorRgba(rawTint, 0.42))
+                        .append(" !important;")
+                    if (hasNote) {
+                        append("border-bottom:2px solid #F3E68F !important;")
+                    }
+                }
+                "STRIKE" -> {
+                    append("background-image:linear-gradient(transparent calc(50% - 1px),")
+                        .append(solidCss).append(" calc(50% - 1px),")
+                        .append(solidCss).append(" calc(50% + 1px),transparent calc(50% + 1px)) !important;")
+                    if (hasNote) {
+                        append("border-bottom:2px solid #F3E68F !important;")
+                    }
+                }
+                "WAVY" -> {
+                    append("background-image:")
+                        .append(ReadiumParityLogic.wavyUnderlineDataUri(rawTint))
+                        .append(" !important;")
+                    append("background-repeat:repeat-x !important;")
+                    append("background-position:left bottom !important;")
+                    append("background-size:12px 5px !important;")
+                    append("padding-bottom:3px !important;")
+                }
+                else -> {
+                    append("border-bottom:2.5px solid ").append(solidCss).append(" !important;")
+                    if (hasNote) {
+                        append("box-shadow:inset 0 -1.5px 0 #F3E68F !important;")
+                    }
+                }
+            }
+        }
+        return "<div class=\"$cls\" " +
+            "data-ot-hl-id=\"$hlId\" " +
+            "data-ot-hl-len=\"$spanLen\" " +
+            "data-ot-hl-note=\"${if (hasNote) 1 else 0}\" " +
+            "data-ot-hl-tiny=\"${if (isTiny) 1 else 0}\" " +
+            "style=\"$css\"></div>"
+    }
+
+    return HtmlDecorationTemplates {
+        set(
+            Decoration.Style.Highlight::class,
+            HtmlDecorationTemplate(
+                layout = HtmlDecorationTemplate.Layout.BOXES,
+                element = { dec -> buildElement(dec, isHighlightDefault = true) },
+                stylesheet = baseSheet
+            )
+        )
+        set(
+            Decoration.Style.Underline::class,
+            HtmlDecorationTemplate(
+                layout = HtmlDecorationTemplate.Layout.BOXES,
+                element = { dec -> buildElement(dec, isHighlightDefault = false) },
+                stylesheet = baseSheet
+            )
+        )
+    }
+}
+
+private suspend fun hitTestHighlightInJs(
+    controller: ReadiumReaderController,
+    tapXHostPx: Float,
+    tapYHostPx: Float,
+    hostWidthPx: Float,
+    hostHeightPx: Float,
+    tinyOnly: Boolean
+): Pair<Long, Offset?>? {
+    if (hostWidthPx <= 0f || hostHeightPx <= 0f) return null
+    val fx = (tapXHostPx / hostWidthPx).coerceIn(0f, 1f)
+    val fy = (tapYHostPx / hostHeightPx).coerceIn(0f, 1f)
+    val raw = controller.evaluateJs(
+        "(function(){" +
+        "var vw=window.innerWidth||0,vh=window.innerHeight||0;" +
+        "if(vw<=0||vh<=0)return '';" +
+        "var x=$fx*vw,y=$fy*vh;" +
+        "var els=document.querySelectorAll('.ot-hl-box[data-ot-hl-id]');" +
+        "var exact=[],tiny=[];" +
+        "for(var i=0;i<els.length;i++){" +
+        "var el=els[i];var r=el.getBoundingClientRect();" +
+        "if(r.width<=0||r.height<=0)continue;" +
+        "var id=parseInt(el.getAttribute('data-ot-hl-id')||'0',10);" +
+        "if(!id)continue;" +
+        "var len=parseInt(el.getAttribute('data-ot-hl-len')||'999999',10);" +
+        "var note=parseInt(el.getAttribute('data-ot-hl-note')||'0',10);" +
+        "var isTiny=(el.getAttribute('data-ot-hl-tiny')==='1')||r.width<20;" +
+        "var hitExact=x>=r.left-0.5&&x<=r.right+0.5&&y>=r.top-0.5&&y<=r.bottom+0.5;" +
+        "var item={id:id,len:len,note:note,l:r.left,tp:r.top,rt:r.right,bt:r.bottom};" +
+        "if(hitExact&&!${if (tinyOnly) "true" else "false"})exact.push(item);" +
+        "else if(isTiny&&x>=r.left-7&&x<=r.right+7&&y>=r.top-7&&y<=r.bottom+7)tiny.push(item);}" +
+        "var list=exact.length>0?exact:tiny;" +
+        "if(list.length===0)return '';" +
+        "list.sort(function(a,b){if(a.len!==b.len)return a.len-b.len;" +
+        "if(a.note!==b.note)return b.note-a.note;return b.id-a.id;});" +
+        "var w=list[0];" +
+        "return JSON.stringify({id:w.id,l:w.l,tp:w.tp,rt:w.rt,bt:w.bt,vw:vw,vh:vh});})()"
+    )
+    val decoded = runCatching {
+        if (raw.isNullOrBlank() || raw == "null") ""
+        else JSONTokener(raw).nextValue() as? String ?: ""
+    }.getOrDefault("")
+    if (!decoded.startsWith("{")) return null
+    val obj = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
+    val id = obj.optLong("id", 0L).takeIf { it > 0L } ?: return null
+    val anchor = ReadiumParityLogic.cssRectToHostAnchor(
+        left = obj.optDouble("l"),
+        top = obj.optDouble("tp"),
+        right = obj.optDouble("rt"),
+        bottom = obj.optDouble("bt"),
+        viewportWidth = obj.optDouble("vw"),
+        viewportHeight = obj.optDouble("vh"),
+        hostWidthPx = hostWidthPx,
+        hostHeightPx = hostHeightPx
+    )?.let { (ax, ay) -> Offset(ax, ay) }
+    return id to anchor
+}
+
+private suspend fun resolveHighlightAnchorInJs(
+    controller: ReadiumReaderController,
+    hlId: Long,
+    hostWidthPx: Float,
+    hostHeightPx: Float
+): Offset? {
+    if (hostWidthPx <= 0f || hostHeightPx <= 0f) return null
+    val raw = controller.evaluateJs(
+        "(function(){var vw=window.innerWidth||0,vh=window.innerHeight||0;" +
+        "var el=document.querySelector('.ot-hl-box[data-ot-hl-id=\"$hlId\"]');" +
+        "if(!el||vw<=0||vh<=0)return '';" +
+        "var r=el.getBoundingClientRect();" +
+        "return JSON.stringify({l:r.left,tp:r.top,rt:r.right,bt:r.bottom,vw:vw,vh:vh});})()"
+    )
+    val decoded = runCatching {
+        if (raw.isNullOrBlank() || raw == "null") ""
+        else JSONTokener(raw).nextValue() as? String ?: ""
+    }.getOrDefault("")
+    if (!decoded.startsWith("{")) return null
+    val obj = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
+    return ReadiumParityLogic.cssRectToHostAnchor(
+        left = obj.optDouble("l"),
+        top = obj.optDouble("tp"),
+        right = obj.optDouble("rt"),
+        bottom = obj.optDouble("bt"),
+        viewportWidth = obj.optDouble("vw"),
+        viewportHeight = obj.optDouble("vh"),
+        hostWidthPx = hostWidthPx,
+        hostHeightPx = hostHeightPx
+    )?.let { (ax, ay) -> Offset(ax, ay) }
+}
+
+private class OmniTrackSelectionBridge(
+    private val onChanging: () -> Unit,
+    private val onChanged: (String) -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun onSelectionChanging() {
+        mainHandler.post { onChanging() }
+    }
+
+    @JavascriptInterface
+    fun onSelectionChanged(payloadJson: String) {
+        mainHandler.post { onChanged(payloadJson) }
+    }
+}
+
 private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context) {
 
     var currentFontSizeSp: () -> Float = { 21f }
@@ -894,6 +1164,8 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     var gesturesBlocked: () -> Boolean = { false }
     var onUserTouchDown: (() -> Unit)? = null
     var onUserScrolled: (() -> Unit)? = null
+    var onJsSelectionChanging: (() -> Unit)? = null
+    var onJsSelectionChanged: ((String) -> Unit)? = null
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
     var onUserTouchUp: (() -> Unit)? = null
@@ -924,6 +1196,13 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private val registeredRecyclerViews =
         java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<View, Boolean>())
+    private val bridgedWebViews =
+        java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<WebView, Boolean>())
+    val selectionBridge = OmniTrackSelectionBridge(
+        onChanging = { onJsSelectionChanging?.invoke() },
+        onChanged = { payload -> onJsSelectionChanged?.invoke(payload) }
+    )
 
     fun syncChildViews() {
         applyToTree(this)
@@ -958,6 +1237,9 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             // Disable Android's rubber-band overscroll stretch so boundary
             // pulls pass straight through to pull-to-switch.
             view.overScrollMode = View.OVER_SCROLL_NEVER
+            // OmniTrackSelectionBridge is registered via
+            // EpubNavigatorFragment.Configuration.registerJavascriptInterface so it
+            // exists before loadUrl() on every chapter WebView.
         } else if (isSubclassOf(
                 view, "androidx.viewpager2.widget.ViewPager2")
         ) {
@@ -1289,9 +1571,10 @@ fun ReadiumCanvasHost(
     onFallbackToNative: () -> Unit,
     chapterWordCounts: List<Int> = emptyList(),
     highlights: List<ReaderHighlightEntity> = emptyList(),
-    onHighlightTap: (ReaderHighlightEntity) -> Unit = {},
+    onHighlightTap: (ReaderHighlightEntity, Offset?) -> Unit = { _, _ -> },
     onFootnoteHref: (href: String, label: String) -> Unit = { _, _ -> },
-    onSelectionText: (text: String, locatorJson: String?) -> Unit = { _, _ -> },
+    onSelectionText: (text: String, locatorJson: String?, anchorOffset: Offset?) -> Unit = { _, _, _ -> },
+    onSelectionChanging: () -> Unit = {},
     onSelectionCleared: () -> Unit = {},
     onContentScrolled: () -> Unit = {},
     onPinchHud: (Int?) -> Unit = {},
@@ -1331,10 +1614,12 @@ fun ReadiumCanvasHost(
     val onLocatorChangedState = rememberUpdatedState(onLocatorChanged)
     val onFootnoteState = rememberUpdatedState(onFootnoteHref)
     val onSelectionTextState = rememberUpdatedState(onSelectionText)
+    val onSelectionChangingState = rememberUpdatedState(onSelectionChanging)
     val onSelectionClearedState = rememberUpdatedState(onSelectionCleared)
     val onContentScrolledState = rememberUpdatedState(onContentScrolled)
     val onHighlightTapState = rememberUpdatedState(onHighlightTap)
     val highlightsState = rememberUpdatedState(highlights)
+    val hostScope = rememberCoroutineScope()
     val gesturesBlockedState = rememberUpdatedState(gesturesBlocked)
     val onChapterGestureState = rememberUpdatedState(onChapterGesture)
     val onAutoScrollChapterEndState =
@@ -1475,6 +1760,32 @@ fun ReadiumCanvasHost(
             }
         }
     }
+    fun frameToRootAnchor(frameOffset: Offset?): Offset? {
+        frameOffset ?: return null
+        val frame = gestureFrameRef ?: return frameOffset
+        val loc = IntArray(2)
+        frame.getLocationInWindow(loc)
+        return Offset(frameOffset.x + loc[0].toFloat(), frameOffset.y + loc[1].toFloat())
+    }
+
+    fun decodeAnchorFromProbe(obj: JSONObject?): Offset? {
+        obj ?: return null
+        val frame = gestureFrameRef ?: return null
+        val w = frame.width.toFloat()
+        val h = frame.height.toFloat()
+        val pair = ReadiumParityLogic.cssRectToHostAnchor(
+            left = obj.optDouble("l", Double.NaN),
+            top = obj.optDouble("tp", Double.NaN),
+            right = obj.optDouble("rt", Double.NaN),
+            bottom = obj.optDouble("bt", Double.NaN),
+            viewportWidth = obj.optDouble("vw", 0.0),
+            viewportHeight = obj.optDouble("vh", 0.0),
+            hostWidthPx = w,
+            hostHeightPx = h
+        ) ?: return null
+        return frameToRootAnchor(Offset(pair.first, pair.second))
+    }
+
     val tapListener = remember {
         object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
@@ -1493,6 +1804,28 @@ fun ReadiumCanvasHost(
                     val fresh = frame != null &&
                         System.currentTimeMillis() - frame.lastTapUpMs < 600L
                     if (fresh && (frac < 0.15f || frac > 0.85f)) return true
+                }
+                val frame = gestureFrameRef
+                val hasTiny = highlightsState.value.any { it.selectedText.trim().length <= 2 }
+                if (hasTiny && frame != null && frame.width > 0 && frame.height > 0) {
+                    val tapX = event.point.x
+                    val tapY = event.point.y
+                    val fw = frame.width.toFloat()
+                    val fh = frame.height.toFloat()
+                    hostScope.launch {
+                        val tinyHit = hitTestHighlightInJs(
+                            controller, tapX, tapY, fw, fh, tinyOnly = true
+                        )
+                        val hl = tinyHit?.first?.let { id ->
+                            highlightsState.value.firstOrNull { it.id == id }
+                        }
+                        if (hl != null) {
+                            onHighlightTapState.value(hl, frameToRootAnchor(tinyHit.second))
+                        } else {
+                            onToggleOverlayState.value()
+                        }
+                    }
+                    return true
                 }
                 onToggleOverlayState.value()
                 return true
@@ -1651,6 +1984,12 @@ fun ReadiumCanvasHost(
                 configuration = EpubNavigatorFragment.Configuration().apply {
                     selectionActionModeCallback =
                         EmptySelectionActionModeCallback
+                    // Custom tight rounded pills, strike, wavy SVG, inline z-index.
+                    decorationTemplates = buildOmniTrackDecorationTemplates()
+                    // Registered before loadUrl() on every chapter WebView.
+                    gestureFrameRef?.selectionBridge?.let { bridge ->
+                        registerJavascriptInterface("OmniTrackSelectionBridge") { _ -> bridge }
+                    }
                     // Host already applies status/nav bar padding.
                     shouldApplyInsetsPadding = false
                     // First-party scroll-mode swipe lock (since
@@ -1709,13 +2048,41 @@ fun ReadiumCanvasHost(
                             event: org.readium.r2.navigator.DecorableNavigator
                                 .OnActivatedEvent
                         ): Boolean {
-                            val id = event.decoration.id
+                            val fallbackId = event.decoration.id
                                 .removePrefix("hl-note-")
                                 .removePrefix("hl-")
                                 .toLongOrNull()
-                            val hl = highlightsState.value
-                                .firstOrNull { it.id == id } ?: return false
-                            onHighlightTapState.value(hl)
+                            val frame = gestureFrameRef
+                            val pt = event.point
+                            if (frame != null && pt != null && frame.width > 0 && frame.height > 0) {
+                                val fw = frame.width.toFloat()
+                                val fh = frame.height.toFloat()
+                                hostScope.launch {
+                                    // Deterministic exact-pill -> smallest-wins -> tiny-cushion
+                                    // hit-test + getBoundingClientRect() anchor (bypasses both
+                                    // Readium's mutating items.reverse() and bug #837).
+                                    val hit = hitTestHighlightInJs(
+                                        controller, pt.x, pt.y, fw, fh, tinyOnly = false
+                                    )
+                                    if (hit == null) {
+                                        // Line gap / empty space: same as unhighlighted tap.
+                                        onToggleOverlayState.value()
+                                        return@launch
+                                    }
+                                    val winnerId = hit.first
+                                    val hl = highlightsState.value.firstOrNull { it.id == winnerId }
+                                        ?: return@launch
+                                    val anchor = frameToRootAnchor(
+                                        hit.second ?: resolveHighlightAnchorInJs(controller, winnerId, fw, fh)
+                                    )
+                                    onHighlightTapState.value(hl, anchor)
+                                }
+                                return true
+                            }
+                            val hl = fallbackId?.let { id ->
+                                highlightsState.value.firstOrNull { it.id == id }
+                            } ?: return false
+                            onHighlightTapState.value(hl, null)
                             return true
                         }
                     }
@@ -1968,87 +2335,102 @@ fun ReadiumCanvasHost(
         }
     }
 
-    // Selection: native currentSelection() first (anchored locator, so
-    // saved highlights paint); JS poller fallback extracting
-    // text/before/after and injecting them into the locator JSON.
-    // Shows the native toolbar via callback.
+    // Instant selection via JS `selectionchange` bridge (OmniTrackSelectionBridge).
+    // Hides the toolbar while handles are actively dragging, then resolves
+    // Readium's anchored Locator + JS getBoundingClientRect() anchor (bypassing
+    // Readium bug #837) once selection settles. A slow fallback poll runs only
+    // when the JS bridge has not fired yet on the current navigator.
+    var jsSelectionBridgeSeen by remember(navigatorState) { mutableStateOf(false) }
+    var lastSelectionKey by remember(navigatorState) { mutableStateOf("") }
+
+    suspend fun handleDecodedSelection(decoded: String) {
+        if (controller.landingRequest != null) return
+        if (decoded == "wait") return
+        var selected = ""
+        var locatorJson: String? = null
+        var anchor: Offset? = null
+        if (decoded.startsWith("{")) {
+            val obj = runCatching { JSONObject(decoded) }.getOrNull()
+            anchor = decodeAnchorFromProbe(obj)
+            val native = if (obj?.optInt("r", 0) == 1) {
+                controller.currentSelectionInfo()
+            } else {
+                null
+            }
+            if (native != null) {
+                selected = native.first
+                locatorJson = native.second
+            } else {
+                selected = obj?.optString("t").orEmpty()
+            }
+            if (native == null && selected.isNotBlank()) {
+                locatorJson = controller.currentLocatorJson()?.let { base ->
+                    runCatching {
+                        JSONObject(base).put(
+                            "text",
+                            JSONObject()
+                                .put("before", obj?.optString("b").orEmpty())
+                                .put("highlight", selected.take(500))
+                                .put("after", obj?.optString("a").orEmpty())
+                        ).toString()
+                    }.getOrDefault(base)
+                }
+            }
+        }
+        val key = if (selected.isBlank()) "" else selected + "|" + locatorJson.orEmpty()
+        if (key.isNotBlank()) {
+            // Always re-emit so a toolbar hidden by onSelectionChanging un-hides.
+            lastSelectionKey = key
+            controller.selectionActive = true
+            onSelectionTextState.value(selected, locatorJson, anchor)
+        } else if (key.isBlank() && (lastSelectionKey.isNotBlank() || controller.selectionActive)) {
+            lastSelectionKey = ""
+            if (controller.selectionActive) {
+                controller.selectionActive = false
+                onSelectionClearedState.value()
+            }
+        }
+    }
+
+    SideEffect {
+        gestureFrameRef?.onJsSelectionChanging = {
+            onSelectionChangingState.value()
+        }
+        gestureFrameRef?.onJsSelectionChanged = { payload ->
+            jsSelectionBridgeSeen = true
+            hostScope.launch {
+                handleDecodedSelection(payload)
+            }
+        }
+    }
+
     LaunchedEffect(navigatorState, hasFirstLocator) {
         if (navigatorState == null || !hasFirstLocator) return@LaunchedEffect
-        var lastKey = ""
         while (isActive) {
-            delay(400L)
-            if (controller.landingRequest != null) continue
-            // Safe DOM check first: never call navigator.currentSelection()
-            // (which invokes readium.getCurrentSelection()) unless text is
-            // actually selected and window.readium is defined (r=1). The
-            // probe always returns the JS range context {t,b,a,r} too, so
-            // if currentSelectionInfo() returns null we can still fall
-            // back to it instead of dropping the selection entirely.
+            delay(if (jsSelectionBridgeSeen) 2500L else 600L)
+            if (jsSelectionBridgeSeen || controller.landingRequest != null) continue
             val probeRaw = controller.evaluateJs(
                 "(function(){if(document.readyState==='loading'||!document.body)return 'wait';" +
                 "var s=window.getSelection();" +
                 "if(!s||s.rangeCount===0||s.isCollapsed)return '';" +
                 "var t=s.toString();if(!t||!t.trim())return '';" +
-                "var r=s.getRangeAt(0);var c=r.commonAncestorContainer;" +
-                "var root=(c.nodeType===3?c.parentNode:c);" +
+                "var r=s.getRangeAt(0);var rect=r.getBoundingClientRect();" +
+                "var c=r.commonAncestorContainer;var root=(c.nodeType===3?c.parentNode:c);" +
                 "var pre=document.createRange();pre.selectNodeContents(root);" +
                 "pre.setEnd(r.startContainer,r.startOffset);" +
                 "var post=document.createRange();post.selectNodeContents(root);" +
                 "post.setStart(r.endContainer,r.endOffset);" +
                 "return JSON.stringify({t:t,b:pre.toString().slice(-80)," +
                 "a:post.toString().slice(0,80)," +
+                "l:rect.left,tp:rect.top,rt:rect.right,bt:rect.bottom," +
+                "vw:window.innerWidth||0,vh:window.innerHeight||0," +
                 "r:(typeof window.readium!=='undefined'?1:0)});})()"
             )
             val decoded = runCatching {
                 if (probeRaw.isNullOrBlank() || probeRaw == "null") ""
                 else JSONTokener(probeRaw).nextValue() as? String ?: ""
             }.getOrDefault("")
-            if (decoded == "wait") continue
-
-            var selected = ""
-            var locatorJson: String? = null
-            if (decoded.startsWith("{")) {
-                val obj = runCatching { JSONObject(decoded) }.getOrNull()
-                // Native anchored locator first when readium is present;
-                // JS range context below is the fallback if it is null.
-                val native = if (obj?.optInt("r", 0) == 1) {
-                    controller.currentSelectionInfo()
-                } else {
-                    null
-                }
-                if (native != null) {
-                    selected = native.first
-                    locatorJson = native.second
-                } else {
-                    selected = obj?.optString("t").orEmpty()
-                }
-                if (native == null && selected.isNotBlank()) {
-                    locatorJson = controller.currentLocatorJson()?.let { base ->
-                        runCatching {
-                            JSONObject(base).put(
-                                "text",
-                                JSONObject()
-                                    .put("before", obj?.optString("b").orEmpty())
-                                    .put("highlight", selected.take(500))
-                                    .put("after", obj?.optString("a").orEmpty())
-                            ).toString()
-                        }.getOrDefault(base)
-                    }
-                }
-            }
-            val key = if (selected.isBlank()) "" else
-                selected + "|" + locatorJson.orEmpty()
-            if (key.isNotBlank() && key != lastKey) {
-                lastKey = key
-                controller.selectionActive = true
-                onSelectionTextState.value(selected, locatorJson)
-            } else if (key.isBlank() && lastKey.isNotBlank()) {
-                lastKey = ""
-                if (controller.selectionActive) {
-                    controller.selectionActive = false
-                    onSelectionClearedState.value()
-                }
-            }
+            handleDecodedSelection(decoded)
         }
     }
 
