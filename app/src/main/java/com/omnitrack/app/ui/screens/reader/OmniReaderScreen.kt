@@ -485,6 +485,14 @@ fun OmniReaderScreen(
         }
     }
 
+    val bookRuleKey = remember(session?.displayFileName) {
+        ReaderTextReplacer.normalizeBookRuleKey(session?.displayFileName.orEmpty())
+    }
+    val activeReplaceRules by remember(bookRuleKey) {
+        repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
+    }.collectAsState(initial = emptyList())
+    val compiledReplaceRules = remember(activeReplaceRules) { ReaderTextReplacer.compile(activeReplaceRules) }
+
     fun jumpToAnnotationAndRepair(
         chapterIdx: Int,
         blockIdx: Int,
@@ -662,13 +670,6 @@ fun OmniReaderScreen(
     val canvasTextColor = remember(liveReaderSettings.textColorHex) {
         runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.textColorHex)) }.getOrDefault(Color.White)
     }
-    val bookRuleKey = remember(session?.displayFileName) {
-        ReaderTextReplacer.normalizeBookRuleKey(session?.displayFileName.orEmpty())
-    }
-    val activeReplaceRules by remember(bookRuleKey) {
-        repository.observeReaderReplaceRulesForBook(bookRuleKey, isTtsFilter = false)
-    }.collectAsState(initial = emptyList())
-    val compiledReplaceRules = remember(activeReplaceRules) { ReaderTextReplacer.compile(activeReplaceRules) }
     val ttsFilterRules by remember(repository) {
         repository.observeReaderReplaceRulesForScope(ReaderTextReplacer.GLOBAL_SCOPE, isTtsFilter = true)
     }.collectAsState(initial = emptyList())
