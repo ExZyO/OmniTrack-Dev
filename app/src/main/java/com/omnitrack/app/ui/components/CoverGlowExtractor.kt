@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
-import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Precision
@@ -34,9 +33,11 @@ fun rememberCoverDominantColor(
     fallbackColor: Color = AccentArctic
 ): Color {
     val context = LocalContext.current
+    val cacheKey = remember(imageUrl) { imageUrl?.takeIf { it.isNotBlank() }?.let { LosslessCoverMapper.toLosslessUrl(it) } }
     val thumbUrl = remember(imageUrl) { imageUrl?.let { LosslessCoverMapper.toGridThumbnailUrl(it) } }
-    val colorState = remember(thumbUrl) {
-        mutableStateOf(thumbUrl?.let { dominantColorCache.get(it)?.let(::Color) } ?: fallbackColor)
+    // Not keyed: keep previous glow until new colour extracted (no fallback flash on gesture switch)
+    val colorState = remember {
+        mutableStateOf(cacheKey?.let { dominantColorCache.get(it)?.let(::Color) } ?: fallbackColor)
     }
 
     LaunchedEffect(thumbUrl) {
@@ -45,7 +46,7 @@ fun rememberCoverDominantColor(
             return@LaunchedEffect
         }
 
-        dominantColorCache.get(thumbUrl)?.let { cached ->
+        dominantColorCache.get(cacheKey ?: thumbUrl)?.let { cached ->
             colorState.value = Color(cached)
             return@LaunchedEffect
         }
@@ -57,7 +58,6 @@ fun rememberCoverDominantColor(
                     .size(128)
                     .precision(Precision.INEXACT)
                     .allowHardware(false)
-                    .memoryCachePolicy(CachePolicy.DISABLED)
                     .build()
 
                 val result = SingletonImageLoader.get(context).execute(request)
@@ -78,8 +78,8 @@ fun rememberCoverDominantColor(
                         ?: palette.mutedSwatch?.rgb
 
                     if (targetRgb != null) {
-                        dominantColorCache.put(thumbUrl, targetRgb)
-                        colorState.value = Color(targetRgb)
+                        dominantColorCache.put(cacheKey ?: thumbUrl, targetRgb)
+                        withContext(Dispatchers.Main) { colorState.value = Color(targetRgb) }
                     }
                 }
             } catch (_: Exception) {

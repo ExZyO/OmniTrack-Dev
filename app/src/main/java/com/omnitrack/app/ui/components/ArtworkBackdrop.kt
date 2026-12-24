@@ -26,7 +26,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
-import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Precision
@@ -42,7 +41,7 @@ enum class BackgroundMode(val displayName: String) {
     NORMAL("Solid AMOLED")
 }
 
-private val backdropCache = android.util.LruCache<String, ImageBitmap>(12)
+private val backdropCache = android.util.LruCache<String, ImageBitmap>(24)
 
 private val backdropScrim = Brush.verticalGradient(
     0f to Color.Black.copy(alpha = 0.34f),
@@ -54,16 +53,17 @@ private val backdropScrim = Brush.verticalGradient(
  * Decodes, box-blurs, and caches a backdrop ImageBitmap in memory for instant zero-flash transitions.
  */
 suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageBitmap? {
-    val thumbUrl = imageUrl?.let { LosslessCoverMapper.toGridThumbnailUrl(it) }?.takeIf { it.isNotBlank() }
-        ?: return null
-    backdropCache.get(thumbUrl)?.let { return it }
-    val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(thumbUrl) ?: thumbUrl
+    val rawUrl = imageUrl?.takeIf { it.isNotBlank() } ?: return null
+    // Canonical key: sibling pre-warm and main entry may pass thumb/lossless variants of same art
+    val cacheKey = LosslessCoverMapper.toLosslessUrl(rawUrl)
+    backdropCache.get(cacheKey)?.let { return it }
+    val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(rawUrl, preferGridThumbnail = true)
+        ?: LosslessCoverMapper.toGridThumbnailUrl(rawUrl)
     val request = ImageRequest.Builder(context)
         .data(model)
         .size(128)
         .precision(Precision.INEXACT)
         .allowHardware(false)
-        .memoryCachePolicy(CachePolicy.DISABLED)
         .build()
     val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
         ?: return null
@@ -83,7 +83,7 @@ suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageB
         }.getOrNull()
     } ?: return null
 
-backdropCache.put(thumbUrl, blurred)
+    backdropCache.put(cacheKey, blurred)
     return blurred
 }
 
@@ -96,24 +96,18 @@ backdropCache.put(thumbUrl, blurred)
 @Composable
 fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true): ImageBitmap? {
     val context = LocalContext.current
-    val thumbUrl = remember(imageUrl) { imageUrl?.let { LosslessCoverMapper.toGridThumbnailUrl(it) } }
-    var image by remember(thumbUrl) {
-        mutableStateOf(
-            if (enabled && !thumbUrl.isNullOrBlank()) backdropCache.get(thumbUrl) else null
-        )
+    val cacheKey = remember(imageUrl) { imageUrl?.takeIf { it.isNotBlank() }?.let { LosslessCoverMapper.toLosslessUrl(it) } }
+    // Not keyed by cacheKey: keep previous entry's backdrop until new one is ready (zero-flash gesture switch)
+    var image by remember {
+        mutableStateOf(if (enabled && cacheKey != null) backdropCache.get(cacheKey) else null)
     }
-
-    LaunchedEffect(thumbUrl, enabled, context) {
-        if (!enabled || thumbUrl.isNullOrBlank()) {
+    LaunchedEffect(cacheKey, enabled, context) {
+        if (!enabled || cacheKey == null) {
             image = null
             return@LaunchedEffect
         }
-        val cached = backdropCache.get(thumbUrl)
-        if (cached != null) {
-            image = cached
-            return@LaunchedEffect
-        }
-        image = prefetchArtworkBackdrop(context, imageUrl)
+        backdropCache.get(cacheKey)?.let { image = it; return@LaunchedEffect }
+        prefetchArtworkBackdrop(context, imageUrl)?.let { image = it }
     }
 
     return image
