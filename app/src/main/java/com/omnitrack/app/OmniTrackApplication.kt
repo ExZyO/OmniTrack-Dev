@@ -63,7 +63,6 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
 
         com.omnitrack.app.updater.AppUpdateNotifier.createNotificationChannel(this)
 
-        com.omnitrack.app.data.network.NetworkClient.init(this)
         val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         // Launch CoverCache, Coil DiskCache, and OkHttp DiskLruCache index warmup immediately in
         // parallel so concurrent home loads never block behind first-touch DiskLruCache.initialize().
@@ -211,8 +210,10 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             .crossfade(true)
             .allowHardware(true)
             .maxBitmapSize(Size(2048, 2048))
-            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
+            // Bounded so cover bursts during fast scroll don't flood IO/CPU or
+            // spike graphics memory; decoders are the expensive stage.
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(6))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
             .build()
     }
 }
