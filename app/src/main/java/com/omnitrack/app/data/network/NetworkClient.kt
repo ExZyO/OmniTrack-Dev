@@ -61,10 +61,13 @@ object NetworkClient {
     val sharedClient: OkHttpClient
         get() = getClient()
 
+    @Volatile private var appContext: Context? = null
+    fun init(context: Context) { appContext = context.applicationContext; getClient(context) }
     fun getClient(context: Context? = null): OkHttpClient {
+        val ctx = context ?: appContext
         return instance ?: synchronized(this) {
             instance ?: run {
-                val cacheDir = context?.cacheDir?.let { File(it, "network_cache") }
+                val cacheDir = ctx?.cacheDir?.let { File(it, "network_cache") }
                 val cache = cacheDir?.let { Cache(it, 64L * 1024 * 1024) } // 64 MiB
                 val builder = OkHttpClient.Builder()
                     .dispatcher(
