@@ -24,6 +24,16 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Cache Gradle build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/build-cache-1
+            .gradle/configuration-cache
+          key: gradle-build-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-build-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
+            gradle-build-
       - run: chmod +x gradlew
       - name: Build debug + test (single Gradle invocation)
         run: ./gradlew assembleDebug testDebugUnitTest --max-workers=4 --stacktrace
