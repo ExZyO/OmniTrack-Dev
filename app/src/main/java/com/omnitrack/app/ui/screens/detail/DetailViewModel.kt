@@ -1218,32 +1218,32 @@ class DetailViewModel(
         @Suppress("UNCHECKED_CAST")
         PreviewAndAux(
             previewItem = args[0] as? MediaItemEntity,
-            recommendations = args[1] as List<RecommendationItem>,
-            reviews = args[2] as List<CommunityReview>,
-            cast = args[3] as List<CastMember>,
-            trailers = args[4] as List<MediaTrailer>,
-            realSeasons = args[5] as List<MediaSeason>,
-            realEpisodes = args[6] as List<MediaEpisode>,
+            recommendations = (args[1] as List<RecommendationItem>).toList(),
+            reviews = (args[2] as List<CommunityReview>).toList(),
+            cast = (args[3] as List<CastMember>).toList(),
+            trailers = (args[4] as List<MediaTrailer>).toList(),
+            realSeasons = (args[5] as List<MediaSeason>).toList(),
+            realEpisodes = (args[6] as List<MediaEpisode>).toList(),
             selectedSeasonNumber = args[7] as Int,
-            episodesBySeason = args[8] as Map<Int, List<MediaEpisode>>,
-            companies = args[9] as List<NetworkProductionCompany>,
+            episodesBySeason = (args[8] as Map<Int, List<MediaEpisode>>).mapValues { it.value.toList() },
+            companies = (args[9] as List<NetworkProductionCompany>).toList(),
             collectionName = args[10] as? String,
-            collectionItems = args[11] as List<RecommendationItem>,
+            collectionItems = (args[11] as List<RecommendationItem>).toList(),
             previousItem = args[12] as? MediaItemEntity,
             nextItem = args[13] as? MediaItemEntity,
             nextAiringEpisode = args[14] as? NextAiringEpisode,
-            animeCharacters = args[15] as List<AnimeCharacterItem>,
-            animeStaff = args[16] as List<AnimeStaffItem>,
-            animeRelations = args[17] as List<AnimeRelationItem>,
+            animeCharacters = (args[15] as List<AnimeCharacterItem>).toList(),
+            animeStaff = (args[16] as List<AnimeStaffItem>).toList(),
+            animeRelations = (args[17] as List<AnimeRelationItem>).toList(),
             animeAiring = args[18] as? AnimeAiringSchedule,
-            sectionOrderByMedia = (args[19] as? Map<MediaType, List<DetailSectionItem>>).orEmpty(),
-            discussionComments = args[20] as List<DiscussionComment>,
+            sectionOrderByMedia = (args[19] as? Map<MediaType, List<DetailSectionItem>>).orEmpty().mapValues { it.value.toList() },
+            discussionComments = (args[20] as List<DiscussionComment>).toList(),
             englishTitle = args[21] as? String,
             romajiTitle = args[22] as? String,
             anilistAuthToken = args[23] as? String,
             currentUsername = args[24] as? String,
-            synonyms = args[25] as List<String>,
-            tags = args[26] as List<AnimeTagItem>,
+            synonyms = (args[25] as List<String>).toList(),
+            tags = (args[26] as List<AnimeTagItem>).toList(),
             popularity = args[27] as? Int,
             favourites = args[28] as? Int,
             durationMinutes = args[29] as? Int,
@@ -1254,7 +1254,7 @@ class DetailViewModel(
             countryOfOrigin = args[35] as? String,
             startDate = args[36] as? String,
             endDate = args[37] as? String,
-            externalLinks = (args[38] as? List<ExternalLinkItem>).orEmpty(),
+            externalLinks = (args[38] as? List<ExternalLinkItem>).orEmpty().toList(),
             heroClearLogoUrl = args[39] as? String,
             isFillerSkipEnabled = (args[40] as? Boolean) ?: false,
             isMangaSeasonGrouped = (args[41] as? Boolean) ?: false,
@@ -1263,7 +1263,7 @@ class DetailViewModel(
             gameDetailMeta = (args[44] as? GameDetailMeta) ?: GameDetailMeta(),
             bookDetailMeta = (args[45] as? BookDetailMeta) ?: BookDetailMeta(),
             comicDetailMeta = (args[46] as? ComicDetailMeta) ?: ComicDetailMeta(),
-            siblingSeasonWatched = (args[47] as? Set<Pair<Int, Int>>).orEmpty()
+            siblingSeasonWatched = (args[47] as? Set<Pair<Int, Int>>).orEmpty().toSet()
         )
     }
 
@@ -1492,11 +1492,20 @@ class DetailViewModel(
         )
     }
 
-    val uiState: StateFlow<DetailUiState> = combine(auxFlow, activeRoomDataFlow, repository.getAllMediaSummaries()) { aux, room, library ->
-        val mappedRecommendations = if (library.isEmpty()) aux.recommendations else aux.recommendations.map { applyLibraryArtwork(it, library) }
-        val mappedCollection = if (library.isEmpty()) aux.collectionItems else aux.collectionItems.map { applyLibraryArtwork(it, library) }
-        val mappedRelations = if (library.isEmpty()) aux.animeRelations else aux.animeRelations.map { applyLibraryArtworkToRelation(it, library) }
-        val hasFillers = aux.realEpisodes.any { it.isFiller } || (aux.episodesBySeason[aux.selectedSeasonNumber]?.any { it.isFiller } == true)
+    val uiState: StateFlow<DetailUiState> = combine(auxFlow, activeRoomDataFlow, repository.getAllMediaSummaries()) { aux, room, libraryRaw ->
+        // Snapshot before iterating: backing lists (mutableListOf published to StateFlows /
+        // Room emissions) can be mutated on another thread during gesture entry-switch,
+        // which crashed here with ConcurrentModificationException (ArrayList iterator).
+        val library = libraryRaw.toList()
+        val recommendationsSnapshot = aux.recommendations.toList()
+        val collectionSnapshot = aux.collectionItems.toList()
+        val relationsSnapshot = aux.animeRelations.toList()
+        val realEpisodesSnapshot = aux.realEpisodes.toList()
+        val selectedSeasonEpisodesSnapshot = aux.episodesBySeason[aux.selectedSeasonNumber]?.toList()
+        val mappedRecommendations = if (library.isEmpty()) recommendationsSnapshot else recommendationsSnapshot.map { applyLibraryArtwork(it, library) }
+        val mappedCollection = if (library.isEmpty()) collectionSnapshot else collectionSnapshot.map { applyLibraryArtwork(it, library) }
+        val mappedRelations = if (library.isEmpty()) relationsSnapshot else relationsSnapshot.map { applyLibraryArtworkToRelation(it, library) }
+        val hasFillers = realEpisodesSnapshot.any { it.isFiller } || (selectedSeasonEpisodesSnapshot?.any { it.isFiller } == true)
         val pref = _preferredTitleLanguage.value
         if (aux.previewItem != null) {
             val resolvedPreviewTitle = when (pref) {
@@ -1514,7 +1523,7 @@ class DetailViewModel(
                 aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id -> room.progressList
                 aux.previewItem.id > 0L -> latestEpisodeProgressCache[aux.previewItem.id] ?: emptyList()
                 else -> emptyList()
-            }
+            }.toList()
             val watchedSet = progressList.filter { it.isWatched }
                 .map { it.seasonNumber to it.episodeNumber }.toSet() + aux.siblingSeasonWatched
             val metaMap = progressList.associateBy { it.seasonNumber to it.episodeNumber }
@@ -1524,42 +1533,42 @@ class DetailViewModel(
                 latestVnRoutesCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             val previewGameEntries = if (aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id) {
                 room.gameEntries
             } else if (aux.previewItem.id > 0L) {
                 latestGameEntriesCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             val previewBookEntries = if (aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id) {
                 room.bookEntries
             } else if (aux.previewItem.id > 0L) {
                 latestBookEntriesCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             val previewBookQuotes = if (aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id) {
                 room.bookQuotes
             } else if (aux.previewItem.id > 0L) {
                 latestBookQuotesCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             val previewComicIssues = if (aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id) {
                 room.comicIssues
             } else if (aux.previewItem.id > 0L) {
                 latestComicIssuesCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             val previewFanficChapters = if (aux.previewItem.id > 0L && room.isPreview && room.currentId == aux.previewItem.id) {
                 room.fanficChapters
             } else if (aux.previewItem.id > 0L) {
                 latestFanficChaptersCache[aux.previewItem.id] ?: emptyList()
             } else {
                 emptyList()
-            }
+            }.toList()
             DetailUiState(
                 item = displayPreviewItem,
                 previousItem = null,
@@ -1643,37 +1652,37 @@ class DetailViewModel(
                     room.progressList
                 } else {
                     latestEpisodeProgressCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemRoutes = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.vnRoutes
                 } else {
                     latestVnRoutesCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemGameEntries = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.gameEntries
                 } else {
                     latestGameEntriesCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemBookEntries = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.bookEntries
                 } else {
                     latestBookEntriesCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemBookQuotes = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.bookQuotes
                 } else {
                     latestBookQuotesCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemComicIssues = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.comicIssues
                 } else {
                     latestComicIssuesCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val itemFanficChapters = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.fanficChapters
                 } else {
                     latestFanficChaptersCache[effectiveItem.id] ?: emptyList()
-                }
+                }.toList()
                 val siblings = _stableSiblingIds.value.ifEmpty {
                     ActiveSiblingHolder.activeSiblingIds.ifEmpty { listOf(effectiveItem.id) }
                 }
