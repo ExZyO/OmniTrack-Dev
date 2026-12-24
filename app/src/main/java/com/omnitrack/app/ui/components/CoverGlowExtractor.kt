@@ -10,7 +10,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.CachePolicy
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.toBitmap
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
@@ -19,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Process-level cache for extracted dominant colors to avoid re-extracting palettes
-private val dominantColorCache = mutableMapOf<String, Color>()
+private val dominantColorCache = android.util.LruCache<String, Int>(256)
 
 /**
  * Extracts the primary vibrant/dominant tint color from an image URL using AndroidX Palette.
@@ -32,28 +34,30 @@ fun rememberCoverDominantColor(
     fallbackColor: Color = AccentArctic
 ): Color {
     val context = LocalContext.current
-    val lossless = remember(imageUrl) { imageUrl?.let { LosslessCoverMapper.toLosslessUrl(it) } }
-    val colorState = remember(lossless) {
-        mutableStateOf(lossless?.let { dominantColorCache[it] } ?: fallbackColor)
+    val thumbUrl = remember(imageUrl) { imageUrl?.let { LosslessCoverMapper.toGridThumbnailUrl(it) } }
+    val colorState = remember(thumbUrl) {
+        mutableStateOf(thumbUrl?.let { dominantColorCache.get(it)?.let(::Color) } ?: fallbackColor)
     }
 
-    LaunchedEffect(lossless) {
-        if (lossless.isNullOrBlank()) {
+    LaunchedEffect(thumbUrl) {
+        if (thumbUrl.isNullOrBlank()) {
             colorState.value = fallbackColor
             return@LaunchedEffect
         }
 
-        dominantColorCache[lossless]?.let { cached ->
-            colorState.value = cached
+        dominantColorCache.get(thumbUrl)?.let { cached ->
+            colorState.value = Color(cached)
             return@LaunchedEffect
         }
 
         withContext(Dispatchers.IO) {
             try {
                 val request = ImageRequest.Builder(context)
-                    .data(lossless)
+                    .data(thumbUrl)
                     .size(128)
                     .precision(Precision.INEXACT)
+                    .allowHardware(false)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
                     .build()
 
                 val result = SingletonImageLoader.get(context).execute(request)
@@ -74,11 +78,8 @@ fun rememberCoverDominantColor(
                         ?: palette.mutedSwatch?.rgb
 
                     if (targetRgb != null) {
-                        val extractedColor = Color(targetRgb)
-                        dominantColorCache[lossless] = extractedColor
-                        withContext(Dispatchers.Main) {
-                            colorState.value = extractedColor
-                        }
+                        dominantColorCache.put(thumbUrl, targetRgb)
+                        colorState.value = Color(targetRgb)
                     }
                 }
             } catch (_: Exception) {
