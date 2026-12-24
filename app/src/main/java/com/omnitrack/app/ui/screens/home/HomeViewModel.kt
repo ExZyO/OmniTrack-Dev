@@ -369,7 +369,7 @@ class HomeViewModel(
                         }
                     }
                     if (coverCache != null) {
-                        val activeUrls = items.map { it.coverUrl }.toSet()
+                        val activeUrls = items.flatMap { listOfNotNull(it.coverUrl, it.bannerUrl, it.clearartUrl, it.customCoverPath, it.customBannerPath, com.omnitrack.app.data.artwork.LosslessCoverMapper.toLosslessUrl(it.coverUrl)) }.toSet()
                         val activeIds = items.map { it.id }.toSet()
                         coverCache.pruneOrphans(activeUrls, activeIds)
                         if (diskCache != null) {
