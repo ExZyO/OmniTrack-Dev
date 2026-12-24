@@ -63,6 +63,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
 
         com.omnitrack.app.updater.AppUpdateNotifier.createNotificationChannel(this)
 
+        com.omnitrack.app.data.network.NetworkClient.init(this)
         val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         // Launch CoverCache, Coil DiskCache, and OkHttp DiskLruCache index warmup immediately in
         // parallel so concurrent home loads never block behind first-touch DiskLruCache.initialize().
