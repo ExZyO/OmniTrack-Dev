@@ -31,6 +31,7 @@ HSPLcom/omnitrack/app/ui/components/MediaCardKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/NuvioRailPosterCardKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/ArtworkRequestHelperKt**;->**(**)**
 HSPLcom/omnitrack/app/ui/components/LibraryGroupComponentsKt**;->**(**)**
+HSPLcom/omnitrack/app/ui/components/CoverGlow**;->**(**)**
 
 # Coil 3 Image Loading & Decoding Hot Paths
 HSPLcoil3/RealImageLoader**;->**(**)**
