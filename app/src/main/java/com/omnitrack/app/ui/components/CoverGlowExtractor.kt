@@ -17,10 +17,17 @@ import coil3.toBitmap
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.ui.theme.AccentArctic
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 // Process-level cache for extracted dominant colors to avoid re-extracting palettes
 private val dominantColorCache = android.util.LruCache<String, Int>(256)
+
+// Serialize palette extraction: at most one decode+quantize at a time, so fast
+// hero/detail swipes cannot stack parallel Palette work on top of scrolling.
+private val paletteMutex = Mutex()
 
 /**
  * Extracts the primary vibrant/dominant tint color from an image URL using AndroidX Palette.
@@ -51,6 +58,15 @@ fun rememberCoverDominantColor(
             return@LaunchedEffect
         }
 
+        // Settle gate: if the target changes again quickly (swipe/scroll), this
+        // effect is cancelled before any decode or Palette work starts.
+        delay(180)
+        dominantColorCache.get(cacheKey ?: thumbUrl)?.let { cached ->
+            colorState.value = Color(cached)
+            return@LaunchedEffect
+        }
+
+        paletteMutex.withLock {
         withContext(Dispatchers.IO) {
             try {
                 val request = ImageRequest.Builder(context)
@@ -82,9 +98,12 @@ fun rememberCoverDominantColor(
                         withContext(Dispatchers.Main) { colorState.value = Color(targetRgb) }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Gracefully retain fallback color on network or decode failures
             }
+        }
         }
     }
 

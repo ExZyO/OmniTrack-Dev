@@ -17,6 +17,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -408,25 +410,6 @@ fun MediaCard(
 
     val shape = RoundedCornerShape(cornerRadiusDp.dp)
 
-    val cardRequest = remember(activeModel, isLandscape, isDenseGrid, perf.hardwareBitmaps, perf.disableCardAnimations) {
-        if (activeModel == null) null
-        else {
-            val (wPx, hPx) = when {
-                isLandscape -> 800 to 450
-                isDenseGrid -> 380 to 560
-                else -> 600 to 900
-            }
-            ImageRequest.Builder(context)
-                .data(activeModel)
-                .size(wPx, hPx)
-                .scale(Scale.FILL)
-                .precision(Precision.INEXACT)
-                .allowHardware(perf.hardwareBitmaps)
-                .crossfade(!perf.disableCardAnimations)
-                .build()
-        }
-    }
-
     Column(
         modifier = modifier
             .then(
@@ -516,6 +499,31 @@ fun MediaCard(
                     compact = isLandscape
                 )
             } else {
+              // Decode at the actual poster slot (bucketed to 60px for cache stability),
+              // capped at the previous fixed sizes so large slots keep full quality.
+              BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val (capW, capH) = when {
+                    isLandscape -> 800 to 450
+                    isDenseGrid -> 380 to 560
+                    else -> 600 to 900
+                }
+                val slotWPx = if (maxWidth.value.isFinite()) {
+                    with(density) { maxWidth.roundToPx() }
+                } else capW
+                val bucketWPx = (((slotWPx + 59) / 60) * 60).coerceIn(240, capW)
+                val bucketHPx = if (isLandscape) bucketWPx * 9 / 16 else (bucketWPx / 0.68f).toInt()
+                val cardRequest = remember(activeModel, bucketWPx, bucketHPx, perf.hardwareBitmaps, perf.disableCardAnimations) {
+                    if (activeModel == null) null
+                    else ImageRequest.Builder(context)
+                        .data(activeModel)
+                        .size(bucketWPx, bucketHPx.coerceAtMost(capH))
+                        .scale(Scale.FILL)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(perf.hardwareBitmaps)
+                        .crossfade(!perf.disableCardAnimations)
+                        .build()
+                }
                 AsyncImage(
                     model = cardRequest ?: activeModel,
                     contentDescription = item.title,
@@ -576,6 +584,7 @@ fun MediaCard(
                         }
                     }
                 )
+              }
                 if (isFanficBlurred) {
                     Box(
                         modifier = Modifier
