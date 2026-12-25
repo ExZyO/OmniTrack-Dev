@@ -613,6 +613,17 @@ fun HomeScreen(
                 }
             }
     }
+    // Hard scroll gate: palette precompute never runs during library flings
+    LaunchedEffect(pagerState, dynamicTabs) {
+        androidx.compose.runtime.snapshotFlow {
+            val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
+            pagerState.isScrollInProgress ||
+                (activeKey != null && tabGridStates[activeKey]?.isScrollInProgress == true) ||
+                (activeKey != null && tabListStates[activeKey]?.isScrollInProgress == true)
+        }.collect { scrolling ->
+            com.omnitrack.app.ui.components.CoverGlowCache.setScrolling(scrolling)
+        }
+    }
     LaunchedEffect(pagerState.settledPage, dynamicTabs) {
         val activeTab = dynamicTabs.getOrNull(pagerState.settledPage)
         viewModel.selectMediaType(activeTab?.mediaTypeFilter ?: MediaType.ALL)
