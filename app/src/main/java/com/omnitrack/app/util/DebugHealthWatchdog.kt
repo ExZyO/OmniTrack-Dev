@@ -57,6 +57,11 @@ object DebugHealthWatchdog {
         )
     }
 
+    fun onAppBackgrounded() {
+        if (!BuildConfig.DEBUG) return
+        DebugHealthTelemetry.emitSummaryCheckpoint(reason = "app-background", minIntervalMs = 0L)
+    }
+
     fun createCoilEventListenerFactory(): EventListener.Factory {
         return EventListener.Factory { _ ->
             object : EventListener() {

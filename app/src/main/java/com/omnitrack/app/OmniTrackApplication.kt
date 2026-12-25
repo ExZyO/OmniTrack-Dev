@@ -189,6 +189,13 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         AppLogger.i("Application", "OmniTrack launched successfully.")
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (BuildConfig.DEBUG && level >= TRIM_MEMORY_UI_HIDDEN) {
+            com.omnitrack.app.util.DebugHealthWatchdog.onAppBackgrounded()
+        }
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val sharedClient = com.omnitrack.app.data.network.NetworkClient.getClient(this)
 

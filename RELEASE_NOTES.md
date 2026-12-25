@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Automatic Live Health Snapshots in Debug Log Captures:**
+  - Debug builds now automatically write the live **Background Health Summary** (artwork RAM/disk/network hit rates, slow/failed images, duplicate requests, and silent errors) straight into the phone's log every 25 image loads and whenever you minimize the app — so PC log captures pick up the full summary automatically without needing to open Diagnostics. (Zero impact on Release builds.)
 - **Custom Entry Editor, Tracker Accounts, Fanfic Tracking & Details Data Controller Modular Cleanup:**
   - Split **Custom Entry Editor**, **Tracker Accounts**, **Fanfic Tracking**, and the core **Details background data controller** into 14 focused modules (VN route editor, tracker detail & controls, fanfic chapters/metadata/dialogs, data models, enrichment, auxiliary pipelines, manga/novel series loading, TV/anime series loading, and season linking) with zero visual or behavioral changes.
 - **User Profile, Multi-Tracker & Reader Canvas Modular Cleanup:**
@@ -156,6 +158,8 @@
 
 ## Technical Details
 
+- **Automatic Debug Logcat Health Snapshots (`DebugHealthTelemetry`, `DebugHealthWatchdog`, `OmniTrackApplication`, `DebugHealthTelemetryTest`):**
+  - Added `DebugHealthTelemetry.emitSummaryCheckpoint(reason, nowMs, minIntervalMs)` auto-firing every 25 artwork loads (rate-limited to 5s) and immediately on `OmniTrackApplication.onTrimMemory(level >= TRIM_MEMORY_UI_HIDDEN)` via `DebugHealthWatchdog.onAppBackgrounded()` (`BuildConfig.DEBUG` only) so external ADB logcat captures always include the `Artwork Cache:` and `HTTP Activity:` totals. Added unit test `summaryCheckpointAutoFiresAndRespectsMinInterval`.
 - **CustomEntryEditorSheet, TrackerAccountsSheet, DetailFanficTrackingSection & DetailViewModel Modular Split (`CustomEntryEditorSheet`, `CustomEntryVnRoutesSection`, `CustomEntryEditorHelpers`, `TrackerAccountsSheet`, `TrackerAccountDetailView`, `TrackerAccountControls`, `DetailFanficTrackingSection`, `DetailFanficChaptersTab`, `DetailFanficMetaAndSources`, `DetailFanficDialogs`, `DetailViewModel`, `DetailViewModelModels`, `DetailViewModelEnrichment`, `DetailViewModelAuxPipeline`, `DetailViewModelMediaAux`, `DetailViewModelMangaNovelSeries`, `DetailViewModelTvAnimeSeries`, `DetailViewModelSeasonBridge`):**
   - Reduced `CustomEntryEditorSheet.kt` from 1,932 to 1,131 lines (2 sibling files <= 504 lines), `TrackerAccountsSheet.kt` from 1,849 to 950 lines (2 sibling files <= 593 lines), `DetailFanficTrackingSection.kt` from 1,831 to 575 lines (3 sibling files <= 550 lines), and `DetailViewModel.kt` from 10,772 to 7,336 lines (extracting 7 focused <= 585-line same-package model and `internal` extension files covering enrichment, aux loaders, media-type aux loaders, manga/novel series fetchers, TV/anime series fetchers, and sibling season bridging) with 100% behavioral and API parity.
 - **UserProfileSheet, MultiTrackerSheet, ReaderCanvasBlocks & ReadiumCanvasHost Modular Split (`UserProfileSheet`, `UserProfileTabs`, `UserProfileCharts`, `UserProfileFavoritesAndBars`, `UserProfileMediaListSheet`, `MultiTrackerSheet`, `MultiTrackerRebindSheet`, `MultiTrackerSectionsPrimary`, `MultiTrackerSectionsSecondary`, `ReaderCanvasBlocks`, `ReaderSelectionLayoutRegistry`, `ReaderSelectionHandles`, `ReaderCanvasDrawHelpers`, `ReaderStyledBoxBlock`, `ReadiumCanvasHost`, `ReadiumHostHelpers`, `ReadiumJsHitTestAndBridge`, `ReadiumGestureFrameLayout`):**

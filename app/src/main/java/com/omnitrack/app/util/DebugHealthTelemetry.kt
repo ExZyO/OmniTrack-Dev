@@ -53,6 +53,7 @@ object DebugHealthTelemetry {
 
     const val DUPLICATE_HTTP_WINDOW_MS: Long = 2_000L
     const val SLOW_ARTWORK_THRESHOLD_MS: Long = 350L
+    const val AUTO_CHECKPOINT_ARTWORK_INTERVAL: Long = 25L
     private const val MAX_TRACKED_URLS: Int = 128
     private const val MAX_RECENT_SILENT_ERRORS: Int = 12
 
@@ -69,6 +70,7 @@ object DebugHealthTelemetry {
     private val totalHttpRequests = AtomicLong(0L)
     private val duplicateHttpRequests = AtomicLong(0L)
     private val silentErrors = AtomicLong(0L)
+    private val lastCheckpointMs = AtomicLong(0L)
 
     private val urlLock = Any()
     private val recentHttpTimestamps = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
@@ -117,6 +119,43 @@ object DebugHealthTelemetry {
                 )
             }
         }
+
+        val totalLoads = memoryHits.get() + diskHits.get() + networkHits.get() + artworkErrors.get()
+        if (totalLoads > 0L && totalLoads % AUTO_CHECKPOINT_ARTWORK_INTERVAL == 0L) {
+            emitSummaryCheckpoint(reason = "auto-$totalLoads")
+        }
+    }
+
+    /**
+     * Emits the current health summary into the attached debug log sink (Logcat + AppLogger)
+     * so external PC log captures automatically include cache hit-rate and HTTP totals.
+     */
+    fun emitSummaryCheckpoint(
+        reason: String,
+        nowMs: Long = System.currentTimeMillis(),
+        minIntervalMs: Long = 5_000L
+    ): Boolean {
+        val cb = logCallback ?: return false
+        if (!hasActivity()) return false
+        if (minIntervalMs > 0L) {
+            val prev = lastCheckpointMs.get()
+            if (prev > 0L && nowMs >= prev && (nowMs - prev) < minIntervalMs) {
+                return false
+            }
+            if (!lastCheckpointMs.compareAndSet(prev, nowMs)) {
+                return false
+            }
+        } else {
+            lastCheckpointMs.set(nowMs)
+        }
+        val lines = formatSummary().lines()
+        cb.invoke("I", "Health", "[HEALTH-SNAPSHOT:$reason] ${lines.drop(1).joinToString(" || ")}")
+        lines.drop(1).forEach { line ->
+            if (line.isNotBlank()) {
+                cb.invoke("I", "Health", line)
+            }
+        }
+        return true
     }
 
     /**
@@ -252,6 +291,7 @@ object DebugHealthTelemetry {
         totalHttpRequests.set(0L)
         duplicateHttpRequests.set(0L)
         silentErrors.set(0L)
+        lastCheckpointMs.set(0L)
         synchronized(urlLock) {
             recentHttpTimestamps.clear()
             duplicateUrlCounts.clear()

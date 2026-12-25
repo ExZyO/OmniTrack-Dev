@@ -136,4 +136,41 @@ class DebugHealthTelemetryTest {
         assertEquals((threads * perThread).toLong(), snap.totalHttpRequests)
         assertEquals(0L, snap.duplicateHttpRequests)
     }
+
+    @Test
+    fun summaryCheckpointAutoFiresAndRespectsMinInterval() {
+        val logs = CopyOnWriteArrayList<String>()
+        DebugHealthTelemetry.logCallback = { level, tag, msg -> logs.add("$level/$tag:$msg") }
+
+        repeat(25) { i ->
+            DebugHealthTelemetry.recordArtworkLoad(
+                DebugHealthTelemetry.ArtworkSource.MEMORY_CACHE,
+                "https://img/$i.jpg",
+                2L
+            )
+        }
+        assertTrue(logs.any { it.contains("[HEALTH-SNAPSHOT:auto-25]") })
+        assertTrue(logs.any { it.contains("Artwork Cache: total=25") })
+        assertTrue(logs.any { it.contains("HTTP Activity: total=0") })
+
+        val countAfterAuto = logs.size
+        // Rate-limited within 5,000ms window
+        assertFalse(
+            DebugHealthTelemetry.emitSummaryCheckpoint(
+                reason = "too-soon",
+                nowMs = System.currentTimeMillis() + 500L,
+                minIntervalMs = 5_000L
+            )
+        )
+        assertEquals(countAfterAuto, logs.size)
+
+        // Forced flush on app background (minIntervalMs = 0L) always logs immediately
+        assertTrue(
+            DebugHealthTelemetry.emitSummaryCheckpoint(
+                reason = "app-background",
+                minIntervalMs = 0L
+            )
+        )
+        assertTrue(logs.any { it.contains("[HEALTH-SNAPSHOT:app-background]") })
+    }
 }
