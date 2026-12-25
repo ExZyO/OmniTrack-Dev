@@ -108,7 +108,11 @@ fun ChimanewBridgeSettingsScreen(
             res.fold(
                 onSuccess = { report ->
                     untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                    statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                    statusMessage = buildString {
+                        append("Synced ${report.syncedManga} manga")
+                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                        append(" (${report.updatedChapters} chapters updated)")
+                    }
                     Toast.makeText(context, statusMessage, Toast.LENGTH_SHORT).show()
                 },
                 onFailure = { err ->
@@ -165,7 +169,11 @@ fun ChimanewBridgeSettingsScreen(
                             res.fold(
                                 onSuccess = { report ->
                                     untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                                    statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                                    statusMessage = buildString {
+                                        append("Synced ${report.syncedManga} manga")
+                                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                                        append(" (${report.updatedChapters} chapters updated)")
+                                    }
                                 },
                                 onFailure = { err ->
                                     statusMessage = err.message ?: "Could not sync"
@@ -238,7 +246,11 @@ fun ChimanewBridgeSettingsScreen(
                                     res.fold(
                                         onSuccess = { report ->
                                             untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                                            statusMessage = "Synced ${report.syncedManga} manga (${report.updatedChapters} chapters updated)"
+                                            statusMessage = buildString {
+                                                append("Synced ${report.syncedManga} manga")
+                                                if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                                                append(" (${report.updatedChapters} chapters updated)")
+                                            }
                                         },
                                         onFailure = { err ->
                                             statusMessage = err.message ?: "Could not sync"
@@ -360,6 +372,47 @@ fun ChimanewBridgeSettingsScreen(
                     scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(keepHighestAcrossDuplicates = on) } }
                 }
             )
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val next = !settings.autoImportNewChimanewTitles
+                        scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoImportNewChimanewTitles = next) } }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Auto-Add New Chimanew Titles",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Automatically import new manga added in Chimanew with chapters, status, and categories",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Switch(
+                    checked = settings.autoImportNewChimanewTitles,
+                    onCheckedChange = { on ->
+                        scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoImportNewChimanewTitles = on) } }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AmoledBlack,
+                        checkedTrackColor = AccentGold
+                    )
+                )
+            }
             HorizontalDivider(
                 color = Color.White.copy(alpha = 0.08f),
                 thickness = 0.5.dp,

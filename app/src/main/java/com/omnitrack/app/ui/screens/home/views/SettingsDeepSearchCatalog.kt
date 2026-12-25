@@ -138,9 +138,9 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.SyncAlt,
-        title = "Chimanew Bridge Sync & Sources",
+        title = "Chimanew Bridge Sync, Auto-Add & Sources",
         sectionBreadcrumb = "External Apps > Chimanew Bridge",
-        keywords = "chimanew bridge manga anime chapters sync migration tachibk backup",
+        keywords = "chimanew bridge manga anime chapters sync auto add import unlinked migration tachibk backup",
         onClick = onNavigateToChimanewBridge
     ),
     DeepSettingSearchItem(

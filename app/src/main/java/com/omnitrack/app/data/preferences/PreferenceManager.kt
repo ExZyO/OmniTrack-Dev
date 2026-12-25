@@ -327,6 +327,7 @@ data class ChimanewBridgeSettings(
     val syncMangaCategoriesOnly: Boolean = true,
     val keepHighestAcrossDuplicates: Boolean = true,
     val autoSyncOnStartup: Boolean = true,
+    val autoImportNewChimanewTitles: Boolean = false,
     val lastSyncedMs: Long = 0L,
     val lastSyncSummary: String = "",
     val lastStartupError: String? = null,

@@ -218,10 +218,16 @@ fun UntrackedChimanewSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val current = entries.firstOrNull() ?: return
-    var query by remember(current.title) { mutableStateOf(current.title) }
-    var matches by remember(current.title) { mutableStateOf<List<SearchResultItem>>(emptyList()) }
-    var isSearching by remember(current.title) { mutableStateOf(false) }
+    if (entries.isEmpty()) return
+
+    var selectedIndex by remember(entries.size) { mutableStateOf(0) }
+    val safeIndex = selectedIndex.coerceIn(0, entries.lastIndex)
+    val current = entries[safeIndex]
+    var browseAllMode by remember { mutableStateOf(entries.size > 1) }
+
+    var query by remember(current.chimanewMangaId, current.title) { mutableStateOf(current.title) }
+    var matches by remember(current.chimanewMangaId, current.title) { mutableStateOf<List<SearchResultItem>>(emptyList()) }
+    var isSearching by remember(current.chimanewMangaId, current.title) { mutableStateOf(false) }
 
     fun searchOnline(q: String) {
         if (q.trim().length < 2) return
@@ -234,8 +240,10 @@ fun UntrackedChimanewSheet(
         }
     }
 
-    LaunchedEffect(current.title) {
-        searchOnline(current.title)
+    LaunchedEffect(browseAllMode, current.chimanewMangaId, current.title) {
+        if (!browseAllMode) {
+            searchOnline(current.title)
+        }
     }
 
     ModalBottomSheet(
@@ -257,18 +265,36 @@ fun UntrackedChimanewSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Link Chimanew Manga (${entries.size} left)",
+                        text = "Unlinked Chimanew Manga (${entries.size})",
                         color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${current.title} \u00B7 Ch. ${current.highestChapterRead.toInt()} read",
-                        color = AccentGold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (browseAllMode) {
+                            "Pick any title to link online or add directly"
+                        } else {
+                            "Entry ${safeIndex + 1} of ${entries.size}"
+                        },
+                        color = TextSecondary,
+                        fontSize = 12.sp
                     )
+                }
+                if (entries.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { browseAllMode = !browseAllMode }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (browseAllMode) "Link One" else "Browse All",
+                            color = AccentGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
@@ -276,149 +302,332 @@ fun UntrackedChimanewSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search manga title...", color = TextMuted, fontSize = 13.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentGold,
-                        unfocusedBorderColor = GlassBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { searchOnline(query) }
-                        .padding(horizontal = 12.dp, vertical = 14.dp)
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-            if (isSearching) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp)
-                }
-            } else if (matches.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(90.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("No online matches found", color = TextMuted, fontSize = 13.sp)
-                }
-            } else {
+            if (browseAllMode) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp)
+                        .heightIn(max = 420.dp)
                 ) {
-                    itemsIndexed(matches.take(8)) { idx, m ->
+                    itemsIndexed(entries, key = { idx, e -> "${e.chimanewMangaId}_${e.title}_$idx" }) { idx, entry ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onLinkMatch(current, m) }
-                                .padding(vertical = 10.dp),
+                                .clickable {
+                                    selectedIndex = idx
+                                    browseAllMode = false
+                                }
+                                .padding(vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(40.dp)
-                                    .height(56.dp)
+                                    .width(44.dp)
+                                    .height(62.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(DarkSurfaceCard)
                             ) {
-                                if (m.coverUrl.isNotBlank()) {
+                                if (!entry.coverUrl.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = ArtworkModelResolver.toCoilModel(m.coverUrl),
-                                        contentDescription = m.title,
+                                        model = ArtworkModelResolver.toCoilModel(entry.coverUrl),
+                                        contentDescription = entry.title,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth().height(56.dp)
+                                        modifier = Modifier.fillMaxWidth().height(62.dp)
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = m.title,
+                                    text = entry.title,
                                     color = TextPrimary,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val chapterMeta = buildString {
+                                    append(entry.sourceName.ifBlank { "Chimanew" })
+                                    if (entry.totalChapters > 0) {
+                                        append(" \u00B7 Ch. ${entry.highestChapterRead.toInt()}/${entry.totalChapters}")
+                                    } else {
+                                        append(" \u00B7 Ch. ${entry.highestChapterRead.toInt()} read")
+                                    }
+                                }
                                 Text(
-                                    text = m.sourceProvider,
-                                    color = TextSecondary,
-                                    fontSize = 11.5.sp
+                                    text = chapterMeta,
+                                    color = AccentGold,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (entry.categories.isNotEmpty()) {
+                                    Text(
+                                        text = entry.categories.joinToString(" \u00B7 "),
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (idx == 0) AccentGold else Color.White.copy(alpha = 0.08f))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable { onTrackOffline(entry) }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
                             ) {
-                                Text(
-                                    text = "Link",
-                                    color = if (idx == 0) Color.Black else TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("Add", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        if (idx < matches.lastIndex) {
+                        if (idx < entries.lastIndex) {
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
                         }
                     }
                 }
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
+            } else {
+                // Detailed card for the active Chimanew entry so you clearly see cover, source, chapters & categories
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onTrackOffline(current) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Track Offline Only", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Box(
+                        modifier = Modifier
+                            .width(50.dp)
+                            .height(72.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(DarkSurfaceCard)
+                    ) {
+                        if (!current.coverUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ArtworkModelResolver.toCoilModel(current.coverUrl),
+                                contentDescription = current.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(72.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = current.title,
+                            color = TextPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val detailMeta = buildString {
+                            append(current.sourceName.ifBlank { "Chimanew" })
+                            if (current.totalChapters > 0) {
+                                append(" \u00B7 Ch. ${current.highestChapterRead.toInt()} / ${current.totalChapters}")
+                            } else {
+                                append(" \u00B7 Ch. ${current.highestChapterRead.toInt()} read")
+                            }
+                        }
+                        Text(
+                            text = detailMeta,
+                            color = AccentGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (current.categories.isNotEmpty()) {
+                            Text(
+                                text = current.categories.joinToString(" \u00B7 "),
+                                color = TextSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onSkip(current) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
+
+                if (entries.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable {
+                                    selectedIndex = if (safeIndex > 0) safeIndex - 1 else entries.lastIndex
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Previous Entry", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable {
+                                    selectedIndex = (safeIndex + 1) % entries.size
+                                }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Next Entry", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Skip", color = TextMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search manga title...", color = TextMuted, fontSize = 13.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentGold,
+                            unfocusedBorderColor = GlassBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { searchOnline(query) }
+                            .padding(horizontal = 12.dp, vertical = 14.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+                if (isSearching) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(120.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = AccentGold, strokeWidth = 2.dp)
+                    }
+                } else if (matches.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(90.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("No online matches found", color = TextMuted, fontSize = 13.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                    ) {
+                        itemsIndexed(matches.take(8)) { idx, m ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onLinkMatch(current, m) }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(40.dp)
+                                        .height(56.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(DarkSurfaceCard)
+                                ) {
+                                    if (m.coverUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = ArtworkModelResolver.toCoilModel(m.coverUrl),
+                                            contentDescription = m.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxWidth().height(56.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = m.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = m.sourceProvider,
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (idx == 0) AccentGold else Color.White.copy(alpha = 0.08f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Link",
+                                        color = if (idx == 0) Color.Black else TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (idx < matches.lastIndex) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onTrackOffline(current) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Track Offline Only", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onSkip(current) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Skip", color = TextMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }

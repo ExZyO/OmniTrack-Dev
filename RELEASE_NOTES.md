@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Chimanew Auto-Import & Overhauled Unlinked Entries Sheet:**
+  - Added an optional **Auto-Add New Chimanew Titles** toggle in **Chimanew Live Bridge** settings so newly added Chimanew manga are automatically imported into your OmniTrack Library with their chapters, total chapters, status, tracker IDs, and categories.
+  - Overhauled the **Unlinked Chimanew Manga** sheet with a browsable full list, entry covers, source names, chapter counts, categories, one-tap Add, and Previous/Next entry navigation so you always know exactly which title you are linking.
 - **Readium Batch 3 — Search Match Highlighting, Book-Wide Notes & Scroll-Locked Read Aloud:**
   - Search results now snap cleanly to full words (no cut-off half-words) and highlight your matched search term right inside every preview card.
   - Jumping to a search result in Readium now highlights every matching word in the chapter (with the active match in bright gold) and accurately honors Case Sensitive, Whole Word, and curly-quote matching.
@@ -105,6 +108,9 @@
 
 ## Technical Details
 
+- **Chimanew Auto-Import & Unlinked Entries Sheet Overhaul (`PreferenceManager`, `ChimanewBridgeManager`, `ChimanewBridgeSettingsScreen`, `ChimanewBridgeSheets`, `SettingsDeepSearchCatalog`):**
+  - Added `autoImportNewChimanewTitles: Boolean = false` to `ChimanewBridgeSettings` and wired automatic `MediaItemEntity` + category + tracker-ID import into `ChimanewBridgeManager.applyParsedLibrary` and `applyLiveBroadcastUpdate`.
+  - Added **Auto-Add New Chimanew Titles** toggle and auto-added count summary to `ChimanewBridgeSettingsScreen`, and overhauled `UntrackedChimanewSheet` with browse-all list mode, cover thumbnails, source names, chapter progress/totals, categories, and previous/next entry navigation.
 - **Readium Batch 3 — Search Match Highlighting, Book-Wide Notes & Scroll-Locked Read Aloud (`ReaderSearchEngine`, `ReaderSearchScreen`, `ReadiumParityLogic`, `ReadiumCanvasHost`, `OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `ReadiumParityLogicTest`):**
   - Updated `ReaderSearchEngine.buildMatchFromChapterText` to snap snippet windows to word boundaries and collapse whitespace while preserving exact `matchStartInSnippet`/`matchEndInSnippet`; wired `buildHighlightedSearchSnippet` (`AnnotatedString` bold + tinted highlight) and live `AccentGold` filter pills into `ReaderSearchScreen`.
   - Added `ReadiumParityLogic.findAllOccurrenceIndices` and upgraded `occurrenceIndex` with `caseSensitive`, `wholeWord`, and smart-quote normalization; added `ReadiumReaderController.applySearchDecorations` (`"omnitrack-search"` group) and wired active search session highlights into `ReadiumCanvasHost` & `OmniReaderLoadedContent`.
