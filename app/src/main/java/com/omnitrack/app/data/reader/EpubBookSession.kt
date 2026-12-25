@@ -46,6 +46,7 @@ class EpubBookSession internal constructor(
     val embeddedFonts: List<EpubEmbeddedFont>,
     val cacheDirPath: String,
     private val cssStyles: Map<String, CssClassStyleInfo>,
+    private val cssStylesheet: EpubCssStylesheet = EpubCssStylesheet.EMPTY,
     private val imagesDir: File,
     private val source: EpubContainerSource?,
     private val zipFile: ZipFile?
@@ -320,6 +321,7 @@ class EpubBookSession internal constructor(
             fallbackTitle = meta.title,
             tocTitle = meta.title,
             cssStyles = cssStyles,
+            cssStylesheet = cssStylesheet,
             onResolveImage = { rawSrc, _ ->
                 val resolved = NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(rawSrc.substringBefore('#')))
                 chapterImagePaths[resolved.lowercase()]
@@ -1175,6 +1177,7 @@ object EpubSessionOpener {
         }
 
         val cssStyles = EpubHtmlBlockParser.parseCssClassStyles(cssTexts)
+        val cssStylesheet = EpubCssCascadeEngine.parse(cssTexts)
 
         // Cover extraction
         var coverPath: String? = null
@@ -1230,6 +1233,7 @@ object EpubSessionOpener {
             embeddedFonts = embeddedFonts,
             cacheDirPath = cacheRoot.absolutePath,
             cssStyles = cssStyles,
+            cssStylesheet = cssStylesheet,
             imagesDir = imagesDir,
             source = source,
             zipFile = fallbackZip
@@ -1405,10 +1409,15 @@ object EpubSessionOpener {
 
         // CSS & fonts
         val cssTexts = ArrayList<String>()
+        val cssHrefPairs = ArrayList<Pair<String, String>>()
         manifestById.values.filter { it.mediaType.contains("css") || it.href.lowercase().endsWith(".css") }.forEach { item ->
-            NativeEpubParser.readZipText(zip, item.href)?.let { cssTexts.add(it) }
+            NativeEpubParser.readZipText(zip, item.href)?.let {
+                cssTexts.add(it)
+                cssHrefPairs.add(item.href to it)
+            }
         }
         val cssStyles = EpubHtmlBlockParser.parseCssClassStyles(cssTexts)
+        val cssStylesheet = EpubCssCascadeEngine.parse(cssTexts)
 
         val extractedFontByPath = HashMap<String, String>()
         val embeddedFonts = ArrayList<EpubEmbeddedFont>()
@@ -1428,19 +1437,60 @@ object EpubSessionOpener {
                 if (outFile.exists() && outFile.length() > 128L) {
                     extractedFontByPath[lower] = outFile.absolutePath
                 }
+            } else if (lower.endsWith(".woff")) {
+                val baseSafe = e.name.substringAfterLast('/').substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val outFile = File(fontsDir, "$baseSafe.ttf")
+                if (!outFile.exists()) {
+                    runCatching {
+                        val rawBytes = zip.getInputStream(e).use { it.readBytes() }
+                        if (rawBytes.size > 44) {
+                            val sfnt = NativeEpubParser.decompressWoff1ToSfnt(rawBytes)
+                            if (sfnt != null && sfnt.size > 128) {
+                                FileOutputStream(outFile).use { it.write(sfnt) }
+                            }
+                        }
+                    }
+                }
+                if (outFile.exists() && outFile.length() > 128L) {
+                    extractedFontByPath[lower] = outFile.absolutePath
+                }
+            }
+        }
+        val mappedFontPaths = HashSet<String>()
+        for ((cssHref, cssText) in cssHrefPairs) {
+            val cssDir = NativeEpubParser.parentDir(cssHref)
+            FONT_FACE_BLOCK_REGEX.findAll(cssText).forEach { match ->
+                val block = match.groupValues[1]
+                val family = CSS_FONT_FAMILY_REGEX.find(block)?.groupValues?.get(1)?.trim()?.trim('"', '\'') ?: return@forEach
+                val isItalic = CSS_STYLE_ITALIC_REGEX.containsMatchIn(block)
+                val isBold = CSS_WEIGHT_BOLD_REGEX.containsMatchIn(block)
+                CSS_SRC_URL_REGEX.findAll(block).forEach { urlMatch ->
+                    val rawUrl = Uri.decode(urlMatch.groupValues[1].trim().substringBefore('?').substringBefore('#'))
+                    val resolved = NativeEpubParser.resolveZipPath(cssDir, rawUrl).lowercase()
+                    val filePath = extractedFontByPath[resolved]
+                        ?: extractedFontByPath.entries.firstOrNull {
+                            it.key.endsWith("/${rawUrl.substringAfterLast('/').lowercase()}")
+                        }?.value
+                    if (filePath != null) {
+                        embeddedFonts.add(EpubEmbeddedFont(family, filePath, isItalic, isBold))
+                        mappedFontPaths.add(filePath)
+                    }
+                }
             }
         }
         extractedFontByPath.forEach { (zipPath, filePath) ->
-            val baseName = zipPath.substringAfterLast('/').substringBeforeLast('.')
-            val lower = baseName.lowercase()
-            embeddedFonts.add(
-                EpubEmbeddedFont(
-                    familyName = baseName,
-                    filePath = filePath,
-                    isItalic = "italic" in lower || "oblique" in lower,
-                    isBold = "bold" in lower
+            if (filePath !in mappedFontPaths) {
+                val baseName = zipPath.substringAfterLast('/').substringBeforeLast('.')
+                val lower = baseName.lowercase()
+                embeddedFonts.add(
+                    EpubEmbeddedFont(
+                        familyName = baseName,
+                        filePath = filePath,
+                        isItalic = "italic" in lower || "oblique" in lower,
+                        isBold = "bold" in lower
+                    )
                 )
-            )
+            }
         }
 
         // Spine reading order
@@ -1630,6 +1680,7 @@ object EpubSessionOpener {
             embeddedFonts = embeddedFonts,
             cacheDirPath = cacheRoot.absolutePath,
             cssStyles = cssStyles,
+            cssStylesheet = cssStylesheet,
             imagesDir = imagesDir,
             source = null,
             zipFile = zip

@@ -435,20 +435,14 @@ fun OmniReaderScreen(
         )
     }
 
-    val bodyFontFamily = remember(session?.embeddedFonts, liveReaderSettings.overrideFontName) {
-        when (liveReaderSettings.overrideFontName ?: "EPUB_DEFAULT") {
-            "SERIF" -> FontFamily.Serif
-            "SANS" -> FontFamily.SansSerif
-            "MONOSPACE" -> FontFamily.Monospace
-            else -> {
-                val primary = session?.embeddedFonts?.firstOrNull { !it.isItalic && !it.isBold }
-                    ?: session?.embeddedFonts?.firstOrNull()
-                if (primary != null && File(primary.filePath).exists()) {
-                    runCatching { FontFamily(Typeface.createFromFile(primary.filePath)) }.getOrDefault(FontFamily.Serif)
-                } else FontFamily.Serif
-            }
-        }
+    val fontRegistry = remember(session?.embeddedFonts, liveReaderSettings.overrideFontName, liveReaderSettings.useEmbeddedFonts) {
+        ReaderFontRegistry.build(
+            embeddedFonts = session?.embeddedFonts.orEmpty(),
+            overrideFontName = liveReaderSettings.overrideFontName,
+            useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts
+        )
     }
+    val bodyFontFamily = fontRegistry.primaryBodyFont
 
     val canvasBgColor = remember(liveReaderSettings.bgColorHex) {
         runCatching { Color(android.graphics.Color.parseColor(liveReaderSettings.bgColorHex)) }.getOrDefault(Color.Black)
@@ -767,6 +761,7 @@ fun OmniReaderScreen(
                     canvasTextColor = canvasTextColor,
                     effectiveCanvasBg = effectiveCanvasBg,
                     bodyFontFamily = bodyFontFamily,
+                    fontRegistry = fontRegistry,
                     compiledReplaceRules = compiledReplaceRules,
                     compiledTtsFilters = compiledTtsFilters,
                     ttsFilterRules = ttsFilterRules,

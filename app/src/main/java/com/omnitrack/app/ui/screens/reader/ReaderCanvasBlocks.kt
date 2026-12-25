@@ -69,6 +69,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
@@ -484,6 +486,8 @@ fun ReaderChapterBlockItem(
     settings: ReaderThemeSettings,
     canvasTextColor: Color,
     bodyFontFamily: FontFamily,
+    fontRegistry: ReaderFontRegistry = ReaderFontRegistry.DEFAULT,
+    suppressAutoIndentAfter: Boolean = false,
     baseFontStyle: FontStyle,
     textAlign: TextAlign,
     indentPrefix: String,
@@ -519,20 +523,42 @@ fun ReaderChapterBlockItem(
 ) {
     when (block) {
         is EpubBlock.Heading -> {
-            val headingText = remember(block.text, compiledReplaceRules) {
+            val rawHeadingText = remember(block.text, compiledReplaceRules) {
                 ReaderTextReplacer.apply(block.text, compiledReplaceRules)
             }
-            val headingSize = when (block.level) {
-                1 -> settings.fontSizeSp + 6f
-                2 -> settings.fontSizeSp + 4f
-                else -> settings.fontSizeSp + 2f
+            val headingText = remember(rawHeadingText, block.textTransform) {
+                applyLengthSafeTextTransform(rawHeadingText, block.textTransform)
             }
+            val headingSize = resolveHeadingEmSize(block.level, block.fontSizeScale, settings.fontSizeSp)
+            val headingFont = remember(block.fontFamily, fontRegistry, bodyFontFamily) {
+                fontRegistry.resolveFont(block.fontFamily, bodyFontFamily)
+            }
+            val headingColor = ReaderPublisherColorAdapter.resolveTextColor(
+                block.textColorArgb, block.darkTextColorArgb, canvasTextColor
+            ) ?: canvasTextColor
+            val headingAlign = when (block.textAlign) {
+                "center" -> TextAlign.Center
+                "right" -> TextAlign.End
+                "left" -> TextAlign.Start
+                else -> if (block.isCentered) TextAlign.Center else TextAlign.Start
+            }
+            val headingTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 42f).takeIf { it > 0f } ?: 18f
+            val headingBottomPad = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 28f).takeIf { it > 0f } ?: 10f
+            val hasHeadingBottomBorder = block.borderBottomWidthDp > 0.05f
+            val headingBorderColor = if (hasHeadingBottomBorder) {
+                ReaderPublisherColorAdapter.resolveBorderColor(
+                    block.borderBottomColorArgb, block.darkBorderColorArgb, canvasTextColor,
+                    fallback = canvasTextColor.copy(alpha = 0.24f)
+                )
+            } else Color.Transparent
             val resolvedHeadingHighlights = remember(headingText, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
                 resolveBlockHighlightsForText(headingText, blockHighlights, projectedBlockHighlights, bookWideHighlights)
             }
             val headingAnnotated = remember(
                 headingText,
                 block.spans,
+                canvasTextColor,
+                fontRegistry,
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
@@ -543,13 +569,30 @@ fun ReaderChapterBlockItem(
                     block.spans.forEach { sp ->
                         val s = sp.start.coerceIn(0, headingText.length)
                         val e = sp.end.coerceIn(s, headingText.length)
-                        if (e > s && !sp.linkHref.isNullOrBlank()) {
+                        if (e > s) {
+                            val isLink = !sp.linkHref.isNullOrBlank()
                             addStyle(
-                                SpanStyle(color = LINK_NIGHT_BLUE, textDecoration = TextDecoration.Underline),
+                                SpanStyle(
+                                    fontStyle = if (sp.italic) FontStyle.Italic else null,
+                                    fontWeight = if (sp.bold) FontWeight.Bold else null,
+                                    fontFamily = if (sp.monospace) FontFamily.Monospace else sp.fontFamily?.let { fontRegistry.resolveFont(it, headingFont) },
+                                    fontSize = resolveSpanFontSize(sp.fontSizeScale, sp.isSuperscript || sp.isSubscript),
+                                    baselineShift = when {
+                                        sp.isSuperscript -> BaselineShift.Superscript
+                                        sp.isSubscript -> BaselineShift.Subscript
+                                        else -> null
+                                    },
+                                    fontFeatureSettings = if (sp.isSmallCaps) "smcp" else null,
+                                    color = when {
+                                        isLink -> LINK_NIGHT_BLUE
+                                        else -> ReaderPublisherColorAdapter.resolveTextColor(sp.textColorArgb, sp.darkTextColorArgb, canvasTextColor) ?: Color.Unspecified
+                                    },
+                                    textDecoration = if (isLink || sp.underline) TextDecoration.Underline else if (sp.strikethrough) TextDecoration.LineThrough else null
+                                ),
                                 start = s,
                                 end = e
                             )
-                            addStringAnnotation("EPUB_LINK", sp.linkHref!!, s, e)
+                            if (isLink) addStringAnnotation("EPUB_LINK", sp.linkHref!!, s, e)
                         }
                     }
                     val sq = activeSearchHighlightQuery?.trim().orEmpty()
@@ -595,12 +638,17 @@ fun ReaderChapterBlockItem(
             }
             Text(
                 text = headingAnnotated,
-                color = canvasTextColor,
-                fontSize = headingSize.sp,
-                lineHeight = (headingSize * 1.24f).sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = bodyFontFamily,
-                textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                style = TextStyle(
+                    color = headingColor,
+                    fontSize = headingSize.sp,
+                    lineHeight = (headingSize * 1.24f).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontStyle = if (block.isItalic) FontStyle.Italic else FontStyle.Normal,
+                    fontFamily = headingFont,
+                    letterSpacing = block.letterSpacingEm?.let { TextUnit(it, TextUnitType.Em) } ?: TextUnit.Unspecified,
+                    textAlign = headingAlign,
+                    lineBreak = LineBreak.Heading
+                ),
                 onTextLayout = { layout ->
                     headingLayout = layout
                     selectionRegistry?.register(
@@ -625,7 +673,21 @@ fun ReaderChapterBlockItem(
                             .padding(start = 8.dp)
                         else Modifier
                     )
-                    .padding(top = 18.dp, bottom = 10.dp)
+                    .padding(top = headingTopPad.dp, bottom = headingBottomPad.dp)
+                    .then(
+                        if (hasHeadingBottomBorder) Modifier
+                            .drawPublisherBorders(
+                                topDp = 0f,
+                                bottomDp = block.borderBottomWidthDp,
+                                leftDp = 0f,
+                                rightDp = 0f,
+                                borderStyle = "solid",
+                                borderColor = headingBorderColor,
+                                cornerRadiusDp = 0f
+                            )
+                            .padding(bottom = 8.dp)
+                        else Modifier
+                    )
                     .onGloballyPositioned { coords ->
                         headingRootPos = coords.positionInRoot()
                         headingLayout?.let { layout ->
@@ -742,19 +804,64 @@ fun ReaderChapterBlockItem(
             }
             val effectivePrefix = when {
                 effectiveBlock.listPrefix != null -> effectiveBlock.listPrefix
-                effectiveBlock.isCentered || effectiveBlock.isRightAligned || effectiveBlock.isFootnote || effectiveBlock.isBlockquote -> ""
                 else -> indentPrefix
             }
             val offsetShift = effectivePrefix.length
+            val usePrintFirstLineIndent = settings.paragraphIndent &&
+                effectiveBlock.listPrefix == null &&
+                !effectiveBlock.suppressIndent &&
+                !suppressAutoIndentAfter &&
+                !effectiveBlock.isCentered &&
+                !effectiveBlock.isRightAligned &&
+                !effectiveBlock.isFootnote &&
+                !effectiveBlock.isBlockquote &&
+                !effectiveBlock.preserveWhitespace &&
+                !effectiveBlock.isSceneDivider &&
+                !effectiveBlock.isDropCap
 
             // Combine exact + multi-paragraph projected block highlights + book-wide word highlights
             val resolvedHighlights = remember(effectiveBlock.text, blockHighlights, projectedBlockHighlights, bookWideHighlights) {
                 resolveBlockHighlightsForText(effectiveBlock.text, blockHighlights, projectedBlockHighlights, bookWideHighlights)
             }
 
+            val resolvedParaFont = remember(effectiveBlock.fontFamily, effectiveBlock.preserveWhitespace, fontRegistry, bodyFontFamily) {
+                when {
+                    effectiveBlock.preserveWhitespace -> FontFamily.Monospace
+                    else -> fontRegistry.resolveFont(effectiveBlock.fontFamily, bodyFontFamily)
+                }
+            }
+            val resolvedTextAlign = when {
+                effectiveBlock.isSceneDivider -> TextAlign.Center
+                effectiveBlock.explicitAlign == "center" || effectiveBlock.isCentered -> TextAlign.Center
+                effectiveBlock.explicitAlign == "right" || effectiveBlock.isRightAligned -> TextAlign.End
+                effectiveBlock.explicitAlign == "left" || effectiveBlock.preserveWhitespace -> TextAlign.Start
+                else -> textAlign
+            }
+            val effFontSize = when {
+                effectiveBlock.isFootnote -> (settings.fontSizeSp - 2.5f).coerceAtLeast(13f)
+                effectiveBlock.isSceneDivider -> (settings.fontSizeSp * 0.90f).coerceAtLeast(13f)
+                effectiveBlock.fontSizeScale != null -> (settings.fontSizeSp * effectiveBlock.fontSizeScale.coerceIn(0.75f, 1.55f))
+                else -> settings.fontSizeSp
+            }
+            val effLineHeightMul = effectiveBlock.lineHeightScale?.coerceIn(1.15f, 2.2f) ?: settings.lineHeightMultiplier
+            val effectiveTextColor = when {
+                effectiveBlock.isFootnote -> canvasTextColor.copy(alpha = 0.80f)
+                effectiveBlock.isSceneDivider -> (
+                    ReaderPublisherColorAdapter.resolveTextColor(
+                        effectiveBlock.defaultTextColorArgb, effectiveBlock.darkTextColorArgb, canvasTextColor
+                    ) ?: canvasTextColor.copy(alpha = 0.62f)
+                )
+                else -> ReaderPublisherColorAdapter.resolveTextColor(
+                    effectiveBlock.defaultTextColorArgb, effectiveBlock.darkTextColorArgb, canvasTextColor
+                ) ?: canvasTextColor
+            }
+
             val annotated = remember(
                 effectiveBlock,
                 effectivePrefix,
+                canvasTextColor,
+                fontRegistry,
+                resolvedParaFont,
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
@@ -763,6 +870,9 @@ fun ReaderChapterBlockItem(
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
                     indentPrefix = effectivePrefix,
+                    canvasTextColor = canvasTextColor,
+                    fontRegistry = fontRegistry,
+                    fallbackFont = resolvedParaFont,
                     searchHighlightQuery = activeSearchHighlightQuery,
                     searchCaseSensitive = activeSearchCaseSensitive,
                     searchWholeWord = activeSearchWholeWord,
@@ -770,27 +880,24 @@ fun ReaderChapterBlockItem(
                 )
             }
 
-            val effFontSize = if (effectiveBlock.isFootnote) {
-                (settings.fontSizeSp - 2.5f).coerceAtLeast(13f)
-            } else {
-                settings.fontSizeSp
-            }
-            val effectiveTextColor = when {
-                effectiveBlock.isFootnote -> canvasTextColor.copy(alpha = 0.80f)
-                effectiveBlock.defaultTextColorArgb != null -> adaptCssColorForCanvas(effectiveBlock.defaultTextColorArgb!!, canvasTextColor)
-                else -> canvasTextColor
+            val effLetterSpacing = when {
+                effectiveBlock.letterSpacingEm != null -> TextUnit(effectiveBlock.letterSpacingEm, TextUnitType.Em)
+                effectiveBlock.isSceneDivider -> TextUnit(0.30f, TextUnitType.Em)
+                else -> TextUnit.Unspecified
             }
             val paragraphStyle = TextStyle(
                 color = effectiveTextColor,
                 fontSize = effFontSize.sp,
-                lineHeight = (effFontSize * settings.lineHeightMultiplier).sp,
-                fontFamily = bodyFontFamily,
-                fontStyle = if (effectiveBlock.isBlockquote) FontStyle.Italic else baseFontStyle,
-                textAlign = when {
-                    effectiveBlock.isCentered -> TextAlign.Center
-                    effectiveBlock.isRightAligned -> TextAlign.End
-                    else -> textAlign
-                }
+                lineHeight = (effFontSize * effLineHeightMul).sp,
+                fontFamily = resolvedParaFont,
+                fontWeight = if (effectiveBlock.isBold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (effectiveBlock.isBlockquote || effectiveBlock.isItalic) FontStyle.Italic else baseFontStyle,
+                fontFeatureSettings = if (effectiveBlock.isSmallCaps) "smcp" else null,
+                letterSpacing = effLetterSpacing,
+                textAlign = resolvedTextAlign,
+                textIndent = if (usePrintFirstLineIndent) TextIndent(firstLine = (effFontSize * 1.55f).sp) else TextIndent.None,
+                lineBreak = if (effectiveBlock.preserveWhitespace) LineBreak.Simple else LineBreak.Paragraph,
+                hyphens = if (resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace) Hyphens.Auto else Hyphens.None
             )
 
             var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -807,8 +914,39 @@ fun ReaderChapterBlockItem(
                 onDispose { selectionRegistry?.unregister(blockIndex) }
             }
 
+            val paraTopPad = when {
+                effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
+                else -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 28f)
+            }
+            val paraBottomPad = when {
+                effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
+                else -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f)
+            }
+            val paraStartPad = emToClampedDp(effectiveBlock.marginStartEm, settings.fontSizeSp, 36f) + (effectiveBlock.indentLevel * 12f)
+            val paraEndPad = emToClampedDp(effectiveBlock.marginEndEm, settings.fontSizeSp, 36f)
+            val hasParaBoxDecor = (effectiveBlock.backgroundColorArgb != null || effectiveBlock.darkBackgroundColorArgb != null ||
+                effectiveBlock.borderLeftWidthDp > 0.05f || effectiveBlock.borderTopWidthDp > 0.05f || effectiveBlock.borderBottomWidthDp > 0.05f)
+            val paraBoxBg = if (hasParaBoxDecor) {
+                ReaderPublisherColorAdapter.resolveSurfaceColor(
+                    effectiveBlock.backgroundColorArgb, effectiveBlock.darkBackgroundColorArgb, canvasTextColor
+                )
+            } else Color.Transparent
+            val paraBoxBorderColor = if (hasParaBoxDecor) {
+                ReaderPublisherColorAdapter.resolveBorderColor(
+                    effectiveBlock.borderLeftColorArgb ?: effectiveBlock.borderColorArgb,
+                    effectiveBlock.darkBorderColorArgb,
+                    canvasTextColor
+                )
+            } else Color.Transparent
+
             val blockModifier = Modifier
                 .fillMaxWidth()
+                .padding(
+                    top = paraTopPad.dp,
+                    bottom = paraBottomPad.dp,
+                    start = paraStartPad.dp,
+                    end = paraEndPad.dp
+                )
                 .then(
                     if (isJumpFlashTarget) Modifier
                         .background(SEARCH_MATCH_GOLD.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
@@ -824,11 +962,29 @@ fun ReaderChapterBlockItem(
                             .padding(top = 4.dp, bottom = 4.dp)
                             .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
+                        effectiveBlock.preserveWhitespace -> Modifier
+                            .padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                        hasParaBoxDecor && settings.enableHtmlBoxStyling -> Modifier
+                            .clip(RoundedCornerShape(effectiveBlock.borderRadiusDp.coerceAtLeast(0f).dp))
+                            .background(paraBoxBg)
+                            .drawPublisherBorders(
+                                topDp = effectiveBlock.borderTopWidthDp,
+                                bottomDp = effectiveBlock.borderBottomWidthDp,
+                                leftDp = effectiveBlock.borderLeftWidthDp,
+                                rightDp = 0f,
+                                borderStyle = "solid",
+                                borderColor = paraBoxBorderColor,
+                                cornerRadiusDp = effectiveBlock.borderRadiusDp
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                         effectiveBlock.isBlockquote -> Modifier
                             .padding(vertical = 4.dp)
                             .drawBehind {
                                 drawRect(
-                                    color = Color.White.copy(alpha = 0.35f),
+                                    color = canvasTextColor.copy(alpha = 0.35f),
                                     topLeft = Offset.Zero,
                                     size = Size(3.dp.toPx(), size.height)
                                 )
@@ -1080,6 +1236,7 @@ fun ReaderChapterBlockItem(
                 settings = settings,
                 canvasTextColor = canvasTextColor,
                 bodyFontFamily = bodyFontFamily,
+                fontRegistry = fontRegistry,
                 compiledReplaceRules = compiledReplaceRules,
                 blockHighlights = blockHighlights,
                 bookWideHighlights = bookWideHighlights,
@@ -1110,38 +1267,16 @@ fun ReaderChapterBlockItem(
         }
 
         is EpubBlock.Table -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .border(1.dp, Color.White.copy(alpha = 0.35f))
-            ) {
-                block.rows.forEachIndexed { rIdx, rowCells ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (rIdx == 0) Color.White.copy(alpha = 0.08f) else Color.Transparent)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowCells.forEach { cell ->
-                            Text(
-                                text = cell,
-                                color = canvasTextColor,
-                                fontSize = (settings.fontSizeSp - 2f).coerceAtLeast(12f).sp,
-                                fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    if (rIdx < block.rows.lastIndex) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
-                    }
-                }
-            }
+            ReaderRichTableBlock(
+                block = block,
+                settings = settings,
+                canvasTextColor = canvasTextColor,
+                fontRegistry = fontRegistry
+            )
         }
 
         is EpubBlock.Illustration -> {
+            val cleanCaption = remember(block.caption) { sanitizeIllustrationCaption(block.caption) }
             if (block.isIcon) {
                 Box(
                     modifier = Modifier
@@ -1167,33 +1302,53 @@ fun ReaderChapterBlockItem(
                 } else {
                     Modifier
                 }
-                AsyncImage(
-                    model = File(block.filePath),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
                             top = if (compactPrevImage) 0.dp else 8.dp,
                             bottom = if (compactNextImage) 0.dp else 8.dp
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AsyncImage(
+                        model = File(block.filePath),
+                        contentDescription = cleanCaption,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 560.dp)
+                            .then(aspectModifier)
+                            .clip(RoundedCornerShape(if (compactPrevImage || compactNextImage) 0.dp else 4.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (selectionProvider() != null) onClearSelection() else onToggleOverlayOrStopScroll()
+                                },
+                                onLongClick = { onOpenIllustration(block.filePath) }
+                            )
+                    )
+                    if (cleanCaption != null) {
+                        Text(
+                            text = cleanCaption,
+                            color = canvasTextColor.copy(alpha = 0.72f),
+                            fontSize = (settings.fontSizeSp - 2.5f).coerceAtLeast(12f).sp,
+                            lineHeight = ((settings.fontSizeSp - 2.5f).coerceAtLeast(12f) * 1.35f).sp,
+                            fontStyle = FontStyle.Italic,
+                            fontFamily = fontRegistry.primaryBodyFont,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, start = 12.dp, end = 12.dp)
                         )
-                        .heightIn(max = 560.dp)
-                        .then(aspectModifier)
-                        .clip(RoundedCornerShape(if (compactPrevImage || compactNextImage) 0.dp else 4.dp))
-                        .combinedClickable(
-                            onClick = {
-                                if (selectionProvider() != null) onClearSelection() else onToggleOverlayOrStopScroll()
-                            },
-                            onLongClick = { onOpenIllustration(block.filePath) }
-                        )
-                )
+                    }
+                }
             }
         }
 
         is EpubBlock.Divider -> {
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.22f),
-                modifier = Modifier.padding(vertical = 14.dp, horizontal = 36.dp)
+            ReaderPublisherDivider(
+                block = block,
+                canvasTextColor = canvasTextColor
             )
         }
     }
@@ -1777,15 +1932,34 @@ private fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {
 private fun buildParagraphAnnotatedString(
     block: EpubBlock.Paragraph,
     indentPrefix: String,
+    canvasTextColor: Color = Color.White,
+    fontRegistry: ReaderFontRegistry = ReaderFontRegistry.DEFAULT,
+    fallbackFont: FontFamily = FontFamily.Serif,
     searchHighlightQuery: String? = null,
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
     searchPrimaryRange: IntRange? = null
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
-    val fullText = indentPrefix + block.text
+    val transformedBody = applyLengthSafeTextTransform(block.text, block.textTransform)
+    val fullText = indentPrefix + transformedBody
     return buildAnnotatedString {
         append(fullText)
+        if (block.isDropCap && transformedBody.isNotEmpty()) {
+            val firstLetterIdx = transformedBody.indexOfFirst { it.isLetterOrDigit() }
+            if (firstLetterIdx in 0..2) {
+                val dcStart = offsetShift + firstLetterIdx
+                val dcEnd = (dcStart + 1).coerceAtMost(fullText.length)
+                addStyle(
+                    SpanStyle(
+                        fontSize = TextUnit(2.15f, TextUnitType.Em),
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = dcStart,
+                    end = dcEnd
+                )
+            }
+        }
         block.spans.forEach { sp ->
             val s = (sp.start + offsetShift).coerceIn(0, fullText.length)
             val e = (sp.end + offsetShift).coerceIn(s, fullText.length)
@@ -1798,28 +1972,35 @@ private fun buildParagraphAnnotatedString(
                     sp.strikethrough -> TextDecoration.LineThrough
                     else -> null
                 }
-                val effectiveScale = when {
-                    sp.isSuperscript || sp.isSubscript -> sp.fontSizeScale ?: 0.78f
-                    else -> sp.fontSizeScale
+                val resolvedColor = when {
+                    isLink -> LINK_NIGHT_BLUE
+                    else -> ReaderPublisherColorAdapter.resolveTextColor(sp.textColorArgb, sp.darkTextColorArgb, canvasTextColor)
+                        ?: Color.Unspecified
+                }
+                val resolvedBg = sp.backgroundColorArgb?.let {
+                    ReaderPublisherColorAdapter.resolveSurfaceColor(it, null, canvasTextColor)
+                } ?: Color.Unspecified
+                val resolvedSpanFont = when {
+                    sp.monospace -> FontFamily.Monospace
+                    !sp.fontFamily.isNullOrBlank() -> fontRegistry.resolveFont(sp.fontFamily, fallbackFont)
+                    else -> null
                 }
                 addStyle(
                     SpanStyle(
                         fontStyle = if (sp.italic) FontStyle.Italic else null,
                         fontWeight = if (sp.bold) FontWeight.Bold else null,
                         textDecoration = textDec,
-                        fontFamily = if (sp.monospace) FontFamily.Monospace else null,
-                        fontSize = if (effectiveScale != null) TextUnit(effectiveScale, TextUnitType.Em) else TextUnit.Unspecified,
+                        fontFamily = resolvedSpanFont,
+                        fontSize = resolveSpanFontSize(sp.fontSizeScale, sp.isSuperscript || sp.isSubscript),
+                        letterSpacing = sp.letterSpacingEm?.let { TextUnit(it, TextUnitType.Em) } ?: TextUnit.Unspecified,
                         baselineShift = when {
                             sp.isSuperscript -> BaselineShift.Superscript
                             sp.isSubscript -> BaselineShift.Subscript
                             else -> null
                         },
                         fontFeatureSettings = if (sp.isSmallCaps) "smcp" else null,
-                        color = when {
-                            isLink -> LINK_NIGHT_BLUE
-                            sp.textColorArgb != null -> Color(sp.textColorArgb)
-                            else -> Color.Unspecified
-                        }
+                        color = resolvedColor,
+                        background = resolvedBg
                     ),
                     start = s,
                     end = e
@@ -1874,6 +2055,7 @@ private fun ReaderStyledBoxBlock(
     settings: ReaderThemeSettings,
     canvasTextColor: Color,
     bodyFontFamily: FontFamily,
+    fontRegistry: ReaderFontRegistry = ReaderFontRegistry.DEFAULT,
     compiledReplaceRules: List<CompiledReplaceRule>,
     blockHighlights: List<ReaderHighlightEntity>,
     bookWideHighlights: List<ReaderHighlightEntity>,
@@ -2063,20 +2245,26 @@ private fun ReaderStyledBoxBlock(
         }
     }
 
-    val textIsLight = (0.299f * canvasTextColor.red + 0.587f * canvasTextColor.green + 0.114f * canvasTextColor.blue) > 0.5f
-    val boxBgColor = block.backgroundColorArgb?.let { raw ->
-        val c = Color(raw)
-        val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
-        if (textIsLight && lum > 0.65f) Color.White.copy(alpha = 0.06f)
-        else if (!textIsLight && lum < 0.25f) Color.Black.copy(alpha = 0.06f)
-        else c.copy(alpha = c.alpha.coerceAtMost(0.24f))
-    } ?: Color.Transparent
-    val boxBorderColor = block.borderColorArgb?.let { raw ->
-        adaptCssColorForCanvas(raw, canvasTextColor).copy(alpha = 0.68f)
-    } ?: SCENARIO_BORDER_GRAY
-    val boxBaseTextColor = block.textColorArgb?.let { raw ->
-        adaptCssColorForCanvas(raw, canvasTextColor)
-    } ?: canvasTextColor
+    val boxBgColor = ReaderPublisherColorAdapter.resolveSurfaceColor(
+        block.backgroundColorArgb, block.darkBackgroundColorArgb, canvasTextColor
+    )
+    val boxBorderColor = ReaderPublisherColorAdapter.resolveBorderColor(
+        block.borderColorArgb, block.darkBorderColorArgb, canvasTextColor, fallback = SCENARIO_BORDER_GRAY
+    )
+    val boxBaseTextColor = ReaderPublisherColorAdapter.resolveTextColor(
+        block.textColorArgb, block.darkTextColorArgb, canvasTextColor
+    ) ?: canvasTextColor
+    val boxFontFamily = remember(block.fontFamily, block.isLeftBorderOnly, settings.enableHtmlBoxStyling, fontRegistry, bodyFontFamily) {
+        when {
+            !block.fontFamily.isNullOrBlank() -> fontRegistry.resolveFont(block.fontFamily, bodyFontFamily)
+            settings.enableHtmlBoxStyling && !block.isLeftBorderOnly -> bodyFontFamily
+            else -> bodyFontFamily
+        }
+    }
+    val boxFontSizeSp = block.fontSizeScale?.let { (settings.fontSizeSp * it.coerceIn(0.8f, 1.3f)) } ?: settings.fontSizeSp
+    val boxTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 24f).takeIf { it > 0f } ?: if (block.isLeftBorderOnly) 8f else 10f
+    val boxBotPad = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 24f).takeIf { it > 0f } ?: if (block.isLeftBorderOnly) 8f else 10f
+    val boxCorner = block.borderRadiusDp.coerceIn(0f, 14f)
 
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var textRootPos by remember { mutableStateOf(Offset.Zero) }
@@ -2115,21 +2303,32 @@ private fun ReaderStyledBoxBlock(
             when {
                 !settings.enableHtmlBoxStyling -> Modifier.padding(vertical = 4.dp)
                 block.isLeftBorderOnly -> Modifier
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .padding(start = 4.dp, end = 4.dp, top = boxTopPad.dp, bottom = boxBotPad.dp)
+                    .clip(RoundedCornerShape(boxCorner.dp))
                     .background(boxBgColor)
-                    .drawBehind {
-                        drawRect(
-                            color = boxBorderColor,
-                            topLeft = Offset.Zero,
-                            size = Size(3.dp.toPx(), size.height)
-                        )
-                    }
-                    .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                    .drawPublisherBorders(
+                        topDp = block.borderTopDp,
+                        bottomDp = block.borderBottomDp,
+                        leftDp = block.borderLeftDp.coerceAtLeast(3f),
+                        rightDp = block.borderRightDp,
+                        borderStyle = block.borderStyle,
+                        borderColor = boxBorderColor,
+                        cornerRadiusDp = boxCorner
+                    )
+                    .padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
                 else -> Modifier
-                    .padding(horizontal = 4.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .padding(start = 4.dp, end = 4.dp, top = boxTopPad.dp, bottom = boxBotPad.dp)
+                    .clip(RoundedCornerShape(boxCorner.dp))
                     .background(boxBgColor)
-                    .border(1.dp, boxBorderColor, RoundedCornerShape(4.dp))
+                    .drawPublisherBorders(
+                        topDp = block.borderTopDp,
+                        bottomDp = block.borderBottomDp,
+                        leftDp = block.borderLeftDp,
+                        rightDp = block.borderRightDp,
+                        borderStyle = block.borderStyle,
+                        borderColor = boxBorderColor,
+                        cornerRadiusDp = boxCorner
+                    )
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             }
         )
@@ -2139,10 +2338,12 @@ private fun ReaderStyledBoxBlock(
             text = annotated,
             style = TextStyle(
                 color = boxBaseTextColor,
-                fontSize = settings.fontSizeSp.sp,
-                lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                fontFamily = if (settings.enableHtmlBoxStyling && !block.isLeftBorderOnly) FontFamily.Serif else bodyFontFamily,
-                textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start
+                fontSize = boxFontSizeSp.sp,
+                lineHeight = (boxFontSizeSp * settings.lineHeightMultiplier).sp,
+                fontFamily = boxFontFamily,
+                fontStyle = if (block.isItalic) FontStyle.Italic else FontStyle.Normal,
+                textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                lineBreak = LineBreak.Paragraph
             ),
             onTextLayout = { layout ->
                 textLayoutResult = layout

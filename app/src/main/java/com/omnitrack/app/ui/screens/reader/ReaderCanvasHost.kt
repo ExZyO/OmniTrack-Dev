@@ -111,6 +111,7 @@ fun ReaderCanvasHost(
     canvasTextColor: Color,
     effectiveCanvasBg: Color,
     bodyFontFamily: FontFamily,
+    fontRegistry: ReaderFontRegistry = ReaderFontRegistry.DEFAULT,
     compiledReplaceRules: List<CompiledReplaceRule>,
     chapterHighlightIndex: ChapterHighlightIndex,
     bookWideHighlights: List<ReaderHighlightEntity>,
@@ -176,7 +177,9 @@ fun ReaderCanvasHost(
     val blocks = activeChapter.blocks
     val textAlign = if (liveReaderSettings.textJustified) TextAlign.Justify else TextAlign.Start
     val baseFontStyle = if (liveReaderSettings.italicBody) FontStyle.Italic else FontStyle.Normal
-    val indentPrefix = if (liveReaderSettings.paragraphIndent) "\u2003\u2003" else ""
+    // Real print first-line indentation is applied via Compose ParagraphStyle(textIndent)
+    // inside ReaderChapterBlockItem (respecting CSS text-indent: 0 without synthetic em-spaces).
+    val indentPrefix = ""
 
     val latestSettings by rememberUpdatedState(liveReaderSettings)
     val latestSession by rememberUpdatedState(activeSession)
@@ -575,9 +578,13 @@ fun ReaderCanvasHost(
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 itemsIndexed(blocks, key = { idx, _ -> "${activeChapter.chapterIndex}_$idx" }) { idx, block ->
+                    val prevBlock = if (idx > 0) blocks[idx - 1] else null
+                    val nextBlock = if (idx < blocks.lastIndex) blocks[idx + 1] else null
                     val isImg = block is EpubBlock.Illustration
-                    val prevIsImg = idx > 0 && blocks[idx - 1] is EpubBlock.Illustration
-                    val nextIsImg = idx < blocks.lastIndex && blocks[idx + 1] is EpubBlock.Illustration
+                    val prevIsImg = prevBlock is EpubBlock.Illustration
+                    val nextIsImg = nextBlock is EpubBlock.Illustration
+                    val suppressAutoIndentAfter = prevBlock is EpubBlock.Heading || prevBlock is EpubBlock.Divider ||
+                        (prevBlock is EpubBlock.Paragraph && prevBlock.isSceneDivider)
                     val gapAfter = if (isImg && nextIsImg) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
                     val blockHls = chapterHighlightIndex.blockHighlightsByBlock[idx].orEmpty()
                     val projectedHls = chapterHighlightIndex.projectedByBlock[idx]
@@ -588,6 +595,8 @@ fun ReaderCanvasHost(
                             settings = liveReaderSettings,
                             canvasTextColor = canvasTextColor,
                             bodyFontFamily = bodyFontFamily,
+                            fontRegistry = fontRegistry,
+                            suppressAutoIndentAfter = suppressAutoIndentAfter,
                             baseFontStyle = baseFontStyle,
                             textAlign = textAlign,
                             indentPrefix = indentPrefix,

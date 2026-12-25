@@ -38,9 +38,23 @@ data class EpubTextSpan(
     val isSubscript: Boolean = false,
     val isSmallCaps: Boolean = false,
     val textColorArgb: Int? = null,
+    val darkTextColorArgb: Int? = null,
+    val backgroundColorArgb: Int? = null,
     val fontSizeScale: Float? = null,
+    val letterSpacingEm: Float? = null,
+    val textTransform: String? = null,
     val fontFamily: String? = null,
     val linkHref: String? = null
+)
+
+data class EpubTableCell(
+    val text: String,
+    val spans: List<EpubTextSpan> = emptyList(),
+    val isHeader: Boolean = false,
+    val textAlign: String? = null,
+    val colSpan: Int = 1,
+    val backgroundColorArgb: Int? = null,
+    val textColorArgb: Int? = null
 )
 
 sealed interface EpubBlock {
@@ -52,7 +66,19 @@ sealed interface EpubBlock {
         val text: String,
         val fontFamily: String? = null,
         val isCentered: Boolean = false,
-        val spans: List<EpubTextSpan> = emptyList()
+        val spans: List<EpubTextSpan> = emptyList(),
+        val textAlign: String? = null,
+        val fontSizeScale: Float? = null,
+        val letterSpacingEm: Float? = null,
+        val textTransform: String? = null,
+        val isItalic: Boolean = false,
+        val textColorArgb: Int? = null,
+        val darkTextColorArgb: Int? = null,
+        val marginTopEm: Float? = null,
+        val marginBottomEm: Float? = null,
+        val borderBottomWidthDp: Float = 0f,
+        val borderBottomColorArgb: Int? = null,
+        val darkBorderColorArgb: Int? = null
     ) : EpubBlock
 
     data class Paragraph(
@@ -67,7 +93,33 @@ sealed interface EpubBlock {
         val isBlockquote: Boolean = false,
         val listPrefix: String? = null,
         val defaultTextColorArgb: Int? = null,
-        val indentLevel: Int = 0
+        val darkTextColorArgb: Int? = null,
+        val indentLevel: Int = 0,
+        val explicitAlign: String? = null, // "left", "center", "right", "justify" when set by publisher CSS
+        val suppressIndent: Boolean = false,
+        val marginTopEm: Float? = null,
+        val marginBottomEm: Float? = null,
+        val marginStartEm: Float? = null,
+        val marginEndEm: Float? = null,
+        val fontSizeScale: Float? = null,
+        val letterSpacingEm: Float? = null,
+        val lineHeightScale: Float? = null,
+        val isBold: Boolean = false,
+        val isItalic: Boolean = false,
+        val isSmallCaps: Boolean = false,
+        val textTransform: String? = null,
+        val preserveWhitespace: Boolean = false,
+        val isDropCap: Boolean = false,
+        val isSceneDivider: Boolean = false,
+        val backgroundColorArgb: Int? = null,
+        val darkBackgroundColorArgb: Int? = null,
+        val borderLeftWidthDp: Float = 0f,
+        val borderLeftColorArgb: Int? = null,
+        val borderTopWidthDp: Float = 0f,
+        val borderBottomWidthDp: Float = 0f,
+        val borderColorArgb: Int? = null,
+        val darkBorderColorArgb: Int? = null,
+        val borderRadiusDp: Float = 0f
     ) : EpubBlock
 
     data class Illustration(
@@ -86,9 +138,23 @@ sealed interface EpubBlock {
         val lines: List<Paragraph>,
         val isCentered: Boolean = false,
         val backgroundColorArgb: Int? = null,
+        val darkBackgroundColorArgb: Int? = null,
         val borderColorArgb: Int? = null,
+        val darkBorderColorArgb: Int? = null,
         val textColorArgb: Int? = null,
-        val isLeftBorderOnly: Boolean = false
+        val darkTextColorArgb: Int? = null,
+        val isLeftBorderOnly: Boolean = false,
+        val borderTopDp: Float = 1f,
+        val borderBottomDp: Float = 1f,
+        val borderLeftDp: Float = 1f,
+        val borderRightDp: Float = 1f,
+        val borderStyle: String = "solid", // solid, dashed, dotted, double
+        val borderRadiusDp: Float = 4f,
+        val fontFamily: String? = null,
+        val isItalic: Boolean = false,
+        val fontSizeScale: Float? = null,
+        val marginTopEm: Float? = null,
+        val marginBottomEm: Float? = null
     ) : EpubBlock {
         fun combinedPlainText(compiledReplaceRules: List<CompiledReplaceRule> = emptyList()): String {
             val sb = StringBuilder()
@@ -107,11 +173,17 @@ sealed interface EpubBlock {
 
     data class Table(
         override val chapterIndex: Int,
-        val rows: List<List<String>>
+        val rows: List<List<String>>,
+        val caption: String? = null,
+        val headerRowCount: Int = 0,
+        val richRows: List<List<EpubTableCell>> = emptyList()
     ) : EpubBlock
 
     data class Divider(
-        override val chapterIndex: Int
+        override val chapterIndex: Int,
+        val widthFraction: Float = 0.65f,
+        val borderStyle: String = "solid",
+        val colorArgb: Int? = null
     ) : EpubBlock
 }
 
