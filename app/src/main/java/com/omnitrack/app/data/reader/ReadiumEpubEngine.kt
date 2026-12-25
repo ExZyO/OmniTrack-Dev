@@ -2,6 +2,7 @@ package com.omnitrack.app.data.reader
 
 import android.content.Context
 import android.net.Uri
+import com.omnitrack.app.util.AppLogger
 import java.io.File
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
@@ -115,11 +116,16 @@ internal object ReadiumEpubEngine {
      * Balanced CSS, image-tap script). Non-XHTML resources pass through
      * untouched. A null config keeps the original untransformed behaviour.
      */
+    @Volatile
+    var lastOpenError: String? = null
+        private set
+
     suspend fun openPublication(
         context: Context,
         localEpubFile: File,
         transformConfig: ReadiumTransformConfig?
     ): Publication? {
+        lastOpenError = null
         return runCatching {
             val appContext = context.applicationContext
             val client = httpClient()
@@ -134,11 +140,17 @@ internal object ReadiumEpubEngine {
                 pdfFactory = null
             )
             val opener = PublicationOpener(publicationParser = parser)
-            val asset = assetRetriever.retrieve(localEpubFile).getOrNull() ?: return null
+            val assetTry = assetRetriever.retrieve(localEpubFile)
+            val asset = assetTry.getOrNull() ?: run {
+                val err = (assetTry as? Try.Failure)?.value?.message ?: assetTry.toString()
+                lastOpenError = "Asset retrieval failed: $err"
+                AppLogger.e("ReadiumEngine", "retrieve failed for ${localEpubFile.name}: $err")
+                return null
+            }
             // Upstream bug #853: pass onCreatePublication to open(), not the
             // PublicationOpener constructor — the constructor callback may
             // never fire (or be shadowed), silently dropping the transform.
-            opener.open(
+            val openTry = opener.open(
                 asset,
                 allowUserInteraction = false,
                 onCreatePublication = {
@@ -154,11 +166,18 @@ internal object ReadiumEpubEngine {
                         )
                     }
                 }
-            ).getOrNull()
+            )
+            openTry.getOrNull()
                 ?: run {
+                    val err = (openTry as? Try.Failure)?.value?.message ?: openTry.toString()
+                    lastOpenError = "EPUB open failed: $err"
+                    AppLogger.e("ReadiumEngine", "open failed for ${localEpubFile.name}: $err")
                     asset.close()
                     null
                 }
+        }.onFailure { t ->
+            lastOpenError = t.message ?: t.javaClass.simpleName
+            AppLogger.e("ReadiumEngine", "exception opening ${localEpubFile.name}: ${t.message}", t)
         }.getOrNull()
     }
 

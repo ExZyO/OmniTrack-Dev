@@ -104,6 +104,7 @@ fun OmniReaderOverlaysHost(
     onRecordCurrentPositionInHistory: () -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: ((EpubTocNode) -> Unit)? = null,
+    onJumpToIllustration: ((EpubIllustration) -> Unit)? = null,
     onJumpToAnnotationAndRepair: (chapterIdx: Int, blockIdx: Int, matchText: String, onRepair: suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
     onJumpToSearchMatchWithContext: (match: ReaderSearchMatch, allMatches: List<ReaderSearchMatch>, query: String, caseSensitive: Boolean, wholeWord: Boolean) -> Unit,
     onJumpToSearchHitTable: ((hitIndex: Int, table: SearchHitTable, query: String, caseSensitive: Boolean, wholeWord: Boolean, totalChapters: Int, titles: List<String>) -> Unit)? = null,
@@ -485,6 +486,7 @@ fun OmniReaderOverlaysHost(
                 onRecordCurrentPositionInHistory()
                 onNavigateToChapter(chIdx, 0, 0, false)
             },
+            onJumpToIllustration = onJumpToIllustration,
             onEnsureIllustrationFile = { illus -> activeSession.ensureIllustrationFile(illus) },
             onDismiss = { onNavOverlayInitialTabChange(null) }
         )

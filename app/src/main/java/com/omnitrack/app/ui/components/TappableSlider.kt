@@ -58,6 +58,7 @@ fun TappableSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     onValueChangeFinished: ((Float) -> Unit)? = null,
+    onDragStateChange: ((Boolean) -> Unit)? = null,
     thumbColor: Color = Color.White,
     activeTrackColor: Color = Color.White,
     inactiveTrackColor: Color = Color.White.copy(alpha = 0.25f)
@@ -67,6 +68,7 @@ fun TappableSlider(
     val latestSteps by rememberUpdatedState(steps)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestOnDragStateChange by rememberUpdatedState(onDragStateChange)
 
     val density = LocalDensity.current
     val thumbPadPx = remember(density) { with(density) { 12.dp.toPx() } }
@@ -88,42 +90,47 @@ fun TappableSlider(
                     val startPos = down.position
                     var lockedHorizontal = false
                     var bailedVertical = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
-
-                        if (change.changedToUpIgnoreConsumed()) {
-                            if (!bailedVertical) {
-                                val finalVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
-                                latestOnValueChange(finalVal)
-                                val onDone = latestOnFinished
-                                if (onDone != null) onDone(finalVal)
-                                change.consume()
-                            }
-                            isDragging = false
-                            break
-                        }
-
-                        val dx = change.position.x - startPos.x
-                        val dy = change.position.y - startPos.y
-                        if (!lockedHorizontal) {
-                            if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f) {
-                                bailedVertical = true
-                                isDragging = false
+                            if (change.changedToUpIgnoreConsumed()) {
+                                if (!bailedVertical) {
+                                    val finalVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
+                                    latestOnValueChange(finalVal)
+                                    val onDone = latestOnFinished
+                                    if (onDone != null) onDone(finalVal)
+                                    change.consume()
+                                }
                                 break
                             }
-                            if (abs(dx) > touchSlop * 0.4f) {
-                                lockedHorizontal = true
-                                isDragging = true
+
+                            val dx = change.position.x - startPos.x
+                            val dy = change.position.y - startPos.y
+                            if (!lockedHorizontal) {
+                                if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f) {
+                                    bailedVertical = true
+                                    break
+                                }
+                                if (abs(dx) > touchSlop * 0.4f) {
+                                    lockedHorizontal = true
+                                    isDragging = true
+                                    latestOnDragStateChange?.invoke(true)
+                                }
+                            }
+                            if (lockedHorizontal) {
+                                change.consume()
+                                val nextVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
+                                latestOnValueChange(nextVal)
                             }
                         }
-                        if (lockedHorizontal) {
-                            change.consume()
-                            val nextVal = mapSliderXToValue(change.position.x, size.width.toFloat(), thumbPadPx, latestRange, latestSteps)
-                            latestOnValueChange(nextVal)
+                    } finally {
+                        if (isDragging) {
+                            isDragging = false
+                            latestOnDragStateChange?.invoke(false)
                         }
                     }
                 }

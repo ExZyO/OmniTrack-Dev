@@ -531,6 +531,8 @@ fun OmniReaderScreen(
         ttsState = ttsState,
         ttsController = ttsController,
         isTtsScreenLocked = isTtsScreenLocked,
+        isAutoScrolling = isAutoScrolling,
+        onStopAutoScroll = { isAutoScrolling = false },
         onShowTtsControlsChange = { showTtsControls = it },
         onIsTtsScreenLockedChange = { isTtsScreenLocked = it }
     )

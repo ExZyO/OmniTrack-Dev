@@ -237,11 +237,8 @@ fun ReaderBookInfoScreen(
                 // Reading Progress & Estimates (Frameless rows)
                 item {
                     InfoSectionHeader("READING PROGRESS & ESTIMATES")
-                    val formattedChapterPos = when {
-                        currentChapterTitle.isBlank() -> "Chapter ${currentChapterIndex + 1}"
-                        currentChapterTitle.trimStart().startsWith("Ch.", ignoreCase = true) ||
-                            currentChapterTitle.trimStart().startsWith("Chapter ", ignoreCase = true) -> currentChapterTitle.trim()
-                        else -> "Ch. ${currentChapterIndex + 1}: ${currentChapterTitle.trim()}"
+                    val formattedChapterPos = currentChapterTitle.trim().ifBlank {
+                        "Chapter ${currentChapterIndex + 1}"
                     }
                     InfoPlainRow(
                         "Current Position",

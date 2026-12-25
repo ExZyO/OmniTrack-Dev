@@ -27,7 +27,9 @@ data class ReadiumTransformConfig(
     // SERIF / SANS / MONOSPACE override only; null keeps publisher fonts.
     val fontFamilyOverride: String? = null,
     // Cinematic backdrop: html/body must not paint an opaque page.
-    val transparentBackground: Boolean = false
+    val transparentBackground: Boolean = false,
+    // Active text selection highlight color (matches Normal reader).
+    val selectionColorArgb: Int = 0xFFA65C9C.toInt()
 )
 
 object ReadiumXhtmlTransformer {
@@ -436,6 +438,10 @@ object ReadiumXhtmlTransformer {
         // Image long-press viewer must not trigger selection/callout.
         css.append("body img,body svg{-webkit-touch-callout:none !important;")
             .append("-webkit-user-select:none !important;user-select:none !important;}")
+        // Style active text selection with the user's chosen highlight color instead of pale unreadable blue.
+        css.append("::selection{background-color:")
+            .append(ReadiumParityLogic.cssColorRgba(config.selectionColorArgb, 0.56))
+            .append(" !important;color:#FFFFFF !important;}")
         if (config.transparentBackground) {
             val text = config.textColorHex.takeIf { HEX_COLOR.matches(it) } ?: "#E8E8E8"
             css.append(":root,html,body{--RS__backgroundColor:transparent !important;")

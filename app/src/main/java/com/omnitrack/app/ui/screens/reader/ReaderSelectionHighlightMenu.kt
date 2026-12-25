@@ -108,6 +108,7 @@ data class ActiveInPlaceSelection(
     val colorArgb: Int = PRESET_HIGHLIGHT_COLORS.first(),
     val existingHighlight: ReaderHighlightEntity? = null,
     val anchorOffset: Offset? = null,
+    val anchorBottomY: Float? = null,
     val endBlockIndex: Int = blockIndex,
     val endBlockOffset: Int = endOffset,
     val multiParagraphText: String? = null,
@@ -267,11 +268,14 @@ fun ReaderSelectionToolbar(
         val marginBottomPx = with(density) { 56.dp.toPx() }
         val gapPx = with(density) { 14.dp.toPx() }
         val anchorY = selection.anchorOffset?.y ?: (screenHeightPx * 0.42f)
+        val anchorBottom = selection.anchorBottomY?.takeIf { it >= anchorY }
+            ?: (anchorY + with(density) { 44.dp.toPx() })
+        val maxY = (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx)
         val placeAbove = anchorY - toolbarHeightPx - gapPx >= marginTopPx
         val yPx = if (placeAbove) {
-            (anchorY - toolbarHeightPx - gapPx).coerceIn(marginTopPx, (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx))
+            (anchorY - toolbarHeightPx - gapPx).coerceIn(marginTopPx, maxY)
         } else {
-            (anchorY + with(density) { 44.dp.toPx() }).coerceIn(marginTopPx, (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx))
+            (anchorBottom + gapPx).coerceIn(marginTopPx, maxY)
         }
 
         Column(
@@ -920,35 +924,7 @@ fun ReaderNotePopupCard(
     var cardBoundsY by remember { mutableStateOf(0f..0f) }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                val slop = viewConfiguration.touchSlop
-                awaitPointerEventScope {
-                    while (true) {
-                        val down = awaitPointerEvent(PointerEventPass.Initial)
-                        val firstDown = down.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
-                        val startPos = firstDown.position
-                        val insideCard = startPos.y in cardBoundsY
-                        if (insideCard) continue
-                        var dragged = false
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val ch = ev.changes.firstOrNull { it.id == firstDown.id } ?: break
-                            if ((ch.position - startPos).getDistance() > slop) {
-                                dragged = true
-                                // Dismiss immediately on scroll without consuming the scroll gesture!
-                                onDismiss()
-                                break
-                            }
-                            if (!ch.pressed) {
-                                if (!dragged) onDismiss()
-                                break
-                            }
-                        }
-                    }
-                }
-            }
+        modifier = modifier.fillMaxSize()
     ) {
         val screenWidthPx = with(density) { maxWidth.toPx() }
         val screenHeightPx = with(density) { maxHeight.toPx() }

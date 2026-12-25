@@ -1130,6 +1130,11 @@ class MediaRepository(
         localEpubDao?.updateReaderEngineOverride(uri, engineOverride)
     }
 
+    /** Clears all per-book engine overrides so every book follows the global Settings switch. */
+    suspend fun clearAllReaderEngineOverrides() {
+        localEpubDao?.clearAllReaderEngineOverrides()
+    }
+
     /** Per-book engine override for [uri], or null to inherit the global setting. */
     suspend fun getReaderEngineOverride(uri: String): Int? =
         localEpubDao?.getByUri(uri)?.readerEngineOverride

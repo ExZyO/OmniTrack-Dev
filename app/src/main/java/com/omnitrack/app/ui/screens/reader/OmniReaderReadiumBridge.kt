@@ -605,11 +605,13 @@ internal fun rememberOmniReaderReadiumState(
     }
     val readiumEnabled = state.isEnabled(liveReaderSettings.useReadiumBetaEngine)
 
-    LaunchedEffect(epubUri) {
+    LaunchedEffect(epubUri, liveReaderSettings.useReadiumBetaEngine) {
         runCatching {
             state.readerEngineOverride = repository.getReaderEngineOverride(epubUri)
             val saved = repository.getLocalEpubByUri(epubUri)
-            state.initialLocatorJson = saved?.readerLocatorJson
+            if (state.initialLocatorJson == null) {
+                state.initialLocatorJson = saved?.readerLocatorJson
+            }
             if (state.locatorJson == null) {
                 state.locatorJson = saved?.readerLocatorJson
                 state.chapterIndex = saved?.readerChapterIndex ?: 0
@@ -800,6 +802,8 @@ internal fun OmniReaderBackHandler(
     ttsState: ReaderTtsUiState,
     ttsController: ReaderTtsController,
     isTtsScreenLocked: Boolean,
+    isAutoScrolling: Boolean = false,
+    onStopAutoScroll: () -> Unit = {},
     onShowTtsControlsChange: (Boolean) -> Unit,
     onIsTtsScreenLockedChange: (Boolean) -> Unit
 ) {
@@ -826,6 +830,7 @@ internal fun OmniReaderBackHandler(
 
     BackHandler(
         enabled = hasAnyOverlayOpen ||
+            isAutoScrolling ||
             ttsState.isActive ||
             isTtsScreenLocked ||
             showPositionHistoryPopup ||
@@ -850,6 +855,7 @@ internal fun OmniReaderBackHandler(
             showAutoScrollSheet -> onCloseAutoScrollSheet()
             navOverlayInitialTab != null -> onCloseNavOverlay()
             showBookInfo -> onCloseBookInfo()
+            isAutoScrolling -> onStopAutoScroll()
             isTtsScreenLocked -> Toast.makeText(
                 context, "Screen locked — tap Unlock", Toast.LENGTH_SHORT
             ).show()

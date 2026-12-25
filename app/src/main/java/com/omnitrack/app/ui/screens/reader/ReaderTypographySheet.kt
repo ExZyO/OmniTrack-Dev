@@ -1,5 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,12 +30,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.omnitrack.app.ui.components.TappableSlider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,11 +72,36 @@ fun ReaderTypographySheet(
     val latestDraft = remember { arrayOf(settings) }
     latestDraft[0] = settings
 
-    // Transparent upper canvas + translucent bottom sheet so typography changes preview live over the book text.
+    // Solid dark by default for crisp legibility; while actively dragging any slider,
+    // fade the scrim, sheet background, and other controls to 100% transparent while
+    // keeping only the active slider subtly visible so the user sees text changes live.
+    var activeDraggingSlider by remember { mutableStateOf<String?>(null) }
+    val isDraggingAny = activeDraggingSlider != null
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (isDraggingAny) 0f else 0.45f,
+        animationSpec = tween(140),
+        label = "typoScrimAlpha"
+    )
+    val sheetBgAlpha by animateFloatAsState(
+        targetValue = if (isDraggingAny) 0f else 0.96f,
+        animationSpec = tween(140),
+        label = "typoSheetBgAlpha"
+    )
+    val inactiveUiAlpha by animateFloatAsState(
+        targetValue = if (isDraggingAny) 0f else 1f,
+        animationSpec = tween(140),
+        label = "typoInactiveUiAlpha"
+    )
+    fun rowAlpha(key: String): Float = when {
+        !isDraggingAny -> 1f
+        activeDraggingSlider == key -> 0.48f
+        else -> 0f
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.08f))
+            .background(Color.Black.copy(alpha = scrimAlpha))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -83,8 +114,8 @@ fun ReaderTypographySheet(
                 .fillMaxWidth()
                 .heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-                .background(Color(0xB80E0E10))
-                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(Color(0xFF121214).copy(alpha = sheetBgAlpha))
+                .border(0.8.dp, Color.White.copy(alpha = 0.14f * sheetBgAlpha), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -99,7 +130,9 @@ fun ReaderTypographySheet(
                     .verticalScroll(rememberScrollState())
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = inactiveUiAlpha },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -136,10 +169,14 @@ fun ReaderTypographySheet(
                     }
                 }
 
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier.graphicsLayer { alpha = inactiveUiAlpha }
+                    )
                     Spacer(Modifier.height(14.dp))
 
                     // Coarse 1.0 sp Font Size Slider
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("font_coarse") }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,6 +211,9 @@ fun ReaderTypographySheet(
                                 latestDraft[0] = updated
                                 onCommitSettings(updated)
                             },
+                            onDragStateChange = { dragging ->
+                                activeDraggingSlider = if (dragging) "font_coarse" else null
+                            },
                             valueRange = 12f..42f,
                             steps = 29,
                             thumbColor = accent,
@@ -188,10 +228,12 @@ fun ReaderTypographySheet(
                             onCommitSettings(updated)
                         }
                     }
+                    }
 
                     Spacer(Modifier.height(8.dp))
 
                     // Fine 0.1 sp Font Size Slider
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("font_fine") }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,6 +268,9 @@ fun ReaderTypographySheet(
                                 latestDraft[0] = updated
                                 onCommitSettings(updated)
                             },
+                            onDragStateChange = { dragging ->
+                                activeDraggingSlider = if (dragging) "font_fine" else null
+                            },
                             valueRange = 0f..9f,
                             steps = 8,
                             thumbColor = accent,
@@ -240,9 +285,12 @@ fun ReaderTypographySheet(
                             onCommitSettings(updated)
                         }
                     }
+                    }
 
                     Spacer(Modifier.height(12.dp))
 
+                    // Alignment & Font Choice (fade completely out while dragging a slider)
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = inactiveUiAlpha }) {
                     // Alignment (Left / Justify)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -330,10 +378,12 @@ fun ReaderTypographySheet(
                             fontWeight = FontWeight.Medium
                         )
                     }
+                    }
 
                     Spacer(Modifier.height(14.dp))
 
                     // Line Height & Margins
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("line_spacing") }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -353,12 +403,17 @@ fun ReaderTypographySheet(
                             latestDraft[0] = updated
                             onCommitSettings(updated)
                         },
+                        onDragStateChange = { dragging ->
+                            activeDraggingSlider = if (dragging) "line_spacing" else null
+                        },
                         valueRange = 1.1f..2.2f,
                         thumbColor = Color.White,
                         activeTrackColor = Color.White,
                         inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                     )
+                    }
 
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = rowAlpha("side_margins") }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -378,12 +433,17 @@ fun ReaderTypographySheet(
                             latestDraft[0] = updated
                             onCommitSettings(updated)
                         },
+                        onDragStateChange = { dragging ->
+                            activeDraggingSlider = if (dragging) "side_margins" else null
+                        },
                         valueRange = 6f..48f,
                         thumbColor = Color.White,
                         activeTrackColor = Color.White,
                         inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                     )
+                    }
 
+                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = inactiveUiAlpha }) {
                     Spacer(Modifier.height(6.dp))
                     HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                     Spacer(Modifier.height(6.dp))
@@ -445,6 +505,7 @@ fun ReaderTypographySheet(
                     )
 
                     Spacer(Modifier.height(10.dp))
+                    }
                 }
             }
         }

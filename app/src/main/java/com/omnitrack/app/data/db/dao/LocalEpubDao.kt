@@ -59,6 +59,9 @@ interface LocalEpubDao {
     @Query("UPDATE local_epub_files SET readerEngineOverride = :engineOverride WHERE uri = :uri")
     suspend fun updateReaderEngineOverride(uri: String, engineOverride: Int?)
 
+    @Query("UPDATE local_epub_files SET readerEngineOverride = NULL")
+    suspend fun clearAllReaderEngineOverrides()
+
     @Query("UPDATE local_epub_files SET wordCount = :wordCount, readablePath = COALESCE(:readablePath, readablePath) WHERE uri = :uri")
     suspend fun updateWordCountAndPath(uri: String, wordCount: Int?, readablePath: String?)
 

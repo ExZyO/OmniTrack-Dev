@@ -552,6 +552,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
     val toggleOverlayOrStopScroll: () -> Unit = {
         when {
             isTtsScreenLocked -> Unit
+            activeNotePopup != null -> onActiveNotePopupChange(null)
+            activeFootnotePopup != null -> onActiveFootnotePopupChange(null)
             ttsState.isActive -> {
                 if (!showTtsControls) {
                     if (ttsState.isPlaying && !ttsState.isBuffering) ttsController.pause()
@@ -592,7 +594,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onFallbackToNative = onReadiumFallbackToNative,
             chapterWordCounts = bookIndex?.chapterWordCounts?.toList() ?: emptyList(),
             highlights = highlights,
-            onHighlightTap = { hl, anchorOffset ->
+            onHighlightTap = { hl, anchorOffset, anchorBottomY ->
                 onDraggingSelectionHandleChange(false)
                 if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
                     onActiveNotePopupChange(hl to anchorOffset)
@@ -607,6 +609,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                             colorArgb = hl.colorArgb,
                             existingHighlight = hl,
                             anchorOffset = anchorOffset,
+                            anchorBottomY = anchorBottomY,
                             locatorJson = hl.locatorJson,
                             chapterIndexOverride = hl.chapterIndex
                         )
@@ -617,7 +620,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onSelectionChanging = {
                 onDraggingSelectionHandleChange(true)
             },
-            onSelectionText = { text, locatorJson, anchorOffset ->
+            onSelectionText = { text, locatorJson, anchorOffset, anchorBottomY ->
                 onDraggingSelectionHandleChange(false)
                 onShowOverlayChange(false)
                 val extractBA: (String?) -> Pair<String?, String?> = { json ->
@@ -650,6 +653,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         colorArgb = existingMatch?.colorArgb ?: liveReaderSettings.customHighlightColorArgb,
                         existingHighlight = existingMatch,
                         anchorOffset = anchorOffset,
+                        anchorBottomY = anchorBottomY,
                         locatorJson = locatorJson ?: existingMatch?.locatorJson,
                         chapterIndexOverride = existingMatch?.chapterIndex ?: readiumChapterIndex
                     )
@@ -665,6 +669,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     onActiveSelectionChange(null)
                 }
             },
+            onBack = onBack,
             onContentScrolled = {
                 onDraggingSelectionHandleChange(false)
                 if (activeNotePopup != null) onActiveNotePopupChange(null)
@@ -1174,6 +1179,32 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onRecordCurrentPositionInHistory = onRecordCurrentPositionInHistory,
         onNavigateToChapter = onNavigateToChapter,
         onNavigateToTocNode = onNavigateToTocNode,
+        onJumpToIllustration = { illus ->
+            onNavOverlayInitialTabChange(null)
+            onRecordCurrentPositionInHistory()
+            val targetName = illus.fileName.substringAfterLast('/').lowercase()
+            val targetZipTail = illus.resolvedZipHref.substringAfterLast('/').lowercase()
+            if (readiumEnabled && readiumController != null) {
+                readiumController.goIllustration(
+                    chapterIndex = illus.chapterIndex,
+                    fileName = targetName.ifBlank { targetZipTail }
+                )
+            } else {
+                scope.launch {
+                    val loaded = withContext(Dispatchers.IO) {
+                        activeSession.loadChapter(illus.chapterIndex)
+                    }
+                    val matchedBlk = loaded.blocks.indexOfFirst { blk ->
+                        blk is EpubBlock.Image && (
+                            blk.filePath.equals(illus.filePath, ignoreCase = true) ||
+                                (targetName.isNotBlank() && blk.filePath.substringAfterLast('/').equals(targetName, ignoreCase = true)) ||
+                                (targetZipTail.isNotBlank() && blk.filePath.lowercase().contains(targetZipTail))
+                            )
+                    }.takeIf { it >= 0 } ?: 0
+                    onNavigateToChapter(illus.chapterIndex, matchedBlk, 0, false)
+                }
+            }
+        },
         onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, onRepair ->
             onJumpToAnnotationAndRepair(chIdx, blkIdx, matchText, 0, onRepair)
         },

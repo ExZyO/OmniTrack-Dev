@@ -132,7 +132,31 @@ fun ReaderSettingsScreen(
                 text = "Built-in Reader Settings",
                 color = TextPrimary,
                 fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Reset Sliders",
+                color = AccentGold,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AccentGold.copy(alpha = 0.12f))
+                    .clickable {
+                        val def = ReaderThemeSettings()
+                        commit(
+                            live.copy(
+                                fontSizeSp = def.fontSizeSp,
+                                lineHeightMultiplier = def.lineHeightMultiplier,
+                                paragraphSpacingDp = def.paragraphSpacingDp,
+                                horizontalMarginDp = def.horizontalMarginDp
+                            )
+                        )
+                        Toast.makeText(context, "Typography sliders reset to defaults", Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
@@ -303,7 +327,12 @@ fun ReaderSettingsScreen(
                 title = "Reader Engine: Readium (Beta)",
                 subtitle = "Off = Native reader (default). On = Readium engine with publisher formatting, highlights, notes, bookmarks, search jumps, replace rules, and Read Aloud",
                 checked = live.useReadiumBetaEngine,
-                onToggle = { commit(live.copy(useReadiumBetaEngine = it)) }
+                onToggle = { enabled ->
+                    commit(live.copy(useReadiumBetaEngine = enabled))
+                    scope.launch {
+                        runCatching { repository.clearAllReaderEngineOverrides() }
+                    }
+                }
             )
 
             Spacer(Modifier.height(8.dp))

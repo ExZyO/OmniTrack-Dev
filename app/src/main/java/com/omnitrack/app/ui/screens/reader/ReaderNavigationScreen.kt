@@ -125,6 +125,7 @@ fun ReaderNavigationScreen(
     onDeleteHighlight: (ReaderHighlightEntity) -> Unit,
     onOpenIllustration: (Int) -> Unit,
     onJumpToIllustrationChapter: (Int) -> Unit = {},
+    onJumpToIllustration: ((EpubIllustration) -> Unit)? = null,
     onEnsureIllustrationFile: (suspend (EpubIllustration) -> String?)? = null,
     onJumpToBookmarkWithContext: ((ReaderBookmarkEntity, List<ReaderBookmarkEntity>) -> Unit)? = null,
     onJumpToHighlightWithContext: ((ReaderHighlightEntity, List<ReaderHighlightEntity>, Boolean) -> Unit)? = null,
@@ -542,6 +543,7 @@ fun ReaderNavigationScreen(
 
             HorizontalPager(
                 state = pagerState,
+                verticalAlignment = Alignment.Top,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { pageIdx ->
             when (pageIdx) {
@@ -699,6 +701,7 @@ fun ReaderNavigationScreen(
                 }
 
                 1 -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
                     NavInlineSearchBar(
                         query = bookmarkSearch,
                         placeholder = "Search bookmarks…",
@@ -710,7 +713,7 @@ fun ReaderNavigationScreen(
                             else "No bookmarks match \"$bookmarkSearch\"."
                         )
                     } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
                                 state = bookmarksListState,
                                 modifier = Modifier.fillMaxSize(),
@@ -781,9 +784,11 @@ fun ReaderNavigationScreen(
                             )
                         }
                     }
+                    }
                 }
 
                 2 -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
                     NavInlineSearchBar(
                         query = highlightSearch,
                         placeholder = "Search highlights…",
@@ -795,7 +800,7 @@ fun ReaderNavigationScreen(
                             else "No highlights match \"$highlightSearch\"."
                         )
                     } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
                                 state = highlightsListState,
                                 modifier = Modifier.fillMaxSize(),
@@ -830,9 +835,11 @@ fun ReaderNavigationScreen(
                             )
                         }
                     }
+                    }
                 }
 
                 3 -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
                     NavInlineSearchBar(
                         query = noteSearch,
                         placeholder = "Search notes…",
@@ -844,7 +851,7 @@ fun ReaderNavigationScreen(
                             else "No notes match \"$noteSearch\"."
                         )
                     } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
                                 state = notesListState,
                                 modifier = Modifier.fillMaxSize(),
@@ -879,6 +886,7 @@ fun ReaderNavigationScreen(
                                 modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
+                    }
                     }
                 }
 
@@ -932,6 +940,8 @@ fun ReaderNavigationScreen(
                                                 onClick = {
                                                     if (isArtSelectionMode) {
                                                         selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
+                                                    } else if (onJumpToIllustration != null) {
+                                                        onJumpToIllustration(illus)
                                                     } else {
                                                         onJumpToIllustrationChapter(illus.chapterIndex)
                                                     }
