@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Home Dashboard & Home Screen Modular Cleanup:**
+  - Split the large Home Dashboard and main Home Screen into 16 clean, focused modules (hero carousel, backdrop layers, foreground row, rating strip, continue tracking card, up-next/rails, top bar & sheets, library tabs, pager pages, filter bars, list rows, and popups) with zero visual or behavioral changes, keeping startup and scrolling clean and easy to maintain.
 - **Details Screen Modular Architecture Cleanup (Faster Optimization & Maintenance):**
   - Split the massive Details screen into 15 clean, focused, bite-sized sections (headers, swipe preview, stats, synopsis, modals, navigation overlays, and options menu) with zero visual or behavioral changes so Android can optimize the Details screen faster and future updates stay super clean and reliable.
 - **Reader Polish (TOC Layout, Pure White Highlighted Text, Readium Style Switching & Handles, Smooth TTS Scroll, Instant Art Jump), Details Swipe Preload & Cold-Start Speedup:**
@@ -145,6 +147,8 @@
 
 ## Technical Details
 
+- **Home Dashboard & Home Screen Modular Split (`HomeDashboardView`, `HomeDashboardRows`, `HomeDashboardTopBarAndSheets`, `HomeHeroCarousel`, `HomeHeroLayers`, `HomeHeroForeground`, `HomeHeroRatingStrip`, `HomeContinueTrackingCard`, `HomeUpNextAndRails`, `HomeScreen`, `HomeLibraryTabScaffold`, `HomeLibraryPagerPage`, `HomeScreenPrimaryModals`, `HomeScreenSecondaryModals`, `HomeTabContentSection`, `HomeLibraryComputeHelpers`, `HomeLibraryListRow`, `HomeLibraryFilterBars`):**
+  - Reduced `HomeDashboardView.kt` from 4,886 lines to 780 lines (84% reduction) across 8 focused same-package sibling files and reduced `HomeScreen.kt` from 4,745 lines to 1,110 lines (77% reduction) across 8 focused sibling files with 100% behavioral parity.
 - **Details Screen Modular Split & Readium Handle Compile Fix (`DetailScreen`, `DetailTopHeaderItem`, `DetailTrackingSection`, `DetailMediaCreditsSection`, `DetailInfoCommunitySection`, `DetailFloatingHeader`, `DetailPrimaryModals`, `DetailSecondaryModals`, `DetailNavSheetOverlay`, `DetailSiblingPreview`, `DetailStatsAndMetaRow`, `DetailHeroHeader`, `DetailCenteredCoverHeader`, `DetailClassicHeader`, `DetailSynopsisAndProgress`, `DetailOptionsMenuSheet`, `ReadiumCanvasHost`):**
   - Reduced `DetailScreen.kt` from 7,740 lines to 1,846 lines (76% reduction) by extracting 15 self-contained same-package `internal` sibling modules (every new file strictly <= 590 lines under the new per-file line-limit rule) with 100% behavioral parity.
   - Qualified `androidx.compose.ui.platform.LocalDensity.current` in `ReadiumCanvasHost.kt` for tapped highlight handle positioning.
