@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -362,6 +363,7 @@ fun MediaCard(
     onCardLongClick: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isPinned: Boolean = false,
     cornerRadiusDp: Int = 12,
     isLandscape: Boolean = false,
     hideLabels: Boolean = false,
@@ -785,6 +787,31 @@ fun MediaCard(
                 }
             }
 
+            if (isPinned && !isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            end = if (isDenseGrid) 4.dp else 6.dp,
+                            top = if (showProgressBadge && progressText.isNotEmpty()) {
+                                if (isDenseGrid) 22.dp else 28.dp
+                            } else {
+                                if (isDenseGrid) 4.dp else 6.dp
+                            }
+                        )
+                        .clip(CircleShape)
+                        .background(AmoledBlack.copy(alpha = 0.80f))
+                        .padding(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AccentGold,
+                        modifier = Modifier.size(if (isDenseGrid) 11.dp else 13.dp)
+                    )
+                }
+            }
+
             if (showScoreBadge) {
                 val hideTracker = LocalHideUnratedPosterRatings.current
                 val hideUser = LocalHideUserPosterRatings.current
@@ -1069,13 +1096,15 @@ fun MediaCard(
     isLandscape: Boolean = false,
     hideLabels: Boolean = false,
     badgeText: String? = null,
-    badgeColor: Color = AccentGold
+    badgeColor: Color = AccentGold,
+    isPinned: Boolean = false
 ) {
     MediaCard(
         item = item.toSummary(),
         onCardClick = onCardClick,
         onQuickProgress = onQuickProgress,
         modifier = modifier,
+        isPinned = isPinned,
         cornerRadiusDp = cornerRadiusDp,
         isLandscape = isLandscape,
         hideLabels = hideLabels,
