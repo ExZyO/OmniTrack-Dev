@@ -89,14 +89,15 @@ class EpubCssCascadeEngineTest {
             hr { width: 35%; border-top: 1px dashed #888888; }
         """.trimIndent()
         val sheet = EpubCssCascadeEngine.parse(listOf(css))
+        // NOTE: the <pre> newline/indent must stay outside trimIndent(), which
+        // runs after interpolation and would treat the 4-space indent as the
+        // common minimal indent and strip it before the parser sees it.
         val html = """
             <html><body>
               <p class="sr-only">Hidden screen reader text</p>
               <nav id="TOC"><ul><li><a href="ch1.xhtml">Chapter 1</a></li></ul></nav>
-              <pre>  Line 1${"\n"}    Indented Line 2</pre>
-              <hr/>
-            </body></html>
-        """.trimIndent()
+              <pre>  Line 1""".trimIndent() +
+            "\n    Indented Line 2</pre>\n              <hr/>\n            </body></html>"
 
         val parsed = EpubHtmlBlockParser.parseChapterHtml(
             html = html,
