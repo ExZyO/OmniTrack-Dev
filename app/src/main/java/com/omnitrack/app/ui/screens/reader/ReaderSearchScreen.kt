@@ -760,14 +760,32 @@ fun ReaderSearchScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = cached?.snippet ?: "Loading preview…",
-                                        color = Color.White.copy(alpha = if (cached != null) 0.9f else 0.55f),
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    val snippetText = cached?.snippet
+                                    if (snippetText != null) {
+                                        Text(
+                                            text = buildHighlightedSearchSnippet(
+                                                snippet = snippetText,
+                                                matchStart = cached.matchStartInSnippet,
+                                                matchEnd = cached.matchEndInSnippet,
+                                                fallbackQuery = query.trim(),
+                                                caseSensitive = caseSensitive,
+                                                accentColor = com.omnitrack.app.ui.theme.AccentGold
+                                            ),
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 20.sp,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Loading preview…",
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            fontSize = 13.sp,
+                                            lineHeight = 19.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                             }
@@ -812,10 +830,17 @@ fun ReaderSearchScreen(
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = match.snippet,
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
+                                        text = buildHighlightedSearchSnippet(
+                                            snippet = match.snippet,
+                                            matchStart = match.matchStartInSnippet,
+                                            matchEnd = match.matchEndInSnippet,
+                                            fallbackQuery = query.trim(),
+                                            caseSensitive = caseSensitive,
+                                            accentColor = com.omnitrack.app.ui.theme.AccentGold
+                                        ),
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -842,11 +867,12 @@ private fun SearchFilterOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = com.omnitrack.app.ui.theme.AccentGold
     Box(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.10f))
+            .background(if (selected) accent else Color.White.copy(alpha = 0.10f))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -857,5 +883,47 @@ private fun SearchFilterOption(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
+    }
+}
+
+private fun buildHighlightedSearchSnippet(
+    snippet: String,
+    matchStart: Int,
+    matchEnd: Int,
+    fallbackQuery: String,
+    caseSensitive: Boolean,
+    accentColor: Color
+): androidx.compose.ui.text.AnnotatedString {
+    val resolvedStart: Int
+    val resolvedEnd: Int
+    if (matchStart >= 0 && matchEnd > matchStart && matchEnd <= snippet.length) {
+        resolvedStart = matchStart
+        resolvedEnd = matchEnd
+    } else if (fallbackQuery.isNotEmpty()) {
+        val found = snippet.indexOf(fallbackQuery, ignoreCase = !caseSensitive)
+        if (found >= 0) {
+            resolvedStart = found
+            resolvedEnd = (found + fallbackQuery.length).coerceAtMost(snippet.length)
+        } else {
+            resolvedStart = -1
+            resolvedEnd = -1
+        }
+    } else {
+        resolvedStart = -1
+        resolvedEnd = -1
+    }
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(snippet)
+        if (resolvedStart >= 0 && resolvedEnd > resolvedStart) {
+            addStyle(
+                style = androidx.compose.ui.text.SpanStyle(
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold,
+                    background = accentColor.copy(alpha = 0.22f)
+                ),
+                start = resolvedStart,
+                end = resolvedEnd
+            )
+        }
     }
 }

@@ -693,22 +693,60 @@ object ReaderSearchEngine {
     ): ReaderSearchMatch {
         val safeS = charStart.coerceIn(0, text.length)
         val safeE = charEnd.coerceIn(safeS, text.length)
-        val ctxStart = (safeS - 48).coerceAtLeast(0)
-        val ctxEnd = (safeE + 72).coerceAtMost(text.length)
+        var ctxStart = (safeS - 54).coerceAtLeast(0)
+        if (ctxStart > 0) {
+            // Snap forward to a clean word boundary so previews don't start mid-word.
+            val limit = (ctxStart + 18).coerceAtMost(safeS)
+            var idx = ctxStart
+            while (idx < limit && !text[idx].isWhitespace()) idx++
+            while (idx < safeS && text[idx].isWhitespace()) idx++
+            if (idx < safeS) ctxStart = idx
+        }
+        var ctxEnd = (safeE + 84).coerceAtMost(text.length)
+        if (ctxEnd < text.length) {
+            // Snap backward to a clean word boundary so previews don't end mid-word.
+            val limit = (ctxEnd - 18).coerceAtLeast(safeE)
+            var idx = ctxEnd
+            while (idx > limit && !text[idx - 1].isWhitespace()) idx--
+            while (idx > safeE && text[idx - 1].isWhitespace()) idx--
+            if (idx > safeE) ctxEnd = idx
+        }
         val prefix = if (ctxStart > 0) "…" else ""
         val suffix = if (ctxEnd < text.length) "…" else ""
-        val rawSlice = text.substring(ctxStart, ctxEnd).replace('\n', ' ')
-        val snippet = "$prefix$rawSlice$suffix"
-        val hlStart = prefix.length + (safeS - ctxStart)
-        val hlEnd = (hlStart + (safeE - safeS)).coerceAtMost(snippet.length)
+        val sb = StringBuilder(ctxEnd - ctxStart + 4)
+        sb.append(prefix)
+        var hlStart = sb.length
+        var hlEnd = sb.length
+        var prevSpace = false
+        for (i in ctxStart until ctxEnd) {
+            if (i == safeS) hlStart = sb.length
+            val ch = text[i]
+            if (ch.isWhitespace()) {
+                if (!prevSpace && sb.length > prefix.length) {
+                    sb.append(' ')
+                    prevSpace = true
+                }
+            } else {
+                sb.append(ch)
+                prevSpace = false
+            }
+            if (i + 1 == safeE) hlEnd = sb.length
+        }
+        while (sb.length > prefix.length && sb[sb.length - 1] == ' ') {
+            sb.setLength(sb.length - 1)
+        }
+        sb.append(suffix)
+        val snippet = sb.toString()
+        val safeHlStart = hlStart.coerceIn(0, snippet.length)
+        val safeHlEnd = hlEnd.coerceIn(safeHlStart, snippet.length)
         val pct = (((chapterIndex + 0.5f) / totalChapters.coerceAtLeast(1).toFloat()) * 100f).coerceIn(0f, 100f)
         return ReaderSearchMatch(
             chapterIndex = chapterIndex,
             chapterTitle = chapterTitle,
             blockIndex = 0,
             snippet = snippet,
-            matchStartInSnippet = hlStart,
-            matchEndInSnippet = hlEnd,
+            matchStartInSnippet = safeHlStart,
+            matchEndInSnippet = safeHlEnd,
             progressPercent = pct,
             isAhead = isAhead,
             matchOccurrenceInChapter = occurrenceInChapter,

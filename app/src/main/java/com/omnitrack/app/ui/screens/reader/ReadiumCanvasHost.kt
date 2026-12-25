@@ -515,8 +515,23 @@ class ReadiumReaderController {
         return result?.contains("end") == true
     }
 
-    suspend fun applyHighlightDecorations(highlights: List<ReaderHighlightEntity>) {
+    suspend fun applyHighlightDecorations(
+        highlights: List<ReaderHighlightEntity>,
+        currentChapterIndex: Int = -1,
+        currentChapterPlainText: String = ""
+    ) {
         val nav = navigator ?: return
+        val pub = publication
+        val currentRoLink = if (pub != null && currentChapterIndex >= 0) {
+            val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+                normalizedSessionChapterHrefs, pub, currentChapterIndex, 1
+            )
+            pub.readingOrder.getOrNull(roIdx)
+        } else null
+        val currentBaseLocator = if (pub != null && currentRoLink != null) {
+            pub.locatorFromLink(currentRoLink)
+        } else null
+
         // Outer -> inner, plain -> notes on top so smaller nested highlights
         // and noted highlights always paint above larger outer highlights.
         val ordered = ReadiumParityLogic.sortHighlightsOuterToInnerNotesOnTop(
@@ -525,11 +540,8 @@ class ReadiumReaderController {
             spanLength = { it.selectedText.length },
             id = { it.id }
         )
-        val decorations = ArrayList<Decoration>(ordered.size)
+        val decorations = ArrayList<Decoration>(ordered.size + 16)
         ordered.forEachIndexed { idx, hl ->
-            val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
-                ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
-                ?: synthesizedLocator(hl) ?: return@forEachIndexed
             val hasNote = !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
             val normStyle = if (hl.style == "SOLID") "HIGHLIGHT" else hl.style
             val isBg = normStyle == "HIGHLIGHT"
@@ -548,6 +560,57 @@ class ReadiumReaderController {
                 "otTiny" to isTiny,
                 "otZ" to zIndex
             )
+
+            // Book-wide ("apply to entire book") highlights/notes expand across every
+            // occurrence in the current chapter so tapping any match opens the same note.
+            if (hl.applyToEntireBook && hl.selectedText.trim().length >= 2 &&
+                currentBaseLocator != null && currentChapterPlainText.isNotEmpty()
+            ) {
+                val needle = hl.selectedText.trim()
+                val starts = ReadiumParityLogic.findAllOccurrenceIndices(
+                    chapterText = currentChapterPlainText,
+                    query = needle,
+                    caseSensitive = false,
+                    wholeWord = false,
+                    maxCount = 60
+                )
+                if (starts.isNotEmpty()) {
+                    val chLen = currentChapterPlainText.length.coerceAtLeast(1)
+                    starts.forEachIndexed { occIdx, startIdx ->
+                        val ctx = ReadiumParityLogic.textContext(
+                            chapterText = currentChapterPlainText,
+                            matchText = needle,
+                            startIndex = startIdx
+                        )
+                        val prog = ReadiumParityLogic.progressionForChar(startIdx, chLen)
+                        val loc = runCatching {
+                            val obj = currentBaseLocator.toJSON()
+                                .put("locations", JSONObject().put("progression", prog))
+                                .put(
+                                    "text",
+                                    JSONObject()
+                                        .put("before", ctx.before)
+                                        .put("highlight", ctx.highlight)
+                                        .put("after", ctx.after)
+                                )
+                            Locator.fromJSON(obj)
+                        }.getOrNull() ?: return@forEachIndexed
+                        decorations.add(
+                            Decoration(
+                                id = "hl-${hl.id}-bw-$occIdx",
+                                locator = loc,
+                                style = style,
+                                extras = extras
+                            )
+                        )
+                    }
+                    return@forEachIndexed
+                }
+            }
+
+            val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+                ?: synthesizedLocator(hl) ?: return@forEachIndexed
             decorations.add(
                 Decoration(
                     id = "hl-" + hl.id,
@@ -558,6 +621,83 @@ class ReadiumReaderController {
             )
         }
         runCatching { nav.applyDecorations(decorations, "omnitrack-highlights") }
+    }
+
+    /**
+     * Paints all search matches on [sessionChapterIndex] in warm amber and highlights
+     * the currently jumped occurrence in bright gold. Clears when [query] is blank.
+     */
+    suspend fun applySearchDecorations(
+        sessionChapterIndex: Int,
+        query: String?,
+        activeOccurrence: Int,
+        chapterPlainText: String,
+        caseSensitive: Boolean,
+        wholeWord: Boolean
+    ) {
+        val nav = navigator ?: return
+        val q = query?.trim().orEmpty()
+        if (q.isEmpty() || chapterPlainText.isEmpty()) {
+            runCatching { nav.applyDecorations(emptyList(), "omnitrack-search") }
+            return
+        }
+        val pub = publication ?: return
+        val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+            normalizedSessionChapterHrefs, pub, sessionChapterIndex, 1
+        )
+        val link = pub.readingOrder.getOrNull(roIdx) ?: return
+        val base = pub.locatorFromLink(link) ?: return
+        val starts = ReadiumParityLogic.findAllOccurrenceIndices(
+            chapterText = chapterPlainText,
+            query = q,
+            caseSensitive = caseSensitive,
+            wholeWord = wholeWord,
+            maxCount = 80
+        )
+        if (starts.isEmpty()) {
+            runCatching { nav.applyDecorations(emptyList(), "omnitrack-search") }
+            return
+        }
+        val chLen = chapterPlainText.length.coerceAtLeast(1)
+        val decs = ArrayList<Decoration>(starts.size)
+        starts.forEachIndexed { occIdx, startIdx ->
+            val ctx = ReadiumParityLogic.textContext(
+                chapterText = chapterPlainText,
+                matchText = q,
+                startIndex = startIdx
+            )
+            val prog = ReadiumParityLogic.progressionForChar(startIdx, chLen)
+            val loc = runCatching {
+                val obj = base.toJSON()
+                    .put("locations", JSONObject().put("progression", prog))
+                    .put(
+                        "text",
+                        JSONObject()
+                            .put("before", ctx.before)
+                            .put("highlight", ctx.highlight)
+                            .put("after", ctx.after)
+                    )
+                Locator.fromJSON(obj)
+            }.getOrNull() ?: return@forEachIndexed
+            val isPrimary = occIdx == activeOccurrence
+            decs.add(
+                Decoration(
+                    id = "search-$occIdx",
+                    locator = loc,
+                    style = Decoration.Style.Highlight(
+                        tint = if (isPrimary) 0xFFFACC15.toInt() else 0xFFF59E0B.toInt()
+                    ),
+                    extras = mapOf(
+                        "otStyle" to "HIGHLIGHT",
+                        "otHasNote" to false,
+                        "otLen" to q.length,
+                        "otTiny" to (q.length <= 2),
+                        "otZ" to if (isPrimary) 960 else 920
+                    )
+                )
+            )
+        }
+        runCatching { nav.applyDecorations(decs, "omnitrack-search") }
     }
 
     /**
@@ -598,10 +738,129 @@ class ReadiumReaderController {
         val decorations = if (locator == null) emptyList() else listOf(
             Decoration(
                 id = "tts-sentence", locator = locator,
-                style = Decoration.Style.Highlight(tint = tintArgb)
+                style = Decoration.Style.Highlight(tint = tintArgb),
+                extras = mapOf("otStyle" to "HIGHLIGHT", "otZ" to 970)
             )
         )
         runCatching { nav.applyDecorations(decorations, "omnitrack-tts") }
+    }
+
+    suspend fun applyTtsWordDecoration(
+        sessionChapterIndex: Int,
+        progression: Double,
+        before: String,
+        highlight: String,
+        after: String,
+        tintArgb: Int
+    ) {
+        val nav = navigator ?: return
+        val pub = publication ?: return
+        if (highlight.isBlank()) {
+            runCatching { nav.applyDecorations(emptyList(), "omnitrack-tts-word") }
+            return
+        }
+        val roIdx = mapSessionIndexToReadingOrderIndexNearest(
+            normalizedSessionChapterHrefs, pub, sessionChapterIndex, 1
+        )
+        val link = pub.readingOrder.getOrNull(roIdx) ?: return
+        val base = pub.locatorFromLink(link) ?: return
+        val locator = runCatching {
+            val json = base.toJSON()
+                .put("locations", JSONObject().put("progression", progression.coerceIn(0.0, 1.0)))
+                .put(
+                    "text",
+                    JSONObject()
+                        .put("before", before)
+                        .put("highlight", highlight)
+                        .put("after", after)
+                )
+            Locator.fromJSON(json)
+        }.getOrNull() ?: return
+        runCatching {
+            nav.applyDecorations(
+                listOf(
+                    Decoration(
+                        id = "tts-word",
+                        locator = locator,
+                        style = Decoration.Style.Highlight(tint = tintArgb),
+                        extras = mapOf("otStyle" to "HIGHLIGHT", "otZ" to 985)
+                    )
+                ),
+                "omnitrack-tts-word"
+            )
+        }
+    }
+
+    suspend fun clearTtsWordDecoration() {
+        val nav = navigator ?: return
+        runCatching { nav.applyDecorations(emptyList(), "omnitrack-tts-word") }
+    }
+
+    /**
+     * Smoothly scrolls the Readium viewport when the currently highlighted TTS
+     * sentence is clipped at the top or bottom edge so the spoken line stays
+     * completely visible on screen.
+     */
+    suspend fun ensureTtsDecorationVisible() {
+        lastProgrammaticScrollMs = System.currentTimeMillis()
+        evaluateJs(
+            "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-hl-id=\"tts-sentence\"]');" +
+            "if(!els||els.length===0)return;" +
+            "var top=1e9,bot=-1e9;" +
+            "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();" +
+            "if(r.width<=0||r.height<=0)continue;if(r.top<top)top=r.top;if(r.bottom>bot)bot=r.bottom;}" +
+            "if(top>bot)return;" +
+            "var vh=window.innerHeight||800;" +
+            "if(top<44||bot>vh-130){" +
+            "var delta=(top-vh*0.26);window.scrollBy({top:delta,behavior:'smooth'});}})()"
+        )
+    }
+
+    /**
+     * Resolves the paragraph plain text and approximate character offset right
+     * under a host touch point `(xHostPx, yHostPx)` for Read Aloud finger-scrubbing.
+     */
+    suspend fun hitTestParagraphAtHostPoint(
+        xHostPx: Float,
+        yHostPx: Float,
+        hostWidthPx: Float,
+        hostHeightPx: Float
+    ): Pair<String, Int>? {
+        if (hostWidthPx <= 0f || hostHeightPx <= 0f) return null
+        val fx = (xHostPx / hostWidthPx).coerceIn(0f, 1f)
+        val fy = (yHostPx / hostHeightPx).coerceIn(0f, 1f)
+        val raw = evaluateJs(
+            "(function(){var vw=window.innerWidth||0,vh=window.innerHeight||0;" +
+            "if(vw<=0||vh<=0)return '';" +
+            "var x=$fx*vw,y=$fy*vh;" +
+            "var rng=document.caretRangeFromPoint?document.caretRangeFromPoint(x,y):null;" +
+            "var node=rng?rng.startContainer:document.elementFromPoint(x,y);" +
+            "if(!node)return '';" +
+            "var el=(node.nodeType===3)?node.parentElement:node;" +
+            "var blk=(el&&el.closest)?el.closest('p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th'):null;" +
+            "if(!blk){var all=document.querySelectorAll('p,li,blockquote,h1,h2,h3,h4,h5,h6');" +
+            "var best=null,bestD=1e9;" +
+            "for(var i=0;i<all.length;i++){var r=all[i].getBoundingClientRect();" +
+            "if(r.height<=0)continue;var mid=(r.top+r.bottom)*0.5;var d=Math.abs(mid-y);" +
+            "if(d<bestD){bestD=d;best=all[i];}}blk=best;}" +
+            "if(!blk)return '';" +
+            "var txt=(blk.innerText||blk.textContent||'').replace(/\\s+/g,' ').trim();" +
+            "if(!txt)return '';" +
+            "var off=0;" +
+            "if(rng&&blk.contains(rng.startContainer)){" +
+            "try{var pre=document.createRange();pre.selectNodeContents(blk);" +
+            "pre.setEnd(rng.startContainer,rng.startOffset);off=pre.toString().length;}catch(e){}}" +
+            "return JSON.stringify({t:txt.slice(0,220),o:off});})()"
+        )
+        val decoded = runCatching {
+            if (raw.isNullOrBlank() || raw == "null") ""
+            else JSONTokener(raw).nextValue() as? String ?: ""
+        }.getOrDefault("")
+        if (!decoded.startsWith("{")) return null
+        val obj = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
+        val txt = obj.optString("t").trim().takeIf { it.isNotEmpty() } ?: return null
+        val off = obj.optInt("o", 0).coerceAtLeast(0)
+        return txt to off
     }
 
     private fun synthesizedLocator(hl: ReaderHighlightEntity): Locator? {
@@ -1017,7 +1276,7 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
         val spanLen = (decoration.extras["otLen"] as? Number)?.toInt() ?: 999999
         val isTiny = (decoration.extras["otTiny"] as? Boolean) == true
         val zIndex = (decoration.extras["otZ"] as? Number)?.toInt() ?: 10
-        val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-")
+        val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-").substringBefore("-")
         val cls = if (otStyle == "HIGHLIGHT" || otStyle == "SOLID") {
             "ot-hl-box ot-hl-pill"
         } else {
@@ -1225,6 +1484,12 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     var onSwipePrevious: (() -> Unit)? = null
     var onSwipeNext: (() -> Unit)? = null
     var gesturesBlocked: () -> Boolean = { false }
+    var isTtsActive: () -> Boolean = { false }
+    var isTtsScreenLocked: () -> Boolean = { false }
+    var onTtsTap: (() -> Unit)? = null
+    var onTtsScrubBegin: (() -> Unit)? = null
+    var onTtsScrubMove: ((Float, Float) -> Unit)? = null
+    var onTtsScrubEnd: (() -> Unit)? = null
     var onUserTouchDown: (() -> Unit)? = null
     var onUserScrolled: (() -> Unit)? = null
     var onJsSelectionChanging: (() -> Unit)? = null
@@ -1450,8 +1715,61 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var pullArmed: Int = 0 // -1 prev, +1 next (fires on release)
     private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
     private var swipeThresholdHapticFired: Boolean = false
+    private var ttsDownX: Float = 0f
+    private var ttsDownY: Float = 0f
+    private var ttsScrubbing: Boolean = false
+    private var ttsLastScrubEmitMs: Long = 0L
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (isTtsScreenLocked()) {
+            // Screen lock during Read Aloud blocks every touch behind the padlock button.
+            return true
+        }
+        if (isTtsActive()) {
+            // Scroll-locked Read Aloud parity: lock free WebView scrolling; short tap toggles
+            // pause/controls, dragging glides Read Aloud directly under the user's finger.
+            val slopPx = 10f * resources.displayMetrics.density
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    ttsDownX = event.x
+                    ttsDownY = event.y
+                    ttsScrubbing = false
+                    ttsLastScrubEmitMs = 0L
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dist = kotlin.math.hypot(
+                        (event.x - ttsDownX).toDouble(),
+                        (event.y - ttsDownY).toDouble()
+                    )
+                    if (!ttsScrubbing && dist > slopPx) {
+                        ttsScrubbing = true
+                        onTtsScrubBegin?.invoke()
+                    }
+                    if (ttsScrubbing) {
+                        val now = System.currentTimeMillis()
+                        if (now - ttsLastScrubEmitMs >= 55L) {
+                            ttsLastScrubEmitMs = now
+                            onTtsScrubMove?.invoke(event.x, event.y)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (ttsScrubbing) {
+                        ttsScrubbing = false
+                        onTtsScrubEnd?.invoke()
+                    } else {
+                        onTtsTap?.invoke()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (ttsScrubbing) {
+                        ttsScrubbing = false
+                        onTtsScrubEnd?.invoke()
+                    }
+                }
+            }
+            return true
+        }
         activePointerCount = when (event.actionMasked) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
             MotionEvent.ACTION_POINTER_UP -> (event.pointerCount - 1).coerceAtLeast(0)
@@ -1713,6 +2031,16 @@ fun ReadiumCanvasHost(
     onPinchHud: (Int?) -> Unit = {},
     onChapterGesture: (targetIndex: Int, toBottom: Boolean) -> Unit = { _, _ -> },
     gesturesBlocked: () -> Boolean = { false },
+    currentChapterPlainText: String = "",
+    activeSearchQuery: String? = null,
+    activeSearchOccurrence: Int = -1,
+    activeSearchCaseSensitive: Boolean = false,
+    activeSearchWholeWord: Boolean = false,
+    isTtsActive: Boolean = false,
+    isTtsScreenLocked: Boolean = false,
+    onBeginTtsScrub: () -> Unit = {},
+    onTtsScrubAtText: (paragraphText: String, charOffset: Int) -> Unit = { _, _ -> },
+    onCommitTtsScrub: () -> Unit = {},
     isAutoScrolling: Boolean = false,
     onAutoScrollChapterEnd: () -> Unit = {},
     onStopAutoScroll: () -> Unit = {},
@@ -1755,6 +2083,11 @@ fun ReadiumCanvasHost(
     val highlightsState = rememberUpdatedState(highlights)
     val hostScope = rememberCoroutineScope()
     val gesturesBlockedState = rememberUpdatedState(gesturesBlocked)
+    val isTtsActiveState = rememberUpdatedState(isTtsActive)
+    val isTtsScreenLockedState = rememberUpdatedState(isTtsScreenLocked)
+    val onBeginTtsScrubState = rememberUpdatedState(onBeginTtsScrub)
+    val onTtsScrubAtTextState = rememberUpdatedState(onTtsScrubAtText)
+    val onCommitTtsScrubState = rememberUpdatedState(onCommitTtsScrub)
     val onChapterGestureState = rememberUpdatedState(onChapterGesture)
     val onAutoScrollChapterEndState =
         rememberUpdatedState(onAutoScrollChapterEnd)
@@ -2200,6 +2533,7 @@ fun ReadiumCanvasHost(
                             val fallbackId = event.decoration.id
                                 .removePrefix("hl-note-")
                                 .removePrefix("hl-")
+                                .substringBefore("-")
                                 .toLongOrNull()
                             val frame = gestureFrameRef
                             val pt = event.point
@@ -2477,10 +2811,37 @@ fun ReadiumCanvasHost(
         )
     }
 
-    // Highlight decorations follow the entity list + navigator.
-    LaunchedEffect(navigatorState, hasFirstLocator, highlights) {
+    // Highlight decorations follow the entity list + current chapter plain text (for book-wide notes).
+    LaunchedEffect(navigatorState, hasFirstLocator, highlights, chapterIndexState, currentChapterPlainText) {
         if (navigatorState != null && hasFirstLocator) {
-            controller.applyHighlightDecorations(highlights)
+            controller.applyHighlightDecorations(
+                highlights = highlights,
+                currentChapterIndex = chapterIndexState,
+                currentChapterPlainText = currentChapterPlainText
+            )
+        }
+    }
+
+    // Search match decorations paint all occurrences in amber and the active jumped match in gold.
+    LaunchedEffect(
+        navigatorState,
+        hasFirstLocator,
+        chapterIndexState,
+        currentChapterPlainText,
+        activeSearchQuery,
+        activeSearchOccurrence,
+        activeSearchCaseSensitive,
+        activeSearchWholeWord
+    ) {
+        if (navigatorState != null && hasFirstLocator) {
+            controller.applySearchDecorations(
+                sessionChapterIndex = chapterIndexState,
+                query = activeSearchQuery,
+                activeOccurrence = activeSearchOccurrence,
+                chapterPlainText = currentChapterPlainText,
+                caseSensitive = activeSearchCaseSensitive,
+                wholeWord = activeSearchWholeWord
+            )
         }
     }
 
@@ -2736,6 +3097,27 @@ fun ReadiumCanvasHost(
                         wrapper.gesturesBlocked = {
                             gesturesBlockedState.value() || controller.selectionActive
                         }
+                        wrapper.isTtsActive = { isTtsActiveState.value }
+                        wrapper.isTtsScreenLocked = { isTtsScreenLockedState.value }
+                        wrapper.onTtsTap = { onToggleOverlayState.value() }
+                        wrapper.onTtsScrubBegin = { onBeginTtsScrubState.value() }
+                        wrapper.onTtsScrubMove = { xPx, yPx ->
+                            val fw = wrapper.width.toFloat()
+                            val fh = wrapper.height.toFloat()
+                            val edgePx = 72f * wrapper.resources.displayMetrics.density
+                            hostScope.launch {
+                                if (fh > 0f && yPx < edgePx) {
+                                    controller.scrollByJs(-34.0)
+                                } else if (fh > 0f && yPx > fh - edgePx) {
+                                    controller.scrollByJs(34.0)
+                                }
+                                val hit = controller.hitTestParagraphAtHostPoint(xPx, yPx, fw, fh)
+                                if (hit != null) {
+                                    onTtsScrubAtTextState.value(hit.first, hit.second)
+                                }
+                            }
+                        }
+                        wrapper.onTtsScrubEnd = { onCommitTtsScrubState.value() }
                         wrapper.onUserTouchDown = {
                             controller.cancelLanding()
                             dismissCover()

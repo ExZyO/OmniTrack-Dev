@@ -254,23 +254,77 @@ object ReadiumParityLogic {
      * inside a chapter's plain [chapterText]. Falls back to the raw match
      * with empty context when it cannot be found verbatim.
      */
+    private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
+    private fun normalizeSmartPunct(s: String): String =
+        s.replace('\u2018', '\'').replace('\u2019', '\'')
+            .replace('\u201C', '"').replace('\u201D', '"')
+
     /**
-     * Char index of the [occurrence]-th (0-based) case-insensitive
-     * occurrence of [query] in [chapterText], or -1. Search hits carry
-     * occurrenceInChapter; without this, same-chapter Next/Prev jumps
-     * always land on the first match.
+     * All char start indices of [query] inside [chapterText] honoring
+     * [caseSensitive], [wholeWord], and smart-quote parity, capped at [maxCount].
      */
-    fun occurrenceIndex(chapterText: String, query: String, occurrence: Int): Int {
-        val q = query.trim()
+    fun findAllOccurrenceIndices(
+        chapterText: String,
+        query: String,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false,
+        maxCount: Int = 80
+    ): List<Int> {
+        val q = normalizeSmartPunct(query.trim())
+        if (q.isEmpty() || chapterText.isEmpty() || maxCount <= 0) return emptyList()
+        val hay = normalizeSmartPunct(chapterText)
+        val out = ArrayList<Int>(minOf(maxCount, 16))
+        var from = 0
+        while (from <= hay.length - q.length && out.size < maxCount) {
+            val idx = hay.indexOf(q, from, ignoreCase = !caseSensitive)
+            if (idx < 0) break
+            val end = idx + q.length
+            val okWhole = !wholeWord || (
+                (idx == 0 || !isWordChar(hay[idx - 1])) &&
+                    (end >= hay.length || !isWordChar(hay[end]))
+                )
+            if (okWhole) {
+                out.add(idx)
+                from = end.coerceAtLeast(idx + 1)
+            } else {
+                from = idx + 1
+            }
+        }
+        return out
+    }
+
+    /**
+     * Char index of the [occurrence]-th (0-based) match of [query] in
+     * [chapterText], honoring [caseSensitive], [wholeWord], and smart quotes.
+     */
+    fun occurrenceIndex(
+        chapterText: String,
+        query: String,
+        occurrence: Int,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
+    ): Int {
+        val q = normalizeSmartPunct(query.trim())
         if (q.isEmpty() || occurrence < 0) return -1
+        val hay = normalizeSmartPunct(chapterText)
         var from = 0
         var seen = 0
-        while (from <= chapterText.length - q.length) {
-            val idx = chapterText.indexOf(q, from, ignoreCase = true)
+        while (from <= hay.length - q.length) {
+            val idx = hay.indexOf(q, from, ignoreCase = !caseSensitive)
             if (idx < 0) return -1
-            if (seen == occurrence) return idx
-            seen++
-            from = idx + q.length.coerceAtLeast(1)
+            val end = idx + q.length
+            val okWhole = !wholeWord || (
+                (idx == 0 || !isWordChar(hay[idx - 1])) &&
+                    (end >= hay.length || !isWordChar(hay[end]))
+                )
+            if (okWhole) {
+                if (seen == occurrence) return idx
+                seen++
+                from = end.coerceAtLeast(idx + 1)
+            } else {
+                from = idx + 1
+            }
         }
         return -1
     }

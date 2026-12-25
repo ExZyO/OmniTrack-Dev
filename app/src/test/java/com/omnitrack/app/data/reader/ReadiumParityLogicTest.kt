@@ -160,6 +160,11 @@ class ReadiumParityLogicTest {
         assertEquals("Cat", cased.highlight)
         assertEquals("Cat",
             ReadiumParityLogic.textContext("a Cat b", "cat").highlight)
+        // Case-sensitive, whole-word, and smart-quote parity
+        assertEquals(listOf(8), ReadiumParityLogic.findAllOccurrenceIndices(text, "Cat", caseSensitive = true))
+        assertEquals(listOf(0, 8, 17), ReadiumParityLogic.findAllOccurrenceIndices(text, "cat", wholeWord = true))
+        assertEquals(listOf(10), ReadiumParityLogic.findAllOccurrenceIndices("concatenate cat", "cat", wholeWord = true))
+        assertEquals(listOf(0), ReadiumParityLogic.findAllOccurrenceIndices("It\u2019s fine", "It's"))
     }
 
     @Test fun weightedFraction() {

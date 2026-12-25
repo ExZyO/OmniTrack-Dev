@@ -469,13 +469,21 @@ internal fun BoxScope.OmniReaderLoadedContent(
     val readiumChapterHrefs = remember(activeSession) {
         activeSession.chapters.map { it.href }
     }
+    val currentChapterPlainText = remember(activeChapter, compiledReplaceRules) {
+        activeChapter.blocks.joinToString("\n") { b ->
+            ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+        }
+    }
+
     // Readium text-context jump: load native chapter, build locator
     // context around match, go. Falls back to chapter start.
     fun readiumTextJump(
         chIdx: Int,
         matchText: String,
         recordHistory: Boolean = true,
-        occurrenceInChapter: Int = -1
+        occurrenceInChapter: Int = -1,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
     ) {
         val controller = readiumController ?: return
         if (recordHistory) onRecordCurrentPositionInHistory()
@@ -490,9 +498,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
             }
             val logic = com.omnitrack.app.data.reader.ReadiumParityLogic
             // Same-chapter search Next/Prev: anchor at the Nth query
-            // occurrence, not always the first match in the chapter.
+            // occurrence honoring case-sensitivity, whole-word, and smart quotes.
             val occIdx = logic.occurrenceIndex(
-                chapterText, matchText, occurrenceInChapter)
+                chapterText = chapterText,
+                query = matchText,
+                occurrence = occurrenceInChapter,
+                caseSensitive = caseSensitive,
+                wholeWord = wholeWord
+            )
             val ctx = logic.textContext(
                 chapterText, matchText, startIndex = occIdx)
             val prog = if (chapterText.isEmpty()) 0.0 else
@@ -504,7 +517,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
     }
     // Jump-bar prev/next: exact locator if stored, else text-context
     // jump (loads native chapter via onLoadedChapter, query fallback).
-    fun readiumJumpToTarget(t: ReaderJumpTarget, fallbackQuery: String) {
+    fun readiumJumpToTarget(
+        t: ReaderJumpTarget,
+        fallbackQuery: String,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
+    ) {
         val restored = t.locatorJson
             ?.takeIf { it.isNotBlank() }
             ?.let { readiumController?.goLocatorJson(it) } == true
@@ -513,15 +531,20 @@ internal fun BoxScope.OmniReaderLoadedContent(
             // query (not snippet) when it is known.
             if (t.occurrenceInChapter >= 0 && fallbackQuery.isNotBlank()) {
                 readiumTextJump(
-                    t.chapterIndex, fallbackQuery,
+                    chIdx = t.chapterIndex,
+                    matchText = fallbackQuery,
                     recordHistory = false,
-                    occurrenceInChapter = t.occurrenceInChapter
+                    occurrenceInChapter = t.occurrenceInChapter,
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord
                 )
             } else {
                 readiumTextJump(
-                    t.chapterIndex,
-                    t.matchText.ifBlank { fallbackQuery },
-                    recordHistory = false
+                    chIdx = t.chapterIndex,
+                    matchText = t.matchText.ifBlank { fallbackQuery },
+                    recordHistory = false,
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord
                 )
             }
         }
@@ -664,6 +687,40 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 onNavigateToChapter(target, 0, 0, toBottom)
             },
             gesturesBlocked = { activeSelection != null || ttsState.isActive },
+            currentChapterPlainText = currentChapterPlainText,
+            activeSearchQuery = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }?.query,
+            activeSearchOccurrence = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }
+                ?.targetAt(activeJumpSession.currentIndex)
+                ?.takeIf { it.chapterIndex == readiumChapterIndex }
+                ?.occurrenceInChapter ?: -1,
+            activeSearchCaseSensitive = activeJumpSession?.caseSensitive ?: false,
+            activeSearchWholeWord = activeJumpSession?.wholeWord ?: false,
+            isTtsActive = ttsState.isActive,
+            isTtsScreenLocked = isTtsScreenLocked,
+            onBeginTtsScrub = {
+                onIsTtsFingerScrubbingChange(true)
+                ttsController.beginScrollScrub()
+            },
+            onTtsScrubAtText = { paraText, charOff ->
+                val clean = paraText.replace(Regex("\\s+"), " ").trim()
+                val probe = clean.take(48)
+                val matchedBlk = if (probe.length >= 6) {
+                    blocks.indexOfFirst { blk ->
+                        val bt = ReaderAnnotationLocator.blockPlainText(blk, compiledReplaceRules)
+                            ?.replace(Regex("\\s+"), " ")
+                            ?.trim()
+                            .orEmpty()
+                        bt.isNotEmpty() && (bt.contains(probe, ignoreCase = true) || clean.contains(bt.take(48), ignoreCase = true))
+                    }
+                } else -1
+                if (matchedBlk >= 0) {
+                    ttsController.updateScrubTargetAtChar(matchedBlk, charOff)
+                }
+            },
+            onCommitTtsScrub = {
+                onIsTtsFingerScrubbingChange(false)
+                ttsController.commitScrollScrub()
+            },
             isAutoScrolling = isAutoScrolling,
             onAutoScrollChapterEnd = {
                 if (currentChapterIndex < activeSession.chapters.lastIndex) {
@@ -706,7 +763,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         val idx = if (jumpSes.currentIndex > 0) jumpSes.currentIndex - 1 else total - 1
                         onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
                         jumpSes.targetAt(idx)?.let { t ->
-                            readiumJumpToTarget(t, jumpSes.query)
+                            readiumJumpToTarget(t, jumpSes.query, jumpSes.caseSensitive, jumpSes.wholeWord)
                         }
                     }
                 },
@@ -716,7 +773,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         val idx = (jumpSes.currentIndex + 1) % total
                         onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
                         jumpSes.targetAt(idx)?.let { t ->
-                            readiumJumpToTarget(t, jumpSes.query)
+                            readiumJumpToTarget(t, jumpSes.query, jumpSes.caseSensitive, jumpSes.wholeWord)
                         }
                     }
                 },
@@ -1137,9 +1194,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         )
                     )
                     readiumTextJump(
-                        chIdx, cleanQ,
-                        occurrenceInChapter =
-                            table.occurrencesInChapter.getOrNull(hitIdx) ?: -1)
+                        chIdx = chIdx,
+                        matchText = cleanQ,
+                        occurrenceInChapter = table.occurrencesInChapter.getOrNull(hitIdx) ?: -1,
+                        caseSensitive = caseSens,
+                        wholeWord = whole
+                    )
                 }
             } else launchSearchHitTableJump(
                 hitIdx = hitIdx,
@@ -1185,8 +1245,12 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     )
                 )
                 readiumTextJump(
-                    match.chapterIndex, cleanQ,
-                    occurrenceInChapter = match.matchOccurrenceInChapter)
+                    chIdx = match.chapterIndex,
+                    matchText = cleanQ,
+                    occurrenceInChapter = match.matchOccurrenceInChapter,
+                    caseSensitive = caseSens,
+                    wholeWord = whole
+                )
             } else launchLegacySearchMatchJump(
                 match = match,
                 allMatches = allMatches,

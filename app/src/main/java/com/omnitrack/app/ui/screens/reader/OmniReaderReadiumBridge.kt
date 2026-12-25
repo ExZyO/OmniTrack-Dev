@@ -663,7 +663,7 @@ internal fun rememberOmniReaderReadiumState(
         }
     }
 
-    // TTS follow + clear highlight on stop.
+    // TTS sentence follow + auto-scroll into view + clear highlight on stop.
     LaunchedEffect(
         readiumEnabled, ttsState.isActive,
         ttsState.currentSegment?.index, currentChapter
@@ -671,6 +671,7 @@ internal fun rememberOmniReaderReadiumState(
         if (!readiumEnabled) return@LaunchedEffect
         if (!ttsState.isActive) {
             state.controller.applyTtsDecoration(null, 0)
+            state.controller.clearTtsWordDecoration()
             return@LaunchedEffect
         }
         val seg = ttsState.currentSegment ?: return@LaunchedEffect
@@ -678,21 +679,72 @@ internal fun rememberOmniReaderReadiumState(
         val blockTexts = ch.blocks.map { b ->
             ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
         }
-        val chapterChars = blockTexts.sumOf { it.length + 1 }.coerceAtLeast(1)
-        val segChar = blockTexts.take(seg.blockIndex)
-            .sumOf { it.length + 1 } + seg.startOffsetInBlock
+        val chapterText = blockTexts.joinToString("\n")
+        val chapterChars = chapterText.length.coerceAtLeast(1)
+        val segChar = (blockTexts.take(seg.blockIndex)
+            .sumOf { it.length + 1 } + seg.startOffsetInBlock).coerceIn(0, chapterChars - 1)
         val prog = ReadiumParityLogic.progressionForChar(segChar, chapterChars)
-        if (abs(prog - state.controller.chapterProgression) > 0.05 ||
-            state.chapterIndex != currentChapterIndex
-        ) {
+        if (state.chapterIndex != currentChapterIndex) {
             state.controller.goChapterProgression(currentChapterIndex, prog)
         }
         val ctx = ReadiumParityLogic.textContext(
-            blockTexts.joinToString("\n"), seg.displayText
+            chapterText = chapterText,
+            matchText = seg.displayText,
+            startIndex = segChar
         )
         state.controller.applyTtsDecoration(
             currentChapterIndex, prog, ctx.before, ctx.highlight, ctx.after,
             liveReaderSettings.ttsHighlightColorArgb
+        )
+        state.controller.ensureTtsDecorationVisible()
+    }
+
+    // Live spoken word highlight layered cleanly on top of the active TTS sentence in Readium.
+    LaunchedEffect(
+        readiumEnabled,
+        ttsState.isActive,
+        ttsState.currentSegment?.index,
+        ttsState.activeWordStartInBlock,
+        ttsState.activeWordEndInBlock,
+        currentChapter
+    ) {
+        if (!readiumEnabled) return@LaunchedEffect
+        val seg = ttsState.currentSegment
+        val ch = currentChapter
+        val ws = ttsState.activeWordStartInBlock
+        val we = ttsState.activeWordEndInBlock
+        if (!ttsState.isActive || seg == null || ch == null || ws < 0 || we <= ws) {
+            state.controller.clearTtsWordDecoration()
+            return@LaunchedEffect
+        }
+        val blockTexts = ch.blocks.map { b ->
+            ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+        }
+        val blockTxt = blockTexts.getOrNull(seg.blockIndex).orEmpty()
+        val safeS = ws.coerceIn(0, blockTxt.length)
+        val safeE = we.coerceIn(safeS, blockTxt.length)
+        val word = blockTxt.substring(safeS, safeE).trim()
+        if (word.isEmpty()) {
+            state.controller.clearTtsWordDecoration()
+            return@LaunchedEffect
+        }
+        val chapterText = blockTexts.joinToString("\n")
+        val chapterChars = chapterText.length.coerceAtLeast(1)
+        val wordChar = (blockTexts.take(seg.blockIndex).sumOf { it.length + 1 } + safeS)
+            .coerceIn(0, chapterChars - 1)
+        val prog = ReadiumParityLogic.progressionForChar(wordChar, chapterChars)
+        val ctx = ReadiumParityLogic.textContext(
+            chapterText = chapterText,
+            matchText = word,
+            startIndex = wordChar
+        )
+        state.controller.applyTtsWordDecoration(
+            sessionChapterIndex = currentChapterIndex,
+            progression = prog,
+            before = ctx.before,
+            highlight = ctx.highlight,
+            after = ctx.after,
+            tintArgb = 0xFF2DD4BF.toInt()
         )
     }
 

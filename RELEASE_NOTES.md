@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Readium Batch 3 — Search Match Highlighting, Book-Wide Notes & Scroll-Locked Read Aloud:**
+  - Search results now snap cleanly to full words (no cut-off half-words) and highlight your matched search term right inside every preview card.
+  - Jumping to a search result in Readium now highlights every matching word in the chapter (with the active match in bright gold) and accurately honors Case Sensitive, Whole Word, and curly-quote matching.
+  - Book-wide ("Highlight Everywhere") notes and highlights now render across every matching occurrence in every chapter in Readium, and tapping any occurrence opens that note or toolbar cleanly.
+  - Read Aloud in Readium now matches the normal reader: free page scrolling is locked while speaking, dragging your finger over the page glides the Read Aloud highlight directly to the sentence under your finger (with gentle edge scrolling) and speaks right from where you lift off, locking the screen blocks all touches behind the padlock icon, and both the active sentence and active spoken word highlight smoothly while keeping cut-off sentences scrolled into view.
 - **Readium Batch 2 — Visual & Navigation Parity + Fullscreen Edge-to-Edge:**
   - True edge-to-edge fullscreen reading top-to-bottom across both reader modes (hides system bars cleanly while reading and tucks the bottom status line flush along the bottom edge).
   - Fixed Cinematic blurred cover backdrop showing pure black in Readium by making every container layer and chapter wrapper transparent (with fallback to your library entry's cover when an EPUB has no embedded cover).
@@ -100,6 +105,11 @@
 
 ## Technical Details
 
+- **Readium Batch 3 — Search Match Highlighting, Book-Wide Notes & Scroll-Locked Read Aloud (`ReaderSearchEngine`, `ReaderSearchScreen`, `ReadiumParityLogic`, `ReadiumCanvasHost`, `OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `ReadiumParityLogicTest`):**
+  - Updated `ReaderSearchEngine.buildMatchFromChapterText` to snap snippet windows to word boundaries and collapse whitespace while preserving exact `matchStartInSnippet`/`matchEndInSnippet`; wired `buildHighlightedSearchSnippet` (`AnnotatedString` bold + tinted highlight) and live `AccentGold` filter pills into `ReaderSearchScreen`.
+  - Added `ReadiumParityLogic.findAllOccurrenceIndices` and upgraded `occurrenceIndex` with `caseSensitive`, `wholeWord`, and smart-quote normalization; added `ReadiumReaderController.applySearchDecorations` (`"omnitrack-search"` group) and wired active search session highlights into `ReadiumCanvasHost` & `OmniReaderLoadedContent`.
+  - Expanded `applyToEntireBook` highlights/notes in `ReadiumReaderController.applyHighlightDecorations` across all chapter occurrences (`id = "hl-${hl.id}-bw-$occIdx"`, parsed via `substringBefore("-")` on tap) so book-wide notes render and open cleanly on every chapter in Readium.
+  - Added Read Aloud scroll-lock (`isTtsActive`), screen-lock touch blocking (`isTtsScreenLocked`), single-finger sentence scrubbing (`hitTestParagraphAtHostPoint` + edge auto-scroll), live spoken-word decorations (`"omnitrack-tts-word"` via `applyTtsWordDecoration`), exact `startIndex = segChar` sentence anchoring, and `ensureTtsDecorationVisible()` in `ReadiumCanvasHost` and `OmniReaderReadiumBridge`.
 - **Readium Batch 2 — Visual & Navigation Parity + Fullscreen Edge-to-Edge (`ReaderSideEffectsHost`, `ReaderCanvasHost`, `ReaderOverlayControls`, `ReadiumCanvasHost`, `ReadiumXhtmlTransformer`, `ReadiumParityLogic`, `OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `OmniReaderScreen`):**
   - Added immersive edge-to-edge fullscreen in `ReaderSideEffectsHost` (`WindowInsetsControllerCompat.hide(systemBars)` with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, restored on dispose), replaced `.statusBarsPadding()` with `.displayCutoutPadding()` in `ReadiumCanvasHost`/`ReaderCanvasHost`, and removed bottom `.navigationBarsPadding()` from `ReaderBottomStatusFooter`.
   - Fixed Cinematic blurred backdrop in Readium by clearing backgrounds on every descendant `View`/`ViewGroup` in `ReadiumGestureFrameLayout.applyToTree` when transparent, clearing top-level chapter wrapper backgrounds in `ReadiumXhtmlTransformer`, and falling back `ReaderCinematicBackdrop` to `mediaItem.customCoverPath`/`coverUrl`.
