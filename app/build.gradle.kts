@@ -217,6 +217,7 @@ dependencies {
     implementation(libs.kotlinx.collections.immutable)
 
     debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

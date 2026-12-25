@@ -59,6 +59,9 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         com.omnitrack.app.ui.components.CoverGlowCache.warmUp(this)
         com.omnitrack.app.crash.CrashHandler.install(this)
         AppLogger.init(this)
+        if (BuildConfig.DEBUG) {
+            com.omnitrack.app.util.DebugHealthWatchdog.install()
+        }
 
         // Chimanew / Tachiyomi Startup Preloading: Warm up Dispatchers.Main service loader ahead of time
         kotlin.concurrent.thread(name = "MainDispatcherPreload") { Dispatchers.Main }
@@ -190,6 +193,11 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         val sharedClient = com.omnitrack.app.data.network.NetworkClient.getClient(this)
 
         return ImageLoader.Builder(context)
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    eventListenerFactory(com.omnitrack.app.util.DebugHealthWatchdog.createCoilEventListenerFactory())
+                }
+            }
             .components {
                 add(CoverCacheMapper(coverCache))
                 add(OkHttpNetworkFetcherFactory(callFactory = { sharedClient }))

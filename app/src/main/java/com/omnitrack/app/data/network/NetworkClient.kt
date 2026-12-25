@@ -232,6 +232,7 @@ object NetworkClient {
                         }
 
                         val startNs = System.nanoTime()
+                        com.omnitrack.app.util.DebugHealthTelemetry.recordHttpRequest(req.method, safeUrl)
                         com.omnitrack.app.util.AppLogger.d("HTTP", "--> ${req.method} $safeUrl")
                         try {
                             val resp = chain.proceed(req)

@@ -190,12 +190,20 @@ object AppLogger {
     }
 
     fun getLogsAsText(): String {
-        return _logs.value.joinToString("\n") { it.toFormattedString() }
+        val header = if (BuildConfig.DEBUG && DebugHealthTelemetry.hasActivity()) {
+            DebugHealthTelemetry.formatSummary() + "\n\n"
+        } else {
+            ""
+        }
+        return header + _logs.value.joinToString("\n") { it.toFormattedString() }
     }
 
     fun clearLogs() {
         _logs.value = emptyList()
         _lastCrashReport.value = null
+        if (BuildConfig.DEBUG) {
+            DebugHealthTelemetry.reset()
+        }
         try {
             logFile?.writeText("")
             crashFile?.writeText("")

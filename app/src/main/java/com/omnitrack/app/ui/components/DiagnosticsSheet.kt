@@ -227,6 +227,11 @@ fun DiagnosticsSheet(
 
     fun buildExportText(): String {
         val eventsText = appEventLogs.joinToString("\n") { it.toFormattedString() }.trim()
+        val healthHeader = if (com.omnitrack.app.BuildConfig.DEBUG && com.omnitrack.app.util.DebugHealthTelemetry.hasActivity()) {
+            com.omnitrack.app.util.DebugHealthTelemetry.formatSummary() + "\n\n"
+        } else {
+            ""
+        }
         val body = if (activeTab == 0) {
             val logcatText = filteredLogcat.joinToString("\n") { it.raw }
             if (eventsText.isNotBlank()) {
@@ -239,9 +244,9 @@ fun DiagnosticsSheet(
         }
         val crash = lastCrashReport?.trim()?.takeIf { it.isNotBlank() }
         return if (crash != null) {
-            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$body"
+            "=== PREVIOUS CRASH REPORT ===\n$crash\n\n$healthHeader$body"
         } else {
-            body
+            "$healthHeader$body"
         }
     }
 
