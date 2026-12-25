@@ -2953,8 +2953,14 @@ class EnrichmentRepository(
                     val resolvedMalId = media["idMal"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
 
                     val mediaTitleObj = media["title"]?.jsonObject
-                    val mediaEnglishTitle = mediaTitleObj?.get("english").cleanString()
+                    val mediaSynonyms = media["synonyms"]?.jsonArray.orEmpty().mapNotNull { it.cleanString() }
+                    val rawEnglishTitle = mediaTitleObj?.get("english").cleanString()
                     val mediaRomajiTitle = mediaTitleObj?.get("romaji").cleanString()
+                    val mediaEnglishTitle = com.omnitrack.app.data.preferences.PreferenceManager.resolvePreferredEnglishTitle(
+                        officialEnglish = rawEnglishTitle,
+                        romaji = mediaRomajiTitle,
+                        synonyms = mediaSynonyms
+                    )
                     val mediaNativeTitle = mediaTitleObj?.get("native").cleanString()
 
                     val mediaSynopsis = media["description"].cleanString()
@@ -2966,7 +2972,6 @@ class EnrichmentRepository(
                     val mediaChapters = media["chapters"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val mediaVolumes = media["volumes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     val mediaGenres = media["genres"]?.jsonArray.orEmpty().mapNotNull { it.cleanString() }
-                    val mediaSynonyms = media["synonyms"]?.jsonArray.orEmpty().mapNotNull { it.cleanString() }
                     if (vars.containsKey("search") && !title.isNullOrBlank()) {
                         val strippedQuery = title.replace(Regex("""\s*\((Light Novel|Web Novel|Novel|LN|WN)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
                         val candTitles = listOfNotNull(mediaEnglishTitle, mediaRomajiTitle, mediaNativeTitle) + mediaSynonyms

@@ -3318,6 +3318,7 @@ class TrackerSyncEngine(
                                         id
                                         idMal
                                         title { romaji english native }
+                                        synonyms
                                         coverImage { extraLarge }
                                         bannerImage
                                         episodes
@@ -3358,10 +3359,21 @@ class TrackerSyncEngine(
                         val mediaObj = entryObj["media"].asSafeObj() ?: continue
                         val alId = mediaObj["id"].asSafeLong() ?: continue
                         val titleObj = mediaObj["title"].asSafeObj()
-                        val title = titleObj?.get("english").asSafeStr()
-                            ?: titleObj?.get("romaji").asSafeStr()
-                            ?: titleObj?.get("native").asSafeStr()
-                            ?: continue
+                        val rawEng = titleObj?.get("english").asSafeStr()
+                        val rawRom = titleObj?.get("romaji").asSafeStr()
+                        val rawNat = titleObj?.get("native").asSafeStr()
+                        val mediaSynonyms = mediaObj["synonyms"].asSafeArr().orEmpty().mapNotNull { it.asSafeStr() }
+                        val resolvedEng = com.omnitrack.app.data.preferences.PreferenceManager.resolvePreferredEnglishTitle(
+                            officialEnglish = rawEng,
+                            romaji = rawRom,
+                            synonyms = mediaSynonyms
+                        )
+                        val prefLang = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                        val title = when (prefLang) {
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> resolvedEng ?: rawRom ?: rawNat
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rawRom ?: resolvedEng ?: rawNat
+                            com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> rawNat ?: rawRom ?: resolvedEng
+                        } ?: continue
                         val nativeTitle = titleObj?.get("native").asSafeStr()
                         val cover = mediaObj["coverImage"].asSafeObj()?.get("extraLarge").asSafeStr().orEmpty()
                         val banner = mediaObj["bannerImage"].asSafeStr()

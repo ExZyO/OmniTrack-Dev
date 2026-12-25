@@ -95,6 +95,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.customSimklClientSecret.collect { TrackerAccountVerifier.customSimklClientSecret = it } }
             launch { preferenceManager.customMdblistClientId.collect { TrackerAccountVerifier.customMdblistClientId = it } }
             launch { preferenceManager.preferredTitleLanguage.collect { } }
+            launch { preferenceManager.anilistEnglishSynonymFallback.collect { } }
             launch { preferenceManager.categoryAssignments.collect { } }
             launch { preferenceManager.promptCategoriesOnAdd.collect { } }
             launch { preferenceManager.promptGroupOnAdd.collect { } }
@@ -204,9 +205,10 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                     .build()
             }
             .diskCache {
+                val limitMb = com.omnitrack.app.data.preferences.PreferenceManager.getImageDiskCacheLimitMbSync(this)
                 DiskCache.Builder()
                     .directory(File(cacheDir, "image_cache"))
-                    .maxSizeBytes(250L * 1024 * 1024)
+                    .maxSizeBytes(limitMb.toLong() * 1024L * 1024L)
                     .build()
             }
             .crossfade(true)

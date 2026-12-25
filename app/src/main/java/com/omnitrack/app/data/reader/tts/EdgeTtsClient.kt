@@ -103,15 +103,34 @@ object EdgeTtsClient {
             .build()
     }
 
-    // Persistent sequential keep-alive WebSocket session: eliminates ~95% of fresh TLS/WS
-    // handshakes & per-request random MUID churn that trigger 3s server EOF drops.
-    private val sessionMutex = Mutex()
-    @Volatile private var activeWs: WebSocket? = null
-    @Volatile private var activeWsConfigSent = false
-    @Volatile private var sessionMuid: String = EdgeTtsDrm.generateMuid()
-    @Volatile private var activeTurnHandler: TurnHandler? = null
-    @Volatile private var wsConsecutiveEofs = 0
-    @Volatile private var isIntentionalClose = false
+    // Dual persistent keep-alive WebSocket slots:
+    // - prioritySlot serves playIdx / playIdx+1 immediately without ever waiting behind prefetch.
+    // - prefetchSlot keeps lookahead chunks streaming in parallel (2x throughput on short dialogue).
+    private class PersistentSlot {
+        val mutex = Mutex()
+        @Volatile var activeWs: WebSocket? = null
+        @Volatile var activeWsConfigSent = false
+        @Volatile var sessionMuid: String = EdgeTtsDrm.generateMuid()
+        @Volatile var activeTurnHandler: TurnHandler? = null
+        @Volatile var wsConsecutiveEofs = 0
+        @Volatile var isIntentionalClose = false
+
+        fun close() {
+            val ws = activeWs
+            if (ws != null) isIntentionalClose = true
+            activeWs = null
+            activeWsConfigSent = false
+            activeTurnHandler = null
+            runCatching { ws?.close(1000, "reset") }
+        }
+
+        fun refreshMuid() {
+            sessionMuid = EdgeTtsDrm.generateMuid()
+        }
+    }
+
+    private val prioritySlot = PersistentSlot()
+    private val prefetchSlot = PersistentSlot()
 
     private interface TurnHandler {
         fun onText(textMsg: String)
@@ -121,16 +140,8 @@ object EdgeTtsClient {
     }
 
     fun closePersistentSession() {
-        val ws = activeWs
-        if (ws != null) isIntentionalClose = true
-        activeWs = null
-        activeWsConfigSent = false
-        activeTurnHandler = null
-        runCatching { ws?.close(1000, "reset") }
-    }
-
-    private fun refreshMuid() {
-        sessionMuid = EdgeTtsDrm.generateMuid()
+        prioritySlot.close()
+        prefetchSlot.close()
     }
 
     private fun describeError(err: Throwable): String {
@@ -247,18 +258,19 @@ object EdgeTtsClient {
         val cleanText = text.trim()
         require(cleanText.isNotEmpty()) { "Empty text for synthesis" }
         val isMultilingual = voiceShortName.contains("Multilingual", ignoreCase = true)
-        val timeoutMs = if (isMultilingual) 26_000L else 12_000L
+        val timeoutMs = if (isMultilingual) 20_000L else 9_000L
         val backoffs = when {
-            isMultilingual -> longArrayOf(300L, 700L, 1_400L, 2_400L)
-            isPriority -> longArrayOf(400L, 1_000L, 2_200L)
-            else -> longArrayOf(500L, 1_400L)
+            isMultilingual -> longArrayOf(180L, 500L, 1_100L, 2_000L)
+            isPriority -> longArrayOf(150L, 450L, 1_100L)
+            else -> longArrayOf(250L, 900L)
         }
+        val slot = if (isPriority) prioritySlot else prefetchSlot
         var lastError: Throwable? = null
         for (attempt in 0..backoffs.size) {
             try {
                 return withTimeout(timeoutMs) {
-                    sessionMutex.withLock {
-                        synthesizePersistentTurn(cleanText, voiceShortName, speedInt, pitchInt, attempt)
+                    slot.mutex.withLock {
+                        synthesizePersistentTurn(slot, cleanText, voiceShortName, speedInt, pitchInt, attempt)
                     }
                 }
             } catch (ce: CancellationException) {
@@ -270,7 +282,7 @@ object EdgeTtsClient {
                     "Edge synth attempt #$attempt failed (prio=$isPriority, $voiceShortName, ${cleanText.length} chars): ${describeError(err)}"
                 )
                 if (attempt < backoffs.size) {
-                    val jitterMs = ThreadLocalRandom.current().nextLong(0L, 250L)
+                    val jitterMs = ThreadLocalRandom.current().nextLong(0L, 160L)
                     delay(backoffs[attempt] + jitterMs)
                 }
             }
@@ -278,8 +290,11 @@ object EdgeTtsClient {
         throw lastError ?: IllegalStateException("Edge-TTS synthesis failed")
     }
 
-    private suspend fun ensurePersistentWebSocketOpen(startMs: Long): Pair<WebSocket, Long> {
-        activeWs?.let { existing ->
+    private suspend fun ensurePersistentWebSocketOpen(
+        slot: PersistentSlot,
+        startMs: Long
+    ): Pair<WebSocket, Long> {
+        slot.activeWs?.let { existing ->
             return existing to 0L
         }
         return suspendCancellableCoroutine { cont ->
@@ -288,7 +303,7 @@ object EdgeTtsClient {
             val url = "${EdgeTtsDrm.WSS_URL}&ConnectionId=$connId&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=${EdgeTtsDrm.SEC_MS_GEC_VERSION}"
             val reqBuilder = Request.Builder().url(url)
             EdgeTtsDrm.WSS_HEADERS.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-            reqBuilder.addHeader("Cookie", "muid=$sessionMuid;")
+            reqBuilder.addHeader("Cookie", "muid=${slot.sessionMuid};")
 
             val openFinished = java.util.concurrent.atomic.AtomicBoolean(false)
             var createdWs: WebSocket? = null
@@ -297,42 +312,42 @@ object EdgeTtsClient {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         val openMs = System.currentTimeMillis() - startMs
-                        isIntentionalClose = false
-                        activeWs = webSocket
-                        activeWsConfigSent = false
+                        slot.isIntentionalClose = false
+                        slot.activeWs = webSocket
+                        slot.activeWsConfigSent = false
                         if (openFinished.compareAndSet(false, true) && cont.isActive) {
                             cont.resume(webSocket to openMs)
                         }
                     }
 
                     override fun onMessage(webSocket: WebSocket, textMsg: String) {
-                        activeTurnHandler?.onText(textMsg)
+                        slot.activeTurnHandler?.onText(textMsg)
                     }
 
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        activeTurnHandler?.onBinary(bytes)
+                        slot.activeTurnHandler?.onBinary(bytes)
                     }
 
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        if (activeWs === webSocket) {
-                            activeWs = null
-                            activeWsConfigSent = false
+                        if (slot.activeWs === webSocket) {
+                            slot.activeWs = null
+                            slot.activeWsConfigSent = false
                         }
                         runCatching { webSocket.close(code, reason) }
-                        activeTurnHandler?.onClosed(code, reason)
+                        slot.activeTurnHandler?.onClosed(code, reason)
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        if (activeWs === webSocket) {
-                            activeWs = null
-                            activeWsConfigSent = false
+                        if (slot.activeWs === webSocket) {
+                            slot.activeWs = null
+                            slot.activeWsConfigSent = false
                         }
                         if (response?.code == 403) {
                             EdgeTtsDrm.adjustClockSkewFromHttpDate(response.header("Date"))
-                            refreshMuid()
+                            slot.refreshMuid()
                         }
                         if (openFinished.compareAndSet(false, true) && cont.isActive) {
-                            if (!isIntentionalClose) {
+                            if (!slot.isIntentionalClose) {
                                 AppLogger.w(
                                     "ReaderTTS",
                                     "Edge WS open failure (opened=false, http=${response?.code}, openMs=${System.currentTimeMillis() - startMs}): ${describeError(t)}"
@@ -340,7 +355,7 @@ object EdgeTtsClient {
                             }
                             cont.resumeWithException(t)
                         } else {
-                            activeTurnHandler?.onFailure(t, response)
+                            slot.activeTurnHandler?.onFailure(t, response)
                         }
                     }
                 }
@@ -354,6 +369,7 @@ object EdgeTtsClient {
     }
 
     private suspend fun synthesizePersistentTurn(
+        slot: PersistentSlot,
         text: String,
         voiceShortName: String,
         speedInt: Int,
@@ -361,7 +377,7 @@ object EdgeTtsClient {
         attempt: Int
     ): EdgeTtsSynthesisResult {
         val startMs = System.currentTimeMillis()
-        val (ws, wsOpenMs) = ensurePersistentWebSocketOpen(startMs)
+        val (ws, wsOpenMs) = ensurePersistentWebSocketOpen(slot, startMs)
         val reusedSocket = wsOpenMs == 0L
         var firstAudioMs = -1L
         var rxFrames = 0
@@ -372,14 +388,14 @@ object EdgeTtsClient {
         return suspendCancellableCoroutine { cont ->
             fun finishOk() {
                 if (finished.compareAndSet(false, true) && cont.isActive) {
-                    activeTurnHandler = null
+                    slot.activeTurnHandler = null
                     val bytes = audioBuffer.toByteArray()
                     val totalMs = System.currentTimeMillis() - startMs
                     if (bytes.isEmpty()) {
                         AppLogger.w("ReaderTTS", "Edge empty audio ($voiceShortName, reused=$reusedSocket, attempt=$attempt, total=${totalMs}ms, chars=${text.length})")
                         cont.resumeWithException(IllegalStateException("Edge-TTS returned empty audio"))
                     } else {
-                        wsConsecutiveEofs = 0
+                        slot.wsConsecutiveEofs = 0
                         AppLogger.d("ReaderTTS", "Edge OK ($voiceShortName, reused=$reusedSocket, attempt=$attempt, ws=${wsOpenMs}ms, first=${firstAudioMs}ms, total=${totalMs}ms, bytes=${bytes.size}, words=${wordTimings.size})")
                         cont.resume(EdgeTtsSynthesisResult(bytes, wordTimings.toList()))
                     }
@@ -388,19 +404,19 @@ object EdgeTtsClient {
 
             fun finishErr(err: Throwable) {
                 if (finished.compareAndSet(false, true) && cont.isActive) {
-                    activeTurnHandler = null
-                    if (err is java.io.EOFException) {
-                        wsConsecutiveEofs++
-                        if (wsConsecutiveEofs >= 2) {
-                            refreshMuid()
-                            wsConsecutiveEofs = 0
+                    slot.activeTurnHandler = null
+                    if (rxFrames == 0 || err is java.io.EOFException || err is java.net.SocketException) {
+                        slot.wsConsecutiveEofs++
+                        if (slot.wsConsecutiveEofs >= 2 || (rxFrames == 0 && err is java.net.SocketException)) {
+                            slot.refreshMuid()
+                            slot.wsConsecutiveEofs = 0
                         }
                     }
                     cont.resumeWithException(err)
                 }
             }
 
-            activeTurnHandler = object : TurnHandler {
+            slot.activeTurnHandler = object : TurnHandler {
                 override fun onText(textMsg: String) {
                     val sep = textMsg.indexOf("\r\n\r\n")
                     if (sep < 0) return
@@ -449,7 +465,7 @@ object EdgeTtsClient {
                 }
 
                 override fun onFailure(err: Throwable, response: Response?) {
-                    val isAbort = isIntentionalClose ||
+                    val isAbort = slot.isIntentionalClose ||
                         err.message?.contains("Canceled", ignoreCase = true) == true ||
                         err.message?.contains("Socket closed", ignoreCase = true) == true
                     if (!isAbort) {
@@ -462,7 +478,7 @@ object EdgeTtsClient {
                 }
             }
 
-            if (!activeWsConfigSent) {
+            if (!slot.activeWsConfigSent) {
                 val configMsg = "X-Timestamp:${EdgeTtsDrm.formatJsTimestamp()}\r\n" +
                     "Content-Type:application/json; charset=utf-8\r\n" +
                     "Path:speech.config\r\n\r\n" +
@@ -470,11 +486,11 @@ object EdgeTtsClient {
                     "\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"true\"" +
                     "},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
                 if (!ws.send(configMsg)) {
-                    closePersistentSession()
+                    slot.close()
                     finishErr(java.io.IOException("Failed to send speech.config"))
                     return@suspendCancellableCoroutine
                 }
-                activeWsConfigSent = true
+                slot.activeWsConfigSent = true
             }
 
             val ssml = EdgeTtsDrm.buildSsml(
@@ -489,16 +505,16 @@ object EdgeTtsClient {
                 "Path:ssml\r\n\r\n" +
                 ssml
             if (!ws.send(ssmlMsg)) {
-                closePersistentSession()
+                slot.close()
                 finishErr(java.io.IOException("Failed to send SSML"))
                 return@suspendCancellableCoroutine
             }
 
             cont.invokeOnCancellation {
                 if (finished.compareAndSet(false, true)) {
-                    activeTurnHandler = null
+                    slot.activeTurnHandler = null
                     // Cancel socket cleanly so stale trailing audio never leaks into the next turn
-                    closePersistentSession()
+                    slot.close()
                 }
             }
         }

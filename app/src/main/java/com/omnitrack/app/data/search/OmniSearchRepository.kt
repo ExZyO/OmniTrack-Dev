@@ -420,11 +420,16 @@ class OmniSearchRepository(
                             val synonymsList = obj["synonyms"]?.jsonArray
                                 ?.mapNotNull { it.cleanString() }
                                 .orEmpty()
-                            val aliases = mergeSearchAliases(eng, rom, nat, *synonymsList.toTypedArray())
+                            val effectiveEng = com.omnitrack.app.data.preferences.PreferenceManager.resolvePreferredEnglishTitle(
+                                officialEnglish = eng,
+                                romaji = rom,
+                                synonyms = synonymsList
+                            )
+                            val aliases = mergeSearchAliases(eng, effectiveEng, rom, nat, *synonymsList.toTypedArray())
                             val title = when (pref) {
-                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> eng ?: rom ?: nat
-                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rom ?: eng ?: nat
-                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: eng
+                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH -> effectiveEng ?: rom ?: nat
+                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI -> rom ?: effectiveEng ?: nat
+                                com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE -> nat ?: rom ?: effectiveEng
                             } ?: return@mapNotNull null
 
                             val nativeTitle = nat

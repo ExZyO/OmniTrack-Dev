@@ -1016,9 +1016,26 @@ private fun HighlightOrNoteRow(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            if (emphasizeNoteFirst && !hl.noteText.isNullOrBlank()) {
+            val rawNote = hl.noteText
+            val hasUnresolvedInlineImg = remember(rawNote, hl.imagePath) {
+                hl.imagePath.isNullOrBlank() && rawNote?.contains("<img", ignoreCase = true) == true
+            }
+            val displayNote = remember(rawNote, hasUnresolvedInlineImg) {
+                if (hasUnresolvedInlineImg && rawNote != null) {
+                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.extractNoteImageTag(rawNote).first.trim()
+                } else {
+                    rawNote.orEmpty()
+                }
+            }
+            val missingImgFileHint = remember(rawNote, hasUnresolvedInlineImg) {
+                if (hasUnresolvedInlineImg && rawNote != null) {
+                    com.omnitrack.app.data.reader.ReaderBackupLineParsers.extractNoteImageTag(rawNote).second
+                        ?.replace('\\', '/')?.substringAfterLast('/')
+                } else null
+            }
+            if (emphasizeNoteFirst && displayNote.isNotBlank()) {
                 Text(
-                    text = hl.noteText,
+                    text = displayNote,
                     color = Color.White,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -1038,13 +1055,55 @@ private fun HighlightOrNoteRow(
                     fontSize = 14.sp,
                     lineHeight = 20.sp
                 )
-                if (!hl.noteText.isNullOrBlank()) {
+                if (displayNote.isNotBlank()) {
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "Note: ${hl.noteText}",
+                        text = "Note: $displayNote",
                         color = Color(0xFFF3E58D),
                         fontSize = 13.sp,
                         lineHeight = 18.sp
+                    )
+                }
+            }
+            if (hasUnresolvedInlineImg) {
+                val noteCtx = LocalContext.current
+                val noteScope = rememberCoroutineScope()
+                val locateNoteFolderLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { treeUri ->
+                    if (treeUri == null) return@rememberLauncherForActivityResult
+                    runCatching {
+                        noteCtx.contentResolver.takePersistableUriPermission(
+                            treeUri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    val repo = (noteCtx.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.repository
+                    if (repo != null) {
+                        noteScope.launch {
+                            val (healed, _) = com.omnitrack.app.data.reader.ReaderBackupImporter.healAllInlineNoteImages(noteCtx, repo)
+                            val msg = if (healed > 0) "Loaded $healed note photo(s)" else "Photo not found in that folder"
+                            Toast.makeText(noteCtx, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .clickable { locateNoteFolderLauncher.launch(null) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (!missingImgFileHint.isNullOrBlank()) {
+                            "Locate photo folder ($missingImgFileHint)"
+                        } else {
+                            "Locate note photo folder"
+                        },
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }

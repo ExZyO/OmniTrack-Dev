@@ -1078,6 +1078,8 @@ class PreferenceManager(private val context: Context) {
         val SEASON_VIEW_MODE = stringPreferencesKey("season_view_mode")
         val CUSTOM_POSTER_URL_PATTERN = stringPreferencesKey("custom_poster_url_pattern")
         val PREFERRED_TITLE_LANGUAGE = stringPreferencesKey("preferred_title_language")
+        val ANILIST_ENGLISH_SYNONYM_FALLBACK = booleanPreferencesKey("anilist_english_synonym_fallback")
+        val IMAGE_DISK_CACHE_LIMIT_MB = intPreferencesKey("image_disk_cache_limit_mb")
         val VN_SPOILER_LEVEL = intPreferencesKey("vn_spoiler_level")
         val VN_NSFW_FILTER_MODE = stringPreferencesKey("vn_nsfw_filter_mode")
         val FANFICTION_ENABLED = booleanPreferencesKey("fanfiction_enabled")
@@ -1553,6 +1555,41 @@ class PreferenceManager(private val context: Context) {
         cachedPreferredTitleLanguage = language
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.PREFERRED_TITLE_LANGUAGE] = language.name
+        }
+    }
+
+    val anilistEnglishSynonymFallback: Flow<Boolean> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val enabled = prefs[PreferencesKeys.ANILIST_ENGLISH_SYNONYM_FALLBACK] ?: true
+            cachedAniListEnglishSynonymFallback = enabled
+            enabled
+        }
+
+    suspend fun updateAniListEnglishSynonymFallback(enabled: Boolean) {
+        cachedAniListEnglishSynonymFallback = enabled
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.ANILIST_ENGLISH_SYNONYM_FALLBACK] = enabled
+        }
+    }
+
+    val imageDiskCacheLimitMb: Flow<Int> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            (prefs[PreferencesKeys.IMAGE_DISK_CACHE_LIMIT_MB] ?: DEFAULT_IMAGE_DISK_CACHE_MB)
+                .coerceIn(MIN_IMAGE_DISK_CACHE_MB, MAX_IMAGE_DISK_CACHE_MB)
+        }
+
+    suspend fun updateImageDiskCacheLimitMb(limitMb: Int) {
+        val clamped = limitMb.coerceIn(MIN_IMAGE_DISK_CACHE_MB, MAX_IMAGE_DISK_CACHE_MB)
+        runCatching {
+            context.getSharedPreferences(COIL_CACHE_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(COIL_CACHE_LIMIT_MB_KEY, clamped)
+                .apply()
+        }
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.IMAGE_DISK_CACHE_LIMIT_MB] = clamped
         }
     }
 
@@ -4093,6 +4130,103 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedPreferredTitleLanguage: PreferredTitleLanguage = PreferredTitleLanguage.ROMAJI
+
+        @Volatile
+        var cachedAniListEnglishSynonymFallback: Boolean = true
+
+        const val MIN_IMAGE_DISK_CACHE_MB = 100
+        const val MAX_IMAGE_DISK_CACHE_MB = 2048
+        const val DEFAULT_IMAGE_DISK_CACHE_MB = 350
+        private const val COIL_CACHE_PREFS_NAME = "omnitrack_coil_cache_prefs"
+        private const val COIL_CACHE_LIMIT_MB_KEY = "disk_cache_mb"
+
+        fun getImageDiskCacheLimitMbSync(context: Context): Int {
+            return runCatching {
+                context.getSharedPreferences(COIL_CACHE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(COIL_CACHE_LIMIT_MB_KEY, DEFAULT_IMAGE_DISK_CACHE_MB)
+                    .coerceIn(MIN_IMAGE_DISK_CACHE_MB, MAX_IMAGE_DISK_CACHE_MB)
+            }.getOrDefault(DEFAULT_IMAGE_DISK_CACHE_MB)
+        }
+
+        private val ENGLISH_HINT_WORDS = setOf(
+            "the", "of", "a", "an", "in", "to", "who", "with", "and", "for", "my", "is", "are",
+            "from", "by", "on", "at", "into", "that", "this", "world", "life", "story", "king",
+            "lord", "knight", "princess", "prince", "dragon", "hero", "magic", "sword", "return",
+            "level", "rank", "tower", "hunter", "player", "system", "dungeon", "dungeons",
+            "painter", "artist", "draws", "paints", "villainess", "academy", "chronicles",
+            "tale", "legend", "reincarnated", "became", "become", "only", "one", "last", "new",
+            "great", "god", "devil", "demon", "saint", "emperor", "empress", "duke", "lady"
+        )
+        private val ROMAJI_PENALTY_TOKENS = setOf(
+            "no", "wa", "ga", "wo", "ni", "de", "kara", "made", "datta", "shite", "sekai",
+            "maou", "isekai", "monogatari", "densetsu", "eul", "reul", "eun", "neun", "ui",
+            "hwaga", "geurineun", "hyeonja", "cheol"
+        )
+
+        /**
+         * Resolves the best English title for AniList entries.
+         * Returns [officialEnglish] when present; otherwise, if [fallbackEnabled] is true,
+         * selects the most natural English-language Latin-script synonym from [synonyms].
+         */
+        fun resolvePreferredEnglishTitle(
+            officialEnglish: String?,
+            romaji: String?,
+            synonyms: List<String>,
+            fallbackEnabled: Boolean = cachedAniListEnglishSynonymFallback
+        ): String? {
+            val direct = officialEnglish?.trim()?.takeIf { it.isNotBlank() }
+            if (direct != null) return direct
+            if (!fallbackEnabled || synonyms.isEmpty()) return null
+            val normRomaji = romaji?.trim()?.lowercase()
+            var bestCandidate: String? = null
+            var bestScore = Int.MIN_VALUE
+            for (raw in synonyms) {
+                val cand = raw.trim()
+                if (cand.length < 4) continue
+                if (normRomaji != null && cand.lowercase() == normRomaji) continue
+                var letters = 0
+                var asciiLatin = 0
+                var hasNonLatinScript = false
+                for (ch in cand) {
+                    if (ch.isLetter()) {
+                        letters++
+                        if ((ch in 'A'..'Z') || (ch in 'a'..'z')) {
+                            asciiLatin++
+                        } else if (ch.code > 0x024F) {
+                            hasNonLatinScript = true
+                            break
+                        }
+                    }
+                }
+                if (hasNonLatinScript || letters < 3) continue
+                if (asciiLatin * 100 / letters < 85) continue
+                // Skip bare short acronyms like "ORV" or "LOTM"
+                val hasSpace = cand.contains(' ')
+                if (!hasSpace && cand == cand.uppercase() && cand.length <= 6) continue
+
+                val tokens = cand.lowercase()
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.isNotEmpty() }
+                if (tokens.isEmpty()) continue
+                var score = 0
+                if (hasSpace) score += 6
+                val englishHits = tokens.count { it in ENGLISH_HINT_WORDS }
+                score += englishHits * 8
+                val romajiPenalty = tokens.count { tok ->
+                    tok in ROMAJI_PENALTY_TOKENS ||
+                        tok.endsWith("eul") || tok.endsWith("reul") || tok.endsWith("neun")
+                }
+                score -= romajiPenalty * 10
+                if (cand.contains('-')) score -= 2
+                // Require either at least one English hint word or a clean multi-word non-romanized title
+                if (englishHits == 0 && (romajiPenalty > 0 || !hasSpace)) continue
+                if (score > bestScore) {
+                    bestScore = score
+                    bestCandidate = cand
+                }
+            }
+            return bestCandidate
+        }
 
         @Volatile
         var cachedCategoryAssignments: Map<Long, Set<Long>> = emptyMap()

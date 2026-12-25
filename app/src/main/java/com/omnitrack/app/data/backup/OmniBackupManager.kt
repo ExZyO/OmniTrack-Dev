@@ -764,6 +764,7 @@ object OmniBackupManager {
             var restoredComicCount = 0
             var hasRestoredDb = false
             var backupToTargetMediaIds: Map<Long, Long> = emptyMap()
+            val pendingRelinks = ArrayList<PendingEpubRelinkEntry>()
 
             if (dbFileToRestore != null && dbFileToRestore.exists() && (options.includeLibrary || options.includeSubEntries)) {
                 onProgress?.invoke("Restoring database…", 0.55f)
@@ -875,19 +876,18 @@ object OmniBackupManager {
                     }
                     return null
                 }
-                if (restoreMode == BackupRestoreMode.MERGE) {
-                    backupEpubs.forEach { source ->
-                        if (source.uri !in backupEpubUriToTargetUri) {
-                            resolveReadableEpubInGrantedTrees(source)?.let { (readableUri, folderId) ->
-                                backupEpubUriToTargetUri[source.uri] = readableUri
-                                backupEpubUriToTargetFolderId[source.uri] = folderId
-                            }
+                backupEpubs.forEach { source ->
+                    if (source.uri !in backupEpubUriToTargetUri) {
+                        resolveReadableEpubInGrantedTrees(source)?.let { (readableUri, folderId) ->
+                            backupEpubUriToTargetUri[source.uri] = readableUri
+                            backupEpubUriToTargetFolderId[source.uri] = folderId
                         }
                     }
                 }
                 fun mappedReaderUri(uri: String): String? {
                     backupEpubUriToTargetUri[uri]?.let { return it }
-                    if (restoreMode == BackupRestoreMode.REPLACE || uri.startsWith("pending://", ignoreCase = true)) return uri
+                    if (uri.startsWith("pending://", ignoreCase = true)) return uri
+                    if (restoreMode == BackupRestoreMode.REPLACE && canReadUri(uri)) return uri
                     if (uri.startsWith("content://", ignoreCase = true) && targetEpubByUri.containsKey(uri)) return uri
                     val backupEpub = backupEpubByUri[uri]
                     val fileName = backupEpub?.fileName?.takeIf { it.isNotBlank() }
@@ -1085,8 +1085,9 @@ object OmniBackupManager {
                                     val source = json.decodeFromString(MediaItemEntity.serializer(), rawElem)
                                     val isLocalBook = source.localEpubUri != null || source.id in backupLocalBookMediaIds
                                     val mappedEpubUri = source.localEpubUri?.let { rawUri ->
-                                        if (restoreMode == BackupRestoreMode.REPLACE) rawUri
-                                        else backupEpubUriToTargetUri[rawUri] ?: rawUri.takeIf { targetByLocalUri.containsKey(it) }
+                                        backupEpubUriToTargetUri[rawUri]
+                                            ?: rawUri.takeIf { restoreMode == BackupRestoreMode.REPLACE && canReadUri(it) }
+                                            ?: rawUri.takeIf { targetByLocalUri.containsKey(it) }
                                     }
                                     val matched = mappedEpubUri?.let(targetByLocalUri::get)
                                         ?: if (source.localEpubUri == null && source.id !in backupLocalBookMediaIds) {
@@ -1262,18 +1263,62 @@ object OmniBackupManager {
                                         clearedLocalEpubsForSubOnly = true
                                     }
                                     val source = json.decodeFromString(LocalEpubFileEntity.serializer(), rawElem)
-                                    val mappedUri = if (restoreMode == BackupRestoreMode.REPLACE) source.uri else backupEpubUriToTargetUri[source.uri]
-                                    if (restoreMode == BackupRestoreMode.MERGE && mappedUri == null) {
+                                    val mappedUri = backupEpubUriToTargetUri[source.uri]
+                                        ?: source.uri.takeIf { restoreMode == BackupRestoreMode.REPLACE && canReadUri(it) }
+                                    val resolvedMediaId = source.mediaId?.let {
+                                        backupMediaIdToTargetId[it] ?: if (restoreMode == BackupRestoreMode.REPLACE) it else null
+                                    }
+                                    if (mappedUri == null) {
+                                        if (resolvedMediaId != null) {
+                                            pendingRelinks.add(
+                                                PendingEpubRelinkEntry(
+                                                    mediaId = resolvedMediaId,
+                                                    fileName = source.fileName,
+                                                    displayTitle = source.displayTitle,
+                                                    seriesTitle = source.seriesTitle,
+                                                    readablePath = source.readablePath,
+                                                    oldUri = source.uri,
+                                                    readerChapterIndex = source.readerChapterIndex,
+                                                    readerBlockIndex = source.readerBlockIndex,
+                                                    readerScrollOffsetPx = source.readerScrollOffsetPx,
+                                                    readerProgressPercent = source.readerProgressPercent,
+                                                    readerLastOpenedMs = source.readerLastOpenedMs,
+                                                    readerLocatorJson = source.readerLocatorJson,
+                                                    progressMode = source.progressMode,
+                                                    chapterOffset = source.chapterOffset,
+                                                    manualProgressLocked = source.manualProgressLocked,
+                                                    readerEngineOverride = source.readerEngineOverride,
+                                                    isPinned = source.isPinned,
+                                                    moonProgressPercent = source.moonProgressPercent,
+                                                    moonChapterIndex = source.moonChapterIndex,
+                                                    moonLastReadMs = source.moonLastReadMs
+                                                )
+                                            )
+                                        }
+                                        val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(source.fileName)
+                                        if (normKey.isNotBlank() && (source.readerProgressPercent > 0f || source.readerChapterIndex > 0 || !source.readerLocatorJson.isNullOrBlank())) {
+                                            pendingPosBuf.add(
+                                                ReaderPendingPositionEntity(
+                                                    normalizedFileName = normKey,
+                                                    chapterIndex = source.readerChapterIndex,
+                                                    charOffset = source.readerBlockIndex,
+                                                    progressPercent = source.readerProgressPercent,
+                                                    updatedAtMs = source.readerLastOpenedMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                                                    locatorJson = source.readerLocatorJson
+                                                )
+                                            )
+                                            flushIfFull(pendingPosBuf) { database.readerPendingPositionDao().upsertAll(it) }
+                                        }
                                         skippedUnmatchedChildren++
                                         return@streamObjectOfArrays
                                     }
-                                    val targetUri = mappedUri ?: source.uri
+                                    val targetUri = mappedUri
                                     val targetEpub = targetEpubByUri[targetUri]
                                     epubBuf.add(source.copy(
                                         uri = targetUri,
                                         folderId = targetEpub?.folderId ?: backupEpubUriToTargetFolderId[source.uri] ?: source.folderId,
                                         readablePath = targetEpub?.readablePath ?: source.readablePath,
-                                        mediaId = source.mediaId?.let { backupMediaIdToTargetId[it] ?: if (restoreMode == BackupRestoreMode.REPLACE) it else null }
+                                        mediaId = resolvedMediaId
                                     ))
                                     flushIfFull(epubBuf) { database.localEpubDao().upsertAll(it) }
                                 }
@@ -1512,6 +1557,14 @@ object OmniBackupManager {
             com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(null)
 
             if (hasRestoredDb) {
+                PendingEpubRelinkStore.saveEntries(
+                    context = context,
+                    entries = pendingRelinks,
+                    replace = restoreMode == BackupRestoreMode.REPLACE
+                )
+                if (pendingRelinks.isNotEmpty()) {
+                    AppLogger.i("BackupManager", "Saved ${pendingRelinks.size} pending EPUB relink(s) for next folder sync")
+                }
                 // Attach reader data staged as pending:// during the merge to scanned
                 // books immediately (filename/title/stem), instead of waiting for a
                 // rescan, reader open, or the next app-start heal pass. Ambiguous

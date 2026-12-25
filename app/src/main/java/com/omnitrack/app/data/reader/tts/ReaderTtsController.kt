@@ -81,9 +81,9 @@ private data class DecodedEdgeChunk(
 object ReaderTtsBufferPolicy {
     const val MAX_RAM_MP3_BYTES = 6L * 1024L * 1024L // 6 MB (~16 min @ 48 kbps)
     const val MAX_RAM_PCM_BYTES = 3L * 1024L * 1024L // 3 MB active PCM window
-    const val MIN_AHEAD_CHUNKS = 12
-    const val MAX_AHEAD_CHUNKS = 48
-    const val MIN_AHEAD_CHARS = 4_000
+    const val MIN_AHEAD_CHUNKS = 18
+    const val MAX_AHEAD_CHUNKS = 56
+    const val MIN_AHEAD_CHARS = 5_500
     const val PREV_PAGE_CHARS = 2_000
     const val BYTES_PER_SEC_48KBPS = 6_000f
 
@@ -891,7 +891,7 @@ class ReaderTtsController(
                     edgeMp3Cache[idx]?.let { return@async it }
                     val coolMs = circuitBreaker.remainingCooldownMs()
                     if (coolMs > 0L && !isPriority) delay(coolMs)
-                    awaitHandshakeStagger(minGapMs = if (isPriority) 0L else 250L)
+                    if (!isPriority) awaitHandshakeStagger(minGapMs = 60L)
                     if (fetchGeneration.get() != fGen) return@async null
 
                     val t0 = System.currentTimeMillis()
@@ -982,58 +982,74 @@ class ReaderTtsController(
         val targetSpeed = settings.ttsSpeed
         val targetPitch = settings.ttsPitch
 
-        // Single sequential keep-alive worker matches Edge's persistent WebSocket turn protocol:
-        // eliminates concurrent handshake contention & saves ~500-800ms per sentence.
+        // Dual-worker adaptive keep-alive prefetch pool:
+        // Worker 0 drives prioritySlot (playIdx / playIdx+1 immediately);
+        // Worker 1 drives prefetchSlot in parallel (2x throughput on short dialogue, drops to 1 under circuit-breaker cooldown).
         edgePrefetchJob = scope.launch(Dispatchers.IO) {
-            while (isActive && playbackGeneration.get() == playGen && fetchGeneration.get() == fGen) {
-                val playIdx = writerSegIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
-                val lens = segmentLengthsArray()
-                val winEnd = ReaderTtsBufferPolicy.computeAheadWindowEnd(playIdx, lens)
-                val prevStart = ReaderTtsBufferPolicy.computePrevWindowStart(playIdx, lens)
-                cancelStaleInFlight(prevStart, winEnd)
-                trimMp3CacheToBudget(playIdx, prevStart, winEnd)
-                trimPcmCacheToBudget(playIdx)
-                // Keep Tier 2 active PCM window decoded ahead for [playIdx .. playIdx + 2]
-                val pcmEnd = (playIdx + 2).coerceAtMost(winEnd)
-                for (i in playIdx..pcmEnd) {
-                    if (playbackGeneration.get() != playGen || !isActive) break
-                    if (edgeMp3Cache.containsKey(i) && !edgePcmCache.containsKey(i) && !inFlightDecode.containsKey(i)) {
-                        getOrStartDecode(i, fGen, targetVoice, targetSpeed, targetPitch, isPriority = i <= playIdx + 1)
+            suspend fun runWorker(workerId: Int) {
+                while (isActive && playbackGeneration.get() == playGen && fetchGeneration.get() == fGen) {
+                    val playIdx = writerSegIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
+                    val lens = segmentLengthsArray()
+                    val winEnd = ReaderTtsBufferPolicy.computeAheadWindowEnd(playIdx, lens)
+                    val prevStart = ReaderTtsBufferPolicy.computePrevWindowStart(playIdx, lens)
+                    if (workerId == 0) {
+                        cancelStaleInFlight(prevStart, winEnd)
+                        trimMp3CacheToBudget(playIdx, prevStart, winEnd)
+                        trimPcmCacheToBudget(playIdx)
+                        // Keep Tier 2 active PCM window decoded ahead for [playIdx .. playIdx + 4]
+                        val pcmEnd = (playIdx + 4).coerceAtMost(winEnd)
+                        for (i in playIdx..pcmEnd) {
+                            if (playbackGeneration.get() != playGen || !isActive) break
+                            if (edgeMp3Cache.containsKey(i) && !edgePcmCache.containsKey(i) && !inFlightDecode.containsKey(i)) {
+                                getOrStartDecode(i, fGen, targetVoice, targetSpeed, targetPitch, isPriority = i <= playIdx + 1)
+                            }
+                        }
+                    } else if (circuitBreaker.maxAllowedWorkers() < 2) {
+                        delay(200L)
+                        continue
+                    }
+
+                    val isPlayHeadReady = edgeMp3Cache.containsKey(playIdx)
+                    if (workerId > 0 && !isPlayHeadReady) {
+                        delay(80L)
+                        continue
+                    }
+                    val nextIdx = ReaderTtsBufferPolicy.selectNextPriorityMissingChunk(
+                        playIdx = playIdx,
+                        winEnd = winEnd,
+                        prevStart = prevStart,
+                        cachedKeys = edgeMp3Cache.keys,
+                        inFlightKeys = inFlightMp3.keys,
+                        isPlayHeadReady = isPlayHeadReady
+                    )
+                    if (nextIdx == null) {
+                        delay(100L)
+                        continue
+                    }
+                    if (nextIdx == playIdx && (failedPlayHeadRetries[nextIdx] ?: 0) >= 2) {
+                        delay(250L)
+                        continue
+                    }
+                    val isHighPriority = workerId == 0 && nextIdx <= playIdx + 1
+                    val fetched = getOrStartMp3Fetch(
+                        idx = nextIdx,
+                        fGen = fGen,
+                        targetVoice = targetVoice,
+                        targetSpeed = targetSpeed,
+                        targetPitch = targetPitch,
+                        isPriority = isHighPriority
+                    ).await()
+                    if (fetched == null && nextIdx == playIdx) {
+                        failedPlayHeadRetries[nextIdx] = (failedPlayHeadRetries[nextIdx] ?: 0) + 1
+                        delay(300L)
+                    } else if (fetched != null) {
+                        failedPlayHeadRetries.remove(nextIdx)
                     }
                 }
-
-                val isPlayHeadReady = edgeMp3Cache.containsKey(playIdx)
-                val nextIdx = ReaderTtsBufferPolicy.selectNextPriorityMissingChunk(
-                    playIdx = playIdx,
-                    winEnd = winEnd,
-                    prevStart = prevStart,
-                    cachedKeys = edgeMp3Cache.keys,
-                    inFlightKeys = inFlightMp3.keys,
-                    isPlayHeadReady = isPlayHeadReady
-                )
-                if (nextIdx == null) {
-                    delay(100L)
-                    continue
-                }
-                if (nextIdx == playIdx && (failedPlayHeadRetries[nextIdx] ?: 0) >= 2) {
-                    delay(250L)
-                    continue
-                }
-                val isHighPriority = nextIdx <= playIdx + 1
-                val fetched = getOrStartMp3Fetch(
-                    idx = nextIdx,
-                    fGen = fGen,
-                    targetVoice = targetVoice,
-                    targetSpeed = targetSpeed,
-                    targetPitch = targetPitch,
-                    isPriority = isHighPriority
-                ).await()
-                if (fetched == null && nextIdx == playIdx) {
-                    failedPlayHeadRetries[nextIdx] = (failedPlayHeadRetries[nextIdx] ?: 0) + 1
-                    delay(400L)
-                } else if (fetched != null) {
-                    failedPlayHeadRetries.remove(nextIdx)
-                }
+            }
+            kotlinx.coroutines.coroutineScope {
+                launch { runWorker(0) }
+                launch { runWorker(1) }
             }
         }
 

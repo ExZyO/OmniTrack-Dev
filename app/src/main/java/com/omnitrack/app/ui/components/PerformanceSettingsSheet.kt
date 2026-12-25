@@ -27,13 +27,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -231,6 +235,70 @@ fun PerformanceSettingsContent(
                         .padding(vertical = 10.dp)
                 )
             }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+        val savedCacheMb by preferenceManager.imageDiskCacheLimitMb.collectAsState(
+            initial = PreferenceManager.DEFAULT_IMAGE_DISK_CACHE_MB
+        )
+        var sliderCacheMb by remember(savedCacheMb) { mutableFloatStateOf(savedCacheMb.toFloat()) }
+        val displayMb = ((sliderCacheMb / 50f).toInt() * 50).coerceIn(
+            PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
+            PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
+        )
+        val formattedBudget = if (displayMb >= 1000) {
+            String.format(java.util.Locale.US, "%.2f GB", displayMb / 1024f)
+        } else {
+            "$displayMb MB"
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Image Cache Limit",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = formattedBudget,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentGold
+                )
+            }
+            Text(
+                text = "Limits how much storage covers and banners can use (100 MB – 2 GB, default 350 MB). Applies after restarting the app.",
+                fontSize = 11.5.sp,
+                color = TextMuted,
+                lineHeight = 15.sp
+            )
+            Slider(
+                value = sliderCacheMb,
+                onValueChange = { sliderCacheMb = it },
+                onValueChangeFinished = {
+                    val snapped = ((sliderCacheMb / 50f).toInt() * 50).coerceIn(
+                        PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
+                        PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
+                    )
+                    sliderCacheMb = snapped.toFloat()
+                    scope.launch { preferenceManager.updateImageDiskCacheLimitMb(snapped) }
+                },
+                valueRange = PreferenceManager.MIN_IMAGE_DISK_CACHE_MB.toFloat()..PreferenceManager.MAX_IMAGE_DISK_CACHE_MB.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = AccentGold,
+                    activeTrackColor = AccentGold,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                )
+            )
         }
     }
 }

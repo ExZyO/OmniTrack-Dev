@@ -760,6 +760,9 @@ class MediaRepository(
     suspend fun getReaderHighlightsOnce(epubUri: String): List<ReaderHighlightEntity> =
         readerHighlightDao?.getForEpubOnce(epubUri).orEmpty()
 
+    suspend fun getAllReaderHighlightsOnce(): List<ReaderHighlightEntity> =
+        readerHighlightDao?.getAllOnce().orEmpty()
+
     suspend fun upsertReaderHighlight(highlight: ReaderHighlightEntity): Long =
         readerHighlightDao?.upsert(highlight) ?: 0L
 

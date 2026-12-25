@@ -904,18 +904,62 @@ object ReaderBackupImporter {
                 val foundUri = runCatching {
                     val treeId = DocumentsContract.getTreeDocumentId(perm.uri)
                     val treeRel = treeId.substringAfter(':', "").replace('\\', '/').trim('/')
-                    val candidateDocRel = when {
-                        treeRel.isNotBlank() && relAfterRoot.startsWith("$treeRel/", ignoreCase = true) -> relAfterRoot
-                        treeRel.isNotBlank() && relAfterRoot.startsWith(parentFolder, ignoreCase = true) -> {
-                            val sub = if (relAfterRoot.equals(fileName, ignoreCase = true)) fileName else relAfterRoot
-                            "$treeRel/$sub"
-                        }
-                        else -> relAfterRoot
-                    }
                     val rootVol = treeId.substringBefore(':', "primary")
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(perm.uri, "$rootVol:$candidateDocRel")
-                    commitStream { out ->
-                        context.contentResolver.openInputStream(docUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
+                    val candidateDocIds = LinkedHashSet<String>()
+                    // Direct relative path inside the granted tree
+                    if (treeRel.isNotBlank() && relAfterRoot.startsWith("$treeRel/", ignoreCase = true)) {
+                        candidateDocIds.add("$rootVol:$relAfterRoot")
+                    } else if (treeRel.isNotBlank()) {
+                        candidateDocIds.add("$rootVol:$treeRel/$fileName")
+                        if (parentFolder.isNotBlank() && !treeRel.endsWith("/$parentFolder", ignoreCase = true) && !treeRel.equals(parentFolder, ignoreCase = true)) {
+                            candidateDocIds.add("$rootVol:$treeRel/$parentFolder/$fileName")
+                        }
+                        candidateDocIds.add("$rootVol:$treeRel/$relAfterRoot")
+                    } else {
+                        candidateDocIds.add("$rootVol:$relAfterRoot")
+                        candidateDocIds.add("$rootVol:$fileName")
+                    }
+                    for (docId in candidateDocIds) {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(perm.uri, docId)
+                        commitStream { out ->
+                            context.contentResolver.openInputStream(docUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
+                        }?.let { return@runCatching it }
+                    }
+                    // Fallback: scan direct children (and one matching subfolder level) in the granted tree by filename
+                    fun findInDir(dirDocId: String, depth: Int): Uri? {
+                        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(perm.uri, dirDocId)
+                        val proj = arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE
+                        )
+                        val subDirs = ArrayList<String>()
+                        context.contentResolver.query(childrenUri, proj, null, null, null)?.use { c ->
+                            val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                            val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                            val mimeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                            while (c.moveToNext()) {
+                                val cId = if (idCol >= 0) c.getString(idCol) else continue
+                                val cName = if (nameCol >= 0) c.getString(nameCol).orEmpty() else ""
+                                val cMime = if (mimeCol >= 0) c.getString(mimeCol).orEmpty() else ""
+                                if (cMime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                    if (depth < 2 && (parentFolder.isBlank() || cName.equals(parentFolder, ignoreCase = true) || depth == 0)) {
+                                        subDirs.add(cId)
+                                    }
+                                } else if (cName.equals(fileName, ignoreCase = true)) {
+                                    return DocumentsContract.buildDocumentUriUsingTree(perm.uri, cId)
+                                }
+                            }
+                        }
+                        for (sub in subDirs) {
+                            findInDir(sub, depth + 1)?.let { return it }
+                        }
+                        return null
+                    }
+                    findInDir(treeId, 0)?.let { matchedUri ->
+                        commitStream { out ->
+                            context.contentResolver.openInputStream(matchedUri)?.use { inp -> inp.copyTo(out, 32 * 1024) }
+                        }
                     }
                 }.getOrNull()
                 if (foundUri != null) return foundUri
@@ -939,12 +983,37 @@ object ReaderBackupImporter {
     ) = withContext(Dispatchers.IO) {
         val list = repository.getReaderHighlightsOnce(epubUri)
         if (list.isEmpty()) return@withContext
+        healHighlightListInlineImages(context, repository, list)
+    }
+
+    /**
+     * Retroactively heals ALL highlights/notes across the entire database whose noteText still
+     * holds raw `<img src="...">` markup (e.g. after granting folder access to Download/GeminiTranslator).
+     * Returns Pair(healedCount, remainingUnresolvedCount).
+     */
+    suspend fun healAllInlineNoteImages(
+        context: Context,
+        repository: MediaRepository
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val list = repository.getAllReaderHighlightsOnce()
+        if (list.isEmpty()) return@withContext 0 to 0
+        healHighlightListInlineImages(context, repository, list)
+    }
+
+    private suspend fun healHighlightListInlineImages(
+        context: Context,
+        repository: MediaRepository,
+        list: List<ReaderHighlightEntity>
+    ): Pair<Int, Int> {
+        var healed = 0
+        var remaining = 0
+        val cache = HashMap<String, String?>()
         for (hl in list) {
             val rawNote = hl.noteText ?: continue
             if (!rawNote.contains("<img", ignoreCase = true)) continue
             val (cleanedNote, imgSrc) = ReaderBackupLineParsers.extractNoteImageTag(rawNote)
             val resolvedPath = if (hl.imagePath.isNullOrBlank() && !imgSrc.isNullOrBlank()) {
-                resolveAndCopyNoteImage(context, imgSrc)
+                cache.getOrPut(imgSrc) { resolveAndCopyNoteImage(context, imgSrc) }
             } else {
                 hl.imagePath
             }
@@ -955,8 +1024,12 @@ object ReaderBackupImporter {
                         imagePath = resolvedPath
                     )
                 )
+                healed++
+            } else {
+                remaining++
             }
         }
+        return healed to remaining
     }
 
     private fun readMrbooksDatabase(

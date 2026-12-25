@@ -255,7 +255,12 @@ object ChimanewBridgeManager {
             nextProgress > 0.0 && item.status == TrackingStatus.PLAN_TO_TRACK -> TrackingStatus.IN_PROGRESS
             else -> item.status
         }
-        val nextChimanewId = item.chimanewMangaId ?: bestCopy.chimanewMangaId.takeIf { it > 0L }
+        val liveIdStillExists = item.chimanewMangaId != null && matches.any { it.chimanewMangaId == item.chimanewMangaId }
+        val nextChimanewId = if (liveIdStillExists) {
+            item.chimanewMangaId
+        } else {
+            bestCopy.chimanewMangaId.takeIf { it > 0L } ?: item.chimanewMangaId
+        }
         val changed = nextProgress != item.currentProgress ||
             nextTotal != item.totalProgress ||
             nextStatus != item.status ||
@@ -401,7 +406,8 @@ object ChimanewBridgeManager {
         val updated = matched.copy(
             currentProgress = targetChapter,
             status = nextStatus,
-            chimanewMangaId = matched.chimanewMangaId ?: chimanewMangaId.takeIf { it > 0L },
+            // Live broadcast reflects the active source the user just read in Chimanew (handles source migrations)
+            chimanewMangaId = chimanewMangaId.takeIf { it > 0L } ?: matched.chimanewMangaId,
             startedAtMs = matched.startedAtMs ?: if (targetChapter > 0.0) System.currentTimeMillis() else null,
             lastUpdated = System.currentTimeMillis()
         )
@@ -485,13 +491,19 @@ object ChimanewBridgeManager {
                 .firstOrNull { it.chimanewMangaId > 0L }
                 ?.chimanewMangaId
 
+            val liveIdStillExists = live.chimanewMangaId != null && copies.any { it.chimanewMangaId == live.chimanewMangaId }
+            val nextChimanewId = if (liveIdStillExists) {
+                live.chimanewMangaId
+            } else {
+                defaultChimanewId ?: live.chimanewMangaId
+            }
             val maxChimanewTotal = copies.maxOfOrNull { it.totalChapters }?.takeIf { it > 0 }?.toDouble()
             // Never overwrite OmniTrack personalNotes, userRating, or custom artwork!
             val updated = live.copy(
                 currentProgress = nextProgress,
                 totalProgress = live.totalProgress?.takeIf { it > 0.0 } ?: maxChimanewTotal,
                 status = nextStatus,
-                chimanewMangaId = live.chimanewMangaId ?: defaultChimanewId,
+                chimanewMangaId = nextChimanewId,
                 startedAtMs = live.startedAtMs ?: if (nextProgress > 0.0) System.currentTimeMillis() else null,
                 lastUpdated = if (nextProgress > live.currentProgress) System.currentTimeMillis() else live.lastUpdated
             )

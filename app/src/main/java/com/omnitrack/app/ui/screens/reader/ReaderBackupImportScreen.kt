@@ -91,6 +91,27 @@ fun ReaderBackupImportScreen(
     var importProgress by remember { mutableFloatStateOf(0f) }
     var importResult by remember { mutableStateOf<BackupImportResult?>(null) }
     var pendingAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var notePhotosFolderStatus by remember { mutableStateOf<String?>(null) }
+
+    val pickNotePhotosFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        notePhotosFolderStatus = "Folder granted — importing note photos..."
+        scope.launch {
+            val (healed, remaining) = ReaderBackupImporter.healAllInlineNoteImages(context, repository)
+            notePhotosFolderStatus = when {
+                healed > 0 && remaining == 0 -> "Imported $healed note photo(s) cleanly"
+                healed > 0 -> "Imported $healed photo(s) ($remaining still in another folder)"
+                remaining > 0 -> "Folder granted for import ($remaining existing photo(s) not in this folder)"
+                else -> "Note photos folder linked — ready for import"
+            }
+        }
+    }
 
     val imagePermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -265,6 +286,43 @@ fun ReaderBackupImportScreen(
                         checked = options.importHighlights,
                         onToggle = { options = options.copy(importHighlights = !options.importHighlights) }
                     )
+                    if (options.importHighlights && summary.noteImageRefsCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { pickNotePhotosFolderLauncher.launch(null) }
+                                .padding(start = 32.dp, top = 8.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "Locate Note Photos Folder (${summary.noteImageRefsCount} photo refs)",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = notePhotosFolderStatus
+                                        ?: "Grant access to your photo folder (e.g. Download/GeminiTranslator) so note images load instead of links",
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                            Text(
+                                text = "Choose",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                    }
                     ImportCategoryRow(
                         title = "Daily Reading History",
                         countLabel = "${numFmt.format(summary.sessionBooksCount)} books",

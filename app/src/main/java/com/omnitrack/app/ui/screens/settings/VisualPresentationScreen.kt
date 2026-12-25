@@ -606,6 +606,7 @@ fun VisualPresentationScreen(
             // Section 4: Preferred Title Localization
             PresentationSectionTitle("PREFERRED TITLE LOCALIZATION")
             val titlePref by prefManager.preferredTitleLanguage.collectAsState(initial = com.omnitrack.app.data.preferences.PreferredTitleLanguage.ROMAJI)
+            val englishSynonymFallback by prefManager.anilistEnglishSynonymFallback.collectAsState(initial = true)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 com.omnitrack.app.data.preferences.PreferredTitleLanguage.values().forEach { lang ->
                     PresentationChoiceCard(
@@ -616,6 +617,19 @@ fun VisualPresentationScreen(
                         onClick = {
                             scope.launch {
                                 prefManager.updatePreferredTitleLanguage(lang)
+                            }
+                        }
+                    )
+                }
+                if (titlePref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH) {
+                    PresentationChoiceCard(
+                        title = "English Alternate Title Fallback",
+                        description = "When AniList has no official English title, pick an English alternate title instead of falling back to Romaji.",
+                        isSelected = englishSynonymFallback,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            scope.launch {
+                                prefManager.updateAniListEnglishSynonymFallback(!englishSynonymFallback)
                             }
                         }
                     )
