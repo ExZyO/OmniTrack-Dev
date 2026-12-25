@@ -52,12 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
 import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Size
+import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.ui.theme.AccentGold
+import java.io.File
 import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.TextPrimary
 
@@ -66,12 +71,15 @@ fun FullScreenCoverViewerDialog(
     coverModel: Any?,
     title: String,
     onDismiss: () -> Unit,
-    onCustomizeArtwork: (() -> Unit)? = null
+    onCustomizeArtwork: (() -> Unit)? = null,
+    placeholderSourceKey: String? = null
 ) {
     val context = LocalContext.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var showControls by remember { mutableStateOf(true) }
+    val perf = LocalPerformanceSettings.current
+    var scale by remember(coverModel) { mutableFloatStateOf(1f) }
+    var offset by remember(coverModel) { mutableStateOf(Offset.Zero) }
+    var showControls by remember(coverModel) { mutableStateOf(true) }
+    var losslessFailed by remember(coverModel) { mutableStateOf(false) }
     val blockerInteraction = remember { MutableInteractionSource() }
 
     BackHandler(enabled = true) {
@@ -102,16 +110,37 @@ fun FullScreenCoverViewerDialog(
             )
         }
 
-        // Zero-flash handoff: grid slot bitmap shows on Frame 0 while ORIGINAL decodes
-        val slotPlaceholderKey = remember(coverModel) {
-            CoverArtworkCacheKeys.getSlotKey(coverModel as? String)
+        // Neon: always resolve full/lossless artwork; fall back to raw model on error.
+        val resolvedData = remember(coverModel, losslessFailed) {
+            when {
+                coverModel is String && coverModel.isNotBlank() && !losslessFailed ->
+                    ArtworkModelResolver.toCoilModel(coverModel, preferGridThumbnail = false)
+                        ?: LosslessCoverMapper.toLosslessUrl(coverModel)
+                else -> coverModel
+            }
         }
-        val fullImageRequest = remember(coverModel, context, slotPlaceholderKey) {
-            ImageRequest.Builder(context)
-                .data(coverModel)
+        val sourceKey = remember(placeholderSourceKey, coverModel) {
+            placeholderSourceKey?.takeIf { it.isNotBlank() } ?: when (coverModel) {
+                is String -> coverModel.takeIf { it.isNotBlank() }
+                is File -> coverModel.absolutePath
+                else -> null
+            }
+        }
+        // Zero-flash handoff: grid/detail slot bitmap shows on Frame 0 while ORIGINAL decodes
+        val slotPlaceholderKey = remember(sourceKey) {
+            CoverArtworkCacheKeys.getSlotKey(sourceKey)
+        }
+        val fullImageRequest = remember(resolvedData, context, slotPlaceholderKey, perf.hardwareBitmaps) {
+            if (resolvedData == null || (resolvedData is String && resolvedData.isBlank())) null
+            else ImageRequest.Builder(context)
+                .data(resolvedData)
                 .size(Size.ORIGINAL)
                 .maxBitmapSize(Size(4096, 4096))
                 .placeholderMemoryCacheKey(slotPlaceholderKey)
+                .allowHardware(perf.hardwareBitmaps)
+                // Read cached slot placeholder, but don't pin a huge bitmap in shared grid RAM
+                .memoryCachePolicy(CachePolicy.READ_ONLY)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(false)
                 .build()
         }
@@ -119,7 +148,7 @@ fun FullScreenCoverViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(coverModel) {
                     detectTapGestures(
                         onDoubleTap = {
                             if (scale > 1.05f) {
@@ -136,7 +165,7 @@ fun FullScreenCoverViewerDialog(
                         }
                     )
                 }
-                .pointerInput(Unit) {
+                .pointerInput(coverModel) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         val prevScale = scale
                         val nextScale = (scale * zoom).coerceIn(1f, 4f)
@@ -155,11 +184,14 @@ fun FullScreenCoverViewerDialog(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (coverModel != null && (coverModel !is String || coverModel.isNotBlank())) {
+            if (fullImageRequest != null) {
                 AsyncImage(
                     model = fullImageRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
+                    onError = {
+                        if (!losslessFailed && resolvedData != coverModel) losslessFailed = true
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

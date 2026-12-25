@@ -19,7 +19,10 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Precision
 import coil3.toBitmap
+import com.omnitrack.app.data.artwork.LosslessCoverMapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -401,16 +404,21 @@ internal object BackdropFocusCache {
     private const val MaxEntries = 256
     private val entries = LinkedHashMap<String, BackdropFocusProfile>()
 
+    // Canonical keys: prewarm/detail may pass thumb vs lossless variants
+    private fun canonical(url: String) = LosslessCoverMapper.toLosslessUrl(url.trim())
+
     fun get(url: String): BackdropFocusProfile? = synchronized(entries) {
-        entries[url]?.also {
-            entries.remove(url)
-            entries[url] = it
+        val key = canonical(url)
+        entries[key]?.also {
+            entries.remove(key)
+            entries[key] = it
         }
     }
 
     fun put(url: String, profile: BackdropFocusProfile) = synchronized(entries) {
-        entries.remove(url)
-        entries[url] = profile
+        val key = canonical(url)
+        entries.remove(key)
+        entries[key] = profile
         while (entries.size > MaxEntries) {
             entries.remove(entries.keys.first())
         }
@@ -460,10 +468,21 @@ internal class BackdropFocusState(
     internal suspend fun process() {
         val image = pending ?: return
         val key = cacheKey?.takeIf { it.isNotBlank() } ?: return
+        // Prefetch may have finished after this state initialized: reuse, don't re-analyze
+        BackdropFocusCache.get(key)?.let { cached ->
+            pending = null
+            profile = cached
+            isResolved = true
+            return
+        }
         val result = withContext(Dispatchers.Default) {
-            runCatching {
+            try {
                 sampleBackdropPixels(image, BackdropFocusSampleWidth)?.let(::analyzeBackdropFocus)
-            }.getOrNull()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         }
         pending = null
         if (result != null) {
@@ -496,7 +515,11 @@ internal fun BackdropFocusState.focusedAlignment(fallback: Alignment): Alignment
 }
 
 internal val BackdropFocusState.revealAlpha: Float
-    get() = if (isResolved) 1f else 0f
+    // Always visible: alpha-0-until-resolved made the hero banner pop/flash on
+    // gesture switch when focus analysis had not finished during the swipe.
+    // Sibling focus is prefetched, so alignment is normally ready on Frame 0;
+    // worst case is a subtle crop shift, never a black flash.
+    get() = 1f
 
 internal suspend fun prefetchBackdropFocus(
     context: Context,
@@ -508,16 +531,25 @@ internal suspend fun prefetchBackdropFocus(
     val request = ImageRequest.Builder(context)
         .data(model)
         .size(256)
+        .precision(Precision.INEXACT)
         .allowHardware(false)
         .memoryCachePolicy(CachePolicy.DISABLED)
         .build()
-    val result = runCatching {
+    val result = try {
         SingletonImageLoader.get(context).execute(request) as? SuccessResult
-    }.getOrNull() ?: return
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    } ?: return
     val profile = withContext(Dispatchers.Default) {
-        runCatching {
+        try {
             sampleBackdropPixels(result.image, BackdropFocusSampleWidth)?.let(::analyzeBackdropFocus)
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     } ?: return
     BackdropFocusCache.put(cacheKey, profile)
 }

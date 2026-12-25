@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -32,7 +33,13 @@ import coil3.size.Precision
 import coil3.toBitmap
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.ui.theme.AmoledBlack
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
 enum class BackgroundMode(val displayName: String) {
@@ -49,13 +56,28 @@ private val backdropScrim = Brush.verticalGradient(
     1f to Color.Black.copy(alpha = 0.64f)
 )
 
+private val backdropInFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+private val backdropScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
 /**
  * Decodes, box-blurs, and caches a backdrop ImageBitmap in memory for instant zero-flash transitions.
+ * Concurrent calls for the same art coalesce onto one in-flight job (sibling prewarm
+ * vs committed swipe), and the 128px software decode never enters Coil's memory cache.
  */
 suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageBitmap? {
     val rawUrl = imageUrl?.takeIf { it.isNotBlank() } ?: return null
     // Canonical key: sibling pre-warm and main entry may pass thumb/lossless variants of same art
     val cacheKey = LosslessCoverMapper.toLosslessUrl(rawUrl)
+    backdropCache.get(cacheKey)?.let { return it }
+    val appContext = context.applicationContext
+    val deferred = backdropInFlight.computeIfAbsent(cacheKey) {
+        backdropScope.async { loadArtworkBackdrop(appContext, rawUrl, cacheKey) }
+    }
+    deferred.invokeOnCompletion { backdropInFlight.remove(cacheKey, deferred) }
+    return deferred.await()
+}
+
+private suspend fun loadArtworkBackdrop(context: Context, rawUrl: String, cacheKey: String): ImageBitmap? {
     backdropCache.get(cacheKey)?.let { return it }
     val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(rawUrl, preferGridThumbnail = true)
         ?: LosslessCoverMapper.toGridThumbnailUrl(rawUrl)
@@ -64,23 +86,44 @@ suspend fun prefetchArtworkBackdrop(context: Context, imageUrl: String?): ImageB
         .size(128)
         .precision(Precision.INEXACT)
         .allowHardware(false)
+        // Never pollute/evict Coil's shared RAM cache with the 128px blur source
+        .memoryCachePolicy(CachePolicy.DISABLED)
         .build()
-    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
-        ?: return null
+    val result = try {
+        SingletonImageLoader.get(context).execute(request) as? SuccessResult
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    } ?: return null
     val blurred = withContext(Dispatchers.Default) {
-        runCatching {
+        try {
             val srcBitmap = result.image.toBitmap()
-            val softwareBitmap = if (srcBitmap.config == Bitmap.Config.HARDWARE || !srcBitmap.isMutable) {
-                srcBitmap.copy(Bitmap.Config.ARGB_8888, true)
+            val readable = if (srcBitmap.config == Bitmap.Config.HARDWARE) {
+                srcBitmap.copy(Bitmap.Config.ARGB_8888, false)
             } else {
                 srcBitmap
             }
-            val pixels = IntArray(softwareBitmap.width * softwareBitmap.height)
-            softwareBitmap.getPixels(pixels, 0, softwareBitmap.width, 0, 0, softwareBitmap.width, softwareBitmap.height)
-            blurBackdropPixels(pixels, softwareBitmap.width, softwareBitmap.height)
-            softwareBitmap.setPixels(pixels, 0, softwareBitmap.width, 0, 0, softwareBitmap.width, softwareBitmap.height)
-            softwareBitmap.asImageBitmap()
-        }.getOrNull()
+            val w = readable.width
+            val h = readable.height
+            if (w <= 0 || h <= 0) {
+                if (readable !== srcBitmap) readable.recycle()
+                null
+            } else {
+                val pixels = IntArray(w * h)
+                readable.getPixels(pixels, 0, w, 0, 0, w, h)
+                if (readable !== srcBitmap) readable.recycle()
+                blurBackdropPixels(pixels, w, h)
+                // Fresh bitmap: never mutate a bitmap Coil may still hold
+                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                out.setPixels(pixels, 0, w, 0, 0, w, h)
+                out.asImageBitmap()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     } ?: return null
 
     backdropCache.put(cacheKey, blurred)
@@ -107,9 +150,17 @@ fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true): ImageBi
             return@LaunchedEffect
         }
         backdropCache.get(cacheKey)?.let { image = it; return@LaunchedEffect }
-        prefetchArtworkBackdrop(context, imageUrl)?.let { image = it }
+        // Assign even on failure: a broken/offline backdrop must not keep
+        // showing the previous entry's blurred cover permanently.
+        image = prefetchArtworkBackdrop(context, imageUrl)
     }
 
+    // No artwork / disabled: never render previous entry's backdrop for a frame
+    if (!enabled || cacheKey == null) return null
+    // Frame-0 cache hit on gesture switch: sibling preview may have loaded the new
+    // backdrop while this instance still holds the previous entry's bitmap in state.
+    // Returning the cached bitmap synchronously avoids a one-frame old-backdrop flash.
+    backdropCache.get(cacheKey)?.let { return it }
     return image
 }
 
