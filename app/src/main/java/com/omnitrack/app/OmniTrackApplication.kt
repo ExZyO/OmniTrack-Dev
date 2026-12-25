@@ -55,6 +55,8 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Async on IO (~2-4ms): first screen glow is instant from persisted palettes
+        com.omnitrack.app.ui.components.CoverGlowCache.warmUp(this)
         com.omnitrack.app.crash.CrashHandler.install(this)
         AppLogger.init(this)
 
