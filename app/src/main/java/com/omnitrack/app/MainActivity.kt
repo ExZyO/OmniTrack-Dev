@@ -186,9 +186,13 @@ class MainActivity : FragmentActivity() {
                     launch { runCatching { app.preferenceManager.presentationSettings.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.homeRowOrder.firstOrNull() } }
                     launch { runCatching { app.preferenceManager.performanceSettings.firstOrNull() } }
+                    // Hydrate persisted cover glow palettes (~2-4ms) before Frame 0 so ambient glows never flash post-open.
+                    launch { runCatching { com.omnitrack.app.ui.components.CoverGlowCache.awaitHydrated(applicationContext) } }
                     launch {
                         runCatching {
                             val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()
+                            val useHardware = app.preferenceManager.performanceSettings.firstOrNull()?.hardwareBitmaps
+                                ?: PreferenceManager.cachedPerformanceSettings.hardwareBitmaps
                             val loader = coil3.SingletonImageLoader.get(applicationContext)
                             val (targetW, targetH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(applicationContext)
                             if (heroBanner.isNotBlank()) {
@@ -200,26 +204,35 @@ class MainActivity : FragmentActivity() {
                                         widthPx = targetW,
                                         heightPx = targetH,
                                         scale = coil3.size.Scale.FILL,
-                                        allowHardware = true,
+                                        allowHardware = useHardware,
                                         crossfade = false,
                                         memoryCacheKey = "hero_slide_0:$heroBanner"
                                     )
                                 )
+                                com.omnitrack.app.ui.components.prefetchBackdropFocus(applicationContext, model, heroBanner)
                             }
                             if (heroLogo.isNotBlank()) {
-                                val logoW = (targetW * 0.72f).toInt().coerceIn(320, 1080)
-                                val logoH = (110f * resources.displayMetrics.density).toInt().coerceIn(120, 360)
-                                loader.execute(
+                                // Match HeroLogoOrTitle exact pixel bounds (720 x 58.dp) + key for guaranteed Frame-0 RAM hit.
+                                val logoW = 720
+                                val logoH = (58f * resources.displayMetrics.density + 0.5f).toInt().coerceIn(120, 360)
+                                val logoResult = loader.execute(
                                     com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
                                         context = applicationContext,
                                         model = heroLogo,
                                         widthPx = logoW,
                                         heightPx = logoH,
                                         scale = coil3.size.Scale.FIT,
-                                        allowHardware = true,
-                                        crossfade = false
+                                        allowHardware = useHardware,
+                                        crossfade = false,
+                                        memoryCacheKey = "hero_logo_0:$heroLogo"
                                     )
                                 )
+                                if (logoResult is coil3.request.SuccessResult) {
+                                    com.omnitrack.app.ui.components.CoverArtworkCacheKeys.recordSlotKey(
+                                        heroLogo,
+                                        logoResult.memoryCacheKey
+                                    )
+                                }
                             }
                         }
                     }

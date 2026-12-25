@@ -17,12 +17,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import kotlinx.coroutines.delay
 
 /**
@@ -64,22 +61,34 @@ fun HeroLogoOrTitle(
     ) {
         when {
             showLogo && activeLogoUrl != null -> {
-                val context = LocalContext.current
                 val density = androidx.compose.ui.platform.LocalDensity.current
+                val perf = LocalPerformanceSettings.current
                 val logoW = 720
                 val logoH = with(density) { maxLogoHeight.roundToPx() }.coerceIn(120, 360)
+                val cachedLogoKey = if (activeLogoUrl == com.omnitrack.app.data.preferences.PreferenceManager.cachedLastHeroLogoUrl) {
+                    "hero_logo_0:$activeLogoUrl"
+                } else null
+                val slotPlaceholder = remember(activeLogoUrl) {
+                    CoverArtworkCacheKeys.getSlotKey(activeLogoUrl)
+                }
                 val request = rememberBoundedArtworkRequest(
                     model = activeLogoUrl,
                     widthPx = logoW,
                     heightPx = logoH,
                     scale = coil3.size.Scale.FIT,
-                    crossfade = false
+                    allowHardware = perf.hardwareBitmaps,
+                    crossfade = false,
+                    memoryCacheKey = cachedLogoKey,
+                    placeholderMemoryCacheKey = slotPlaceholder
                 )
                 AsyncImage(
                     model = request ?: activeLogoUrl,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     alignment = alignment,
+                    onSuccess = { state ->
+                        CoverArtworkCacheKeys.recordSlotKey(activeLogoUrl, state.result.memoryCacheKey)
+                    },
                     onError = { logoFailed = true },
                     modifier = Modifier
                         .fillMaxWidth(maxLogoWidthFraction)

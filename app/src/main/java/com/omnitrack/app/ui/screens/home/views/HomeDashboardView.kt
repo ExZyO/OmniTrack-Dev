@@ -2486,6 +2486,7 @@ private fun HomeHeroCarouselSection(
                 val snapModel = remember(cachedBanner) {
                     ArtworkModelResolver.toHeroBackdropModel(cachedBanner) ?: cachedBanner
                 }
+                val snapFocusState = rememberBackdropFocusState(cacheKey = cachedBanner, enabled = true)
                 val snapRequest = rememberBoundedArtworkRequest(
                     model = snapModel,
                     widthPx = heroBannerW,
@@ -2499,6 +2500,8 @@ private fun HomeHeroCarouselSection(
                     model = snapRequest ?: snapModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alignment = snapFocusState.focusedAlignment(Alignment.Center),
+                    onSuccess = { state -> snapFocusState.onImageLoaded(state.result.image) },
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -2747,7 +2750,9 @@ private fun ChimanewHeroBackdropLayer(
             kotlin.math.abs(data.bannerZoom - 1f) > 0.01f
         val focusKey = (data.authenticBannerModel as? String) ?: (data.authenticBannerModel as? File)?.absolutePath
         val focusState = rememberBackdropFocusState(cacheKey = focusKey, enabled = !hasManualFraming)
-        val rawBannerUrl = (data.authenticBannerModel as? String)?.trim()
+        // Match both URL strings AND cached local File paths against the pre-warmed startup hero snapshot key.
+        val rawBannerKey = (data.authenticBannerModel as? File)?.absolutePath
+            ?: (data.authenticBannerModel as? String)?.trim()
         val bannerRequest = rememberBoundedArtworkRequest(
             model = data.authenticBannerModel,
             widthPx = heroBannerW,
@@ -2755,8 +2760,8 @@ private fun ChimanewHeroBackdropLayer(
             scale = Scale.FILL,
             allowHardware = perf.hardwareBitmaps,
             crossfade = false,
-            memoryCacheKey = if (!rawBannerUrl.isNullOrBlank() && rawBannerUrl == PreferenceManager.cachedLastHeroBannerUrl) {
-                "hero_slide_0:$rawBannerUrl"
+            memoryCacheKey = if (!rawBannerKey.isNullOrBlank() && rawBannerKey == PreferenceManager.cachedLastHeroBannerUrl) {
+                "hero_slide_0:$rawBannerKey"
             } else null
         )
         val effectiveAlignment = if (hasManualFraming) {
@@ -2792,13 +2797,18 @@ private fun ChimanewHeroBackdropLayer(
         )
     } else if ((heroSettings.allowCroppedFallback || data.forceCoverBackdrop) && data.posterModel != null) {
         val baseAlpha = if (heroSettings.dimBanner) 0.56f else 0.94f
+        val rawPosterKey = (data.posterModel as? File)?.absolutePath
+            ?: (data.posterModel as? String)?.trim()
         val fallbackBannerRequest = rememberBoundedArtworkRequest(
             model = data.posterModel,
             widthPx = heroBannerW,
             heightPx = heroBannerH,
             scale = Scale.FILL,
             allowHardware = perf.hardwareBitmaps,
-            crossfade = false
+            crossfade = false,
+            memoryCacheKey = if (!rawPosterKey.isNullOrBlank() && rawPosterKey == PreferenceManager.cachedLastHeroBannerUrl) {
+                "hero_slide_0:$rawPosterKey"
+            } else null
         )
         AsyncImage(
             model = fallbackBannerRequest ?: data.posterModel,

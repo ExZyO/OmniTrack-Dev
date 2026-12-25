@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Precision
 import coil3.size.Scale
 import kotlin.math.roundToInt
@@ -37,7 +39,8 @@ internal fun buildBoundedArtworkRequest(
     scale: Scale = Scale.FILL,
     allowHardware: Boolean = true,
     crossfade: Boolean = false,
-    memoryCacheKey: String? = null
+    memoryCacheKey: String? = null,
+    placeholderMemoryCacheKey: MemoryCache.Key? = null
 ): ImageRequest {
     val safeW = widthPx.coerceAtLeast(64)
     val safeH = heightPx.coerceAtLeast(64)
@@ -52,6 +55,9 @@ internal fun buildBoundedArtworkRequest(
             if (!memoryCacheKey.isNullOrBlank()) {
                 memoryCacheKey(memoryCacheKey)
             }
+            if (placeholderMemoryCacheKey != null) {
+                placeholderMemoryCacheKey(placeholderMemoryCacheKey)
+            }
         }
         .build()
 }
@@ -64,10 +70,11 @@ internal fun rememberBoundedArtworkRequest(
     scale: Scale = Scale.FILL,
     allowHardware: Boolean = true,
     crossfade: Boolean = false,
-    memoryCacheKey: String? = null
+    memoryCacheKey: String? = null,
+    placeholderMemoryCacheKey: MemoryCache.Key? = null
 ): ImageRequest? {
     val context = LocalContext.current
-    return remember(model, widthPx, heightPx, scale, allowHardware, crossfade, memoryCacheKey, context) {
+    return remember(model, widthPx, heightPx, scale, allowHardware, crossfade, memoryCacheKey, placeholderMemoryCacheKey, context) {
         model?.let {
             buildBoundedArtworkRequest(
                 context = context,
@@ -77,7 +84,8 @@ internal fun rememberBoundedArtworkRequest(
                 scale = scale,
                 allowHardware = allowHardware,
                 crossfade = crossfade,
-                memoryCacheKey = memoryCacheKey
+                memoryCacheKey = memoryCacheKey,
+                placeholderMemoryCacheKey = placeholderMemoryCacheKey
             )
         }
     }

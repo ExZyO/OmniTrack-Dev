@@ -6684,7 +6684,9 @@ class DetailViewModel(
         val cachedAux = resolveAuxCache(targetId, targetItem)
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         val immediateLogo = targetItem?.clearartUrl?.takeIf {
-            !it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE
+            it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+        } ?: targetItem?.let { com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(it) }?.takeIf {
+            it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
         }
         replaceAuxStateForTarget(cachedAux, immediateLogo, targetItem, targetId)
         _previewItem.value = null
