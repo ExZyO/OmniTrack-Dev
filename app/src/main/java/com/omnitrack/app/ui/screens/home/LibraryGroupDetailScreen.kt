@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
@@ -171,6 +172,9 @@ fun LibraryGroupDetailScreen(
     )
     val posterStyle by prefManager.posterCardStyle.collectAsState(initial = PosterCardStyle())
     val libSettings by prefManager.chimanewLibrarySettings.collectAsState(initial = PreferenceManager.cachedChimanewLibrarySettings)
+    val pinnedMediaIds by prefManager.pinnedMediaIds.collectAsState(initial = PreferenceManager.cachedPinnedMediaIds)
+    val pinnedGroupIds by prefManager.pinnedGroupIds.collectAsState(initial = PreferenceManager.cachedPinnedGroupIds)
+    val isCurrentGroupPinned = groupId in pinnedGroupIds
 
     val hasCustomOverride = remember(perGroupViewSettings, groupId) {
         perGroupViewSettings.containsKey(groupId)
@@ -261,7 +265,8 @@ fun LibraryGroupDetailScreen(
         hasAnyNonSearchFilter,
         debouncedSearchQuery,
         effectiveSettings.sortOption,
-        effectiveSettings.sortAscending
+        effectiveSettings.sortAscending,
+        pinnedGroupIds
     ) {
         if (childGroups.isEmpty()) emptyList()
         else {
@@ -318,15 +323,18 @@ fun LibraryGroupDetailScreen(
                     itemCount = if (filterActive && matchingSummaries.isNotEmpty()) matchingSummaries.size else if (filterActive && nameMatches) allSummaries.size else distinctIds.size,
                     previewCoverUrls = previewItems.mapNotNull { it.coverUrl },
                     updatedAtMs = cg.updatedAtMs,
-                    previewItems = previewItems
+                    previewItems = previewItems,
+                    isPinned = cg.id in pinnedGroupIds
                 )
             }
             val asc = effectiveSettings.sortAscending
-            when (effectiveSettings.sortOption) {
+            val sortedModels = when (effectiveSettings.sortOption) {
                 LibrarySortOption.RECENT.name -> if (asc) models.sortedBy { it.updatedAtMs } else models.sortedByDescending { it.updatedAtMs }
                 LibrarySortOption.ALPHA.name, "CUSTOM_ORDER" -> if (asc) models.sortedBy { it.name.lowercase() } else models.sortedByDescending { it.name.lowercase() }
                 else -> models
             }
+            val (pinnedSub, unpinnedSub) = sortedModels.partition { it.isPinned }
+            pinnedSub + unpinnedSub
         }
     }
 
@@ -350,11 +358,11 @@ fun LibraryGroupDetailScreen(
         types.toList()
     }
 
-    val displayedMembers = remember(memberItems, matchesGroupFilters, effectiveSettings, randomShuffleNonce) {
+    val displayedMembers = remember(memberItems, matchesGroupFilters, effectiveSettings, randomShuffleNonce, pinnedMediaIds) {
         val filtered = memberItems.filter { item -> matchesGroupFilters(item, true) }
 
         val asc = effectiveSettings.sortAscending
-        when (effectiveSettings.sortOption) {
+        val sorted = when (effectiveSettings.sortOption) {
             "CUSTOM_ORDER" -> if (asc) filtered else filtered.reversed()
             else -> when (LibrarySortOption.fromName(effectiveSettings.sortOption)) {
                 LibrarySortOption.ALPHA -> {
@@ -405,6 +413,8 @@ fun LibraryGroupDetailScreen(
                 }
             }
         }
+        val (pinnedEntries, unpinnedEntries) = sorted.partition { it.id in pinnedMediaIds }
+        pinnedEntries + unpinnedEntries
     }
 
     val hasActiveFilters = remember(effectiveSettings) {
@@ -514,6 +524,7 @@ fun LibraryGroupDetailScreen(
             LibraryGroupTopBar(
                 groupName = group?.name,
                 hasGroup = group != null,
+                isGroupPinned = isCurrentGroupPinned,
                 isReorderMode = isReorderMode,
                 displayedCount = displayedMembers.size,
                 totalCount = memberItems.size,
@@ -562,6 +573,17 @@ fun LibraryGroupDetailScreen(
                     showOverflowMenu = false
                     showRenameDialog = true
                 },
+                onTogglePinGroup = {
+                    showOverflowMenu = false
+                    coroutineScope.launch {
+                        val nowPinned = prefManager.togglePinSelection(emptySet(), setOf(groupId))
+                        Toast.makeText(
+                            context,
+                            if (nowPinned) "Pinned folder to top" else "Unpinned folder",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
                 onDeleteGroup = {
                     showOverflowMenu = false
                     showDeleteConfirm = true
@@ -587,6 +609,7 @@ fun LibraryGroupDetailScreen(
             childGroupModels = childGroupModels,
             selectedIds = selectedIds,
             selectedChildGroupIds = selectedChildGroupIds,
+            pinnedMediaIds = pinnedMediaIds,
             effectiveSettings = effectiveSettings,
             effectiveDisplayMode = effectiveDisplayMode,
             posterStyle = posterStyle,
@@ -647,10 +670,29 @@ fun LibraryGroupDetailScreen(
         exit = fadeOut(animationSpec = tween(160)),
         modifier = Modifier.align(Alignment.BottomCenter)
     ) {
+        val allSelectedPinned = (selectedIds.isNotEmpty() || selectedChildGroupIds.isNotEmpty()) &&
+            selectedIds.all { it in pinnedMediaIds } &&
+            selectedChildGroupIds.all { it in pinnedGroupIds }
         MultiSelectBottomActionDock(
             selectedCount = selectedIds.size + selectedChildGroupIds.size,
             singleMediaType = singleSelectedType,
             groupsOnlyMode = selectedChildGroupIds.isNotEmpty() && selectedIds.isEmpty(),
+            isSelectionPinned = allSelectedPinned,
+            onTogglePin = {
+                val mIds = selectedIds
+                val gIds = selectedChildGroupIds
+                coroutineScope.launch {
+                    val nowPinned = prefManager.togglePinSelection(mIds, gIds)
+                    Toast.makeText(
+                        context,
+                        if (nowPinned) "Pinned to top" else "Unpinned",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                isMultiSelect = false
+                selectedIds = emptySet()
+                selectedChildGroupIds = emptySet()
+            },
             onOpenCategories = { showMultiSelectCategoriesSheet = true },
             onMoveToGroup = { showBatchGroupsSheet = true },
             onRemoveFromGroup = {
@@ -981,6 +1023,7 @@ private fun LibraryGroupBodyContent(
     childGroupModels: List<LibraryGroupCardModel>,
     selectedIds: Set<Long>,
     selectedChildGroupIds: Set<Long>,
+    pinnedMediaIds: Set<Long>,
     effectiveSettings: com.omnitrack.app.data.preferences.GroupViewSettings,
     effectiveDisplayMode: LibraryDisplayMode,
     posterStyle: PosterCardStyle,
@@ -1142,6 +1185,7 @@ private fun LibraryGroupBodyContent(
                         showScoreBadge = effectiveSettings.showScoreBadge,
                         displayMode = effectiveDisplayMode,
                         isDenseGrid = isDense,
+                        isPinned = item.id in pinnedMediaIds,
                         onCardClick = {
                             if (isMultiSelect) onToggleSelectedId(item.id)
                             else {
@@ -1208,6 +1252,7 @@ private fun LibraryGroupBodyContent(
                         showQuickProgressButton = effectiveSettings.showQuickContinue && !isMultiSelect,
                         isSelectionMode = isMultiSelect,
                         isSelected = isItemSelected,
+                        isPinned = item.id in pinnedMediaIds,
                         onClick = {
                             if (isMultiSelect) onToggleSelectedId(item.id)
                             else {
@@ -1237,6 +1282,7 @@ private fun LibraryGroupBodyContent(
 private fun LibraryGroupTopBar(
     groupName: String?,
     hasGroup: Boolean,
+    isGroupPinned: Boolean,
     isReorderMode: Boolean,
     displayedCount: Int,
     totalCount: Int,
@@ -1255,6 +1301,7 @@ private fun LibraryGroupTopBar(
     onCreateSubgroup: () -> Unit,
     onStartReorder: () -> Unit,
     onRenameGroup: () -> Unit,
+    onTogglePinGroup: () -> Unit,
     onDeleteGroup: () -> Unit
 ) {
     Row(
@@ -1285,15 +1332,29 @@ private fun LibraryGroupTopBar(
                 .clickable(enabled = hasGroup && !isReorderMode, onClick = onTitleRenameClick)
                 .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-            Text(
-                text = groupName ?: "Group",
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 21.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (isGroupPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AccentGold,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = groupName ?: "Group",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 21.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
             Text(
                 text = when {
                     isReorderMode -> "Drag handle or tap menu to reorder"
@@ -1404,6 +1465,11 @@ private fun LibraryGroupTopBar(
                                 onClick = onStartReorder
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text(if (isGroupPinned) "Unpin Folder" else "Pin Folder to Top", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Default.PushPin, null, tint = AccentGold) },
+                            onClick = onTogglePinGroup
+                        )
                         DropdownMenuItem(
                             text = { Text("Rename Group", color = TextPrimary) },
                             leadingIcon = { Icon(Icons.Default.Edit, null, tint = AccentGold) },
@@ -1690,6 +1756,7 @@ private fun GroupFullCoverListRow(
     showQuickProgressButton: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isPinned: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onQuickProgress: () -> Unit,
@@ -1777,15 +1844,29 @@ private fun GroupFullCoverListRow(
                     maxLines = 1
                 )
             }
-            Text(
-                text = item.title,
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 19.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AccentGold,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = item.title,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

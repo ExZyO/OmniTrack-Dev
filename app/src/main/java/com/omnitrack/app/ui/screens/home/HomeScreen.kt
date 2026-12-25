@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.filled.Tune
@@ -381,6 +382,8 @@ fun HomeScreen(
     val hideUnratedPosterRatings by prefManager.hideUnratedPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUnratedPosterRatings)
     val hideUserPosterRatings by prefManager.hideUserPosterRatings.collectAsState(initial = PreferenceManager.cachedHideUserPosterRatings)
     val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = PreferenceManager.cachedCombineBooksAndNovels)
+    val pinnedMediaIds by prefManager.pinnedMediaIds.collectAsState(initial = PreferenceManager.cachedPinnedMediaIds)
+    val pinnedGroupIds by prefManager.pinnedGroupIds.collectAsState(initial = PreferenceManager.cachedPinnedGroupIds)
     val groupGlobalDefaults by prefManager.groupGlobalDefaults.collectAsState(initial = PreferenceManager.cachedGroupGlobalDefaults)
     val perfSettings = LocalPerformanceSettings.current
     val categoryAssignments by prefManager.categoryAssignments.collectAsState(initial = PreferenceManager.cachedCategoryAssignments)
@@ -1054,10 +1057,29 @@ fun HomeScreen(
         ) {
             val totalSelectedCount = modalState.selectedLibraryIds.size + modalState.selectedGroupIds.size
             val groupsOnly = modalState.selectedGroupIds.isNotEmpty() && modalState.selectedLibraryIds.isEmpty()
+            val allSelectedPinned = totalSelectedCount > 0 &&
+                modalState.selectedLibraryIds.all { it in pinnedMediaIds } &&
+                modalState.selectedGroupIds.all { it in pinnedGroupIds }
             MultiSelectBottomActionDock(
                 selectedCount = totalSelectedCount,
                 singleMediaType = singleSelectedType,
                 groupsOnlyMode = groupsOnly,
+                isSelectionPinned = allSelectedPinned,
+                onTogglePin = {
+                    val mIds = modalState.selectedLibraryIds
+                    val gIds = modalState.selectedGroupIds
+                    coroutineScope.launch {
+                        val nowPinned = prefManager.togglePinSelection(mIds, gIds)
+                        Toast.makeText(
+                            context,
+                            if (nowPinned) "Pinned to top" else "Unpinned",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    modalState.isLibraryMultiSelect = false
+                    modalState.selectedLibraryIds = emptySet()
+                    modalState.selectedGroupIds = emptySet()
+                },
                 onOpenCategories = { modalState.showMultiSelectCategoriesSheet = true },
                 onMoveToGroup = { modalState.showBatchGroupSheet = true },
                 onOpenDetails = {
@@ -1251,6 +1273,8 @@ private fun LibraryTabScaffoldContent(
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
     val combineBooksAndNovels by prefManager.combineBooksAndNovels.collectAsState(initial = PreferenceManager.cachedCombineBooksAndNovels)
+    val pinnedMediaIds by prefManager.pinnedMediaIds.collectAsState(initial = PreferenceManager.cachedPinnedMediaIds)
+    val pinnedGroupIds by prefManager.pinnedGroupIds.collectAsState(initial = PreferenceManager.cachedPinnedGroupIds)
 
     val libraryBaseKey = remember(
         dynamicTabs,
@@ -1511,7 +1535,21 @@ private fun LibraryTabScaffoldContent(
                 }
                 MediaType.BOOK -> {
                     if (libFilters.selectedBookFormat != "ALL") add(libFilters.selectedBookFormat to { libFilters.selectedBookFormat = "ALL" })
-                    if (libFilters.selectedBookCategory != "ALL") add(libFilters.selectedBookCategory to { libFilters.selectedBookCategory = "ALL" })
+                    if (libFilters.selectedBookCategory != "ALL") {
+                        val activeCats = libFilters.selectedBookCategory.split(",").filter { it.isNotBlank() && it != "ALL" }
+                        activeCats.forEach { catKey ->
+                            val niceLabel = when (catKey) {
+                                "BOOK" -> "Books"
+                                "LIGHT_NOVEL" -> "Light Novels"
+                                "WEB_NOVEL" -> "Web Novels"
+                                else -> catKey
+                            }
+                            add(niceLabel to {
+                                val remaining = activeCats.filter { it != catKey }
+                                libFilters.selectedBookCategory = if (remaining.isEmpty()) "ALL" else remaining.joinToString(",")
+                            })
+                        }
+                    }
                 }
                 MediaType.COMIC -> {
                     if (libFilters.selectedComicPublisher != "ALL") add(libFilters.selectedComicPublisher to { libFilters.selectedComicPublisher = "ALL" })
@@ -1581,9 +1619,23 @@ private fun LibraryTabScaffoldContent(
                     }
                     return anyMember to anyMatch
                 }
+                val tabAllIds = (unsearchedItemsByTabKey[activeTab?.key] ?: activeTabFilteredItems).mapTo(HashSet()) { it.id }
                 allLibraryGroups.filter { it.parentGroupId == null }.filter { g ->
                     val (hasAny, hasMatch) = hasMatchOrEmpty(g.id, HashSet())
-                    val nameMatch = q.isNotEmpty() && g.name.lowercase().contains(q)
+                    val hasAnyInTab = isAllTab || run {
+                        var found = false
+                        val seenCheck = HashSet<Long>()
+                        val qCheck = ArrayDeque<Long>()
+                        qCheck.add(g.id)
+                        while (qCheck.isNotEmpty() && !found) {
+                            val cid = qCheck.removeFirst()
+                            if (!seenCheck.add(cid)) continue
+                            if (membersByGroup[cid].orEmpty().any { it.mediaId in tabAllIds }) found = true
+                            else childrenByParent[cid].orEmpty().forEach { qCheck.add(it.id) }
+                        }
+                        found
+                    }
+                    val nameMatch = q.isNotEmpty() && g.name.lowercase().contains(q) && hasAnyInTab
                     if (q.isNotEmpty()) nameMatch || hasMatch else hasMatch || (isAllTab && !hasAny)
                 }.map { it.id }.toSet()
             }
@@ -2014,6 +2066,8 @@ private fun LibraryTabScaffoldContent(
                         tabGridStates = tabGridStates,
                         tabListStates = tabListStates,
                         combineBooksAndNovels = combineBooksAndNovels,
+                        pinnedMediaIds = pinnedMediaIds,
+                        pinnedGroupIds = pinnedGroupIds,
                         onItemClick = onItemClick,
                         onOpenGroupDetail = onOpenGroupDetail
                     )
@@ -2052,6 +2106,8 @@ private fun LibraryPagerPageContent(
     tabGridStates: MutableMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>,
     tabListStates: MutableMap<String, LazyListState>,
     combineBooksAndNovels: Boolean = false,
+    pinnedMediaIds: Set<Long> = emptySet(),
+    pinnedGroupIds: Set<Long> = emptySet(),
     onItemClick: (Long) -> Unit,
     onOpenGroupDetail: (Long) -> Unit
 ) {
@@ -2064,10 +2120,24 @@ private fun LibraryPagerPageContent(
         tabListStates.getOrPut(pageTab.key) { LazyListState() }
     }
     val prevSearchQueryHolder = remember(pageTab.key) { arrayOf(modalState.debouncedSearchQuery) }
-    LaunchedEffect(modalState.debouncedSearchQuery, pageTab.key) {
+    val prevFilterScrollKey = remember(pageTab.key) {
+        arrayOf(
+            "${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
+        )
+    }
+    LaunchedEffect(
+        modalState.debouncedSearchQuery,
+        libFilters.selectedBookCategory,
+        libFilters.selectedBookFormat,
+        libFilters.selectedNovelSubtype,
+        libFilters.selectedMangaSubtype,
+        pageTab.key
+    ) {
         val currentQuery = modalState.debouncedSearchQuery
-        if (prevSearchQueryHolder[0] != currentQuery) {
+        val currentFilterKey = "${libFilters.selectedBookCategory}|${libFilters.selectedBookFormat}|${libFilters.selectedNovelSubtype}|${libFilters.selectedMangaSubtype}"
+        if (prevSearchQueryHolder[0] != currentQuery || prevFilterScrollKey[0] != currentFilterKey) {
             prevSearchQueryHolder[0] = currentQuery
+            prevFilterScrollKey[0] = currentFilterKey
             pageGridState.scrollToItem(0)
             pageListState.scrollToItem(0)
         }
@@ -2155,7 +2225,9 @@ private fun LibraryPagerPageContent(
         libSettings.filterLocalEpubsOnly,
         libSettings.filterIncludeCategoryIds,
         libSettings.filterExcludeCategoryIds,
-        pageTab.key
+        pageTab.key,
+        pinnedMediaIds,
+        pinnedGroupIds
     ) {
         val isAllTab = pageTab.key == "ALL" || pageTab.key.endsWith("_ALL")
         val q = modalState.debouncedSearchQuery.trim().lowercase()
@@ -2169,6 +2241,9 @@ private fun LibraryPagerPageContent(
             libSettings.filterIncludeCategoryIds.isNotEmpty() ||
             libSettings.filterExcludeCategoryIds.isNotEmpty()
         val visibleItemIds = displayedItems.mapTo(HashSet()) { it.id }
+        // Category-scoped membership IDs so searching by group name never leaks groups
+        // that contain zero entries belonging to the active category tab.
+        val tabScopedItemIds = (unsearchedItemsByTabKey[pageTab.key] ?: displayedItems).mapTo(HashSet()) { it.id }
 
         val childrenByParent = allLibraryGroups.groupBy { it.parentGroupId }
         fun collectAllMembers(gid: Long, seen: MutableSet<Long>, out: MutableList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>) {
@@ -2180,7 +2255,8 @@ private fun LibraryPagerPageContent(
             val members = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
             collectAllMembers(g.id, HashSet(), members)
             val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
-            val nameMatchesQuery = q.isNotEmpty() && g.name.lowercase().contains(q)
+            val hasAnyMemberInCategory = isAllTab || members.any { it.mediaId in tabScopedItemIds }
+            val nameMatchesQuery = q.isNotEmpty() && g.name.lowercase().contains(q) && hasAnyMemberInCategory
             val showInTab = if (q.isNotEmpty()) {
                 nameMatchesQuery || matchingMembersInTab.isNotEmpty()
             } else if (hasActiveFilter) {
@@ -2217,21 +2293,26 @@ private fun LibraryPagerPageContent(
                     itemCount = countForTab,
                     previewCoverUrls = previewCovers,
                     updatedAtMs = g.updatedAtMs,
-                    previewItems = previewItems
+                    previewItems = previewItems,
+                    isPinned = g.id in pinnedGroupIds
                 )
             }
         }
-        val models = when (libSettings.sortOption) {
+        val sortedModels = when (libSettings.sortOption) {
             LibrarySortOption.ALPHA -> if (libSettings.sortAscending) rawModels.sortedBy { it.name.lowercase() } else rawModels.sortedByDescending { it.name.lowercase() }
             LibrarySortOption.TOTAL -> if (libSettings.sortAscending) rawModels.sortedBy { it.itemCount } else rawModels.sortedByDescending { it.itemCount }
             else -> if (libSettings.sortAscending) rawModels.sortedBy { it.updatedAtMs } else rawModels.sortedByDescending { it.updatedAtMs }
         }
+        val (pinnedGrps, unpinnedGrps) = sortedModels.partition { it.isPinned }
+        val models = pinnedGrps + unpinnedGrps
 
-        val loose = when {
+        val rawLoose = when {
             libSettings.filterGroupsOnly -> emptyList()
             q.isNotEmpty() -> displayedItems
             else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
         }
+        val (pinnedLoose, unpinnedLoose) = rawLoose.partition { it.id in pinnedMediaIds }
+        val loose = pinnedLoose + unpinnedLoose
         models to loose
     }
 
@@ -2251,6 +2332,11 @@ private fun LibraryPagerPageContent(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (combineBooksAndNovels && pageTab.mediaTypeFilter == MediaType.BOOK) {
+                val allSubKeys = listOf("BOOK", "LIGHT_NOVEL", "WEB_NOVEL")
+                val activeSet = remember(libFilters.selectedBookCategory) {
+                    if (libFilters.selectedBookCategory == "ALL") emptySet()
+                    else libFilters.selectedBookCategory.split(",").filter { it.isNotBlank() && it != "ALL" }.toSet()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2264,12 +2350,23 @@ private fun LibraryPagerPageContent(
                         "LIGHT_NOVEL" to "Light Novels",
                         "WEB_NOVEL" to "Web Novels"
                     ).forEach { (key, label) ->
-                        val selected = libFilters.selectedBookCategory == key
+                        val selected = if (key == "ALL") activeSet.isEmpty() else key in activeSet
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (selected) AccentGold else Color.White.copy(alpha = 0.08f))
-                                .clickable { libFilters.selectedBookCategory = key }
+                                .clickable {
+                                    if (key == "ALL") {
+                                        libFilters.selectedBookCategory = "ALL"
+                                    } else {
+                                        val next = if (key in activeSet) activeSet - key else activeSet + key
+                                        libFilters.selectedBookCategory = if (next.isEmpty() || next.size == allSubKeys.size) {
+                                            "ALL"
+                                        } else {
+                                            allSubKeys.filter { it in next }.joinToString(",")
+                                        }
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
@@ -2362,6 +2459,7 @@ private fun LibraryPagerPageContent(
                             showScoreBadge = libSettings.showScoreBadge,
                             isSelectionMode = modalState.isLibraryMultiSelect,
                             isSelected = isItemSelected,
+                            isPinned = item.id in pinnedMediaIds,
                             groupBadgeLabel = if (modalState.debouncedSearchQuery.isNotBlank()) {
                                 groupIdsByMediaId[item.id]?.mapNotNull { gid -> groupById[gid]?.name }?.takeIf { it.isNotEmpty() }?.joinToString(" • ")
                             } else null,
@@ -2460,6 +2558,7 @@ private fun LibraryPagerPageContent(
                             showTypeBadge = libSettings.showTypeBadge,
                             showScoreBadge = libSettings.showScoreBadge,
                             isDenseGrid = isDense,
+                            isPinned = item.id in pinnedMediaIds,
                             onCardClick = {
                                 if (modalState.isLibraryMultiSelect) {
                                     modalState.selectedLibraryIds = if (isItemSelected) modalState.selectedLibraryIds - item.id else modalState.selectedLibraryIds + item.id
@@ -3572,20 +3671,24 @@ private fun computeLibraryTabItems(
             MediaType.BOOK -> {
                 if (selectedBookFormat != "ALL" && com.omnitrack.app.data.model.normalizeBookFormatGroup(item.bookFormat) != selectedBookFormat) return@filter false
                 if (selectedBookCategory != "ALL") {
-                    val catOk = when (selectedBookCategory) {
-                        "BOOK", "LIGHT_NOVEL", "WEB_NOVEL" -> {
-                            val sub = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.classifyBookSubcategoryFromSummary(
-                                mediaType = item.mediaType,
-                                platform = item.platform,
-                                originCountry = item.originCountry,
-                                fanficSourceSite = item.fanficSourceSite,
-                                title = item.title
-                            )
-                            sub.name == selectedBookCategory
+                    val selectedCats = selectedBookCategory.split(",").filter { it.isNotBlank() && it != "ALL" }.toSet()
+                    if (selectedCats.isNotEmpty()) {
+                        val subName = com.omnitrack.app.domain.rules.OmniTrackDisplayRules.classifyBookSubcategoryFromSummary(
+                            mediaType = item.mediaType,
+                            platform = item.platform,
+                            originCountry = item.originCountry,
+                            fanficSourceSite = item.fanficSourceSite,
+                            title = item.title
+                        ).name
+                        val inferredGroup = lazy { com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) }
+                        val catOk = selectedCats.any { cat ->
+                            when (cat) {
+                                "BOOK", "LIGHT_NOVEL", "WEB_NOVEL" -> subName == cat
+                                else -> inferredGroup.value == cat
+                            }
                         }
-                        else -> com.omnitrack.app.data.model.inferBookCategoryGroup(item.title, item.platform, null) == selectedBookCategory
+                        if (!catOk) return@filter false
                     }
-                    if (!catOk) return@filter false
                 }
             }
             MediaType.COMIC -> {
@@ -3970,6 +4073,7 @@ private fun LibraryListRow(
     showScoreBadge: Boolean = false,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isPinned: Boolean = false,
     groupBadgeLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -4079,14 +4183,28 @@ private fun LibraryListRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = item.title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AccentGold,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = item.title,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
             val remLeft = remember(item.totalProgress, item.currentProgress, item.mediaType) {
                 val tot = item.totalProgress?.toInt() ?: 0
                 val cur = item.currentProgress.toInt()

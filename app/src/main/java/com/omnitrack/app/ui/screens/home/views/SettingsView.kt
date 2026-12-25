@@ -314,6 +314,43 @@ fun SettingsView(
         )
     }
 
+    val deepCatalog = remember(
+        onOpenHomeCustomizer,
+        onOpenDiscoverCustomizer,
+        onNavigateToVisualPresentation,
+        onNavigateToDetailsPageLayout,
+        onNavigateToArtworkPriority,
+        onNavigateToManageCategories,
+        onOpenFanficSites,
+        onNavigateToExternalApps,
+        onNavigateToLocalBooks,
+        onNavigateToChimanewBridge,
+        onNavigateToCatalogAddons,
+        onOpenDiagnostics
+    ) {
+        buildDeepSettingsSearchCatalog(
+            onOpenHomeCustomizer = onOpenHomeCustomizer,
+            onOpenDiscoverCustomizer = onOpenDiscoverCustomizer,
+            onNavigateToVisualPresentation = onNavigateToVisualPresentation,
+            onNavigateToDetailsPageLayout = onNavigateToDetailsPageLayout,
+            onOpenPosterCustomization = { showPosterCustomizationSheet = true },
+            onNavigateToArtworkPriority = onNavigateToArtworkPriority,
+            onOpenEpisodeLayout = { showEpisodeLayoutSheet = true },
+            onOpenTrackerAccounts = { showTrackerAccountsSheet = true },
+            onNavigateToManageCategories = onNavigateToManageCategories,
+            onOpenFanficSites = onOpenFanficSites,
+            onOpenReleaseAlerts = { showReleaseAlertsSheet = true },
+            onOpenBackupRestore = { showBackupRestoreSheet = true },
+            onOpenApiConfig = { showApiConfigSheet = true },
+            onNavigateToExternalApps = onNavigateToExternalApps,
+            onNavigateToLocalBooks = onNavigateToLocalBooks,
+            onNavigateToChimanewBridge = onNavigateToChimanewBridge,
+            onNavigateToCatalogAddons = onNavigateToCatalogAddons,
+            onOpenPerformanceSheet = { showPerformanceSheet = true },
+            onOpenDiagnostics = onOpenDiagnostics
+        )
+    }
+
     val q = searchQuery.trim()
     val visibleGroups = remember(q, allSections) {
         if (q.isEmpty()) allSections
@@ -323,6 +360,16 @@ fun SettingsView(
                     row.keywords.contains(q, ignoreCase = true)
             }
             if (matched.isNotEmpty()) header to matched else null
+        }
+    }
+    val matchedDeepSettings = remember(q, deepCatalog) {
+        if (q.isEmpty()) emptyList()
+        else {
+            val tokens = q.lowercase().split(" ").filter { it.isNotBlank() }
+            deepCatalog.filter { entry ->
+                val haystack = "${entry.title} ${entry.sectionBreadcrumb} ${entry.keywords}".lowercase()
+                tokens.all { tok -> haystack.contains(tok) }
+            }
         }
     }
 
@@ -396,8 +443,8 @@ fun SettingsView(
             }
         }
 
-        // Body: Hairline-separated category groups directly on the main Settings page
-        if (visibleGroups.isEmpty()) {
+        // Body: Hairline-separated category groups + direct deep-setting jumps when searching
+        if (visibleGroups.isEmpty() && matchedDeepSettings.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -411,6 +458,12 @@ fun SettingsView(
                 )
             }
         } else {
+            if (matchedDeepSettings.isNotEmpty()) {
+                SettingsDeepMatchesGroup(
+                    title = "DIRECT SETTING MATCHES",
+                    matches = matchedDeepSettings
+                )
+            }
             visibleGroups.forEach { (sectionTitle, rows) ->
                 SettingsHairlineGroup(
                     title = sectionTitle,
@@ -544,6 +597,67 @@ private fun SettingsHairlineGroup(
                     )
                 }
 
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = TextSecondary.copy(alpha = 0.45f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.08f),
+                thickness = 0.6.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDeepMatchesGroup(
+    title: String,
+    matches: List<DeepSettingSearchItem>
+) {
+    Column {
+        Text(
+            text = title,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = AccentGold.copy(alpha = 0.88f),
+            letterSpacing = 1.sp,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+        matches.forEach { item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = item.onClick)
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = AccentGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.sectionBreadcrumb,
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = null,

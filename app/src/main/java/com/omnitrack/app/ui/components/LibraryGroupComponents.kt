@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,7 +80,8 @@ data class LibraryGroupCardModel(
     val itemCount: Int,
     val previewCoverUrls: List<String> = emptyList(),
     val updatedAtMs: Long,
-    val previewItems: List<LibraryGroupPreviewItem> = emptyList()
+    val previewItems: List<LibraryGroupPreviewItem> = emptyList(),
+    val isPinned: Boolean = false
 )
 
 @Composable
@@ -348,6 +351,24 @@ fun LibraryGroupGridCard(
                 }
             }
         }
+        if (group.isPinned) {
+            Box(
+                modifier = Modifier
+                    .align(if (isSelectionMode) Alignment.BottomEnd else Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(AmoledBlack.copy(alpha = 0.84f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PushPin,
+                    contentDescription = "Pinned",
+                    tint = AccentGold,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
         if (isSelectionMode) {
             MultiSelectCheckBadge(
                 selected = isSelected,
@@ -477,14 +498,28 @@ fun LibraryGroupListRow(
         }
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = group.name,
-                color = TextPrimary,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (group.isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AccentGold,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = group.name,
+                    color = TextPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)

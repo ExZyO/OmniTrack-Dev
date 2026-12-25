@@ -4,6 +4,11 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Library Pinning, Multi-Select Books Pills & Deep Searchable Settings:**
+  - You can now pin folders, subfolders, and individual entries to the top of your Library and inside any group via multi-select or a folder's top-right menu, with a clean pin icon on pinned items and automatic backup support.
+  - Selecting Books subcategories (Books, Light Novels, Web Novels) now lets you pick multiple pills at once or combine all of them, and switching subcategories automatically scrolls the grid/list cleanly back to the top.
+  - Searching inside a specific Library category tab now only shows matching folders that actually contain entries in that category.
+  - Searching in **Settings** now finds individual nested options (such as Image Cache Limit, Readium Engine, English Alternate Title Fallback, Hide Poster Ratings, Local Books Sync, and more) with section breadcrumbs that jump straight to the right page or sheet in one tap.
 - **Zero-Flash Entry Switching & Smooth Cold Open:**
   - Eliminated the brief flash when swiping between entries on Details: banners now appear immediately at full brightness while adjacent entries pre-analyze framing, blurred backgrounds switch cleanly on frame one, and ambient glow snaps to match the swipe preview.
   - Fixed title-art logos popping in late after switching entries by matching exact logo sizes and instant cache handoff across preloaders, swipe previews, headers, and top bars.
@@ -89,6 +94,12 @@
 
 ## Technical Details
 
+- **Library Pinning, Multi-Select Books Subcategory Pills, Category-Scoped Group Search & Deep Searchable Settings (`PreferenceManager`, `MultiSelectBatchBar`, `LibraryGroupComponents`, `MediaCard`, `HomeScreen`, `LibraryGroupDetailScreen`, `SettingsDeepSearchCatalog`, `SettingsView`):**
+  - Added `PINNED_MEDIA_IDS` / `PINNED_GROUP_IDS` (`stringSetPreferencesKey`) with cached volatile snapshots and unified `togglePinSelection(...)` in `PreferenceManager` (automatically included in full `.omnibk` DataStore backups).
+  - Wired Pin/Unpin controls into `MultiSelectBottomActionDock` (both `groupsOnlyMode` and More sheet) and `LibraryGroupTopBar` overflow menu; added stable pinned-first partitioning for folders, subfolders, and entries plus crisp pin badges in `LibraryGroupGridCard`, `LibraryGroupListRow`, `MediaCard`, `LibraryListRow`, and `GroupFullCoverListRow`.
+  - Upgraded Books subcategory pills in `HomeScreen` to comma-separated multi-select with `scrollToItem(0)` on subcategory change and restricted Library group name search to groups with at least one member in the active category tab.
+  - Added modular `SettingsDeepSearchCatalog.kt` and wired multi-token deep-setting search matches with section breadcrumbs into `SettingsView`.
+  - Removed invalid top-level `coil3.request.placeholderMemoryCacheKey` imports (member function on `ImageRequest.Builder`) and fixed `ReaderTypographySheet` slider reset to use `horizontalMarginDp`.
 - **Detail Gesture-Switch, Clearart Logo Pop-In & Cold-Open Flash Fixes (`ArtworkBackdrop`, `BackdropFocus`, `CoverGlowBox`, `ArtworkRequestHelper`, `HeroLogoOrTitle`, `DetailScreen`, `DetailViewModel`, `HomeDashboardView`, `MainActivity`):**
   - Updated `rememberArtworkBackdrop` to return `backdropCache.get(cacheKey)` synchronously on Frame 0 and return `null` immediately when disabled/blank; added `CachePolicy.DISABLED` on 128px blur decodes, fresh mutable bitmap copy (never mutating Coil-held bitmaps), and `ConcurrentHashMap<String, Deferred<ImageBitmap?>>` prefetch coalescing.
   - Set `BackdropFocusState.revealAlpha` to always return `1f`, canonicalized `BackdropFocusCache` keys with `LosslessCoverMapper.toLosslessUrl`, re-checked cache inside `process()`, added `Precision.INEXACT` + `CancellationException` rethrow, and launched `prefetchBackdropFocus` concurrently for adjacent siblings.

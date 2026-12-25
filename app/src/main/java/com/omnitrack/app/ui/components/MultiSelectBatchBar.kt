@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.SelectAll
@@ -180,6 +181,8 @@ fun MultiSelectBottomActionDock(
     onOpenDetails: (() -> Unit)? = null,
     onCustomizeArtwork: (() -> Unit)? = null,
     onUnlinkOnlineMetadata: (() -> Unit)? = null,
+    isSelectionPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     singleMediaType: MediaType? = null,
     isInline: Boolean = false,
     groupsOnlyMode: Boolean = false,
@@ -201,21 +204,33 @@ fun MultiSelectBottomActionDock(
             thickness = 0.6.dp
         )
 
-        if (groupsOnlyMode && onDeleteSelected != null) {
+        if (groupsOnlyMode && (onDeleteSelected != null || onTogglePin != null)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FlushBottomBarAction(
-                    icon = Icons.Default.DeleteOutline,
-                    label = "Delete Groups",
-                    tint = Color(0xFFF87171),
-                    enabled = enabled,
-                    onClick = onDeleteSelected,
-                    modifier = Modifier.weight(1f)
-                )
+                if (onTogglePin != null) {
+                    FlushBottomBarAction(
+                        icon = Icons.Default.PushPin,
+                        label = if (isSelectionPinned) "Unpin" else "Pin",
+                        tint = AccentGold,
+                        enabled = enabled,
+                        onClick = onTogglePin,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (onDeleteSelected != null) {
+                    FlushBottomBarAction(
+                        icon = Icons.Default.DeleteOutline,
+                        label = "Delete Groups",
+                        tint = Color(0xFFF87171),
+                        enabled = enabled,
+                        onClick = onDeleteSelected,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         } else if (!isFullDock) {
             // Inline 2-action strip for Episode / Fanfic Chapter multi-select
@@ -422,6 +437,19 @@ fun MultiSelectBottomActionDock(
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+
+                if (onTogglePin != null) {
+                    SheetActionRow(
+                        icon = Icons.Default.PushPin,
+                        label = if (isSelectionPinned) "Unpin Selected" else "Pin to Top",
+                        tint = AccentGold,
+                        onClick = {
+                            showMoreSheet = false
+                            onTogglePin()
+                        }
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                }
 
                 if (selectedCount == 1 && onOpenDetails != null) {
                     SheetActionRow(

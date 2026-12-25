@@ -1007,6 +1007,8 @@ class PreferenceManager(private val context: Context) {
         val IMPORTED_BACKUP_BOOK_KEYS_JSON = stringPreferencesKey("imported_backup_book_keys_json")
         val IMPORTED_BACKUP_BOOK_TITLES_JSON = stringPreferencesKey("imported_backup_book_titles_json")
         val NO_COVER_EPUB_SENTINELS = stringSetPreferencesKey("no_cover_epub_sentinels")
+        val PINNED_MEDIA_IDS = stringSetPreferencesKey("pinned_media_ids")
+        val PINNED_GROUP_IDS = stringSetPreferencesKey("pinned_group_ids")
         val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
         val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
         val CATEGORY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("category_episode_layout_modes_json")
@@ -3770,6 +3772,40 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    val pinnedMediaIds: Flow<Set<Long>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            prefs[PreferencesKeys.PINNED_MEDIA_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        }
+        .onEach { cachedPinnedMediaIds = it }
+
+    val pinnedGroupIds: Flow<Set<Long>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            prefs[PreferencesKeys.PINNED_GROUP_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        }
+        .onEach { cachedPinnedGroupIds = it }
+
+    suspend fun togglePinSelection(mediaIds: Set<Long>, groupIds: Set<Long>): Boolean {
+        if (mediaIds.isEmpty() && groupIds.isEmpty()) return false
+        var nowPinned = true
+        context.dataStore.edit { prefs ->
+            val curMedia = prefs[PreferencesKeys.PINNED_MEDIA_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+            val curGroups = prefs[PreferencesKeys.PINNED_GROUP_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+            val allAlreadyPinned = mediaIds.all { it in curMedia } && groupIds.all { it in curGroups }
+            nowPinned = !allAlreadyPinned
+            val nextMedia = if (nowPinned) curMedia + mediaIds else curMedia - mediaIds
+            val nextGroups = if (nowPinned) curGroups + groupIds else curGroups - groupIds
+            cachedPinnedMediaIds = nextMedia
+            cachedPinnedGroupIds = nextGroups
+            if (nextMedia.isEmpty()) prefs.remove(PreferencesKeys.PINNED_MEDIA_IDS)
+            else prefs[PreferencesKeys.PINNED_MEDIA_IDS] = nextMedia.map { it.toString() }.toSet()
+            if (nextGroups.isEmpty()) prefs.remove(PreferencesKeys.PINNED_GROUP_IDS)
+            else prefs[PreferencesKeys.PINNED_GROUP_IDS] = nextGroups.map { it.toString() }.toSet()
+        }
+        return nowPinned
+    }
+
     val importedBackupBookTitles: Flow<Map<String, String>> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
@@ -4035,6 +4071,12 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedCombineBooksAndNovels: Boolean = false
+
+        @Volatile
+        var cachedPinnedMediaIds: Set<Long> = emptySet()
+
+        @Volatile
+        var cachedPinnedGroupIds: Set<Long> = emptySet()
 
         @Volatile
         var cachedLastHeroBannerUrl: String = ""
