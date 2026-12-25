@@ -23,7 +23,12 @@ import android.widget.FrameLayout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,12 +36,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -73,6 +78,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.lifecycleScope
 import com.omnitrack.app.data.preferences.ReaderThemeSettings
 import com.omnitrack.app.data.reader.CompiledReplaceRule
 import com.omnitrack.app.data.reader.ReaderTextReplacer
@@ -81,6 +87,7 @@ import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.ReadiumParityLogic
 import com.omnitrack.app.data.reader.ReadiumTransformConfig
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -314,6 +321,22 @@ class ReadiumReaderController {
             )
             val roIdx = mapSessionIndexToReadingOrderIndexNearest(hrefs, pub, sessionIdx, 1)
             val link = pub.readingOrder.getOrNull(roIdx) ?: return@dispatch
+            val targetHrefNorm = normalizeHrefPath(link.href.toString())
+            if (targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()) {
+                // Same-chapter scrub: jump immediately in DOM without reloading the resource.
+                val targetProg = inner.coerceIn(0.0, 1.0)
+                chapterProgression = targetProg
+                nav.lifecycleScope.launch {
+                    runCatching {
+                        nav.evaluateJavascript(
+                            "(function(){var el=document.scrollingElement||document.documentElement;" +
+                            "if(!el)return;var maxS=Math.max(0,el.scrollHeight-window.innerHeight);" +
+                            "window.scrollTo(0,Math.round($targetProg*maxS));})()"
+                        )
+                    }
+                }
+                return@dispatch
+            }
             val base = pub.locatorFromLink(link) ?: return@dispatch
             prepareChapterSwitch(link.href.toString(), bottom = null)
             nav.go(
@@ -391,6 +414,24 @@ class ReadiumReaderController {
 
     suspend fun evaluateJs(script: String): String? =
         runCatching { navigator?.evaluateJavascript(script) }.getOrNull()
+
+    /**
+     * Returns the trimmed plain text (up to 160 chars) of the topmost visible
+     * prose/heading block in the viewport, used to land on the exact same
+     * paragraph when switching from Readium back to the native reader.
+     */
+    suspend fun visibleTopParagraphSnippet(): String? {
+        val raw = evaluateJs(
+            "(function(){var els=document.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote');" +
+            "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();" +
+            "if(r.bottom>8&&r.top<window.innerHeight){" +
+            "var t=(els[i].innerText||els[i].textContent||'').replace(/\\s+/g,' ').trim();" +
+            "if(t.length>=6)return t.slice(0,160);}}return '';})()"
+        )
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return runCatching { (JSONTokener(raw).nextValue() as? String)?.trim() }
+            .getOrNull()?.takeIf { it.length >= 6 }
+    }
 
     fun clearSelection() {
         // Clear the gesture gate immediately; waiting for the next
@@ -948,17 +989,22 @@ private fun buildEpubPreferences(
 private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
     val baseSheet = """
         .ot-hl-box {
-            box-sizing: content-box;
             pointer-events: none;
         }
+        .ot-hl-box[style*="width: 0px"] {
+            display: none !important;
+        }
         .ot-hl-pill {
+            box-sizing: content-box;
             border-radius: 5px;
-            padding: 0 3px;
-            margin: 0 0 0 -3px;
+            padding: 0 2.5px;
+            margin: 0 0 0 -2.5px;
         }
         .ot-hl-line {
+            box-sizing: border-box;
             margin: 0;
             padding: 0;
+            background-color: transparent !important;
         }
     """.trimIndent()
 
@@ -990,9 +1036,11 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
                     }
                 }
                 "STRIKE" -> {
-                    append("background-image:linear-gradient(transparent calc(50% - 1px),")
-                        .append(solidCss).append(" calc(50% - 1px),")
-                        .append(solidCss).append(" calc(50% + 1px),transparent calc(50% + 1px)) !important;")
+                    append("background-image:linear-gradient(to bottom,transparent 43%,")
+                        .append(solidCss).append(" 43%,")
+                        .append(solidCss).append(" 57%,transparent 57%) !important;")
+                    append("background-repeat:no-repeat !important;")
+                    append("background-size:100% 100% !important;")
                     if (hasNote) {
                         append("border-bottom:2px solid #F3E68F !important;")
                     }
@@ -1004,10 +1052,13 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
                     append("background-repeat:repeat-x !important;")
                     append("background-position:left bottom !important;")
                     append("background-size:12px 5px !important;")
-                    append("padding-bottom:3px !important;")
                 }
                 else -> {
-                    append("border-bottom:2.5px solid ").append(solidCss).append(" !important;")
+                    append("background-image:linear-gradient(to top,")
+                        .append(solidCss).append(" 0,")
+                        .append(solidCss).append(" 2.5px,transparent 2.5px) !important;")
+                    append("background-repeat:no-repeat !important;")
+                    append("background-size:100% 100% !important;")
                     if (hasNote) {
                         append("box-shadow:inset 0 -1.5px 0 #F3E68F !important;")
                     }
@@ -1133,7 +1184,8 @@ private suspend fun resolveHighlightAnchorInJs(
 
 private class OmniTrackSelectionBridge(
     private val onChanging: () -> Unit,
-    private val onChanged: (String) -> Unit
+    private val onChanged: (String) -> Unit,
+    private val onScrollProg: (Double) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1145,6 +1197,13 @@ private class OmniTrackSelectionBridge(
     @JavascriptInterface
     fun onSelectionChanged(payloadJson: String) {
         mainHandler.post { onChanged(payloadJson) }
+    }
+
+    @JavascriptInterface
+    fun onScrollProgress(scrollTop: Double, scrollHeight: Double, innerHeight: Double) {
+        val maxScroll = (scrollHeight - innerHeight).coerceAtLeast(1.0)
+        val prog = (scrollTop / maxScroll).coerceIn(0.0, 1.0)
+        mainHandler.post { onScrollProg(prog) }
     }
 }
 
@@ -1159,6 +1218,10 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     var onPullPrevious: (() -> Unit)? = null
     var onPullNext: (() -> Unit)? = null
     var swipeEnabled: () -> Boolean = { false }
+    var canSwipePrevious: () -> Boolean = { false }
+    var canSwipeNext: () -> Boolean = { false }
+    var onHorizontalSwipeDrag: ((Float) -> Unit)? = null
+    var onHorizontalSwipeCancel: (() -> Unit)? = null
     var onSwipePrevious: (() -> Unit)? = null
     var onSwipeNext: (() -> Unit)? = null
     var gesturesBlocked: () -> Boolean = { false }
@@ -1166,6 +1229,7 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     var onUserScrolled: (() -> Unit)? = null
     var onJsSelectionChanging: (() -> Unit)? = null
     var onJsSelectionChanged: ((String) -> Unit)? = null
+    var onJsScrollProgress: ((Double) -> Unit)? = null
     var jsAtTopSnapshot: () -> Boolean = { false }
     var jsAtBottomSnapshot: () -> Boolean = { false }
     var onUserTouchUp: (() -> Unit)? = null
@@ -1201,7 +1265,8 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             java.util.WeakHashMap<WebView, Boolean>())
     val selectionBridge = OmniTrackSelectionBridge(
         onChanging = { onJsSelectionChanging?.invoke() },
-        onChanged = { payload -> onJsSelectionChanged?.invoke(payload) }
+        onChanged = { payload -> onJsSelectionChanged?.invoke(payload) },
+        onScrollProg = { prog -> onJsScrollProgress?.invoke(prog) }
     )
 
     fun syncChildViews() {
@@ -1228,12 +1293,22 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     }
 
     private fun applyToTree(view: View) {
+        if (desiredWebViewBgArgb == android.graphics.Color.TRANSPARENT) {
+            // Cinematic backdrop mode: clear opaque backgrounds on Readium's intermediate
+            // ViewPager2, RecyclerView, and page Fragment containers as well as WebViews so
+            // the blurred cover art shines through edge-to-edge.
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            view.background?.alpha = 0
+        }
         if (view is WebView) {
             // Background only: never force a layer type. Software layers
             // drop cinematic scrolling to CPU rasterisation; forced
             // hardware layers waste GPU memory on offscreen pages.
             // Transparency comes from this background + :root CSS vars.
             view.setBackgroundColor(desiredWebViewBgArgb)
+            if (desiredWebViewBgArgb == android.graphics.Color.TRANSPARENT) {
+                view.background?.alpha = 0
+            }
             // Disable Android's rubber-band overscroll stretch so boundary
             // pulls pass straight through to pull-to-switch.
             view.overScrollMode = View.OVER_SCROLL_NEVER
@@ -1374,6 +1449,7 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var pullTracking: Boolean = false
     private var pullArmed: Int = 0 // -1 prev, +1 next (fires on release)
     private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
+    private var swipeThresholdHapticFired: Boolean = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         activePointerCount = when (event.actionMasked) {
@@ -1426,10 +1502,14 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                 pullTracking = true
                 pullArmed = 0
                 swipeLock = 0
+                swipeThresholdHapticFired = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (swipeLock == 1) onHorizontalSwipeCancel?.invoke()
                 pullTracking = false
                 pullArmed = 0
+                swipeLock = 0
+                swipeThresholdHapticFired = false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pullTracking || pinching || event.pointerCount != 1) return
@@ -1453,11 +1533,23 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                 val density = resources.displayMetrics.density
                 if (swipeLock == 0) {
                     swipeLock = when {
-                        kotlin.math.abs(dx) > 24f * density &&
+                        kotlin.math.abs(dx) > 20f * density &&
                             kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f -> 1
-                        kotlin.math.abs(dy) > 24f * density -> 2
+                        kotlin.math.abs(dy) > 20f * density -> 2
                         else -> 0
                     }
+                }
+                if (swipeLock == 1 && swipeEnabled()) {
+                    val hasTarget = if (dx < 0) canSwipeNext() else canSwipePrevious()
+                    val visualDx = if (hasTarget) dx * 0.48f else dx * 0.14f
+                    val crossed = hasTarget && kotlin.math.abs(dx) >= 56f * density
+                    if (crossed && !swipeThresholdHapticFired) {
+                        swipeThresholdHapticFired = true
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    } else if (!crossed && swipeThresholdHapticFired) {
+                        swipeThresholdHapticFired = false
+                    }
+                    onHorizontalSwipeDrag?.invoke(visualDx)
                 }
                 // Pull arms past 72dp ONLY when touch-down started at a confirmed
                 // chapter edge (diagonal/horizontal rejected); fires on release.
@@ -1499,24 +1591,39 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                         swipeEnabled() && swipeLock == 1 &&
                             kotlin.math.abs(dx) > 56f * resources.displayMetrics.density &&
                             kotlin.math.abs(dx) > kotlin.math.abs(dy) -> {
-                            lastChapterGestureMs = now
-                            switched = true
-                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            if (dx < 0) onSwipeNext?.invoke()
-                            else onSwipePrevious?.invoke()
+                            val hasTarget = if (dx < 0) canSwipeNext() else canSwipePrevious()
+                            if (hasTarget) {
+                                lastChapterGestureMs = now
+                                switched = true
+                                if (!swipeThresholdHapticFired) {
+                                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                }
+                                if (dx < 0) onSwipeNext?.invoke()
+                                else onSwipePrevious?.invoke()
+                            } else {
+                                onHorizontalSwipeCancel?.invoke()
+                            }
                         }
                     }
+                }
+                if (!switched && swipeLock == 1) {
+                    onHorizontalSwipeCancel?.invoke()
                 }
                 pullWebView = null
                 pullTracking = false
                 pullArmed = 0
+                swipeLock = 0
+                swipeThresholdHapticFired = false
                 pullScrollMoved = false
                 if (!switched) onUserTouchUp?.invoke()
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (swipeLock == 1) onHorizontalSwipeCancel?.invoke()
                 pullWebView = null
                 pullTracking = false
                 pullArmed = 0
+                swipeLock = 0
+                swipeThresholdHapticFired = false
                 pullScrollMoved = false
             }
         }
@@ -1593,6 +1700,7 @@ fun ReadiumCanvasHost(
     onToggleOverlayOrStopScroll: () -> Unit,
     onOpenIllustrationHref: (String) -> Unit,
     onLocatorChanged: (progression: Float, chapterIndex: Int, locatorJson: String) -> Unit,
+    onLiveChapterProgressionChanged: (Double) -> Unit = {},
     onFallbackToNative: () -> Unit,
     chapterWordCounts: List<Int> = emptyList(),
     highlights: List<ReaderHighlightEntity> = emptyList(),
@@ -1637,6 +1745,7 @@ fun ReadiumCanvasHost(
     val onToggleOverlayState = rememberUpdatedState(onToggleOverlayOrStopScroll)
     val onOpenIllustrationState = rememberUpdatedState(onOpenIllustrationHref)
     val onLocatorChangedState = rememberUpdatedState(onLocatorChanged)
+    val onLiveChapterProgressionState = rememberUpdatedState(onLiveChapterProgressionChanged)
     val onFootnoteState = rememberUpdatedState(onFootnoteHref)
     val onSelectionTextState = rememberUpdatedState(onSelectionText)
     val onSelectionChangingState = rememberUpdatedState(onSelectionChanging)
@@ -1709,6 +1818,8 @@ fun ReadiumCanvasHost(
     }
 
     var gestureFrameRef by remember { mutableStateOf<ReadiumGestureFrameLayout?>(null) }
+    val swipeOffsetX = remember { Animatable(0f) }
+    val swipeAlpha = remember { Animatable(1f) }
 
     // Chapter-switch cover: snapshot of the outgoing chapter held over
     // the canvas until the incoming resource has painted and landed.
@@ -1969,19 +2080,31 @@ fun ReadiumCanvasHost(
             // Compare in session-index space: the locator's readingOrder
             // index is mapped back by href before comparing with
             // initialChapterIndex (a session index).
-            val initialLocator = parsedLocator
-                ?.takeIf { locator ->
-                    liveLocatorJson != null ||
-                        mapReadingOrderIndexToSessionIndex(
-                            normalizedChapterHrefsState.value,
-                            publication,
-                            matchReadingOrderIndex(
-                                publication,
-                                locator.href.toString()
-                            )
-                        ) == initialChapterIndexState.value
+            val matchedParsedRoIdx = parsedLocator?.let { locator ->
+                val roIdx = matchReadingOrderIndex(publication, locator.href.toString())
+                val matchesChapter = liveLocatorJson != null ||
+                    mapReadingOrderIndexToSessionIndex(
+                        normalizedChapterHrefsState.value,
+                        publication,
+                        roIdx
+                    ) == initialChapterIndexState.value
+                roIdx.takeIf { matchesChapter && it >= 0 }
+            }
+            val initialLocator = if (parsedLocator != null && matchedParsedRoIdx != null) {
+                val roLink = publication.readingOrder.getOrNull(matchedParsedRoIdx)
+                val anchored = roLink?.let { publication.locatorFromLink(it) }
+                if (anchored != null && anchored.href != parsedLocator.href) {
+                    // Re-anchor synthesized/session href onto Readium's exact readingOrder link
+                    // while preserving progression and text context for mid-chapter handoff.
+                    anchored.copy(
+                        locations = parsedLocator.locations,
+                        text = parsedLocator.text
+                    )
+                } else {
+                    parsedLocator
                 }
-                ?: publication.readingOrder
+            } else {
+                publication.readingOrder
                     .getOrNull(
                         mapSessionIndexToReadingOrderIndexNearest(
                             normalizedChapterHrefsState.value,
@@ -1991,6 +2114,7 @@ fun ReadiumCanvasHost(
                         )
                     )
                     ?.let { link -> publication.locatorFromLink(link) }
+            }
             // Pin the scroll mode this navigator is created with; live
             // preference submissions below reuse it so a pending scroll
             // change is never submitted to the outgoing navigator.
@@ -2427,6 +2551,14 @@ fun ReadiumCanvasHost(
                 handleDecodedSelection(payload)
             }
         }
+        gestureFrameRef?.onJsScrollProgress = { liveProg ->
+            if (controller.landingRequest == null) {
+                refs.chapterProgression = liveProg
+                controller.chapterProgression = liveProg
+                chapterProgression = liveProg.toFloat()
+                onLiveChapterProgressionState.value(liveProg)
+            }
+        }
     }
 
     LaunchedEffect(navigatorState, hasFirstLocator) {
@@ -2541,12 +2673,16 @@ fun ReadiumCanvasHost(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .displayCutoutPadding()
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        translationX = swipeOffsetX.value
+                        alpha = swipeAlpha.value
+                    }
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -2625,14 +2761,52 @@ fun ReadiumCanvasHost(
                             settingsState.value.readiumScrollMode &&
                                 settingsState.value.chapterSwipeToSwitch
                         }
+                        wrapper.canSwipePrevious = { chapterIndexStateUpdated.value > 0 }
+                        wrapper.canSwipeNext = {
+                            chapterIndexStateUpdated.value < chapterCountStateUpdated.value - 1
+                        }
+                        wrapper.onHorizontalSwipeDrag = { visualDx ->
+                            hostScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                swipeOffsetX.snapTo(visualDx)
+                            }
+                        }
+                        wrapper.onHorizontalSwipeCancel = {
+                            hostScope.launch {
+                                swipeOffsetX.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        }
                         wrapper.onSwipePrevious = {
                             val index = chapterIndexStateUpdated.value
-                            if (index > 0) onChapterGestureState.value(index - 1, false)
+                            if (index > 0) {
+                                val w = (gestureFrameRef?.width ?: 1080).toFloat()
+                                hostScope.launch {
+                                    swipeOffsetX.animateTo(w * 0.34f, tween(105, easing = FastOutLinearInEasing))
+                                    swipeAlpha.snapTo(0.2f)
+                                    onChapterGestureState.value(index - 1, false)
+                                    swipeOffsetX.snapTo(-w * 0.16f)
+                                    launch { swipeAlpha.animateTo(1f, tween(150)) }
+                                    swipeOffsetX.animateTo(0f, tween(165, easing = FastOutSlowInEasing))
+                                }
+                            }
                         }
                         wrapper.onSwipeNext = {
                             val index = chapterIndexStateUpdated.value
                             if (index < chapterCountStateUpdated.value - 1) {
-                                onChapterGestureState.value(index + 1, false)
+                                val w = (gestureFrameRef?.width ?: 1080).toFloat()
+                                hostScope.launch {
+                                    swipeOffsetX.animateTo(-w * 0.34f, tween(105, easing = FastOutLinearInEasing))
+                                    swipeAlpha.snapTo(0.2f)
+                                    onChapterGestureState.value(index + 1, false)
+                                    swipeOffsetX.snapTo(w * 0.16f)
+                                    launch { swipeAlpha.animateTo(1f, tween(150)) }
+                                    swipeOffsetX.animateTo(0f, tween(165, easing = FastOutSlowInEasing))
+                                }
                             }
                         }
                     },

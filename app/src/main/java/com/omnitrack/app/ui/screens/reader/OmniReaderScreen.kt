@@ -287,22 +287,24 @@ fun OmniReaderScreen(
         }
     }
 
-    // Native chapter load at chapter start, bypassing the Readium branch in
+    // Native chapter load at an exact block index, bypassing the Readium branch in
     // navigateToChapter. Used when leaving Readium (toggle off / fallback),
     // where the captured readiumEnabled may still read true.
-    fun loadNativeChapterAt(targetIdx: Int) {
+    fun loadNativeChapterAt(targetIdx: Int, targetBlockIdx: Int = 0) {
         val s = session ?: return
         if (s.chapters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
         activeSelection = null
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
-            listState.requestScrollToItem(0, 0)
+            val safeBlk = targetBlockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+            listState.requestScrollToItem(safeBlk, 0)
             currentChapterIndex = safeIdx
             currentChapter = loaded
             pendingScrollToBottom = false
-            pendingBlockScrollIndex = -1
+            pendingBlockScrollIndex = safeBlk
             pendingBlockScrollOffset = 0
+            scrollTriggerNonce++
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
     }
@@ -554,19 +556,26 @@ fun OmniReaderScreen(
     val isCurrentPositionBookmarked by remember(
         bookmarks,
         currentChapterIndex,
+        currentChapter?.blocks?.size,
         listState.firstVisibleItemIndex,
         listState.firstVisibleItemScrollOffset,
         readiumEnabled,
-        readiumState.locatorJson
+        readiumState.locatorJson,
+        readiumState.liveChapterProgression
     ) {
         derivedStateOf {
             if (readiumEnabled) {
-                readiumState.isPositionBookmarked(bookmarks)
+                readiumState.isPositionBookmarked(
+                    bookmarks = bookmarks,
+                    currentChapterBlockCount = currentChapter?.blocks?.size ?: 0
+                )
             } else {
                 bookmarks.any {
-                    it.chapterIndex == currentChapterIndex &&
-                        it.blockIndex == listState.firstVisibleItemIndex &&
-                        abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60
+                    it.chapterIndex == currentChapterIndex && (
+                        (it.blockIndex == listState.firstVisibleItemIndex &&
+                            abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60) ||
+                            (!it.locatorJson.isNullOrBlank() && abs(it.blockIndex - listState.firstVisibleItemIndex) <= 1)
+                        )
                 }
             }
         }
@@ -684,8 +693,11 @@ fun OmniReaderScreen(
             .fillMaxSize()
             .background(if (liveReaderSettings.useCinematicReaderBackground) Color.Black else canvasBgColor)
     ) {
-        if (liveReaderSettings.useCinematicReaderBackground && session?.coverPath != null) {
-            ReaderCinematicBackdrop(coverModel = session?.coverPath) { }
+        val cinematicCoverModel = session?.coverPath?.takeIf { it.isNotBlank() }
+            ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
+            ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() }
+        if (liveReaderSettings.useCinematicReaderBackground && cinematicCoverModel != null) {
+            ReaderCinematicBackdrop(coverModel = cinematicCoverModel) { }
         }
 
         when {
@@ -918,19 +930,28 @@ fun OmniReaderScreen(
                             prog, chIdx, json, currentChapterIndex
                         ) { currentChapterIndex = it }
                     },
+                    onReadiumLiveChapterProgressionChanged = { liveProg ->
+                        readiumState.onLiveChapterProgression(liveProg)
+                    },
                     onToggleReadiumEngine = { enabled ->
                         val updatedSettings = liveReaderSettings.copy(useReadiumBetaEngine = enabled)
                         liveReaderSettings = updatedSettings
                         scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
                         readiumState.setEngineEnabled(
-                            enabled, readiumEnabled, scope, repository,
-                            currentChapterIndex,
-                            listState.firstVisibleItemIndex,
-                            listState.firstVisibleItemScrollOffset,
-                            overallProgressFraction,
-                            { activeSelection = null },
-                            { isAutoScrolling = false },
-                            { loadNativeChapterAt(it) }
+                            enabled = enabled,
+                            wasReadium = readiumEnabled,
+                            scope = scope,
+                            repository = repository,
+                            session = session,
+                            currentChapter = currentChapter,
+                            compiledReplaceRules = compiledReplaceRules,
+                            nativeChapter = currentChapterIndex,
+                            nativeBlock = listState.firstVisibleItemIndex,
+                            nativeOffset = listState.firstVisibleItemScrollOffset,
+                            nativeProgress = overallProgressFraction,
+                            onClearSelection = { activeSelection = null },
+                            onStopAutoScroll = { isAutoScrolling = false },
+                            onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) }
                         )
                     },
                     onReadiumFallbackToNative = {

@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -557,7 +558,7 @@ fun ReaderCanvasHost(
                             }
                         }
                     }
-                    .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(
                         bottom = when {
                             ttsState.isActive && showTtsControls && !isTtsScreenLocked -> 216.dp

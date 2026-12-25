@@ -144,10 +144,12 @@ object ReadiumParityLogic {
             (colorArgb ushr 8) and 0xFF,
             colorArgb and 0xFF
         )
-        return "url(\"data:image/svg+xml," +
-            "%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='5' viewBox='0 0 12 5'%3E" +
-            "%3Cpath d='M0 3 Q3 0 6 3 T12 3' fill='none' stroke='%23$hex' stroke-width='1.5' stroke-linecap='round'/%3E" +
-            "%3C/svg%3E\")"
+        // Single-quoted CSS url('...') with %22 inside SVG so inline HTML style="..."
+        // attributes are never prematurely terminated by a double quote.
+        return "url('data:image/svg+xml," +
+            "%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%225%22 viewBox=%220 0 12 5%22%3E" +
+            "%3Cpath d=%22M0 3 Q3 0.5 6 3 T12 3%22 fill=%22none%22 stroke=%22%23$hex%22 stroke-width=%221.6%22 stroke-linecap=%22round%22/%3E" +
+            "%3C/svg%3E')"
     }
 
     /**

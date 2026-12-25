@@ -2,7 +2,11 @@ package com.omnitrack.app.ui.screens.reader
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -111,6 +115,37 @@ fun ReaderSideEffectsHost(
     val latestCanvasTopY by rememberUpdatedState(canvasRootTopY)
     val latestCanvasHeight by rememberUpdatedState(canvasHeightPx)
     val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
+
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        val prevCutoutMode = if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode
+        } else 0
+        if (window != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (window != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = prevCutoutMode
+                    }
+                }
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
 
     DisposableEffect(liveReaderSettings.keepScreenAwake) {
         com.omnitrack.app.util.BackgroundWorkGate.isReaderActive = true

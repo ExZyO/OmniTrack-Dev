@@ -439,6 +439,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     readiumInitialLocatorJson: String? = null,
     onReadiumLocatorChanged: (progression: Float, chapterIndex: Int, locatorJson: String) -> Unit =
         { _, _, _ -> },
+    onReadiumLiveChapterProgressionChanged: (Double) -> Unit = {},
     onToggleReadiumEngine: (Boolean) -> Unit = {},
     onReadiumFallbackToNative: () -> Unit = {},
     onOpenReadiumIllustrationHref: (String) -> Unit = {},
@@ -564,6 +565,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onToggleOverlayOrStopScroll = toggleOverlayOrStopScroll,
             onOpenIllustrationHref = onOpenReadiumIllustrationHref,
             onLocatorChanged = onReadiumLocatorChanged,
+            onLiveChapterProgressionChanged = onReadiumLiveChapterProgressionChanged,
             onFallbackToNative = onReadiumFallbackToNative,
             chapterWordCounts = bookIndex?.chapterWordCounts?.toList() ?: emptyList(),
             highlights = highlights,

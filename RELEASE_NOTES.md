@@ -4,6 +4,12 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Readium Batch 2 — Visual & Navigation Parity + Fullscreen Edge-to-Edge:**
+  - True edge-to-edge fullscreen reading top-to-bottom across both reader modes (hides system bars cleanly while reading and tucks the bottom status line flush along the bottom edge).
+  - Fixed Cinematic blurred cover backdrop showing pure black in Readium by making every container layer and chapter wrapper transparent (with fallback to your library entry's cover when an EPUB has no embedded cover).
+  - Fixed Underline, Strikethrough, and Wavy Underline styles in Readium so every line of a multi-line passage renders cleanly without skipping lines or dropping styles, tightened highlight pills around words, and removed artificial gaps/page-breaks between consecutive in-chapter illustrations.
+  - Added smooth finger-following sliding chapter-swipe animations in Readium, eliminated snap-back jitter when tapping or dragging the progress bar (with instant same-chapter scrubbing), and made the top-right bookmark ribbon hide and appear immediately while your thumb is still scrolling.
+  - Switching between Readium and Normal reader modes now lands on your exact mid-chapter paragraph and recognizes bookmarks saved in either mode.
 - **Library Pinning, Multi-Select Books Pills & Deep Searchable Settings:**
   - You can now pin folders, subfolders, and individual entries to the top of your Library and inside any group via multi-select or a folder's top-right menu, with a clean pin icon on pinned items and automatic backup support.
   - Selecting Books subcategories (Books, Light Novels, Web Novels) now lets you pick multiple pills at once or combine all of them, and switching subcategories automatically scrolls the grid/list cleanly back to the top.
@@ -94,6 +100,12 @@
 
 ## Technical Details
 
+- **Readium Batch 2 — Visual & Navigation Parity + Fullscreen Edge-to-Edge (`ReaderSideEffectsHost`, `ReaderCanvasHost`, `ReaderOverlayControls`, `ReadiumCanvasHost`, `ReadiumXhtmlTransformer`, `ReadiumParityLogic`, `OmniReaderReadiumBridge`, `OmniReaderLoadedContent`, `OmniReaderScreen`):**
+  - Added immersive edge-to-edge fullscreen in `ReaderSideEffectsHost` (`WindowInsetsControllerCompat.hide(systemBars)` with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, restored on dispose), replaced `.statusBarsPadding()` with `.displayCutoutPadding()` in `ReadiumCanvasHost`/`ReaderCanvasHost`, and removed bottom `.navigationBarsPadding()` from `ReaderBottomStatusFooter`.
+  - Fixed Cinematic blurred backdrop in Readium by clearing backgrounds on every descendant `View`/`ViewGroup` in `ReadiumGestureFrameLayout.applyToTree` when transparent, clearing top-level chapter wrapper backgrounds in `ReadiumXhtmlTransformer`, and falling back `ReaderCinematicBackdrop` to `mediaItem.customCoverPath`/`coverUrl`.
+  - Fixed `ReadiumParityLogic.wavyUnderlineDataUri` double-quote HTML `style="..."` truncation (switched to single-quoted `url('data:image/svg+xml,...%22...')`), updated `buildOmniTrackDecorationTemplates` to use `box-sizing: border-box` + non-clipping `linear-gradient` rules for `UNDERLINE` and `STRIKE` and tightened `.ot-hl-pill` padding; added scroll-mode seamless consecutive illustration CSS in `ReadiumXhtmlTransformer`.
+  - Added live GPU-composited `Animatable` horizontal chapter-swipe drag/snap/glide animation in `ReadiumCanvasHost`, `pendingCommittedFraction` hold in `ReaderBottomControlsOverlay` + instant JS same-chapter scroll in `ReadiumReaderController.goFraction`, and passive throttled JS `onScrollProgress` bridging to `OmniReaderReadiumState.liveChapterProgression` for instant live bookmark indicator updates during touch scroll.
+  - Added exact mid-chapter handoff on engine switch (top visible paragraph snippet + progression resolution Readium -> Native; re-anchored `initialLocator` with progression + `before/highlight/after` text context Native -> Readium) and cross-mode bookmark matching in both `OmniReaderReadiumState.isPositionBookmarked` and `OmniReaderScreen`.
 - **Library Pinning, Multi-Select Books Subcategory Pills, Category-Scoped Group Search & Deep Searchable Settings (`PreferenceManager`, `MultiSelectBatchBar`, `LibraryGroupComponents`, `MediaCard`, `HomeScreen`, `LibraryGroupDetailScreen`, `SettingsDeepSearchCatalog`, `SettingsView`):**
   - Added `PINNED_MEDIA_IDS` / `PINNED_GROUP_IDS` (`stringSetPreferencesKey`) with cached volatile snapshots and unified `togglePinSelection(...)` in `PreferenceManager` (automatically included in full `.omnibk` DataStore backups).
   - Wired Pin/Unpin controls into `MultiSelectBottomActionDock` (both `groupsOnlyMode` and More sheet) and `LibraryGroupTopBar` overflow menu; added stable pinned-first partitioning for folders, subfolders, and entries plus crisp pin badges in `LibraryGroupGridCard`, `LibraryGroupListRow`, `MediaCard`, `LibraryListRow`, and `GroupFullCoverListRow`.

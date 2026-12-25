@@ -167,7 +167,19 @@ fun ReaderBottomControlsOverlay(
     modifier: Modifier = Modifier
 ) {
     var dragPreviewFraction by remember { mutableStateOf<Float?>(null) }
-    val displayFraction = dragPreviewFraction ?: overallProgressFraction
+    var pendingCommittedFraction by remember { mutableStateOf<Float?>(null) }
+    androidx.compose.runtime.LaunchedEffect(pendingCommittedFraction, overallProgressFraction) {
+        val target = pendingCommittedFraction ?: return@LaunchedEffect
+        if (kotlin.math.abs(overallProgressFraction - target) <= 0.015f) {
+            pendingCommittedFraction = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(950L)
+        if (pendingCommittedFraction == target) {
+            pendingCommittedFraction = null
+        }
+    }
+    val displayFraction = dragPreviewFraction ?: pendingCommittedFraction ?: overallProgressFraction
 
     AnimatedVisibility(
         visible = visible,
@@ -234,9 +246,13 @@ fun ReaderBottomControlsOverlay(
 
                 TappableSlider(
                     value = displayFraction.coerceIn(0f, 1f),
-                    onValueChange = { frac -> dragPreviewFraction = frac },
+                    onValueChange = { frac ->
+                        pendingCommittedFraction = null
+                        dragPreviewFraction = frac
+                    },
                     onValueChangeFinished = { finalFrac ->
                         dragPreviewFraction = null
+                        pendingCommittedFraction = finalFrac
                         onCommitScrubFraction(finalFrac)
                     },
                     thumbColor = com.omnitrack.app.ui.theme.AccentGold,
@@ -348,8 +364,7 @@ fun ReaderBottomStatusFooter(
         modifier = modifier
             .fillMaxWidth()
             .background(backgroundColor)
-            .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 3.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

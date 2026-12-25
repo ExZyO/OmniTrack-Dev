@@ -256,8 +256,10 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("--USER__backgroundColor:transparent"))
         assertTrue(result.contains("--USER__textColor:#E8E8E8"))
         assertTrue(result.contains("background-color:transparent"))
+        assertTrue(result.contains("body>div,body>section,body>article,body>main"))
         assertTrue(result.contains("body a{color:#6cb2f5"))
         assertTrue(result.contains("body h1 a"))
+        assertTrue(result.contains("onScrollProgress"))
     }
 
     @Test

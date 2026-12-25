@@ -63,7 +63,8 @@ class ReadiumParityLogicTest {
         assertEquals("rgb(166,92,156)", ReadiumParityLogic.cssColorRgb(color))
         assertEquals("rgba(166,92,156,0.42)", ReadiumParityLogic.cssColorRgba(color, 0.42))
         val wavy = ReadiumParityLogic.wavyUnderlineDataUri(color)
-        assertTrue(wavy.startsWith("url(\"data:image/svg+xml,"))
+        assertTrue(wavy.startsWith("url('data:image/svg+xml,"))
+        assertFalse(wavy.contains('"'))
         assertTrue(wavy.contains("%23A65C9C"))
     }
 

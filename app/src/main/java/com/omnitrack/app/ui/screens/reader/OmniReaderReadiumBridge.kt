@@ -11,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,7 @@ internal class OmniReaderReadiumState(
     var readerEngineOverrideLoaded by mutableStateOf(false)
     var initialLocatorJson by mutableStateOf<String?>(null)
     var progression by mutableFloatStateOf(0f)
+    var liveChapterProgression by mutableDoubleStateOf(0.0)
     var chapterIndex by mutableIntStateOf(0)
     var locatorJson by mutableStateOf<String?>(null)
     var locatorEmitted by mutableStateOf(false)
@@ -88,15 +90,35 @@ internal class OmniReaderReadiumState(
         looksLikeEpub && readerEngineOverrideLoaded &&
             ((readerEngineOverride ?: if (globalDefault) 1 else 0) == 1)
 
-    fun isPositionBookmarked(bookmarks: List<ReaderBookmarkEntity>): Boolean {
-        val (curHref, curProg) = locatorHrefAndProgression(locatorJson)
+    fun isPositionBookmarked(
+        bookmarks: List<ReaderBookmarkEntity>,
+        currentChapterBlockCount: Int = 0
+    ): Boolean {
+        val (curHref, locProg) = locatorHrefAndProgression(locatorJson)
+        val effectiveProg = liveChapterProgression.takeIf { it.isFinite() } ?: locProg
+        val estimatedBlock = if (currentChapterBlockCount > 0 && effectiveProg != null) {
+            ReadiumParityLogic.blockIndexForProgression(effectiveProg, currentChapterBlockCount)
+        } else -1
         return bookmarks.any { bm ->
-            val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
-            ReadiumParityLogic.bookmarkMatches(
-                bmHref, bmProg, bm.locatorJson,
-                curHref, curProg, locatorJson
-            )
+            if (!bm.locatorJson.isNullOrBlank()) {
+                val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+                ReadiumParityLogic.bookmarkMatches(
+                    bmHref, bmProg, bm.locatorJson,
+                    curHref, effectiveProg,
+                    // Do not match by identical stale locatorJson when live scroll has moved away.
+                    if (locProg != null && effectiveProg != null && abs(effectiveProg - locProg) > ReadiumParityLogic.BOOKMARK_MATCH_TOLERANCE) null else locatorJson
+                )
+            } else {
+                // Cross-mode parity: match bookmarks saved in Normal reader (chapterIndex + blockIndex).
+                bm.chapterIndex == chapterIndex &&
+                    estimatedBlock >= 0 &&
+                    abs(bm.blockIndex - estimatedBlock) <= 1
+            }
         }
+    }
+
+    fun onLiveChapterProgression(newChapterProg: Double) {
+        liveChapterProgression = newChapterProg.coerceIn(0.0, 1.0)
     }
 
     fun onLocatorChanged(
@@ -108,7 +130,12 @@ internal class OmniReaderReadiumState(
     ) {
         progression = newProgression
         chapterIndex = newChapterIndex
-        if (newLocatorJson.isNotBlank()) locatorJson = newLocatorJson
+        if (newLocatorJson.isNotBlank()) {
+            locatorJson = newLocatorJson
+            locatorHrefAndProgression(newLocatorJson).second?.let { prog ->
+                liveChapterProgression = prog.coerceIn(0.0, 1.0)
+            }
+        }
         locatorEmitted = true
         if (currentChapterIndex != newChapterIndex) {
             onChapterIndexSync(newChapterIndex)
@@ -233,24 +260,39 @@ internal class OmniReaderReadiumState(
         wasReadium: Boolean,
         scope: CoroutineScope,
         repository: MediaRepository,
+        session: EpubBookSession?,
+        currentChapter: ParsedChapterContent?,
+        compiledReplaceRules: List<CompiledReplaceRule>,
         nativeChapter: Int,
         nativeBlock: Int,
         nativeOffset: Int,
         nativeProgress: Float,
         onClearSelection: () -> Unit,
         onStopAutoScroll: () -> Unit,
-        onLoadNativeChapter: (Int) -> Unit
+        onLoadNativeChapter: (Int, Int) -> Unit
     ) {
         if (enabled == wasReadium) return
         onClearSelection()
         if (enabled) onStopAutoScroll()
         scope.launch {
+            var resolvedNativeBlock = 0
             runCatching {
                 if (wasReadium) {
+                    val liveProg = liveChapterProgression.takeIf { it > 0.0 } ?: controller.chapterProgression
+                    val topSnippet = runCatching { controller.visibleTopParagraphSnippet() }.getOrNull()
+                    val loaded = session?.let { s ->
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chapterIndex) }.getOrNull() }
+                    } ?: currentChapter
+                    resolvedNativeBlock = resolveExactNativeBlock(
+                        loaded = loaded,
+                        topSnippet = topSnippet,
+                        chapterProgression = liveProg,
+                        compiledReplaceRules = compiledReplaceRules
+                    )
                     repository.updateLocalEpubReaderPosition(
                         uri = epubUri,
                         chapterIndex = chapterIndex,
-                        blockIndex = 0,
+                        blockIndex = resolvedNativeBlock,
                         scrollOffsetPx = 0,
                         progressPercent = progression * 100f,
                         locatorJson = controller.currentLocatorJson() ?: locatorJson
@@ -269,17 +311,82 @@ internal class OmniReaderReadiumState(
                 repository.updateReaderEngineOverride(epubUri, if (enabled) 1 else 0)
             }
             if (enabled) {
-                initialLocatorJson = locatorJson?.takeIf { chapterIndex == nativeChapter }
+                val loaded = currentChapter?.takeIf { it.chapterIndex == nativeChapter }
+                    ?: session?.let { s ->
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(nativeChapter) }.getOrNull() }
+                    }
+                val blocks = loaded?.blocks.orEmpty()
+                val chapterHref = session?.chapters?.getOrNull(nativeChapter)?.href.orEmpty()
+                val exactBlockProg = if (blocks.isNotEmpty()) {
+                    (nativeBlock.coerceIn(0, blocks.lastIndex).toDouble() / blocks.size.toDouble())
+                        .coerceIn(0.0, 0.999)
+                } else 0.0
+                val blockText = blocks.getOrNull(nativeBlock)
+                    ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
+                    ?.trim()
+                    .orEmpty()
+                val synthesizedJson = if (chapterHref.isNotBlank()) {
+                    runCatching {
+                        val obj = JSONObject()
+                            .put("href", chapterHref)
+                            .put("type", "application/xhtml+xml")
+                            .put(
+                                "locations",
+                                JSONObject()
+                                    .put("progression", exactBlockProg)
+                                    .put("totalProgression", nativeProgress.toDouble().coerceIn(0.0, 1.0))
+                            )
+                        if (blockText.length >= 6) {
+                            val chapterText = blocks.joinToString("\n") { b ->
+                                ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+                            }
+                            val ctx = ReadiumParityLogic.textContext(chapterText, blockText.take(120))
+                            obj.put(
+                                "text",
+                                JSONObject()
+                                    .put("before", ctx.before)
+                                    .put("highlight", ctx.highlight.ifBlank { blockText.take(180) })
+                                    .put("after", ctx.after)
+                            )
+                        }
+                        obj.toString()
+                    }.getOrNull()
+                } else null
+                initialLocatorJson = synthesizedJson ?: locatorJson?.takeIf { chapterIndex == nativeChapter }
                 chapterIndex = nativeChapter
                 progression = nativeProgress
+                liveChapterProgression = exactBlockProg
                 locatorEmitted = false
                 readerEngineOverride = 1
             } else {
                 readerEngineOverride = 0
-                onLoadNativeChapter(chapterIndex)
+                onLoadNativeChapter(chapterIndex, resolvedNativeBlock)
             }
             readerEngineOverrideLoaded = true
         }
+    }
+
+    private fun resolveExactNativeBlock(
+        loaded: ParsedChapterContent?,
+        topSnippet: String?,
+        chapterProgression: Double,
+        compiledReplaceRules: List<CompiledReplaceRule>
+    ): Int {
+        val blocks = loaded?.blocks.orEmpty()
+        if (blocks.isEmpty()) return 0
+        val cleanSnippet = topSnippet?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        if (cleanSnippet.length >= 8) {
+            val probe = cleanSnippet.take(48)
+            val idx = blocks.indexOfFirst { block ->
+                val txt = ReaderAnnotationLocator.blockPlainText(block, compiledReplaceRules)
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    .orEmpty()
+                txt.isNotEmpty() && (txt.contains(probe, ignoreCase = true) || cleanSnippet.contains(txt.take(48), ignoreCase = true))
+            }
+            if (idx >= 0) return idx
+        }
+        return ReadiumParityLogic.blockIndexForProgression(chapterProgression, blocks.size)
     }
 
     fun fallbackToNative(
@@ -373,12 +480,22 @@ internal class OmniReaderReadiumState(
     ) {
         val chIdx = chapterIndex
         val curLocator = controller.currentLocatorJson() ?: locatorJson
-        val (curHref, curProg) = locatorHrefAndProgression(curLocator)
+        val (curHref, locProg) = locatorHrefAndProgression(curLocator)
+        val effectiveProg = liveChapterProgression.takeIf { it.isFinite() } ?: locProg ?: controller.chapterProgression
+        val estBlock = ReadiumParityLogic.blockIndexForProgression(
+            effectiveProg,
+            currentChapter?.blocks?.size ?: 0
+        )
         val existing = bookmarks.firstOrNull { bm ->
-            val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
-            ReadiumParityLogic.bookmarkMatches(
-                bmHref, bmProg, bm.locatorJson, curHref, curProg, curLocator
-            )
+            if (!bm.locatorJson.isNullOrBlank()) {
+                val (bmHref, bmProg) = locatorHrefAndProgression(bm.locatorJson)
+                ReadiumParityLogic.bookmarkMatches(
+                    bmHref, bmProg, bm.locatorJson, curHref, effectiveProg,
+                    if (locProg != null && abs(effectiveProg - locProg) > ReadiumParityLogic.BOOKMARK_MATCH_TOLERANCE) null else curLocator
+                )
+            } else {
+                bm.chapterIndex == chIdx && abs(bm.blockIndex - estBlock) <= 1
+            }
         }
         scope.launch {
             if (existing != null) {

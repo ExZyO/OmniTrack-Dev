@@ -391,9 +391,18 @@ object ReadiumXhtmlTransformer {
             css.append("body img{max-width:100% !important;height:auto;}")
             css.append(
                 "body figure img,body .image_full img,body div>img,body p>img" +
-                    "{max-height:92vh !important;object-fit:contain;}"
+                    "{display:block;margin:0 auto;max-height:92vh !important;object-fit:contain;}"
             )
             css.append("body svg{max-width:100%;max-height:92vh;}")
+            // Keep consecutive in-chapter illustrations seamless without forced page breaks or huge gaps.
+            css.append(
+                "body figure,body .image_full,body p:has(>img:only-child),body div:has(>img:only-child)," +
+                    "body p:has(>svg:only-child),body div:has(>svg:only-child)" +
+                    "{page-break-before:auto !important;page-break-after:auto !important;" +
+                    "break-before:auto !important;break-after:auto !important;" +
+                    "margin-top:0 !important;margin-bottom:0 !important;padding:0 !important;" +
+                    "min-height:0 !important;height:auto !important;text-indent:0 !important;}"
+            )
         }
         val spacingEm = ReadiumParityLogic.paragraphSpacingEm(
             config.paragraphSpacingDp, config.fontSizeSp
@@ -436,6 +445,8 @@ object ReadiumXhtmlTransformer {
                 .append("background:transparent !important;")
                 .append("background-color:transparent !important;color:")
                 .append(text).append(" !important;}")
+            // Clear opaque chapter-wrapper backgrounds so the blurred cinematic cover shows through.
+            css.append("body>div,body>section,body>article,body>main{background:transparent !important;background-color:transparent !important;}")
             css.append("body h1,body h2,body h3,body h4,body h5,body h6{color:")
                 .append(text).append(" !important;}")
             if (config.darkTheme) {
@@ -544,7 +555,16 @@ object ReadiumXhtmlTransformer {
             "if(br.onSelectionChanging){br.onSelectionChanging();}" +
             "if(selTimer)clearTimeout(selTimer);" +
             "selTimer=setTimeout(function(){selTimer=null;emitSel(false);},90);" +
-            "},true);})();\n//]]></script>"
+            "},true);" +
+            "var scrollThrottle=0;" +
+            "window.addEventListener('scroll',function(){" +
+            "var now=Date.now();if(now-scrollThrottle<40)return;scrollThrottle=now;" +
+            "var br=window.OmniTrackSelectionBridge;" +
+            "if(!br||!br.onScrollProgress)return;" +
+            "var el=document.scrollingElement||document.documentElement;" +
+            "if(!el)return;" +
+            "br.onScrollProgress(el.scrollTop||0,el.scrollHeight||0,window.innerHeight||0);" +
+            "},{passive:true});})();\n//]]></script>"
         val bodyClose = xhtml.indexOf("</body>", ignoreCase = true)
         if (bodyClose >= 0) {
             return xhtml.substring(0, bodyClose) + script + xhtml.substring(bodyClose)
