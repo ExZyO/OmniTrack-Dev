@@ -93,8 +93,7 @@ class EpubCssCascadeEngineTest {
             <html><body>
               <p class="sr-only">Hidden screen reader text</p>
               <nav id="TOC"><ul><li><a href="ch1.xhtml">Chapter 1</a></li></ul></nav>
-              <pre>  Line 1
-    Indented Line 2</pre>
+              <pre>  Line 1${"\n"}    Indented Line 2</pre>
               <hr/>
             </body></html>
         """.trimIndent()
