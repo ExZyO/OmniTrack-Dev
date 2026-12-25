@@ -20,7 +20,9 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
@@ -177,6 +179,7 @@ class ReadiumReaderController {
      * quarter-second blank/backdrop flash on chapter switch).
      */
     @Volatile var onBeforeChapterSwitch: (() -> Unit)? = null
+    @Volatile var onIllustrationJumpBusy: ((Boolean) -> Unit)? = null
 
     /** Normalized href of the last emitted locator, or null. */
     fun currentHref(): String? = lastLocator?.href?.toString()
@@ -604,7 +607,7 @@ class ReadiumReaderController {
                             }.getOrNull() ?: return@forEachIndexed
                             result.add(
                                 Decoration(
-                                    id = "hl-${hl.id}-bw-$occIdx",
+                                    id = "hl-${hl.id}-bw-$occIdx-s$normStyle-c${hl.colorArgb}-n${if (hasNote) 1 else 0}",
                                     locator = loc,
                                     style = style,
                                     extras = extras
@@ -620,7 +623,7 @@ class ReadiumReaderController {
                     ?: synthesizedLocator(hl, roHrefs) ?: return@forEachIndexed
                 result.add(
                     Decoration(
-                        id = "hl-" + hl.id,
+                        id = "hl-${hl.id}-s$normStyle-c${hl.colorArgb}-n${if (hasNote) 1 else 0}",
                         locator = locator,
                         style = style,
                         extras = extras
@@ -900,39 +903,49 @@ class ReadiumReaderController {
             val targetHrefNorm = normalizeHrefPath(link.href.toString())
             val sameChapter = targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()
             if (!sameChapter) {
+                onIllustrationJumpBusy?.invoke(true)
                 prepareChapterSwitch(link.href.toString(), bottom = null)
                 nav.go(link, animated = false)
             }
             if (candidates.isNotEmpty()) {
                 val jsCandidates = candidates.joinToString(",") { JSONObject.quote(it) }
                 nav.lifecycleScope.launch {
-                    if (!sameChapter) {
-                        val deadline = System.currentTimeMillis() + 3000L
-                        while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
-                            delay(60L)
+                    try {
+                        if (!sameChapter) {
+                            val deadline = System.currentTimeMillis() + 2600L
+                            while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
+                                delay(45L)
+                            }
+                        }
+                        val waits = longArrayOf(0L, 90L, 210L, 400L)
+                        for (w in waits) {
+                            if (w > 0L) delay(w)
+                            lastProgrammaticScrollMs = System.currentTimeMillis()
+                            val res = runCatching {
+                                nav.evaluateJavascript(
+                                    "(function(){var qs=[$jsCandidates];" +
+                                    "var imgs=document.querySelectorAll('img,svg image');" +
+                                    "for(var i=0;i<imgs.length;i++){" +
+                                    "var el=imgs[i];var raw=(el.getAttribute('src')||el.getAttribute('href')||el.getAttribute('xlink:href')||el.src||'');" +
+                                    "var s=raw.toLowerCase();try{s=decodeURIComponent(s);}catch(e){}" +
+                                    "for(var k=0;k<qs.length;k++){" +
+                                    "if(s.indexOf(qs[k])!==-1){" +
+                                    "var target=el.closest('figure,svg')||el;" +
+                                    "target.scrollIntoView({behavior:'auto',block:'center'});return 'ok';}}}" +
+                                    "return 'miss';})()"
+                                )
+                            }.getOrNull().orEmpty()
+                            if (res.contains("ok")) break
+                        }
+                    } finally {
+                        if (!sameChapter) {
+                            delay(40L)
+                            onIllustrationJumpBusy?.invoke(false)
                         }
                     }
-                    val waits = longArrayOf(0L, 120L, 280L, 520L)
-                    for (w in waits) {
-                        if (w > 0L) delay(w)
-                        lastProgrammaticScrollMs = System.currentTimeMillis()
-                        val res = runCatching {
-                            nav.evaluateJavascript(
-                                "(function(){var qs=[$jsCandidates];" +
-                                "var imgs=document.querySelectorAll('img,svg image');" +
-                                "for(var i=0;i<imgs.length;i++){" +
-                                "var el=imgs[i];var raw=(el.getAttribute('src')||el.getAttribute('href')||el.getAttribute('xlink:href')||el.src||'');" +
-                                "var s=raw.toLowerCase();try{s=decodeURIComponent(s);}catch(e){}" +
-                                "for(var k=0;k<qs.length;k++){" +
-                                "if(s.indexOf(qs[k])!==-1){" +
-                                "var target=el.closest('figure,svg')||el;" +
-                                "target.scrollIntoView({behavior:'auto',block:'center'});return 'ok';}}}" +
-                                "return 'miss';})()"
-                            )
-                        }.getOrNull().orEmpty()
-                        if (res.contains("ok")) break
-                    }
                 }
+            } else if (!sameChapter) {
+                onIllustrationJumpBusy?.invoke(false)
             }
         }
     }
@@ -1386,7 +1399,8 @@ private fun buildEpubPreferences(
  * `data-ot-hl-*` metadata for deterministic smallest-wins hit-testing.
  */
 @OptIn(ExperimentalReadiumApi::class)
-private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
+private fun buildOmniTrackDecorationTemplates(isDarkCanvas: Boolean = true): HtmlDecorationTemplates {
+    val pillBlendMode = if (isDarkCanvas) "lighten" else "multiply"
     val baseSheet = """
         .ot-hl-box {
             pointer-events: none;
@@ -1399,6 +1413,7 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
             border-radius: 5px;
             padding: 0 2.5px;
             margin: 0 0 0 -2.5px;
+            mix-blend-mode: $pillBlendMode !important;
         }
         .ot-hl-line {
             box-sizing: border-box;
@@ -1418,7 +1433,7 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
         val spanLen = (decoration.extras["otLen"] as? Number)?.toInt() ?: 999999
         val isTiny = (decoration.extras["otTiny"] as? Boolean) == true
         val zIndex = (decoration.extras["otZ"] as? Number)?.toInt() ?: 10
-        val customAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble() ?: 0.42
+        val customAlpha = (decoration.extras["otAlpha"] as? Number)?.toDouble() ?: 0.44
         val customBorderBottom = (decoration.extras["otBorderBottom"] as? String).orEmpty()
         val hlId = decoration.id.removePrefix("hl-note-").removePrefix("hl-").substringBefore("-")
         val cls = if (otStyle == "HIGHLIGHT" || otStyle == "SOLID") {
@@ -1431,8 +1446,16 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
             append("z-index:").append(zIndex).append(";")
             when (otStyle) {
                 "HIGHLIGHT", "SOLID" -> {
+                    val pillBgCss = if (isDarkCanvas) {
+                        val r = (((rawTint ushr 16) and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
+                        val g = (((rawTint ushr 8) and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
+                        val b = ((rawTint and 0xFF) * customAlpha).toInt().coerceIn(0, 220)
+                        "rgb($r,$g,$b)"
+                    } else {
+                        ReadiumParityLogic.cssColorRgba(rawTint, customAlpha)
+                    }
                     append("background-color:")
-                        .append(ReadiumParityLogic.cssColorRgba(rawTint, customAlpha))
+                        .append(pillBgCss)
                         .append(" !important;")
                     when {
                         customBorderBottom.isNotBlank() ->
@@ -1503,7 +1526,9 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
 private data class HighlightJsHit(
     val id: Long,
     val topAnchor: Offset?,
-    val bottomY: Float?
+    val bottomY: Float?,
+    val startTip: Offset? = null,
+    val endTip: Offset? = null
 )
 
 private fun cssRectToHostTopAndBottom(
@@ -1576,11 +1601,13 @@ private suspend fun hitTestHighlightInJs(
         "if(a.note!==b.note)return b.note-a.note;return b.id-a.id;});" +
         "var w=list[0];" +
         "var sameDec=byDec[w.decId]||[w];" +
+        "sameDec.sort(function(a,b){if(Math.abs(a.tp-b.tp)>4)return a.tp-b.tp;return a.l-b.l;});" +
+        "var firstL=sameDec[0],lastL=sameDec[sameDec.length-1];" +
         "var minT=w.tp,maxB=w.bt,minL=w.l,maxR=w.rt;" +
         "for(var j=0;j<sameDec.length;j++){var br=sameDec[j];" +
         "if(br.tp<minT)minT=br.tp;if(br.bt>maxB)maxB=br.bt;" +
         "if(br.l<minL)minL=br.l;if(br.rt>maxR)maxR=br.rt;}" +
-        "return JSON.stringify({id:w.id,l:minL,tp:minT,rt:maxR,bt:maxB,vw:vw,vh:vh});})()"
+        "return JSON.stringify({id:w.id,l:minL,tp:minT,rt:maxR,bt:maxB,sl:firstL.l,sb:firstL.bt,er:lastL.rt,eb:lastL.bt,vw:vw,vh:vh});})()"
     )
     val decoded = runCatching {
         if (raw.isNullOrBlank() || raw == "null") ""
@@ -1589,17 +1616,37 @@ private suspend fun hitTestHighlightInJs(
     if (!decoded.startsWith("{")) return null
     val obj = runCatching { JSONObject(decoded) }.getOrNull() ?: return null
     val id = obj.optLong("id", 0L).takeIf { it > 0L } ?: return null
+    val vw = obj.optDouble("vw", 0.0)
+    val vh = obj.optDouble("vh", 0.0)
     val bounds = cssRectToHostTopAndBottom(
         left = obj.optDouble("l"),
         top = obj.optDouble("tp"),
         right = obj.optDouble("rt"),
         bottom = obj.optDouble("bt"),
-        viewportWidth = obj.optDouble("vw"),
-        viewportHeight = obj.optDouble("vh"),
+        viewportWidth = vw,
+        viewportHeight = vh,
         hostWidthPx = hostWidthPx,
         hostHeightPx = hostHeightPx
     )
-    return HighlightJsHit(id = id, topAnchor = bounds?.first, bottomY = bounds?.second)
+    val startTip = if (vw > 0.0 && vh > 0.0 && obj.has("sl") && obj.has("sb")) {
+        Offset(
+            (obj.optDouble("sl").coerceIn(0.0, vw) / vw * hostWidthPx).toFloat(),
+            (obj.optDouble("sb").coerceIn(0.0, vh) / vh * hostHeightPx).toFloat()
+        )
+    } else null
+    val endTip = if (vw > 0.0 && vh > 0.0 && obj.has("er") && obj.has("eb")) {
+        Offset(
+            (obj.optDouble("er").coerceIn(0.0, vw) / vw * hostWidthPx).toFloat(),
+            (obj.optDouble("eb").coerceIn(0.0, vh) / vh * hostHeightPx).toFloat()
+        )
+    } else null
+    return HighlightJsHit(
+        id = id,
+        topAnchor = bounds?.first,
+        bottomY = bounds?.second,
+        startTip = startTip,
+        endTip = endTip
+    )
 }
 
 private suspend fun resolveHighlightAnchorInJs(
@@ -2359,6 +2406,8 @@ fun ReadiumCanvasHost(
     // cinematic backdrop, or default white before CSS) for ~250ms.
     var coverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var coverFading by remember { mutableStateOf(false) }
+    var illustrationJumpMask by remember { mutableStateOf(false) }
+    var tappedHighlightHandles by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
     var skipNextCoverCapture by remember { mutableStateOf(false) }
     var locatorEmissions by remember { mutableIntStateOf(0) }
     var hasFirstLocator by remember(navigatorState) { mutableStateOf(false) }
@@ -2431,6 +2480,14 @@ fun ReadiumCanvasHost(
             if (settingsState.value.readiumScrollMode) {
                 captureCoverState.value()
             }
+        }
+        controller.onIllustrationJumpBusy = { busy ->
+            illustrationJumpMask = busy
+        }
+    }
+    LaunchedEffect(controller.selectionActive) {
+        if (!controller.selectionActive) {
+            tappedHighlightHandles = null
         }
     }
     fun frameToRootAnchor(frameOffset: Offset?): Offset? {
@@ -2510,6 +2567,11 @@ fun ReadiumCanvasHost(
                                     }.getOrDefault(null to null)
                                 } ?: (null to null)
                                 controller.selectHighlightTextInJs(hl.selectedText, bef, aft)
+                                tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
+                                    hit.startTip to hit.endTip
+                                } else null
+                            } else {
+                                tappedHighlightHandles = null
                             }
                             onHighlightTapState.value(
                                 hl,
@@ -2517,6 +2579,7 @@ fun ReadiumCanvasHost(
                                 frameToRootY(hit.bottomY)
                             )
                         } else {
+                            tappedHighlightHandles = null
                             onToggleOverlayState.value()
                         }
                     }
@@ -2695,8 +2758,10 @@ fun ReadiumCanvasHost(
                 configuration = EpubNavigatorFragment.Configuration().apply {
                     selectionActionModeCallback =
                         EmptySelectionActionModeCallback
-                    // Custom tight rounded pills, strike, wavy SVG, inline z-index.
-                    decorationTemplates = buildOmniTrackDecorationTemplates()
+                    // Custom tight rounded pills, strike, wavy SVG, inline z-index, white-text blend mode.
+                    decorationTemplates = buildOmniTrackDecorationTemplates(
+                        isDarkCanvas = isDarkBackground(effectiveBgState.value, settingsState.value)
+                    )
                     // Registered before loadUrl() on every chapter WebView.
                     gestureFrameRef?.selectionBridge?.let { bridge ->
                         registerJavascriptInterface("OmniTrackSelectionBridge") { _ -> bridge }
@@ -2797,6 +2862,11 @@ fun ReadiumCanvasHost(
                                             }.getOrDefault(null to null)
                                         } ?: (null to null)
                                         controller.selectHighlightTextInJs(hl.selectedText, bef, aft)
+                                        tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
+                                            hit.startTip to hit.endTip
+                                        } else null
+                                    } else {
+                                        tappedHighlightHandles = null
                                     }
                                     onHighlightTapState.value(hl, anchorTop, anchorBot)
                                 }
@@ -3537,6 +3607,44 @@ fun ReadiumCanvasHost(
                             .fillMaxSize()
                             .graphicsLayer { alpha = coverAlpha }
                     )
+                }
+
+                if (illustrationJumpMask) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (effectiveBg.alpha == 0f) Color.Black.copy(alpha = 0.72f) else effectiveBg)
+                    )
+                }
+
+                // Visual blue pentagon selection handles when tapping an existing highlight/underline/strike/wavy
+                tappedHighlightHandles?.let { (startTip, endTip) ->
+                    val halfW = with(LocalDensity.current) { 12.dp.toPx() }
+                    val handleColor = Color(0xFF2196F3)
+                    listOf(startTip, endTip).forEach { tip ->
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (tip.x - halfW).roundToInt(),
+                                        (tip.y - 2f).roundToInt()
+                                    )
+                                }
+                                .size(width = 24.dp, height = 28.dp)
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val p = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(w / 2f, 0f)
+                                lineTo(w, h * 0.38f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                lineTo(0f, h * 0.38f)
+                                close()
+                            }
+                            drawPath(p, color = handleColor)
+                        }
+                    }
                 }
 
                 if (error == null) {

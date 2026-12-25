@@ -95,7 +95,7 @@ private val LINK_NIGHT_BLUE = Color(0xFF8A94D6)
 private val NOTE_ACCENT_BAR = Color(0xFFC49A6C)
 private val SCENARIO_BORDER_GRAY = Color(0xFF666666)
 private val SELECTION_HANDLE_BLUE = Color(0xFF2196F3)
-private val SEARCH_MATCH_ACTIVE_GOLD = Color(0xFFF3C64F)
+private val SEARCH_MATCH_ACTIVE_GOLD = Color(0xFFB46900)
 private val SEARCH_MATCH_SECONDARY_GOLD = Color(0x45F3C64F)
 private val SEARCH_MATCH_GOLD = Color(0x99F3C64F)
 private val TTS_WORD_ACTIVE_TEAL = Color(0xFF1B8F8C)
@@ -612,7 +612,7 @@ fun ReaderChapterBlockItem(
                                 addStyle(
                                     if (isActive) SpanStyle(
                                         background = SEARCH_MATCH_ACTIVE_GOLD,
-                                        color = Color.Black,
+                                        color = Color.White,
                                         fontWeight = FontWeight.SemiBold
                                     ) else SpanStyle(
                                         background = SEARCH_MATCH_SECONDARY_GOLD
@@ -647,7 +647,11 @@ fun ReaderChapterBlockItem(
                     fontFamily = headingFont,
                     letterSpacing = block.letterSpacingEm?.let { TextUnit(it, TextUnitType.Em) } ?: TextUnit.Unspecified,
                     textAlign = headingAlign,
-                    lineBreak = LineBreak.Heading
+                    lineBreak = LineBreak(
+                        strategy = LineBreak.Strategy.Balanced,
+                        strictness = LineBreak.Strictness.Strict,
+                        wordBreak = LineBreak.WordBreak.Default
+                    )
                 ),
                 onTextLayout = { layout ->
                     headingLayout = layout
@@ -896,8 +900,20 @@ fun ReaderChapterBlockItem(
                 letterSpacing = effLetterSpacing,
                 textAlign = resolvedTextAlign,
                 textIndent = if (usePrintFirstLineIndent) TextIndent(firstLine = (effFontSize * 1.55f).sp) else TextIndent.None,
-                lineBreak = if (effectiveBlock.preserveWhitespace) LineBreak.Simple else LineBreak.Paragraph,
-                hyphens = if (resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace) Hyphens.Auto else Hyphens.None
+                lineBreak = if (effectiveBlock.preserveWhitespace) {
+                    LineBreak.Simple
+                } else {
+                    LineBreak(
+                        strategy = LineBreak.Strategy.HighQuality,
+                        strictness = LineBreak.Strictness.Strict,
+                        wordBreak = LineBreak.WordBreak.Default
+                    )
+                },
+                hyphens = if (resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace && effectiveBlock.text.length >= 60) {
+                    Hyphens.Auto
+                } else {
+                    Hyphens.None
+                }
             )
 
             var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -2034,7 +2050,7 @@ private fun buildParagraphAnnotatedString(
                     addStyle(
                         if (isActive) SpanStyle(
                             background = SEARCH_MATCH_ACTIVE_GOLD,
-                            color = Color.Black,
+                            color = Color.White,
                             fontWeight = FontWeight.SemiBold
                         ) else SpanStyle(
                             background = SEARCH_MATCH_SECONDARY_GOLD
@@ -2233,7 +2249,7 @@ private fun ReaderStyledBoxBlock(
                         addStyle(
                             if (isActive) SpanStyle(
                                 background = SEARCH_MATCH_ACTIVE_GOLD,
-                                color = Color.Black,
+                                color = Color.White,
                                 fontWeight = FontWeight.SemiBold
                             ) else SpanStyle(background = SEARCH_MATCH_SECONDARY_GOLD),
                             s,

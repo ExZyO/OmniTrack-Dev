@@ -138,6 +138,10 @@ object EpubHtmlBlockParser {
     private fun resolveListMarker(li: Element, parentTag: String?, listStyleType: String?): String? {
         val style = listStyleType?.lowercase()
         if (style == "none") return null
+        val parentClasses = li.parent()?.classNames()?.map { it.lowercase() }.orEmpty()
+        if ("none" in parentClasses || "no-mark" in parentClasses || "unstyled" in parentClasses || "toc" in parentClasses) {
+            return null
+        }
         val pos = li.elementSiblingIndex() + 1
         return when (style) {
             "decimal" -> "$pos. "
@@ -547,7 +551,7 @@ object EpubHtmlBlockParser {
             }
         }
 
-        fun registerImage(rawSrc: String, altCaption: String, styleAttr: String = "", widthAttr: String = "", heightAttr: String = "") {
+        fun registerImage(rawSrc: String, altCaption: String, styleAttr: String = "", widthAttr: String = "", heightAttr: String = "", explicitCaption: String = "") {
             if (rawSrc.isBlank() || rawSrc.startsWith("data:", true)) return
             val resolved = onResolveImage(rawSrc, altCaption) ?: return
             val lowerAlt = altCaption.trim().lowercase()
@@ -572,7 +576,7 @@ object EpubHtmlBlockParser {
                     chapterIndex = chapterIndex,
                     illustrationIndex = resolved.first,
                     filePath = resolved.second,
-                    caption = altCaption.trim(),
+                    caption = explicitCaption.trim(),
                     isIcon = isIcon,
                     widthPx = pxW,
                     heightPx = pxH
@@ -967,6 +971,7 @@ object EpubHtmlBlockParser {
             for (child in container.children()) {
                 val tag = child.tagName().lowercase()
                 if (tag in setOf("script", "style", "noscript", "head", "meta", "link")) continue
+                if (child.hasAttr("hidden") || child.hasClass("hidden-tag")) continue
                 val childStyle = EpubCssCascadeEngine.resolveElementStyle(child, effectiveSheet, parentStyle)
                 if (childStyle.isHidden) continue
                 when (tag) {
@@ -1035,10 +1040,23 @@ object EpubHtmlBlockParser {
                         registerImage(img.attr("xlink:href").ifBlank { img.attr("href") }, "")
                     }
                     "figure" -> {
-                        val cap = child.selectFirst("figcaption")?.text().orEmpty()
-                        child.select("img").forEach { img -> registerImage(img.attr("src"), cap.ifBlank { img.attr("alt") }, img.attr("style"), img.attr("width"), img.attr("height")) }
+                        val cap = child.selectFirst("figcaption")?.text()?.trim().orEmpty()
+                        child.select("img").forEach { img ->
+                            registerImage(
+                                rawSrc = img.attr("src"),
+                                altCaption = cap.ifBlank { img.attr("alt") },
+                                styleAttr = img.attr("style"),
+                                widthAttr = img.attr("width"),
+                                heightAttr = img.attr("height"),
+                                explicitCaption = cap
+                            )
+                        }
                         child.select("svg image").forEach { img ->
-                            registerImage(img.attr("xlink:href").ifBlank { img.attr("href") }, cap)
+                            registerImage(
+                                rawSrc = img.attr("xlink:href").ifBlank { img.attr("href") },
+                                altCaption = cap,
+                                explicitCaption = cap
+                            )
                         }
                     }
                     "table" -> {
@@ -1205,7 +1223,7 @@ object EpubHtmlBlockParser {
                             }
                         }
                     }
-                    "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "fieldset", "ul", "ol", "dl" -> {
+                    "div", "section", "article", "main", "nav", "header", "footer", "aside", "blockquote", "fieldset", "ul", "ol", "dl" -> {
                         val isFootnoteAside = tag == "aside" && (
                             child.attr("epub:type").contains("footnote", true) ||
                                 child.id().startsWith("note", true) ||
@@ -1304,7 +1322,8 @@ object EpubHtmlBlockParser {
                         }
                         val hasBlockChildren = child.children().any {
                             it.tagName().lowercase() in setOf(
-                                "p", "div", "section", "article", "h1", "h2", "h3", "h4",
+                                "p", "div", "section", "article", "main", "nav", "header", "footer", "aside",
+                                "h1", "h2", "h3", "h4", "h5", "h6",
                                 "blockquote", "ul", "ol", "dl", "dt", "dd", "li", "figure",
                                 "hr", "img", "svg", "image", "pre", "table", "fieldset", "center"
                             )

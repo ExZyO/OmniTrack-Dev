@@ -813,7 +813,13 @@ fun DetailScreen(
         }
     }
 
-    LaunchedEffect(uiState.previousItem?.id, uiState.nextItem?.id, isCinematicBlur) {
+    LaunchedEffect(
+        uiState.previousItem?.id,
+        uiState.previousItem?.clearartUrl,
+        uiState.nextItem?.id,
+        uiState.nextItem?.clearartUrl,
+        isCinematicBlur
+    ) {
         val loader = coil3.SingletonImageLoader.get(context)
         val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
         listOfNotNull(uiState.previousItem, uiState.nextItem).forEach { sibling ->

@@ -1303,7 +1303,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         val ordinal = sameChapter.indexOfFirst { it.filePath == illus.filePath && it.index == illus.index }
                         chapterIllusBlocks.getOrNull(ordinal)?.index ?: chapterIllusBlocks.firstOrNull()?.index ?: 0
                     }
-                    onNavigateToChapter(illus.chapterIndex, matchedBlk, 0, false)
+                    // Jump atomically with pre-loaded chapter & target block so chapter top never flashes
+                    onLoadedChapter(illus.chapterIndex, loaded, matchedBlk)
                 }
             }
         },

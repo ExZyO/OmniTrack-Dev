@@ -603,14 +603,43 @@ class DetailViewModel(
             val prevId = siblings[prevIndex]
             val nextId = siblings[nextIndex]
             viewModelScope.launch(Dispatchers.IO) {
-                _previousItem.value = repository.getMediaById(prevId).firstOrNull()
+                val prev = repository.getMediaById(prevId).firstOrNull()
+                _previousItem.value = prev
+                if (prev != null) prefetchSiblingClearart(prev, isPrev = true)
             }
             viewModelScope.launch(Dispatchers.IO) {
-                _nextItem.value = repository.getMediaById(nextId).firstOrNull()
+                val next = repository.getMediaById(nextId).firstOrNull()
+                _nextItem.value = next
+                if (next != null) prefetchSiblingClearart(next, isPrev = false)
             }
         } else {
             _previousItem.value = null
             _nextItem.value = null
+        }
+    }
+
+    private suspend fun prefetchSiblingClearart(sibling: MediaItemEntity, isPrev: Boolean) {
+        if (!sibling.clearartUrl.isNullOrBlank()) return
+        if (EnrichmentRepository.getCachedClearart(sibling) != null) return
+        val fanartKey = preferenceManager?.fanartApiKey?.firstOrNull()?.ifBlank { null }
+        val tmdbKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedTmdbApiKey.trim()
+        val resolved = runCatching {
+            enrichmentRepository.resolveClearartFast(
+                item = sibling,
+                fanartApiKey = fanartKey,
+                tmdbApiKey = tmdbKey
+            )
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return
+        EnrichmentRepository.putCachedClearart(sibling, resolved)
+        val updated = sibling.copy(clearartUrl = resolved)
+        runCatching { repository.updateMedia(updated) }
+        latestRoomItemCache[sibling.id] = updated
+        recentRoomItems.put(sibling.id, updated)
+        if (isPrev) {
+            if (_previousItem.value?.id == sibling.id) _previousItem.value = updated
+        } else {
+            if (_nextItem.value?.id == sibling.id) _nextItem.value = updated
         }
     }
 
@@ -6824,8 +6853,10 @@ class DetailViewModel(
         val currentBanner = item.bannerUrl?.takeIf { it.isNotBlank() }
             ?: return candidate
 
+        // Keep an already-persisted TMDB backdrop stable so swiping onto an entry
+        // never flashes and swaps the banner 300ms after landing.
         if (currentBanner.contains("image.tmdb.org", ignoreCase = true)) {
-            return candidate
+            return currentBanner
         }
 
         val currentSourceName = when {

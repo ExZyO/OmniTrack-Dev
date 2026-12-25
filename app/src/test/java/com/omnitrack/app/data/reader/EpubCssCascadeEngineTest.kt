@@ -202,4 +202,52 @@ class EpubCssCascadeEngineTest {
         assertEquals("unlock()", p2.text.substring(codeSpan!!.start, codeSpan.end))
         assertNotNull(codeSpan.backgroundColorArgb)
     }
+
+    @Test
+    fun parsesEpub3SectionNavTocAsSeparateRowsAndSkipsHiddenLandmarksAndAltCaptions() {
+        val html = """
+            <html><body>
+              <div class="galley-rw">
+                <section id="toc" epub:type="bodymatter chapter">
+                  <nav epub:type="toc">
+                    <h1 class="toc-title">Contents</h1>
+                    <ol class="none" epub:type="list">
+                      <li><a href="cover.xhtml">Cover</a></li>
+                      <li><a href="insert001.xhtml">Insert</a></li>
+                      <li><a href="preface001.xhtml">Begin Reading</a></li>
+                    </ol>
+                  </nav>
+                  <nav epub:type="landmarks" class="hidden-tag" hidden="hidden">
+                    <h1>Navigation</h1>
+                    <ol class="none"><li><a href="toc.xhtml">Table of Contents</a></li></ol>
+                  </nav>
+                </section>
+              </div>
+              <div class="image_full"><img alt="Book Title Page" src="images/Art_insert001.jpg"/></div>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = EpubHtmlBlockParser.parseChapterHtml(
+            html = html,
+            chapterIndex = 0,
+            fallbackTitle = "Table of Contents",
+            tocTitle = "Table of Contents",
+            cssStyles = emptyMap(),
+            onResolveImage = { _, _ -> 0 to "/tmp/Art_insert001.jpg" }
+        )
+
+        val headings = parsed.blocks.filterIsInstance<EpubBlock.Heading>()
+        val paras = parsed.blocks.filterIsInstance<EpubBlock.Paragraph>()
+        val imgs = parsed.blocks.filterIsInstance<EpubBlock.Illustration>()
+
+        assertEquals("Only visible Contents heading (landmarks hidden)", 1, headings.size)
+        assertEquals("Contents", headings[0].text)
+        assertEquals("Each TOC <li> must be its own separate block", 3, paras.size)
+        assertEquals("Cover", paras[0].text)
+        assertEquals("Insert", paras[1].text)
+        assertEquals("Begin Reading", paras[2].text)
+        assertNull("ol.none must omit bullets/numbers", paras[0].listPrefix)
+        assertEquals(1, imgs.size)
+        assertEquals("Bare img alt must not render as visible caption", "", imgs[0].caption)
+    }
 }

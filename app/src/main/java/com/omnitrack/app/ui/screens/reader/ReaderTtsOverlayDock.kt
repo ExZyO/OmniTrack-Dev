@@ -3,7 +3,10 @@ package com.omnitrack.app.ui.screens.reader
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -115,6 +118,14 @@ fun ReaderTtsDockHost(
     }
 
     val density = androidx.compose.ui.platform.LocalDensity.current
+    var wasScrubbing by remember { mutableStateOf(false) }
+    var lastScrubEndMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(isTtsFingerScrubbing) {
+        if (wasScrubbing && !isTtsFingerScrubbing) {
+            lastScrubEndMs = System.currentTimeMillis()
+        }
+        wasScrubbing = isTtsFingerScrubbing
+    }
     LaunchedEffect(
         ttsState.isActive,
         ttsState.currentSegment?.blockIndex,
@@ -131,32 +142,52 @@ fun ReaderTtsDockHost(
         if (viewportH <= 0) return@LaunchedEffect
         val topMargin = with(density) { 48.dp.roundToPx() }
         val bottomMargin = with(density) {
-            (if (showTtsControls && !isScreenLocked) 270.dp else 76.dp).roundToPx()
+            (if (showTtsControls && !isScreenLocked) 248.dp else 72.dp).roundToPx()
         }
         val safeBottom = (viewportH - bottomMargin).coerceAtLeast(topMargin + 120)
         val safeHeight = (safeBottom - topMargin).coerceAtLeast(120)
         val targetInfo = visible.firstOrNull { it.index == blkIdx }
+        val justFinishedScrub = System.currentTimeMillis() - lastScrubEndMs < 900L
         if (targetInfo == null) {
             runCatching { listState.animateScrollToItem(blkIdx, -topMargin) }
             return@LaunchedEffect
         }
-        // Check full paragraph visibility; for very tall paragraphs, estimate the spoken sentence's vertical band.
         val blockTop = targetInfo.offset
         val blockBottom = targetInfo.offset + targetInfo.size
+        // Right after finger-scrub release, do NOT scroll extra if the selected block is already
+        // visibly inside the viewport (prevents the jarring extra trailing scroll after stopping).
+        if (justFinishedScrub && blockBottom > topMargin && blockTop < safeBottom) {
+            return@LaunchedEffect
+        }
+        val smoothSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
         if (targetInfo.size <= safeHeight) {
-            val fullyVisible = blockTop >= topMargin && blockBottom <= safeBottom
-            if (!fullyVisible) {
-                runCatching { listState.animateScrollToItem(blkIdx, -topMargin) }
+            when {
+                blockBottom > safeBottom -> {
+                    // Gently advance ~35% of safe viewport height instead of slamming block to top
+                    val needed = (blockBottom - safeBottom) + (safeHeight * 0.28f).toInt()
+                    val maxMove = (blockTop - topMargin).coerceAtLeast(0)
+                    val delta = minOf(needed, maxMove).toFloat()
+                    if (delta > 6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
+                }
+                blockTop < topMargin -> {
+                    val delta = (blockTop - topMargin - (safeHeight * 0.14f).toInt()).toFloat()
+                    if (delta < -6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
+                }
             }
         } else {
             val segApproxRatio = (seg.startOffsetInBlock.toFloat() / (seg.endOffsetInBlock.coerceAtLeast(seg.startOffsetInBlock + 1) + 120).toFloat())
                 .coerceIn(0f, 0.85f)
             val approxSegTop = blockTop + (targetInfo.size * segApproxRatio).toInt()
             val approxSegBottom = (approxSegTop + with(density) { 96.dp.roundToPx() }).coerceAtMost(blockBottom)
-            val segVisible = approxSegTop >= topMargin && approxSegBottom <= safeBottom
-            if (!segVisible) {
-                val desiredOffset = ((targetInfo.size * segApproxRatio).toInt() - topMargin).coerceAtLeast(0)
-                runCatching { listState.animateScrollToItem(blkIdx, desiredOffset) }
+            when {
+                approxSegBottom > safeBottom -> {
+                    val delta = ((approxSegBottom - safeBottom) + (safeHeight * 0.25f).toInt()).toFloat()
+                    if (delta > 6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
+                }
+                approxSegTop < topMargin -> {
+                    val delta = (approxSegTop - topMargin).toFloat()
+                    if (delta < -6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
+                }
             }
         }
     }

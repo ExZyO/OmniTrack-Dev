@@ -133,7 +133,10 @@ class HomeViewModel(
         }
         if (!force && sig == lastAddonSettingsSignature && _addonRails.value.isNotEmpty()) return
         lastAddonSettingsSignature = sig
-        viewModelScope.launch {
+        val deferForColdStart = !force && _addonRails.value.isEmpty()
+        viewModelScope.launch(Dispatchers.IO) {
+            // Let Frame 0..60 settle cleanly before launching multi-addon catalog HTTP requests
+            if (deferForColdStart) kotlinx.coroutines.delay(900L)
             val rails = runCatching {
                 com.omnitrack.app.data.addons.CatalogAddonRepository.fetchAllAddonRails(settings)
             }.getOrDefault(emptyList())
