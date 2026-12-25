@@ -1518,7 +1518,7 @@ private fun DrawScope.drawHighlightsSelectionAndTts(
                 val fillAlpha = if (hasNote) 0.42f else 0.44f
                 drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
                 if (hasNote) {
-                    drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = 1.2.dp.toPx())
+                    drawPerLineUnderlineOrStrike(layout, s, e, Color(0xFFF3E58D), isStrike = false, strokeWidthPx = 1.4.dp.toPx())
                 }
             }
         }

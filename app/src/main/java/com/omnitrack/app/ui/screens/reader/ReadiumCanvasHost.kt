@@ -1307,12 +1307,17 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var pinchTargetFontSp: Float = 21f
     private var lastPinchEmitMs: Long = 0L
     private var pinching: Boolean = false
+    private var pinchDeadZonePassed: Boolean = false
+    private var activePointerCount: Int = 0
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                // Strictly require 2+ fingers so 1-finger double-tap-drag or swipes never resize text.
+                if (activePointerCount < 2) return false
                 pinching = true
+                pinchDeadZonePassed = false
                 pinchStartFontSp = currentFontSizeSp().coerceIn(12f, 42f)
                 pinchAccumulatedFactor = 1f
                 pinchTargetFontSp = pinchStartFontSp
@@ -1321,10 +1326,16 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (activePointerCount < 2) return false
                 val factor = detector.scaleFactor
                 if (factor.isNaN() || factor <= 0f) return true
-                // Stepped 1sp per 6% like native, remainder carried.
                 pinchAccumulatedFactor *= factor
+                // Require deliberate ~5% two-finger spread/pinch before first font change
+                if (!pinchDeadZonePassed) {
+                    if (kotlin.math.abs(pinchAccumulatedFactor - 1f) < 0.05f) return true
+                    pinchDeadZonePassed = true
+                }
+                // Stepped 1sp per 6% like native, remainder carried.
                 val (stepped, remainder) = ReadiumParityLogic.steppedPinchFont(
                     pinchTargetFontSp.roundToInt(), pinchAccumulatedFactor
                 )
@@ -1338,12 +1349,19 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
             }
 
             override fun onScaleEnd(detector: ScaleGestureDetector) {
+                val changed = pinchDeadZonePassed && pinchTargetFontSp != pinchStartFontSp
                 pinching = false
-                // Round-persist the stepped integer size; HUD clears in host.
-                onPinchEnd?.invoke(pinchTargetFontSp.roundToInt().toFloat())
+                pinchDeadZonePassed = false
+                if (changed) {
+                    // Round-persist the stepped integer size; HUD clears in host.
+                    onPinchEnd?.invoke(pinchTargetFontSp.roundToInt().toFloat())
+                }
             }
         }
-    )
+    ).apply {
+        // Disable Android's 1-finger double-tap-and-drag quick-scale gesture completely.
+        isQuickScaleEnabled = false
+    }
 
     private var pullDownX: Float = 0f
     private var pullDownY: Float = 0f
@@ -1358,6 +1376,11 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
     private var swipeLock: Int = 0 // 0 undecided, 1 horizontal, 2 vertical
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        activePointerCount = when (event.actionMasked) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
+            MotionEvent.ACTION_POINTER_UP -> (event.pointerCount - 1).coerceAtLeast(0)
+            else -> event.pointerCount
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 isTouchingCanvas = true
@@ -1368,7 +1391,9 @@ private class ReadiumGestureFrameLayout(context: Context) : FrameLayout(context)
                 lastCanvasTouchMs = System.currentTimeMillis()
             }
         }
-        scaleDetector.onTouchEvent(event)
+        if (event.pointerCount >= 2 || pinching) {
+            scaleDetector.onTouchEvent(event)
+        }
         trackPull(event)
         return super.dispatchTouchEvent(event)
     }

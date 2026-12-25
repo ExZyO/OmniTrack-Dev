@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -60,67 +61,80 @@ fun ReaderTypographySheet(
 ) {
     val wholeSp = floor(settings.fontSizeSp.toDouble()).toInt().coerceIn(12, 42)
     val fineTenth = (((settings.fontSizeSp - wholeSp) * 10f).roundToInt()).coerceIn(0, 9)
+    val accent = com.omnitrack.app.ui.theme.AccentGold
     // Track latest settings synchronously so quick tap-to-seek on Slider tracks commits the NEW value, not stale params!
     val latestDraft = remember { arrayOf(settings) }
     latestDraft[0] = settings
 
+    // Transparent upper canvas + translucent bottom sheet so typography changes preview live over the book text.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable { onDismiss() },
+            .background(Color.Black.copy(alpha = 0.08f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
         contentAlignment = Alignment.BottomCenter
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(Color(0xB80E0E10))
+                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            ReaderCinematicBackdrop(
-                coverModel = coverModel,
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
-                        .verticalScroll(rememberScrollState())
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Typography & Reading",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Reset",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    val def = ReaderThemeSettings()
-                                    onUpdateSettings(def)
-                                    onCommitSettings(def)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
-                        }
+                    Text(
+                        text = "Typography & Reading",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Reset Sliders",
+                        color = accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.12f))
+                            .clickable {
+                                val def = ReaderThemeSettings()
+                                val updated = latestDraft[0].copy(
+                                    fontSizeSp = def.fontSizeSp,
+                                    lineHeightMultiplier = def.lineHeightMultiplier,
+                                    paragraphSpacingDp = def.paragraphSpacingDp,
+                                    sideMarginDp = def.sideMarginDp
+                                )
+                                latestDraft[0] = updated
+                                onUpdateSettings(updated)
+                                onCommitSettings(updated)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
                     }
+                }
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
                     Spacer(Modifier.height(14.dp))
@@ -162,8 +176,8 @@ fun ReaderTypographySheet(
                             },
                             valueRange = 12f..42f,
                             steps = 29,
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
+                            thumbColor = accent,
+                            activeTrackColor = accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                             modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                         )
@@ -214,8 +228,8 @@ fun ReaderTypographySheet(
                             },
                             valueRange = 0f..9f,
                             steps = 8,
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
+                            thumbColor = accent,
+                            activeTrackColor = accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                             modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                         )
@@ -435,7 +449,6 @@ fun ReaderTypographySheet(
             }
         }
     }
-}
 
 @Composable
 private fun StepButton(label: String, onClick: () -> Unit) {
@@ -458,11 +471,12 @@ private fun TypographyOptionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = com.omnitrack.app.ui.theme.AccentGold
     Box(
         modifier = modifier
             .height(36.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.12f))
+            .background(if (selected) accent else Color.White.copy(alpha = 0.12f))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -485,6 +499,7 @@ private fun TypographyToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val accent = com.omnitrack.app.ui.theme.AccentGold
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,7 +520,7 @@ private fun TypographyToggleRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
-                checkedTrackColor = Color.White,
+                checkedTrackColor = accent,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = Color.White.copy(alpha = 0.22f)
             )

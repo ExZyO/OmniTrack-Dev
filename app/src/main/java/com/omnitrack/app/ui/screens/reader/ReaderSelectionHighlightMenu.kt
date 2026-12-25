@@ -56,6 +56,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -915,15 +917,38 @@ fun ReaderNotePopupCard(
     val noteInk = Color(0xFF141414)
     val density = LocalDensity.current
     var cardHeightPx by remember { mutableIntStateOf(with(density) { 120.dp.roundToPx() }) }
+    var cardBoundsY by remember { mutableStateOf(0f..0f) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            )
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitPointerEvent(PointerEventPass.Initial)
+                        val firstDown = down.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                        val startPos = firstDown.position
+                        val insideCard = startPos.y in cardBoundsY
+                        if (insideCard) continue
+                        var dragged = false
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == firstDown.id } ?: break
+                            if ((ch.position - startPos).getDistance() > slop) {
+                                dragged = true
+                                // Dismiss immediately on scroll without consuming the scroll gesture!
+                                onDismiss()
+                                break
+                            }
+                            if (!ch.pressed) {
+                                if (!dragged) onDismiss()
+                                break
+                            }
+                        }
+                    }
+                }
+            }
     ) {
         val screenWidthPx = with(density) { maxWidth.toPx() }
         val screenHeightPx = with(density) { maxHeight.toPx() }
@@ -943,6 +968,7 @@ fun ReaderNotePopupCard(
             (anchorY + with(density) { 26.dp.toPx() })
                 .coerceIn(topSafePx, (screenHeightPx - cardHeightPx - caretH - bottomSafePx).coerceAtLeast(topSafePx))
         }
+        cardBoundsY = yPx..(yPx + cardHeightPx + caretH)
         val caretStartPx = (anchorX - sidePadPx - caretW / 2f)
             .coerceIn(with(density) { 14.dp.toPx() }, (screenWidthPx - sidePadPx * 2f - caretW - with(density) { 14.dp.toPx() }).coerceAtLeast(14f))
         val caretStartDp = with(density) { caretStartPx.toDp() }

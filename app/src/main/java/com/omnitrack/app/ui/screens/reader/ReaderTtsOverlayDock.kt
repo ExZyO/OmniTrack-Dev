@@ -114,24 +114,50 @@ fun ReaderTtsDockHost(
         ttsController.updateSettings(liveReaderSettings)
     }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(
         ttsState.isActive,
         ttsState.currentSegment?.blockIndex,
         ttsState.currentSegment?.index,
         showTtsControls,
+        isScreenLocked,
         isTtsFingerScrubbing
     ) {
         if (!ttsState.isActive || isTtsFingerScrubbing) return@LaunchedEffect
-        val blkIdx = ttsState.currentSegment?.blockIndex ?: return@LaunchedEffect
+        val seg = ttsState.currentSegment ?: return@LaunchedEffect
+        val blkIdx = seg.blockIndex
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height
-        val bottomMargin = if (showTtsControls && !isScreenLocked) 220 else 90
+        if (viewportH <= 0) return@LaunchedEffect
+        val topMargin = with(density) { 48.dp.roundToPx() }
+        val bottomMargin = with(density) {
+            (if (showTtsControls && !isScreenLocked) 270.dp else 76.dp).roundToPx()
+        }
+        val safeBottom = (viewportH - bottomMargin).coerceAtLeast(topMargin + 120)
+        val safeHeight = (safeBottom - topMargin).coerceAtLeast(120)
         val targetInfo = visible.firstOrNull { it.index == blkIdx }
-        val comfortablyVisible = targetInfo != null &&
-            targetInfo.offset >= 0 &&
-            (targetInfo.offset + minOf(targetInfo.size, viewportH / 3)) < (viewportH - bottomMargin).coerceAtLeast(180)
-        if (!comfortablyVisible) {
-            runCatching { listState.animateScrollToItem(blkIdx, 0) }
+        if (targetInfo == null) {
+            runCatching { listState.animateScrollToItem(blkIdx, -topMargin) }
+            return@LaunchedEffect
+        }
+        // Check full paragraph visibility; for very tall paragraphs, estimate the spoken sentence's vertical band.
+        val blockTop = targetInfo.offset
+        val blockBottom = targetInfo.offset + targetInfo.size
+        if (targetInfo.size <= safeHeight) {
+            val fullyVisible = blockTop >= topMargin && blockBottom <= safeBottom
+            if (!fullyVisible) {
+                runCatching { listState.animateScrollToItem(blkIdx, -topMargin) }
+            }
+        } else {
+            val segApproxRatio = (seg.startOffsetInBlock.toFloat() / (seg.endOffsetInBlock.coerceAtLeast(seg.startOffsetInBlock + 1) + 120).toFloat())
+                .coerceIn(0f, 0.85f)
+            val approxSegTop = blockTop + (targetInfo.size * segApproxRatio).toInt()
+            val approxSegBottom = (approxSegTop + with(density) { 96.dp.roundToPx() }).coerceAtMost(blockBottom)
+            val segVisible = approxSegTop >= topMargin && approxSegBottom <= safeBottom
+            if (!segVisible) {
+                val desiredOffset = ((targetInfo.size * segApproxRatio).toInt() - topMargin).coerceAtLeast(0)
+                runCatching { listState.animateScrollToItem(blkIdx, desiredOffset) }
+            }
         }
     }
 
@@ -297,7 +323,7 @@ fun ReaderTtsOverlayDock(
                         .background(
                             when {
                                 !ttsState.statusNote.isNullOrBlank() -> Color(0xFFEF5350)
-                                ttsState.isBuffering -> Color(0xFFE2B747)
+                                ttsState.isBuffering -> com.omnitrack.app.ui.theme.AccentGold
                                 else -> TTS_BUFFER_GREEN
                             }
                         )
@@ -456,8 +482,8 @@ private fun TtsDockSliderRow(
             onValueChange = { onValueChange(it.roundToInt().coerceIn(min, max)) },
             valueRange = min.toFloat()..max.toFloat(),
             steps = (max - min - 1).coerceAtLeast(0),
-            thumbColor = Color.White,
-            activeTrackColor = TTS_SLIDER_BLUE,
+            thumbColor = com.omnitrack.app.ui.theme.AccentGold,
+            activeTrackColor = com.omnitrack.app.ui.theme.AccentGold,
             inactiveTrackColor = Color.White.copy(alpha = 0.28f),
             modifier = Modifier.weight(1f).height(32.dp)
         )

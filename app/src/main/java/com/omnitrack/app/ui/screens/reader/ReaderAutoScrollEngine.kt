@@ -84,6 +84,14 @@ fun ReaderAutoScrollSheet(
 ) {
     val activeMode = AutoScrollMode.fromKey(settings.autoScrollMode)
     var showModeMenu by remember { mutableStateOf(false) }
+    val accent = com.omnitrack.app.ui.theme.AccentGold
+    // Keep local slider drafts so async DataStore emissions never pull the thumb backward mid-drag.
+    var draftRsvpWpm by remember(settings.rsvpWpm) {
+        mutableIntStateOf(settings.rsvpWpm.coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX))
+    }
+    var draftScrollSpeed by remember(settings.autoScrollSpeed) {
+        mutableIntStateOf(settings.autoScrollSpeed.coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX))
+    }
 
     Box(
         modifier = Modifier
@@ -198,25 +206,34 @@ fun ReaderAutoScrollSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Reading Speed", color = Color.White, fontSize = 14.sp)
-                            Text("${settings.rsvpWpm} WPM", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("$draftRsvpWpm WPM", color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm - 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)))
+                                val next = (draftRsvpWpm - 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)
+                                draftRsvpWpm = next
+                                onUpdateSettings(settings.copy(rsvpWpm = next))
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
                             TappableSlider(
-                                value = settings.rsvpWpm.toFloat().coerceIn(READER_RSVP_WPM_MIN.toFloat(), READER_RSVP_WPM_MAX.toFloat()),
-                                onValueChange = { onUpdateSettings(settings.copy(rsvpWpm = it.toInt().coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX))) },
+                                value = draftRsvpWpm.toFloat(),
+                                onValueChange = { draftRsvpWpm = it.toInt().coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX) },
+                                onValueChangeFinished = { finalVal ->
+                                    val clamped = finalVal.toInt().coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)
+                                    draftRsvpWpm = clamped
+                                    onUpdateSettings(settings.copy(rsvpWpm = clamped))
+                                },
                                 valueRange = READER_RSVP_WPM_MIN.toFloat()..READER_RSVP_WPM_MAX.toFloat(),
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(rsvpWpm = (settings.rsvpWpm + 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)))
+                                val next = (draftRsvpWpm + 25).coerceIn(READER_RSVP_WPM_MIN, READER_RSVP_WPM_MAX)
+                                draftRsvpWpm = next
+                                onUpdateSettings(settings.copy(rsvpWpm = next))
                             }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Faster", tint = Color.White)
                             }
@@ -235,7 +252,7 @@ fun ReaderAutoScrollSheet(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (sel) Color.White else Color.White.copy(alpha = 0.12f))
+                                            .background(if (sel) accent else Color.White.copy(alpha = 0.12f))
                                             .clickable { onUpdateSettings(settings.copy(rsvpWordsPerChunk = count)) }
                                             .padding(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
@@ -257,25 +274,34 @@ fun ReaderAutoScrollSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Scroll Speed", color = Color.White, fontSize = 14.sp)
-                            Text("${settings.autoScrollSpeed}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("$draftScrollSpeed", color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed - 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)))
+                                val next = (draftScrollSpeed - 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)
+                                draftScrollSpeed = next
+                                onUpdateSettings(settings.copy(autoScrollSpeed = next))
                             }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "Slower", tint = Color.White)
                             }
                             TappableSlider(
-                                value = settings.autoScrollSpeed.toFloat().coerceIn(READER_AUTO_SCROLL_SPEED_MIN.toFloat(), READER_AUTO_SCROLL_SPEED_MAX.toFloat()),
-                                onValueChange = { onUpdateSettings(settings.copy(autoScrollSpeed = it.toInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX))) },
+                                value = draftScrollSpeed.toFloat(),
+                                onValueChange = { draftScrollSpeed = it.toInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX) },
+                                onValueChangeFinished = { finalVal ->
+                                    val clamped = finalVal.toInt().coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)
+                                    draftScrollSpeed = clamped
+                                    onUpdateSettings(settings.copy(autoScrollSpeed = clamped))
+                                },
                                 valueRange = READER_AUTO_SCROLL_SPEED_MIN.toFloat()..READER_AUTO_SCROLL_SPEED_MAX.toFloat(),
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
-                                onUpdateSettings(settings.copy(autoScrollSpeed = (settings.autoScrollSpeed + 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)))
+                                val next = (draftScrollSpeed + 5).coerceIn(READER_AUTO_SCROLL_SPEED_MIN, READER_AUTO_SCROLL_SPEED_MAX)
+                                draftScrollSpeed = next
+                                onUpdateSettings(settings.copy(autoScrollSpeed = next))
                             }) {
                                 Icon(Icons.Filled.Add, contentDescription = "Faster", tint = Color.White)
                             }

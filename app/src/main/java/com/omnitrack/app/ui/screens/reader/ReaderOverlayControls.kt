@@ -239,8 +239,8 @@ fun ReaderBottomControlsOverlay(
                         dragPreviewFraction = null
                         onCommitScrubFraction(finalFrac)
                     },
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
+                    thumbColor = com.omnitrack.app.ui.theme.AccentGold,
+                    activeTrackColor = com.omnitrack.app.ui.theme.AccentGold,
                     inactiveTrackColor = Color.White.copy(alpha = 0.28f),
                     modifier = Modifier.weight(1f)
                 )
@@ -401,7 +401,7 @@ private fun ReaderBottomActionIcon(
     active: Boolean = false,
     onLongClick: (() -> Unit)? = null
 ) {
-    val tint = if (active) Color(0xFFF3E58D) else Color.White
+    val tint = if (active) com.omnitrack.app.ui.theme.AccentGold else Color.White
     Column(
         modifier = modifier
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)

@@ -92,7 +92,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val ACCENT_GOLD = Color(0xFFE2B747)
+private val ACCENT_GOLD: Color
+    get() = com.omnitrack.app.ui.theme.AccentGold
 
 /**
  * Full-screen Voices & Engine picker with cinematic blurred cover backdrop.
@@ -766,37 +767,48 @@ fun ReaderTtsCharFiltersDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF141416))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+                .fillMaxWidth(0.94f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF0A0A0C))
+                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("TTS Character Filters", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pronunciation & Character Filters",
+                        color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${rows.size} rules · Tap either side to edit in place",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.5.sp
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .height(36.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .height(38.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Search, contentDescription = null, tint = ACCENT_GOLD, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 BasicTextField(
                     value = search,
@@ -805,17 +817,45 @@ fun ReaderTtsCharFiltersDialog(
                     textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
                     cursorBrush = SolidColor(ACCENT_GOLD),
                     decorationBox = { inner ->
-                        if (search.isEmpty()) Text("Search filters…", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp)
+                        if (search.isEmpty()) Text("Search filters…", color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp)
                         inner()
                     },
                     modifier = Modifier.weight(1f)
                 )
             }
 
+            // Column headers
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "WRITTEN TEXT",
+                    color = ACCENT_GOLD.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = "SPEAK AS (BLANK = SKIP)",
+                    color = ACCENT_GOLD.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(30.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 240.dp)
+                    .heightIn(max = 260.dp)
             ) {
                 itemsIndexed(visibleRows, key = { _, item -> item.localId }) { _, row ->
                     Row(
@@ -825,40 +865,61 @@ fun ReaderTtsCharFiltersDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Text(row.original, color = Color.White, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(">", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = row.replacement.ifEmpty { "(blank)" },
-                                color = if (row.replacement.isEmpty()) Color.White.copy(alpha = 0.6f) else Color.White,
-                                fontStyle = if (row.replacement.isEmpty()) FontStyle.Italic else FontStyle.Normal,
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        BasicTextField(
+                            value = row.original,
+                            onValueChange = { edited ->
+                                val idx = rows.indexOfFirst { it.localId == row.localId }
+                                if (idx >= 0) rows[idx] = rows[idx].copy(original = edited)
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(ACCENT_GOLD),
+                            decorationBox = { inner ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .padding(horizontal = 9.dp, vertical = 8.dp)
+                                ) {
+                                    if (row.original.isEmpty()) Text("Original", color = Color.White.copy(alpha = 0.4f), fontSize = 12.5.sp)
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("\u2192", color = ACCENT_GOLD.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        BasicTextField(
+                            value = row.replacement,
+                            onValueChange = { edited ->
+                                val idx = rows.indexOfFirst { it.localId == row.localId }
+                                if (idx >= 0) rows[idx] = rows[idx].copy(replacement = edited)
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                            cursorBrush = SolidColor(ACCENT_GOLD),
+                            decorationBox = { inner ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .padding(horizontal = 9.dp, vertical = 8.dp)
+                                ) {
+                                    if (row.replacement.isEmpty()) {
+                                        Text("(skip)", color = Color.White.copy(alpha = 0.4f), fontStyle = FontStyle.Italic, fontSize = 12.5.sp)
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(
                             onClick = { rows.removeAll { it.localId == row.localId } },
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
                         ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Remove, contentDescription = "Delete", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
                         }
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = 0.06f))

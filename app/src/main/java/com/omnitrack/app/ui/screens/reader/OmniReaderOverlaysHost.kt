@@ -208,6 +208,9 @@ fun OmniReaderOverlaysHost(
                     colorArgb = newColor,
                     showToast = false
                 )
+                selectionDismissed.value = true
+                onActiveSelectionChange(null)
+                onSelectionDismissed()
             },
             onCopy = { slice ->
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)

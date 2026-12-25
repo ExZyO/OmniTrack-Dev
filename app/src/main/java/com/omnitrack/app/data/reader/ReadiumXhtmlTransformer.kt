@@ -70,11 +70,96 @@ object ReadiumXhtmlTransformer {
         // Remove publisher <script> tags (e.g. broken kobo.js refs) before
         // prose rewrite and before OmniTrack's own script is injected.
         var result = stripPublisherScripts(cleaned)
+        result = repairVoidTags(result)
         result = rewriteTextSegments(result, config.replaceRules)
         result = injectStyle(result, config)
         result = repairClosures(result)
         result = injectScript(result)
         return result
+    }
+
+    // HTML void elements that must be self-closed (`/>`) in strict XHTML/XML mode;
+    // unclosed `<br>` / `<hr>` / `<img>` otherwise trigger Chromium's XML parser error
+    // ("Opening and ending tag mismatch: br ... and p").
+    private val VOID_ELEMENTS = setOf(
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr"
+    )
+
+    private fun repairVoidTags(xhtml: String): String {
+        val out = StringBuilder(xhtml.length + 64)
+        var i = 0
+        var rawElement: String? = null
+        while (i < xhtml.length) {
+            val lt = xhtml.indexOf('<', i)
+            if (lt < 0) {
+                out.append(xhtml, i, xhtml.length)
+                break
+            }
+            if (lt > i) out.append(xhtml, i, lt)
+
+            val verbatimEnd = when {
+                xhtml.startsWith("<!--", lt) ->
+                    xhtml.indexOf("-->", lt + 4).let { if (it < 0) xhtml.length else it + 3 }
+                xhtml.startsWith("<![CDATA[", lt) ->
+                    xhtml.indexOf("]]>", lt + 9).let { if (it < 0) xhtml.length else it + 3 }
+                xhtml.startsWith("<?", lt) ->
+                    xhtml.indexOf("?>", lt + 2).let { if (it < 0) xhtml.length else it + 2 }
+                xhtml.startsWith("<!", lt) -> doctypeEnd(xhtml, lt)
+                else -> -1
+            }
+            if (verbatimEnd >= 0) {
+                out.append(xhtml, lt, verbatimEnd)
+                i = verbatimEnd
+                continue
+            }
+
+            val tagEnd = tagEnd(xhtml, lt)
+            if (tagEnd < 0) {
+                out.append('<')
+                i = lt + 1
+                continue
+            }
+            val tag = xhtml.substring(lt, tagEnd)
+            val isClosing = tag.startsWith("</")
+            val name = tagName(tag)
+            if (rawElement != null) {
+                if (isClosing && name == rawElement) rawElement = null
+                out.append(tag)
+                i = tagEnd
+                continue
+            }
+            if (!isClosing && name in RAW_ELEMENTS && !tag.trimEnd().endsWith("/>")) {
+                rawElement = name
+                out.append(tag)
+                i = tagEnd
+                continue
+            }
+            if (!isClosing && name in VOID_ELEMENTS && !tag.trimEnd().endsWith("/>")) {
+                // Only self-close if not immediately closed by a matching `</name>` (rare XHTML)
+                val closePrefix = "</$name>"
+                val hasImmediateClose = xhtml.regionMatches(tagEnd, closePrefix, 0, closePrefix.length, ignoreCase = true)
+                if (hasImmediateClose) {
+                    out.append(tag)
+                } else {
+                    out.append(tag, 0, tag.length - 1).append("/>")
+                }
+                i = tagEnd
+                continue
+            }
+            // Drop stray orphan closing tags for void elements (e.g. `</br>`) that would also fail XML parsing
+            if (isClosing && name in VOID_ELEMENTS) {
+                val alreadyWritten = out.length >= 2 && out[out.length - 2] == '/' && out[out.length - 1] == '>'
+                if (!alreadyWritten) {
+                    out.append(tag)
+                }
+                i = tagEnd
+                continue
+            }
+            out.append(tag)
+            i = tagEnd
+        }
+        return out.toString()
     }
 
     /**

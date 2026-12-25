@@ -497,7 +497,10 @@ fun OmniReaderScreen(
         editingNoteHighlight = editingNoteHighlight,
         onClearEditingNoteHighlight = { editingNoteHighlight = null },
         activeSelection = activeSelection,
-        onClearActiveSelection = { activeSelection = null },
+        onClearActiveSelection = {
+            activeSelection = null
+            readiumState.controller.clearSelection()
+        },
         activeNotePopup = activeNotePopup,
         onClearActiveNotePopup = { activeNotePopup = null },
         activeFootnotePopup = activeFootnotePopup,
@@ -916,6 +919,9 @@ fun OmniReaderScreen(
                         ) { currentChapterIndex = it }
                     },
                     onToggleReadiumEngine = { enabled ->
+                        val updatedSettings = liveReaderSettings.copy(useReadiumBetaEngine = enabled)
+                        liveReaderSettings = updatedSettings
+                        scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
                         readiumState.setEngineEnabled(
                             enabled, readiumEnabled, scope, repository,
                             currentChapterIndex,

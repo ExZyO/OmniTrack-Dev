@@ -36,6 +36,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -132,7 +134,9 @@ fun ReaderNavigationScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+    val accent = com.omnitrack.app.ui.theme.AccentGold
+    val pagerState = rememberPagerState(initialPage = initialTab.coerceIn(0, 4), pageCount = { 5 })
+    val activeTab = pagerState.currentPage
     var isReversed by remember { mutableStateOf(false) }
 
     var bookmarkSearch by remember { mutableStateOf("") }
@@ -154,6 +158,27 @@ fun ReaderNavigationScreen(
     val highlightsListState = rememberLazyListState()
     val notesListState = rememberLazyListState()
     val artGridState = rememberLazyGridState()
+
+    // Reset Art selection mode when swiping away from Art tab
+    LaunchedEffect(activeTab) {
+        if (activeTab != 4 && isArtSelectionMode) {
+            isArtSelectionMode = false
+            selectedArtIndices = emptySet()
+        }
+    }
+
+    // Reversing order always jumps cleanly back to the top across all 5 tabs
+    var prevReversed by remember { mutableStateOf(isReversed) }
+    LaunchedEffect(isReversed) {
+        if (prevReversed != isReversed) {
+            prevReversed = isReversed
+            runCatching { tocListState.scrollToItem(0) }
+            runCatching { bookmarksListState.scrollToItem(0) }
+            runCatching { highlightsListState.scrollToItem(0) }
+            runCatching { notesListState.scrollToItem(0) }
+            runCatching { artGridState.scrollToItem(0) }
+        }
+    }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -336,7 +361,7 @@ fun ReaderNavigationScreen(
                         Icon(
                             imageVector = Icons.Filled.SwapVert,
                             contentDescription = "Reverse order",
-                            tint = if (isReversed) Color.White else Color.White.copy(alpha = 0.72f)
+                            tint = if (isReversed) accent else Color.White.copy(alpha = 0.72f)
                         )
                     }
                 }
@@ -487,7 +512,7 @@ fun ReaderNavigationScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clickable {
-                                activeTab = idx
+                                scope.launch { pagerState.animateScrollToPage(idx) }
                                 if (idx != 4) {
                                     isArtSelectionMode = false
                                     selectedArtIndices = emptySet()
@@ -497,7 +522,7 @@ fun ReaderNavigationScreen(
                     ) {
                         Text(
                             text = label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                            color = if (selected) accent else Color.White.copy(alpha = 0.65f),
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
@@ -507,7 +532,7 @@ fun ReaderNavigationScreen(
                             modifier = Modifier
                                 .fillMaxWidth(0.65f)
                                 .height(2.dp)
-                                .background(if (selected) Color.White else Color.Transparent)
+                                .background(if (selected) accent else Color.Transparent)
                         )
                     }
                 }
@@ -515,7 +540,11 @@ fun ReaderNavigationScreen(
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
-            when (activeTab) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { pageIdx ->
+            when (pageIdx) {
                 0 -> {
                     val activeTocPath = remember(tocTree, currentChapterIndex) {
                         NativeEpubParser.resolveActiveTocPath(tocTree, currentChapterIndex)
@@ -564,7 +593,7 @@ fun ReaderNavigationScreen(
                                 val isCollapsed = collapsedNodeKeys[key] == true
                                 val isCollapsedActiveBranch = isActiveAncestor && isCollapsed
                                 val hasKids = node.children.isNotEmpty()
-                                val goldAccent = Color(0xFFF3C64F)
+                                val goldAccent = accent
 
                                 val rowBg = when {
                                     isExactCurrent -> Color.White.copy(alpha = 0.16f)
@@ -960,6 +989,7 @@ fun ReaderNavigationScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
