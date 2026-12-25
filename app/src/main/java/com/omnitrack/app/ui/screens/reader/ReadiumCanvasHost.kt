@@ -3619,7 +3619,7 @@ fun ReadiumCanvasHost(
 
                 // Visual blue pentagon selection handles when tapping an existing highlight/underline/strike/wavy
                 tappedHighlightHandles?.let { (startTip, endTip) ->
-                    val halfW = with(LocalDensity.current) { 12.dp.toPx() }
+                    val halfW = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
                     val handleColor = Color(0xFF2196F3)
                     listOf(startTip, endTip).forEach { tip ->
                         androidx.compose.foundation.Canvas(

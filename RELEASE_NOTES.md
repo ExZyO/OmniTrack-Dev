@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Details Screen Modular Architecture Cleanup (Faster Optimization & Maintenance):**
+  - Split the massive Details screen into 15 clean, focused, bite-sized sections (headers, swipe preview, stats, synopsis, modals, navigation overlays, and options menu) with zero visual or behavioral changes so Android can optimize the Details screen faster and future updates stay super clean and reliable.
 - **Reader Polish (TOC Layout, Pure White Highlighted Text, Readium Style Switching & Handles, Smooth TTS Scroll, Instant Art Jump), Details Swipe Preload & Cold-Start Speedup:**
   - Fixed EPUB Table of Contents pages flattening into a single merged horizontal line (such as Yen Press light novels): each TOC link now renders cleanly on its own row without stray bullets, and hidden navigation landmarks stay invisible.
   - Fixed copy-pasted image alt text (such as `"Book Title Page"` under every insert illustration) appearing as a caption under artwork — only genuine book figure captions display beneath illustrations now.
@@ -143,6 +145,9 @@
 
 ## Technical Details
 
+- **Details Screen Modular Split & Readium Handle Compile Fix (`DetailScreen`, `DetailTopHeaderItem`, `DetailTrackingSection`, `DetailMediaCreditsSection`, `DetailInfoCommunitySection`, `DetailFloatingHeader`, `DetailPrimaryModals`, `DetailSecondaryModals`, `DetailNavSheetOverlay`, `DetailSiblingPreview`, `DetailStatsAndMetaRow`, `DetailHeroHeader`, `DetailCenteredCoverHeader`, `DetailClassicHeader`, `DetailSynopsisAndProgress`, `DetailOptionsMenuSheet`, `ReadiumCanvasHost`):**
+  - Reduced `DetailScreen.kt` from 7,740 lines to 1,846 lines (76% reduction) by extracting 15 self-contained same-package `internal` sibling modules (every new file strictly <= 590 lines under the new per-file line-limit rule) with 100% behavioral parity.
+  - Qualified `androidx.compose.ui.platform.LocalDensity.current` in `ReadiumCanvasHost.kt` for tapped highlight handle positioning.
 - **EPUB TOC/Captions/Wrapping, Pure-White Highlight Blending, Readium Style Re-Render & Handles, Smooth TTS Scroll, Instant Art Jumps, Details Sibling Preload & ART Baseline Profile (`EpubHtmlBlockParser`, `ReaderCanvasBlocks`, `ReadiumCanvasHost`, `ReaderTtsOverlayDock`, `OmniReaderLoadedContent`, `DetailViewModel`, `DetailScreen`, `HomeViewModel`, `baseline-prof.txt`, `EpubCssCascadeEngineTest`):**
   - Added `nav`, `main`, `header`, `footer`, `aside`, `h5`, `h6` to `hasBlockChildren` and `hidden`/`hidden-tag` skipping in `EpubHtmlBlockParser`; separated `<figcaption>` `explicitCaption` from `img.attr("alt")` so publisher alt boilerplate never renders as visible captions; added `ol.none`/`no-mark` bullet suppression.
   - Switched `ReaderCanvasBlocks` headings and body paragraphs to `LineBreak.Strictness.Strict` + `WordBreak.Default` and restricted `Hyphens.Auto` to justified prose (`length >= 60`) to eliminate mid-word heading splits; updated `SEARCH_MATCH_ACTIVE_GOLD` to deep amber with white text.
