@@ -2930,12 +2930,36 @@ class DetailViewModel(
                     _romajiTitle.value,
                     *_synonyms.value.toTypedArray()
                 )
-                if (item.id > 0L && !aliasCandidate.isNullOrBlank() && aliasCandidate != item.searchAliases) {
+                val resolvedEngForLibrary = _englishTitle.value?.trim()?.takeIf { it.isNotBlank() }
+                val resolvedRomajiForLibrary = _romajiTitle.value?.trim()
+                val shouldUpdateLibraryTitle =
+                    _preferredTitleLanguage.value == PreferredTitleLanguage.ENGLISH &&
+                        resolvedEngForLibrary != null &&
+                        !item.title.equals(resolvedEngForLibrary, ignoreCase = true) &&
+                        (
+                            (resolvedRomajiForLibrary != null && item.title.equals(resolvedRomajiForLibrary, ignoreCase = true)) ||
+                                (!item.nativeTitle.isNullOrBlank() && item.title.equals(item.nativeTitle, ignoreCase = true)) ||
+                                item.title.contains("-")
+                            )
+                if (item.id > 0L && ((!aliasCandidate.isNullOrBlank() && aliasCandidate != item.searchAliases) || shouldUpdateLibraryTitle)) {
                     viewModelScope.launch(Dispatchers.IO) {
                         val latest = repository.getMediaByIdOnce(item.id) ?: return@launch
-                        val merged = com.omnitrack.app.data.search.mergeSearchAliases(latest.searchAliases, aliasCandidate)
-                        if (merged != latest.searchAliases) {
-                            repository.updateMedia(latest.copy(searchAliases = merged))
+                        val merged = com.omnitrack.app.data.search.mergeSearchAliases(
+                            latest.searchAliases,
+                            aliasCandidate,
+                            latest.title
+                        )
+                        val nextTitle = if (
+                            shouldUpdateLibraryTitle &&
+                            resolvedEngForLibrary != null &&
+                            !latest.title.equals(resolvedEngForLibrary, ignoreCase = true)
+                        ) {
+                            resolvedEngForLibrary
+                        } else {
+                            latest.title
+                        }
+                        if (merged != latest.searchAliases || nextTitle != latest.title) {
+                            repository.updateMedia(latest.copy(title = nextTitle, searchAliases = merged))
                         }
                     }
                 }

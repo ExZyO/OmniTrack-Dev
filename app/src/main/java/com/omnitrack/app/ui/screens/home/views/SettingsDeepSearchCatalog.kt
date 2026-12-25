@@ -57,6 +57,13 @@ internal fun buildDeepSettingsSearchCatalog(
     // Performance & Smoothness
     DeepSettingSearchItem(
         icon = Icons.Default.Speed,
+        title = "Hide Sync Progress Banner",
+        sectionBreadcrumb = "Performance & Smoothness",
+        keywords = "hide sync banner loading bar top progress status omnitrack sync",
+        onClick = onOpenPerformanceSheet
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.Speed,
         title = "Image Cache Limit (100 MB - 2 GB)",
         sectionBreadcrumb = "Performance & Smoothness",
         keywords = "image cache limit coil disk cache mb gb storage size slider budget",

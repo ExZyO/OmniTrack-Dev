@@ -292,6 +292,7 @@ private class HomeScreenUiModalState(private val viewModel: HomeViewModel) {
         set(value) { viewModel.isLibrarySearchVisible = value }
     var searchFocusTrigger by mutableIntStateOf(0)
     var discoverSearchFocusTrigger by mutableIntStateOf(0)
+    var settingsSearchFocusTrigger by mutableIntStateOf(0)
     var searchQuery: String
         get() = viewModel.librarySearchQuery
         set(value) { viewModel.librarySearchQuery = value }
@@ -945,6 +946,7 @@ fun HomeScreen(
                         },
                         onOpenOnboarding = onOpenOnboarding,
                         onOpenAboutLicenses = onOpenAboutLicenses,
+                        searchFocusTrigger = modalState.settingsSearchFocusTrigger,
                         scrollState = viewModel.settingsScrollState
                     )
                 }
@@ -960,6 +962,9 @@ fun HomeScreen(
                 onDestinationSelected = { destination ->
                     if (destination != NavDestination.DISCOVER && modalState.discoverSearchFocusTrigger != 0) {
                         modalState.discoverSearchFocusTrigger = 0
+                    }
+                    if (destination != NavDestination.SETTINGS && modalState.settingsSearchFocusTrigger != 0) {
+                        modalState.settingsSearchFocusTrigger = 0
                     }
                     modalState.currentNavDestination = destination
                 },
@@ -985,6 +990,9 @@ fun HomeScreen(
                         modalState.isSearchVisible = nextVisible
                     } else if (destination == NavDestination.DISCOVER) {
                         modalState.discoverSearchFocusTrigger++
+                    } else if (destination == NavDestination.SETTINGS) {
+                        coroutineScope.launch { viewModel.settingsScrollState.animateScrollTo(0) }
+                        modalState.settingsSearchFocusTrigger++
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)

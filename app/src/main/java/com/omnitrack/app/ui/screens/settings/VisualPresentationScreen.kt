@@ -622,6 +622,7 @@ fun VisualPresentationScreen(
                     )
                 }
                 if (titlePref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.ENGLISH) {
+                    var applyingLibraryEnglish by remember { mutableStateOf(false) }
                     PresentationChoiceCard(
                         title = "English Alternate Title Fallback",
                         description = "When AniList has no official English title, pick an English alternate title instead of falling back to Romaji.",
@@ -633,6 +634,90 @@ fun VisualPresentationScreen(
                             }
                         }
                     )
+                    if (englishSynonymFallback) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                                .clickable(enabled = !applyingLibraryEnglish) {
+                                    applyingLibraryEnglish = true
+                                    scope.launch {
+                                        val app = context.applicationContext as OmniTrackApplication
+                                        val repo = app.repository
+                                        val updated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val allItems = runCatching { repo.getAllMediaOnce() }.getOrDefault(emptyList())
+                                            var count = 0
+                                            for (m in allItems) {
+                                                if (m.mediaType != MediaType.ANIME &&
+                                                    m.mediaType != MediaType.MANGA &&
+                                                    m.mediaType != MediaType.NOVEL
+                                                ) continue
+                                                val aliases = m.searchAliases
+                                                    ?.split("|", "\n", ";")
+                                                    ?.map { it.trim() }
+                                                    ?.filter { it.length >= 4 }
+                                                    .orEmpty()
+                                                if (aliases.isEmpty()) continue
+                                                val picked = PreferenceManager.resolvePreferredEnglishTitle(
+                                                    officialEnglish = null,
+                                                    romaji = m.title,
+                                                    synonyms = aliases,
+                                                    fallbackEnabled = true
+                                                )
+                                                if (!picked.isNullOrBlank() && !picked.equals(m.title, ignoreCase = true)) {
+                                                    val curTitle = m.title.trim()
+                                                    val looksRomaji = curTitle.contains("-") ||
+                                                        PreferenceManager.resolvePreferredEnglishTitle(
+                                                            officialEnglish = null,
+                                                            romaji = null,
+                                                            synonyms = listOf(curTitle),
+                                                            fallbackEnabled = true
+                                                        ) == null
+                                                    if (looksRomaji) {
+                                                        val merged = com.omnitrack.app.data.search.mergeSearchAliases(m.searchAliases, m.title, picked)
+                                                        runCatching { repo.updateMedia(m.copy(title = picked, searchAliases = merged)) }
+                                                        count++
+                                                    }
+                                                }
+                                            }
+                                            count
+                                        }
+                                        applyingLibraryEnglish = false
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (updated > 0) "Updated $updated library titles to English"
+                                            else "Library titles are already up to date (open any entry to fetch fresh aliases)",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "Apply English Titles to Existing Library",
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Updates stored Romaji entries in Library using saved English alternate titles",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = if (applyingLibraryEnglish) "Updating…" else "Apply",
+                                color = AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
 

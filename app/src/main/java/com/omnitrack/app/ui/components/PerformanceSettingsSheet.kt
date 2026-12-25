@@ -238,15 +238,34 @@ fun PerformanceSettingsContent(
         }
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+        val localBooksSettings by preferenceManager.localBooksSettings.collectAsState(
+            initial = com.omnitrack.app.data.preferences.LocalBooksSettings()
+        )
+        PerfSwitchRow(
+            title = "Hide Sync Progress Banner",
+            subtitle = "Hides the top OmniTrack sync status bar while background syncs run (errors still appear)",
+            checked = localBooksSettings.hideSyncLoadingBanner,
+            onCheckedChange = { hide ->
+                scope.launch {
+                    preferenceManager.updateLocalBooksSettings { it.copy(hideSyncLoadingBanner = hide) }
+                }
+            }
+        )
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
         val savedCacheMb by preferenceManager.imageDiskCacheLimitMb.collectAsState(
             initial = PreferenceManager.DEFAULT_IMAGE_DISK_CACHE_MB
         )
         var sliderCacheMb by remember(savedCacheMb) { mutableFloatStateOf(savedCacheMb.toFloat()) }
-        val displayMb = ((sliderCacheMb / 50f).toInt() * 50).coerceIn(
-            PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
-            PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
-        )
-        val formattedBudget = if (displayMb >= 1000) {
+        fun snapCacheMb(raw: Float): Int {
+            if (raw >= 2024f) return PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
+            return (kotlin.math.round(raw / 50f).toInt() * 50).coerceIn(
+                PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
+                PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
+            )
+        }
+        val displayMb = snapCacheMb(sliderCacheMb)
+        val formattedBudget = if (displayMb >= 1024) {
             String.format(java.util.Locale.US, "%.2f GB", displayMb / 1024f)
         } else {
             "$displayMb MB"
@@ -276,7 +295,7 @@ fun PerformanceSettingsContent(
                 )
             }
             Text(
-                text = "Limits how much storage covers and banners can use (100 MB – 2 GB, default 350 MB). Applies after restarting the app.",
+                text = "Limits how much storage covers and banners can use (100 MB – 2.00 GB, default 350 MB). Applies after restarting the app.",
                 fontSize = 11.5.sp,
                 color = TextMuted,
                 lineHeight = 15.sp
@@ -285,10 +304,7 @@ fun PerformanceSettingsContent(
                 value = sliderCacheMb,
                 onValueChange = { sliderCacheMb = it },
                 onValueChangeFinished = {
-                    val snapped = ((sliderCacheMb / 50f).toInt() * 50).coerceIn(
-                        PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
-                        PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
-                    )
+                    val snapped = snapCacheMb(sliderCacheMb)
                     sliderCacheMb = snapped.toFloat()
                     scope.launch { preferenceManager.updateImageDiskCacheLimitMb(snapped) }
                 },
