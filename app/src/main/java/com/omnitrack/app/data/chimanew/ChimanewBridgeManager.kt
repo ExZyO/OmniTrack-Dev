@@ -401,6 +401,7 @@ object ChimanewBridgeManager {
                 val newId = repository.insertMedia(
                     MediaItemEntity(
                         title = title.trim(),
+                        coverUrl = "",
                         mediaType = MediaType.MANGA,
                         status = if (chapterNumber > 0.0) TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
                         currentProgress = chapterNumber.coerceAtLeast(0.0),

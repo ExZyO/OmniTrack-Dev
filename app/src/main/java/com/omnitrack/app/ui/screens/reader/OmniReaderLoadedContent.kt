@@ -1195,8 +1195,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         activeSession.loadChapter(illus.chapterIndex)
                     }
                     val matchedBlk = loaded.blocks.indexOfFirst { blk ->
-                        blk is EpubBlock.Image && (
-                            blk.filePath.equals(illus.filePath, ignoreCase = true) ||
+                        blk is EpubBlock.Illustration && (
+                            blk.illustrationIndex == illus.index ||
+                                blk.filePath.equals(illus.filePath, ignoreCase = true) ||
                                 (targetName.isNotBlank() && blk.filePath.substringAfterLast('/').equals(targetName, ignoreCase = true)) ||
                                 (targetZipTail.isNotBlank() && blk.filePath.lowercase().contains(targetZipTail))
                             )
