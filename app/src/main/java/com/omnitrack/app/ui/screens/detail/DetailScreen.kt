@@ -828,7 +828,15 @@ fun DetailScreen(
             }
             if (!sibBanner.isNullOrBlank()) {
                 val bannerData = ArtworkModelResolver.toCoilModel(sibBanner) ?: sibBanner
-                loader.enqueue(ImageRequest.Builder(context).data(bannerData).crossfade(false).build())
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(bannerData)
+                        .crossfade(false)
+                        .listener(onSuccess = { _, result ->
+                            CoverArtworkCacheKeys.recordSlotKey(sibBanner, result.memoryCacheKey)
+                        })
+                        .build()
+                )
                 // Focus profile ready before swipe lands: no crop-shift/flash on switch
                 prefetchBackdropFocus(context, bannerData, sibBanner)
             }
@@ -840,11 +848,26 @@ fun DetailScreen(
                         .size(2048, 2048)
                         .scale(coil3.size.Scale.FIT)
                         .precision(coil3.size.Precision.INEXACT)
-                        .crossfade(false).build()
+                        .crossfade(false)
+                        .listener(onSuccess = { _, result ->
+                            CoverArtworkCacheKeys.recordSlotKey(sibCover, result.memoryCacheKey)
+                        })
+                        .build()
                 )
             }
             if (!sibClearart.isNullOrBlank()) {
-                loader.enqueue(ImageRequest.Builder(context).data(sibClearart).crossfade(false).build())
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(sibClearart)
+                        .size(720, 240)
+                        .scale(coil3.size.Scale.FIT)
+                        .precision(coil3.size.Precision.INEXACT)
+                        .crossfade(false)
+                        .listener(onSuccess = { _, result ->
+                            CoverArtworkCacheKeys.recordSlotKey(sibClearart, result.memoryCacheKey)
+                        })
+                        .build()
+                )
             }
             if (isCinematicBlur) {
                 prefetchArtworkBackdrop(context, sibBanner ?: sibCover)
@@ -1278,9 +1301,20 @@ fun DetailScreen(
                 }
         ) {
             if ((uiState.isLoading && item == null) || isTransitionLoading) {
+                var showDelayedSpinner by remember { mutableStateOf(isTransitionLoading) }
+                LaunchedEffect(isTransitionLoading) {
+                    if (isTransitionLoading) {
+                        showDelayedSpinner = true
+                    } else {
+                        kotlinx.coroutines.delay(160L)
+                        showDelayedSpinner = true
+                    }
+                }
                 Box(Modifier.fillMaxSize().background(AmoledBlack)) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        com.omnitrack.app.ui.components.NuvioLoadingIndicator(size = 44.dp)
+                    if (showDelayedSpinner) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            com.omnitrack.app.ui.components.NuvioLoadingIndicator(size = 44.dp)
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -1318,7 +1352,16 @@ fun DetailScreen(
                 ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(item)
             LaunchedEffect(currentClearart) {
                 if (!currentClearart.isNullOrBlank()) {
-                    val req = ImageRequest.Builder(context).data(currentClearart).crossfade(false).build()
+                    val req = ImageRequest.Builder(context)
+                        .data(currentClearart)
+                        .size(720, 240)
+                        .scale(coil3.size.Scale.FIT)
+                        .precision(coil3.size.Precision.INEXACT)
+                        .crossfade(false)
+                        .listener(onSuccess = { _, result ->
+                            CoverArtworkCacheKeys.recordSlotKey(currentClearart, result.memoryCacheKey)
+                        })
+                        .build()
                     coil3.SingletonImageLoader.get(context).enqueue(req)
                 }
             }
@@ -5601,6 +5644,9 @@ private fun DetailHeroHeaderSection(
                         val logoRequest = remember(effectiveClearartUrl) {
                             ImageRequest.Builder(titleContext)
                                 .data(effectiveClearartUrl)
+                                .size(720, 240)
+                                .scale(coil3.size.Scale.FIT)
+                                .precision(coil3.size.Precision.INEXACT)
                                 .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                 .crossfade(false)
                                 .build()
@@ -6697,6 +6743,9 @@ private fun DetailClassicHeaderSection(
                             val logoRequest = remember(effectiveClearartUrl) {
                                 ImageRequest.Builder(context)
                                     .data(effectiveClearartUrl)
+                                    .size(720, 240)
+                                    .scale(coil3.size.Scale.FIT)
+                                    .precision(coil3.size.Precision.INEXACT)
                                     .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                     .crossfade(false)
                                     .build()

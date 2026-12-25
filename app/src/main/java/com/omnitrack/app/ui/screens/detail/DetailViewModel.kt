@@ -819,17 +819,8 @@ class DetailViewModel(
                 maybeEnrich(ephemeral)
             }
         } else if (mediaId > 0L) {
-            val preCachedAux = DetailAuxMemoryCache.getCacheKey(mediaId)?.let { DetailAuxMemoryCache.cache[it] }
-                ?: latestRoomItemCache[mediaId]?.let { DetailAuxMemoryCache.getCacheKey(it) }?.let { DetailAuxMemoryCache.cache[it] }
-            if (preCachedAux == null) {
-                activeTransitionGen += 1L
-                initialPreArmGen = activeTransitionGen
-                transitionAuxReady = false
-                transitionSeriesReady = false
-                transitionEnrichReady = false
-                _isTransitionLoading.value = true
-                launchTransitionSafetyTimeout(activeTransitionGen)
-            }
+            // Library entries already live locally in Room with their cover, banner, clearart,
+            // title, and progress — never block them behind a full-screen black loading spinner!
             viewModelScope.launch(Dispatchers.IO) {
                 val item = repository.getMediaById(mediaId).firstOrNull()
                 withContext(Dispatchers.Main.immediate) {
@@ -853,11 +844,19 @@ class DetailViewModel(
                 hasUserManuallySelectedSeason = false
                 autoSeasonAppliedForMediaId = null
             }
-            if (_isTransitionLoading.value && activeTransitionGen == initialPreArmGen && initialPreArmGen > 0L) {
+            if (_isTransitionLoading.value) {
                 initialPreArmGen = 0L
-                syncTransitionFlagsForItem(item)
-            } else if (!isSameLibraryItem && !_isTransitionLoading.value) {
-                beginTransitionLoadingIfUncached(item)
+                finishTransitionLoading(triggerReveal = false)
+            }
+            // Seed hero clearart immediately from Room/memory cache before network enrichment runs
+            val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+            val immediateLogo = item.clearartUrl?.takeIf {
+                it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+            } ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(item)?.takeIf {
+                it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+            }
+            if (!immediateLogo.isNullOrBlank() && _heroClearLogoUrl.value.isNullOrBlank()) {
+                _heroClearLogoUrl.value = immediateLogo
             }
             lastLoadedLibraryId = item.id
             if (hasCachedSeries(item)) {
@@ -1784,8 +1783,22 @@ class DetailViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = run {
-            val pre = if (mediaId == -1L) EphemeralPreviewHolder.previewItem else null
-            if (pre != null) DetailUiState(item = pre, isLoading = false) else DetailUiState()
+            val pre = if (mediaId == -1L) {
+                EphemeralPreviewHolder.previewItem
+            } else {
+                latestRoomItemCache[mediaId]
+            }
+            if (pre != null) {
+                val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                val seedLogo = pre.clearartUrl?.takeIf {
+                    it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+                } ?: com.omnitrack.app.data.enrichment.EnrichmentRepository.getCachedClearart(pre)?.takeIf {
+                    it.isNotBlank() && (!it.contains("thetvdb.com") || pref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+                }
+                DetailUiState(item = pre, heroClearLogoUrl = seedLogo, isLoading = false)
+            } else {
+                DetailUiState()
+            }
         }
     )
 
