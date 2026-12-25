@@ -1,0 +1,447 @@
+package com.omnitrack.app.ui.screens.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.data.reader.ReaderAnnotationLocator
+import kotlin.math.hypot
+
+/**
+ * Zero-allocation per-line rounded pill highlight renderer executed inside `drawBehind`.
+ * Draws saved highlights, TTS sentence/word bands, and active selection without rebuilding
+ * `AnnotatedString` or triggering text relayouts during 120Hz handle dragging or Read Aloud.
+ */
+internal fun DrawScope.drawHighlightsSelectionAndTts(
+    layout: TextLayoutResult,
+    textLength: Int,
+    rawTextLength: Int,
+    offsetShift: Int,
+    blockIndex: Int,
+    resolvedHighlights: List<ResolvedBlockHighlight>,
+    activeSelection: ActiveInPlaceSelection?,
+    ttsSentenceRange: IntRange?,
+    ttsWordRange: IntRange?,
+    ttsHighlightColor: Color
+) {
+    if (textLength <= 0 || layout.lineCount <= 0) return
+    val cornerRadiusPx = 4.dp.toPx()
+    val padHPx = 1.5.dp.toPx()
+    val padVPx = 1.dp.toPx()
+    val lineStrokePx = 1.5.dp.toPx()
+
+    // 1. Saved highlights (sorted longest-first, notes above plain highlights of equal length).
+    // Translucent alpha causes overlapping same-color nested highlights to composite brighter naturally.
+    for (i in resolvedHighlights.indices) {
+        val hl = resolvedHighlights[i]
+        val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
+        val e = (hl.endOffset + offsetShift).coerceIn(s, textLength)
+        if (e <= s) continue
+        val hlColor = Color(hl.entity.colorArgb)
+        val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+        val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
+        when (style) {
+            "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            "WAVY" -> drawWavyUnderline(layout, s, e, hlColor)
+            "STRIKE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
+            else -> {
+                val fillAlpha = if (hasNote) 0.42f else 0.44f
+                drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
+                if (hasNote) {
+                    drawPerLineUnderlineOrStrike(layout, s, e, Color(0xFFF3E58D), isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+                }
+            }
+        }
+    }
+
+    // 2. Active TTS sentence background
+    if (ttsSentenceRange != null && !ttsSentenceRange.isEmpty()) {
+        val ts = (ttsSentenceRange.first + offsetShift).coerceIn(0, textLength)
+        val te = (ttsSentenceRange.last + 1 + offsetShift).coerceIn(ts, textLength)
+        if (te > ts) {
+            drawPerLineRoundedHighlight(layout, ts, te, ttsHighlightColor, cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+
+    // 3. Active TTS spoken word background
+    if (ttsWordRange != null && !ttsWordRange.isEmpty()) {
+        val ws = (ttsWordRange.first + offsetShift).coerceIn(0, textLength)
+        val we = (ttsWordRange.last + 1 + offsetShift).coerceIn(ws, textLength)
+        if (we > ws) {
+            drawPerLineRoundedHighlight(layout, ws, we, TTS_WORD_ACTIVE_TEAL, cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+
+    // 4. Active selection (on top of saved highlights & TTS)
+    val sel = activeSelection?.takeIf { blockIndex in it.blockIndex..it.endBlockIndex } ?: return
+    val rawS = if (blockIndex == sel.blockIndex) sel.startOffset else 0
+    val rawE = if (blockIndex == sel.endBlockIndex) sel.endBlockOffset else rawTextLength
+    val s = (rawS + offsetShift).coerceIn(0, textLength)
+    val e = (rawE + offsetShift).coerceIn(s, textLength)
+    if (e <= s) return
+    val selColor = Color(sel.colorArgb)
+    val selStyle = if (sel.style == "SOLID") "HIGHLIGHT" else sel.style
+    when (selStyle) {
+        "UNDERLINE" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
+            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = false, strokeWidthPx = 2.dp.toPx())
+        }
+        "WAVY" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.14f), cornerRadiusPx, padHPx, padVPx)
+            drawWavyUnderline(layout, s, e, selColor)
+        }
+        "STRIKE" -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.16f), cornerRadiusPx, padHPx, padVPx)
+            drawPerLineUnderlineOrStrike(layout, s, e, selColor, isStrike = true, strokeWidthPx = 2.dp.toPx())
+        }
+        else -> {
+            drawPerLineRoundedHighlight(layout, s, e, selColor.copy(alpha = 0.78f), cornerRadiusPx, padHPx, padVPx)
+        }
+    }
+}
+
+internal fun DrawScope.drawPerLineRoundedHighlight(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color,
+    cornerRadiusPx: Float,
+    padHPx: Float,
+    padVPx: Float
+) {
+    val len = layout.layoutInput.text.length
+    if (len <= 0 || startOffset >= endOffset || layout.lineCount <= 0) return
+    val s = startOffset.coerceIn(0, len - 1)
+    val e = (endOffset - 1).coerceIn(s, len - 1)
+    val sLine = layout.getLineForOffset(s)
+    val eLine = layout.getLineForOffset(e)
+    val corner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+    for (line in sLine..eLine) {
+        val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
+        val lineEnd = (layout.getLineEnd(line, visibleEnd = false) - 1).coerceIn(lineStart, len - 1)
+        val segStart = if (line == sLine) s else lineStart
+        val segEnd = if (line == eLine) e else lineEnd
+        if (segEnd < segStart) continue
+        val sBox = layout.getBoundingBox(segStart)
+        val eBox = layout.getBoundingBox(segEnd)
+        val minX = minOf(sBox.left, eBox.left) - padHPx
+        val maxX = maxOf(sBox.right, eBox.right) + padHPx
+        if (maxX <= minX) continue
+        val top = layout.getLineTop(line) + padVPx
+        val bottom = layout.getLineBottom(line) - padVPx
+        if (bottom <= top) continue
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(minX, top),
+            size = Size(maxX - minX, bottom - top),
+            cornerRadius = corner
+        )
+    }
+}
+
+internal fun DrawScope.drawPerLineUnderlineOrStrike(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color,
+    isStrike: Boolean,
+    strokeWidthPx: Float
+) {
+    val len = layout.layoutInput.text.length
+    if (len <= 0 || startOffset >= endOffset || layout.lineCount <= 0) return
+    val s = startOffset.coerceIn(0, len - 1)
+    val e = (endOffset - 1).coerceIn(s, len - 1)
+    val sLine = layout.getLineForOffset(s)
+    val eLine = layout.getLineForOffset(e)
+    for (line in sLine..eLine) {
+        val lineStart = layout.getLineStart(line).coerceIn(0, len - 1)
+        val lineEnd = (layout.getLineEnd(line, visibleEnd = true) - 1).coerceIn(lineStart, len - 1)
+        val segStart = if (line == sLine) s else lineStart
+        val segEnd = if (line == eLine) e else lineEnd
+        if (segEnd < segStart) continue
+        val sBox = layout.getBoundingBox(segStart)
+        val eBox = layout.getBoundingBox(segEnd)
+        val minX = minOf(sBox.left, eBox.left)
+        val maxX = maxOf(sBox.right, eBox.right)
+        if (maxX <= minX) continue
+        val lineTop = layout.getLineTop(line)
+        val lineBottom = layout.getLineBottom(line)
+        val y = if (isStrike) (lineTop + lineBottom) * 0.52f else lineBottom - strokeWidthPx
+        drawLine(
+            color = color,
+            start = Offset(minX, y),
+            end = Offset(maxX, y),
+            strokeWidth = strokeWidthPx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+internal fun DrawScope.drawWavyUnderline(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color
+) {
+    if (startOffset >= endOffset || layout.lineCount <= 0) return
+    val maxOff = (layout.layoutInput.text.length - 1).coerceAtLeast(0)
+    val sLine = layout.getLineForOffset(startOffset.coerceIn(0, maxOff))
+    val eLine = layout.getLineForOffset((endOffset - 1).coerceIn(0, maxOff))
+    val waveWidth = 4.5.dp.toPx()
+    val waveAmp = 1.6.dp.toPx()
+    val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+    for (line in sLine..eLine) {
+        val lineStartOff = maxOf(startOffset, layout.getLineStart(line)).coerceIn(0, maxOff)
+        val lineEndOff = minOf(endOffset - 1, layout.getLineEnd(line, visibleEnd = true) - 1).coerceIn(lineStartOff, maxOff)
+        val sBox = runCatching { layout.getBoundingBox(lineStartOff) }.getOrNull() ?: continue
+        val eBox = runCatching { layout.getBoundingBox(lineEndOff) }.getOrNull() ?: continue
+        val startX = sBox.left
+        val endX = eBox.right
+        if (endX <= startX) continue
+        val baseY = layout.getLineBottom(line) - waveAmp - 1f
+        val path = Path()
+        var x = startX
+        var up = true
+        path.moveTo(x, baseY)
+        while (x < endX) {
+            val nextX = (x + waveWidth).coerceAtMost(endX)
+            val midX = (x + nextX) / 2f
+            val peakY = if (up) baseY - waveAmp else baseY + waveAmp
+            path.quadraticTo(midX, peakY, nextX, baseY)
+            x = nextX
+            up = !up
+        }
+        drawPath(path = path, color = color, style = stroke)
+    }
+}
+
+internal fun distanceToRect(point: Offset, rect: Rect): Float {
+    val dx = when {
+        point.x < rect.left -> rect.left - point.x
+        point.x > rect.right -> point.x - rect.right
+        else -> 0f
+    }
+    val dy = when {
+        point.y < rect.top -> rect.top - point.y
+        point.y > rect.bottom -> point.y - rect.bottom
+        else -> 0f
+    }
+    return hypot(dx, dy)
+}
+
+internal fun findClosestLinkHit(
+    annotated: AnnotatedString,
+    layout: TextLayoutResult,
+    tapPos: Offset,
+    maxDistancePx: Float
+): Pair<AnnotatedString.Range<String>, Rect>? {
+    val links = annotated.getStringAnnotations("EPUB_LINK", 0, annotated.length)
+    if (links.isEmpty()) return null
+    // 1. Exact tapped character offset check (fixes multi-line TOC hyperlinks!)
+    if (annotated.isNotEmpty()) {
+        val charIdx = layout.getOffsetForPosition(tapPos).coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+        val exact = links.firstOrNull { charIdx >= it.start && charIdx < it.end }
+        if (exact != null) {
+            val charBox = runCatching { layout.getBoundingBox(charIdx) }.getOrNull()
+            if (charBox != null && distanceToRect(tapPos, charBox) <= maxDistancePx) {
+                return exact to charBox
+            }
+        }
+    }
+    // 2. Fallback proximity search for tiny footnote markers (*, 1, †)
+    var best: Pair<AnnotatedString.Range<String>, Rect>? = null
+    var bestDist = maxDistancePx
+    for (ann in links) {
+        val start = ann.start.coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+        val end = (ann.end - 1).coerceIn(start, (annotated.length - 1).coerceAtLeast(0))
+        val startBox = runCatching { layout.getBoundingBox(start) }.getOrNull() ?: continue
+        var union = startBox
+        if (end > start) {
+            val endBox = runCatching { layout.getBoundingBox(end) }.getOrNull()
+            if (endBox != null) {
+                union = Rect(
+                    left = minOf(union.left, endBox.left),
+                    top = minOf(union.top, endBox.top),
+                    right = maxOf(union.right, endBox.right),
+                    bottom = maxOf(union.bottom, endBox.bottom)
+                )
+            }
+        }
+        val dist = distanceToRect(tapPos, union)
+        if (dist <= bestDist) {
+            bestDist = dist
+            best = ann to union
+        }
+    }
+    return best
+}
+
+internal fun adaptCssColorForCanvas(colorArgb: Int, canvasTextColor: Color): Color {
+    val c = Color(colorArgb)
+    val luminance = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+    val textIsLight = (0.299f * canvasTextColor.red + 0.587f * canvasTextColor.green + 0.114f * canvasTextColor.blue) > 0.5f
+    return if (textIsLight && luminance < 0.35f) {
+        Color(0xFFB4B8C0)
+    } else if (!textIsLight && luminance > 0.78f) {
+        Color(0xFF555555)
+    } else {
+        c
+    }
+}
+
+internal fun isWordPunctuation(c: Char): Boolean =
+    c in ".,!?;:\"'()[]{}“”‘’—–…<>«»`~"
+
+internal fun findWordBoundsAt(text: String, index: Int): Pair<Int, Int> {
+    if (text.isEmpty()) return 0 to 0
+    val safe = index.coerceIn(0, text.lastIndex)
+    var s = safe
+    var e = safe + 1
+    while (s > 0 && !text[s - 1].isWhitespace()) s--
+    while (e < text.length && !text[e].isWhitespace()) e++
+    while (s < e - 1 && isWordPunctuation(text[s])) s++
+    while (e > s + 1 && isWordPunctuation(text[e - 1])) e--
+    return s to e.coerceAtLeast(s + 1).coerceAtMost(text.length)
+}
+
+internal fun buildParagraphAnnotatedString(
+    block: EpubBlock.Paragraph,
+    indentPrefix: String,
+    canvasTextColor: Color = Color.White,
+    fontRegistry: ReaderFontRegistry = ReaderFontRegistry.DEFAULT,
+    fallbackFont: FontFamily = FontFamily.Serif,
+    searchHighlightQuery: String? = null,
+    searchCaseSensitive: Boolean = false,
+    searchWholeWord: Boolean = false,
+    searchPrimaryRange: IntRange? = null
+): AnnotatedString {
+    val offsetShift = indentPrefix.length
+    val transformedBody = applyLengthSafeTextTransform(block.text, block.textTransform)
+    val fullText = indentPrefix + transformedBody
+    return buildAnnotatedString {
+        append(fullText)
+        if (block.isDropCap && transformedBody.isNotEmpty()) {
+            val firstLetterIdx = transformedBody.indexOfFirst { it.isLetterOrDigit() }
+            if (firstLetterIdx in 0..2) {
+                val dcStart = offsetShift + firstLetterIdx
+                val dcEnd = (dcStart + 1).coerceAtMost(fullText.length)
+                addStyle(
+                    SpanStyle(
+                        fontSize = TextUnit(2.15f, TextUnitType.Em),
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = dcStart,
+                    end = dcEnd
+                )
+            }
+        }
+        block.spans.forEach { sp ->
+            val s = (sp.start + offsetShift).coerceIn(0, fullText.length)
+            val e = (sp.end + offsetShift).coerceIn(s, fullText.length)
+            if (e > s) {
+                val isLink = !sp.linkHref.isNullOrBlank()
+                val textDec = when {
+                    (isLink || sp.underline) && sp.strikethrough ->
+                        TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                    isLink || sp.underline -> TextDecoration.Underline
+                    sp.strikethrough -> TextDecoration.LineThrough
+                    else -> null
+                }
+                val resolvedColor = when {
+                    isLink -> LINK_NIGHT_BLUE
+                    else -> ReaderPublisherColorAdapter.resolveTextColor(sp.textColorArgb, sp.darkTextColorArgb, canvasTextColor)
+                        ?: Color.Unspecified
+                }
+                val resolvedBg = sp.backgroundColorArgb?.let {
+                    ReaderPublisherColorAdapter.resolveSurfaceColor(it, null, canvasTextColor)
+                } ?: Color.Unspecified
+                val resolvedSpanFont = when {
+                    sp.monospace -> FontFamily.Monospace
+                    !sp.fontFamily.isNullOrBlank() -> fontRegistry.resolveFont(sp.fontFamily, fallbackFont)
+                    else -> null
+                }
+                addStyle(
+                    SpanStyle(
+                        fontStyle = if (sp.italic) FontStyle.Italic else null,
+                        fontWeight = if (sp.bold) FontWeight.Bold else null,
+                        textDecoration = textDec,
+                        fontFamily = resolvedSpanFont,
+                        fontSize = resolveSpanFontSize(sp.fontSizeScale, sp.isSuperscript || sp.isSubscript),
+                        letterSpacing = sp.letterSpacingEm?.let { TextUnit(it, TextUnitType.Em) } ?: TextUnit.Unspecified,
+                        baselineShift = when {
+                            sp.isSuperscript -> BaselineShift.Superscript
+                            sp.isSubscript -> BaselineShift.Subscript
+                            else -> null
+                        },
+                        fontFeatureSettings = if (sp.isSmallCaps) "smcp" else null,
+                        color = resolvedColor,
+                        background = resolvedBg
+                    ),
+                    start = s,
+                    end = e
+                )
+                if (isLink) {
+                    addStringAnnotation(
+                        tag = "EPUB_LINK",
+                        annotation = sp.linkHref!!,
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+        }
+
+        val sq = searchHighlightQuery?.trim().orEmpty()
+        if (sq.isNotEmpty()) {
+            val bodyStart = offsetShift
+            ReaderAnnotationLocator.findSearchMatchesInText(
+                text = block.text,
+                query = sq,
+                caseSensitive = searchCaseSensitive,
+                wholeWord = searchWholeWord
+            ).forEach { r ->
+                val s = (r.first + bodyStart).coerceIn(0, fullText.length)
+                val e = (r.last + 1 + bodyStart).coerceIn(s, fullText.length)
+                if (e > s) {
+                    val isActive = searchPrimaryRange != null &&
+                        r.first <= searchPrimaryRange.last &&
+                        r.last >= searchPrimaryRange.first
+                    addStyle(
+                        if (isActive) SpanStyle(
+                            background = SEARCH_MATCH_ACTIVE_GOLD,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        ) else SpanStyle(
+                            background = SEARCH_MATCH_SECONDARY_GOLD
+                        ),
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+        }
+    }
+}
