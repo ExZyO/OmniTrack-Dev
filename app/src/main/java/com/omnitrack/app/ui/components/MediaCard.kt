@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -381,8 +380,7 @@ fun MediaCard(
     showScoreBadge: Boolean = false,
     isDenseGrid: Boolean = false,
     isDiscoverCard: Boolean = false,
-    preferFullRes: Boolean = false,
-    isPinned: Boolean = false
+    preferFullRes: Boolean = false
 ) {
     val perf = LocalPerformanceSettings.current
     val scope = rememberCoroutineScope()
@@ -855,28 +853,6 @@ fun MediaCard(
                             bottom = 7.dp
                         )
                 )
-            }
-
-            if (isPinned) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 6.dp,
-                            bottom = if (showActionButton) 38.dp else 6.dp
-                        )
-                        .size(if (isDenseGrid) 18.dp else 20.dp)
-                        .clip(CircleShape)
-                        .background(AmoledBlack.copy(alpha = 0.84f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = "Pinned",
-                        tint = AccentGold,
-                        modifier = Modifier.size(if (isDenseGrid) 10.dp else 12.dp)
-                    )
-                }
             }
 
             // Tactile +1 / Add to Library Quick Action floating pill
