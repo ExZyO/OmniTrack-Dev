@@ -128,6 +128,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.request.placeholderMemoryCacheKey
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.entity.CategoryEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -155,6 +156,7 @@ import com.omnitrack.app.ui.components.ArtworkPickerBottomSheet
 import com.omnitrack.app.ui.screens.detail.components.AuthorActionBottomSheet
 import com.omnitrack.app.ui.components.BackgroundMode
 import com.omnitrack.app.ui.components.ChapterStepper
+import com.omnitrack.app.ui.components.CoverArtworkCacheKeys
 import com.omnitrack.app.ui.components.CoverGlowBox
 import com.omnitrack.app.ui.components.CustomEntryEditorSheet
 import com.omnitrack.app.ui.components.EditorialTypographicCover
@@ -6070,9 +6072,18 @@ private fun DetailCenteredCoverHeroSection(
                             compact = false
                         )
                     } else {
-                        val centeredCoverReq = remember(activeCoverModel, context) {
+                        val centeredSlotKey = remember(activeCoverModel, item.customCoverPath, item.coverUrl) {
+                            CoverArtworkCacheKeys.getSlotKey(item.customCoverPath)
+                                ?: CoverArtworkCacheKeys.getSlotKey(item.coverUrl)
+                                ?: CoverArtworkCacheKeys.getSlotKey(activeCoverModel as? String)
+                        }
+                        val centeredCoverReq = remember(activeCoverModel, context, centeredSlotKey) {
                             ImageRequest.Builder(context)
                                 .data(activeCoverModel)
+                                .size(2048, 2048)
+                                .scale(coil3.size.Scale.FIT)
+                                .precision(coil3.size.Precision.INEXACT)
+                                .placeholderMemoryCacheKey(centeredSlotKey)
                                 .crossfade(false)
                                 .build()
                         }
@@ -6541,8 +6552,23 @@ private fun DetailClassicHeaderSection(
                         compact = true
                     )
                 } else {
+                    val classicSlotKey = remember(activeClassicCover, item.customCoverPath, item.coverUrl) {
+                        CoverArtworkCacheKeys.getSlotKey(item.customCoverPath)
+                            ?: CoverArtworkCacheKeys.getSlotKey(item.coverUrl)
+                            ?: CoverArtworkCacheKeys.getSlotKey(activeClassicCover as? String)
+                    }
+                    val classicCoverReq = remember(activeClassicCover, coverContext, classicSlotKey) {
+                        ImageRequest.Builder(coverContext)
+                            .data(activeClassicCover)
+                            .size(2048, 2048)
+                            .scale(coil3.size.Scale.FIT)
+                            .precision(coil3.size.Precision.INEXACT)
+                            .placeholderMemoryCacheKey(classicSlotKey)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = activeClassicCover,
+                        model = classicCoverReq,
                         contentDescription = item.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
