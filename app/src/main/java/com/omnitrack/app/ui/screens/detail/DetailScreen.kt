@@ -84,6 +84,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -168,6 +169,7 @@ import com.omnitrack.app.ui.components.FullScreenCoverViewerDialog
 import com.omnitrack.app.ui.components.featherArtwork
 import com.omnitrack.app.ui.components.focusedAlignment
 import com.omnitrack.app.ui.components.prefetchArtworkBackdrop
+import com.omnitrack.app.ui.components.prefetchBackdropFocus
 import com.omnitrack.app.ui.components.rememberArtworkBackdrop
 import com.omnitrack.app.ui.components.rememberBackdropFocusState
 import com.omnitrack.app.ui.components.rememberCoverDominantColor
@@ -799,13 +801,17 @@ fun DetailScreen(
 
     // Pre-warm adjacent siblings' blurred backdrops, dominant colors, and images before swipe starts
     listOfNotNull(uiState.previousItem, uiState.nextItem).forEach { sibling ->
-        val sibBanner = if (sibling.customBannerPath == "NONE" || sibling.artworkRole == "DISABLE_BANNER") null
-        else (sibling.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
-        val sibCover = sibling.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
-            ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
-        rememberArtworkBackdrop(imageUrl = sibBanner ?: sibCover, enabled = isCinematicBlur)
-        rememberCoverDominantColor(LosslessCoverMapper.toLosslessUrl(sibCover))
-        rememberCoverDominantColor(sibBanner)
+        // key(): stable composition slots when previous/next appear or disappear,
+        // so pre-warm state never shifts onto the wrong entry (flash source).
+        key(sibling.id) {
+            val sibBanner = if (sibling.customBannerPath == "NONE" || sibling.artworkRole == "DISABLE_BANNER") null
+            else (sibling.customBannerPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) } ?: sibling.bannerUrl?.takeUnless { ArtworkModelResolver.isAutoScreenshotUrl(it) })
+            val sibCover = sibling.customCoverPath?.takeIf { ArtworkModelResolver.isUsableArtworkPath(it) }
+                ?: if (sibling.artworkRole == "BANNER_AS_COVER") (sibling.bannerUrl ?: sibling.coverUrl) else sibling.coverUrl
+            rememberArtworkBackdrop(imageUrl = sibBanner ?: sibCover, enabled = isCinematicBlur)
+            rememberCoverDominantColor(LosslessCoverMapper.toLosslessUrl(sibCover))
+            rememberCoverDominantColor(sibBanner)
+        }
     }
 
     LaunchedEffect(uiState.previousItem?.id, uiState.nextItem?.id, isCinematicBlur) {
@@ -824,10 +830,19 @@ fun DetailScreen(
             if (!sibBanner.isNullOrBlank()) {
                 val bannerData = ArtworkModelResolver.toCoilModel(sibBanner) ?: sibBanner
                 loader.enqueue(ImageRequest.Builder(context).data(bannerData).crossfade(false).build())
+                // Focus profile ready before swipe lands: no crop-shift/flash on switch
+                prefetchBackdropFocus(context, bannerData, sibBanner)
             }
             if (sibCover.isNotBlank()) {
                 val coverData = ArtworkModelResolver.toCoilModel(sibCover) ?: LosslessCoverMapper.toLosslessUrl(sibCover)
-                loader.enqueue(ImageRequest.Builder(context).data(coverData).crossfade(false).build())
+                // Match detail poster request exactly so the decode is a memory-cache hit
+                loader.enqueue(
+                    ImageRequest.Builder(context).data(coverData)
+                        .size(2048, 2048)
+                        .scale(coil3.size.Scale.FIT)
+                        .precision(coil3.size.Precision.INEXACT)
+                        .crossfade(false).build()
+                )
             }
             if (!sibClearart.isNullOrBlank()) {
                 loader.enqueue(ImageRequest.Builder(context).data(sibClearart).crossfade(false).build())
@@ -1587,12 +1602,13 @@ fun DetailScreen(
         )
         }
         if (modalState.showFullScreenCover && item != null) {
-            val fullScreenCoverModel = remember(effectiveCover, item.customCoverPath, item.coverUrl) {
-                ArtworkModelResolver.toCoilModel(effectiveCover)
-                    ?: LosslessCoverMapper.toLosslessUrl(item.coverUrl)
-            }
+            // Neon snippet: pass canonical effective cover; viewer upgrades to
+            // lossless/full-res and placeholderSourceKey guarantees slot-key hit
+            // even when coverModel is a pre-resolved File/custom path.
+            val effectiveCoverUrl = effectiveCover.takeIf { it.isNotBlank() } ?: item.coverUrl
             FullScreenCoverViewerDialog(
-                coverModel = fullScreenCoverModel,
+                coverModel = effectiveCoverUrl,
+                placeholderSourceKey = effectiveCoverUrl,
                 title = item.title,
                 onDismiss = { modalState.showFullScreenCover = false },
                 onCustomizeArtwork = {
@@ -3477,6 +3493,7 @@ private fun androidx.compose.foundation.layout.BoxScope.DetailFloatingAndStickyH
                             val headerLogoRequest = remember(effectiveHeaderClearart) {
                                 ImageRequest.Builder(context)
                                     .data(effectiveHeaderClearart)
+                                    .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveHeaderClearart))
                                     .crossfade(false)
                                     .build()
                             }
@@ -3488,6 +3505,7 @@ private fun androidx.compose.foundation.layout.BoxScope.DetailFloatingAndStickyH
                                     .widthIn(max = 240.dp)
                                     .height(42.dp),
                                 contentScale = ContentScale.Fit,
+                                onSuccess = { state -> CoverArtworkCacheKeys.recordSlotKey(effectiveHeaderClearart, state.result.memoryCacheKey) },
                                 onError = { headerClearartFailed = true }
                             )
                         } else {
@@ -5584,6 +5602,7 @@ private fun DetailHeroHeaderSection(
                         val logoRequest = remember(effectiveClearartUrl) {
                             ImageRequest.Builder(titleContext)
                                 .data(effectiveClearartUrl)
+                                .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                 .crossfade(false)
                                 .build()
                         }
@@ -5597,7 +5616,8 @@ private fun DetailHeroHeaderSection(
                                 .padding(bottom = 4.dp),
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.Center,
-                            onError = { clearartFailed = true }
+                            onSuccess = { state -> CoverArtworkCacheKeys.recordSlotKey(effectiveClearartUrl, state.result.memoryCacheKey) },
+                                onError = { clearartFailed = true }
                         )
                     } else {
                         Text(
@@ -5717,6 +5737,7 @@ private fun DetailHeroHeaderSection(
         val bannerRequest = remember(backdropTargetUrl, heroContext) {
             ImageRequest.Builder(heroContext)
                 .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
+                .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                 .crossfade(false)
                 .build()
         }
@@ -5747,7 +5768,10 @@ private fun DetailHeroHeaderSection(
                     model = bannerRequest,
                     contentDescription = item.title,
                     alignment = effectiveBannerAlignment,
-                    onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
+                    onSuccess = { state ->
+                        CoverArtworkCacheKeys.recordSlotKey(backdropTargetUrl, state.result.memoryCacheKey)
+                        if (!hasManualFraming) focusState.onImageLoaded(state.result.image)
+                    },
                     onError = { focusState.onImageFailed() },
                     modifier = Modifier
                         .fillMaxSize()
@@ -5786,7 +5810,10 @@ private fun DetailHeroHeaderSection(
                         model = bannerRequest,
                         contentDescription = item.title,
                         alignment = effectiveBannerAlignment,
-                        onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
+                        onSuccess = { state ->
+                        CoverArtworkCacheKeys.recordSlotKey(backdropTargetUrl, state.result.memoryCacheKey)
+                        if (!hasManualFraming) focusState.onImageLoaded(state.result.image)
+                    },
                         onError = { focusState.onImageFailed() },
                         modifier = Modifier
                             .fillMaxSize()
@@ -6091,6 +6118,12 @@ private fun DetailCenteredCoverHeroSection(
                             model = centeredCoverReq,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
+                            onSuccess = { state ->
+                                CoverArtworkCacheKeys.recordSlotKey(
+                                    item.customCoverPath?.takeIf { it.isNotBlank() && it != "NONE" } ?: item.coverUrl,
+                                    state.result.memoryCacheKey
+                                )
+                            },
                             onError = {
                                 (activeCoverModel as? String)?.takeIf { it.startsWith("http", ignoreCase = true) }?.let { badUrl ->
                                     (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.coverCache?.deleteCover(badUrl)
@@ -6386,6 +6419,7 @@ private fun DetailClassicHeaderSection(
             val bannerRequest = remember(backdropTargetUrl, classicContext) {
                 ImageRequest.Builder(classicContext)
                     .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
+                    .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                     .crossfade(false)
                     .build()
             }
@@ -6393,7 +6427,10 @@ private fun DetailClassicHeaderSection(
                 model = bannerRequest,
                 contentDescription = null,
                 alignment = effectiveBannerAlignment,
-                onSuccess = { state -> if (!hasManualFraming) focusState.onImageLoaded(state.result.image) },
+                onSuccess = { state ->
+                        CoverArtworkCacheKeys.recordSlotKey(backdropTargetUrl, state.result.memoryCacheKey)
+                        if (!hasManualFraming) focusState.onImageLoaded(state.result.image)
+                    },
                 onError = { focusState.onImageFailed() },
                 modifier = Modifier
                     .fillMaxSize()
@@ -6609,7 +6646,11 @@ private fun DetailClassicHeaderSection(
                                 }
                             }
                         },
-                        onSuccess = {
+                        onSuccess = { state ->
+                            CoverArtworkCacheKeys.recordSlotKey(
+                                item.customCoverPath?.takeIf { it.isNotBlank() && it != "NONE" } ?: item.coverUrl,
+                                state.result.memoryCacheKey
+                            )
                             if (activeClassicCover is String) {
                                 onCoverLoaded(activeClassicCover)
                             }
@@ -6657,6 +6698,7 @@ private fun DetailClassicHeaderSection(
                             val logoRequest = remember(effectiveClearartUrl) {
                                 ImageRequest.Builder(context)
                                     .data(effectiveClearartUrl)
+                                    .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                     .crossfade(false)
                                     .build()
                             }
@@ -6670,6 +6712,7 @@ private fun DetailClassicHeaderSection(
                                     .padding(bottom = 2.dp),
                                 contentScale = ContentScale.Fit,
                                 alignment = Alignment.CenterStart,
+                                onSuccess = { state -> CoverArtworkCacheKeys.recordSlotKey(effectiveClearartUrl, state.result.memoryCacheKey) },
                                 onError = { clearartFailed = true }
                             )
                         } else {
