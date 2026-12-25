@@ -474,45 +474,133 @@ internal fun BoxScope.OmniReaderLoadedContent(
             ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
         }
     }
+    var activeNoteAnchorBottomY by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<Float?>(null)
+    }
 
-    // Readium text-context jump: load native chapter, build locator
-    // context around match, go. Falls back to chapter start.
+    // Readium text-context jump: resolves off-by-one imported chapters (via locateInBlocks +
+    // nearby/FTS search + chapter-title match), builds exact locator context, and jumps.
     fun readiumTextJump(
         chIdx: Int,
         matchText: String,
         recordHistory: Boolean = true,
         occurrenceInChapter: Int = -1,
         caseSensitive: Boolean = false,
-        wholeWord: Boolean = false
+        wholeWord: Boolean = false,
+        expectedChapterTitle: String = "",
+        onResolvedChapter: (suspend (resolvedCh: Int, resolvedBlk: Int, title: String) -> Unit)? = null
     ) {
         val controller = readiumController ?: return
         if (recordHistory) onRecordCurrentPositionInHistory()
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                activeSession.loadChapter(chIdx)
+            val maxCh = (activeSession.chapters.size - 1).coerceAtLeast(0)
+            var resolvedCh = chIdx.coerceIn(0, maxCh)
+            var loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(resolvedCh) }
+            val probe = matchText.trim()
+            var resolvedBlockIdx = 0
+            var resolvedCharIdx = -1
+
+            if (occurrenceInChapter < 0) {
+                val (bestCh, bestLoaded, bestLoc) = withContext(Dispatchers.Default) {
+                    val directLoc = if (probe.length >= 3) {
+                        ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
+                    } else null
+                    if (directLoc != null) {
+                        return@withContext Triple(resolvedCh, loaded, directLoc)
+                    }
+                    // Check chapter title match first when bookmark snippet is empty/short or off-by-1
+                    val cleanTitle = expectedChapterTitle.trim()
+                    val titleMatchedCh = if (cleanTitle.length >= 3) {
+                        activeSession.chapters.indexOfFirst { it.title.trim().equals(cleanTitle, ignoreCase = true) }
+                            .takeIf { it >= 0 && it != resolvedCh }
+                    } else null
+                    val candidates = buildList {
+                        if (titleMatchedCh != null) add(titleMatchedCh)
+                        for (delta in 1..4) {
+                            val next = resolvedCh + delta
+                            val prev = resolvedCh - delta
+                            if (next in 0..maxCh && next !in this) add(next)
+                            if (prev in 0..maxCh && prev !in this) add(prev)
+                        }
+                        if (probe.length >= 4) {
+                            val cleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                                .firstOrNull { it.length >= 4 }
+                            if (!cleaned.isNullOrBlank()) {
+                                val fts = activeSession.queryFtsCandidateChapters(cleaned.take(32))
+                                fts?.sortedBy { kotlin.math.abs(it - resolvedCh) }
+                                    ?.take(8)
+                                    ?.forEach { if (it in 0..maxCh && it !in this) add(it) }
+                            }
+                        }
+                    }
+                    if (probe.length >= 3) {
+                        for (cand in candidates) {
+                            val candLoaded = activeSession.loadChapter(cand)
+                            val candLoc = ReaderAnnotationLocator.locateInBlocks(candLoaded.blocks, probe)
+                            if (candLoc != null) {
+                                return@withContext Triple(cand, candLoaded, candLoc)
+                            }
+                        }
+                    }
+                    if (titleMatchedCh != null) {
+                        val titleLoaded = activeSession.loadChapter(titleMatchedCh)
+                        return@withContext Triple(titleMatchedCh, titleLoaded, null)
+                    }
+                    Triple(resolvedCh, loaded, null)
+                }
+                resolvedCh = bestCh
+                loaded = bestLoaded
+                if (bestLoc != null) {
+                    resolvedBlockIdx = bestLoc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                    val blockTexts = loaded.blocks.map { b ->
+                        ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+                    }
+                    resolvedCharIdx = blockTexts.take(resolvedBlockIdx).sumOf { it.length + 1 } +
+                        bestLoc.startOffset.coerceAtLeast(0)
+                }
+                if (onResolvedChapter != null && (resolvedCh != chIdx || resolvedBlockIdx > 0)) {
+                    launch(Dispatchers.IO) {
+                        runCatching { onResolvedChapter(resolvedCh, resolvedBlockIdx, loaded.title) }
+                    }
+                }
             }
-            onLoadedChapter(chIdx, loaded, 0)
+
+            onLoadedChapter(resolvedCh, loaded, resolvedBlockIdx)
             val chapterText = loaded.blocks.joinToString("\n") { b ->
                 ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules)
                     .orEmpty()
             }
             val logic = com.omnitrack.app.data.reader.ReadiumParityLogic
-            // Same-chapter search Next/Prev: anchor at the Nth query
-            // occurrence honoring case-sensitivity, whole-word, and smart quotes.
-            val occIdx = logic.occurrenceIndex(
-                chapterText = chapterText,
-                query = matchText,
-                occurrence = occurrenceInChapter,
-                caseSensitive = caseSensitive,
-                wholeWord = wholeWord
-            )
-            val ctx = logic.textContext(
-                chapterText, matchText, startIndex = occIdx)
-            val prog = if (chapterText.isEmpty()) 0.0 else
-                (if (occIdx >= 0) occIdx
-                 else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
-                    .toDouble() / chapterText.length
-            controller.goTextContext(chIdx, prog, ctx.before, ctx.highlight, ctx.after)
+            if (occurrenceInChapter >= 0) {
+                val occIdx = logic.occurrenceIndex(
+                    chapterText = chapterText,
+                    query = matchText,
+                    occurrence = occurrenceInChapter,
+                    caseSensitive = caseSensitive,
+                    wholeWord = wholeWord
+                )
+                val ctx = logic.textContext(chapterText, matchText, startIndex = occIdx)
+                val prog = if (chapterText.isEmpty()) 0.0 else
+                    (if (occIdx >= 0) occIdx
+                     else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
+                        .toDouble() / chapterText.length
+                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            } else if (resolvedCharIdx >= 0 && chapterText.isNotEmpty()) {
+                val safeStart = resolvedCharIdx.coerceIn(0, chapterText.lastIndex)
+                val sliceLen = probe.length.coerceIn(4, 140).coerceAtMost(chapterText.length - safeStart)
+                val snippetAtSpot = chapterText.substring(safeStart, (safeStart + sliceLen).coerceAtMost(chapterText.length))
+                    .substringBefore('\n').trim().ifBlank { probe.take(100) }
+                val ctx = logic.textContext(chapterText, snippetAtSpot, startIndex = safeStart)
+                val prog = safeStart.toDouble() / chapterText.length.coerceAtLeast(1)
+                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            } else if (probe.length >= 3) {
+                val ctx = logic.textContext(chapterText, probe)
+                val prog = if (chapterText.isEmpty()) 0.0 else
+                    chapterText.indexOf(ctx.highlight).coerceAtLeast(0).toDouble() / chapterText.length
+                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            } else {
+                controller.goChapter(resolvedCh)
+            }
         }
     }
     // Jump-bar prev/next: exact locator if stored, else text-context
@@ -597,6 +685,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onHighlightTap = { hl, anchorOffset, anchorBottomY ->
                 onDraggingSelectionHandleChange(false)
                 if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                    activeNoteAnchorBottomY = anchorBottomY
                     onActiveNotePopupChange(hl to anchorOffset)
                 } else {
                     onActiveSelectionChange(
@@ -874,6 +963,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onLinkClick = onLinkClick,
         onTapHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
             if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
+                activeNoteAnchorBottomY = anchor.y + with(densityLocal) { 42.dp.toPx() }
                 onActiveNotePopupChange(hl to anchor)
             } else {
                 onActiveSelectionChange(
@@ -1115,6 +1205,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         editingNoteHighlight = editingNoteHighlight,
         onEditingNoteHighlightChange = onEditingNoteHighlightChange,
         activeNotePopup = activeNotePopup,
+        activeNoteAnchorBottomY = activeNoteAnchorBottomY,
         onActiveNotePopupChange = onActiveNotePopupChange,
         onSelectNoteHighlight = { hl, anchor ->
             val resolvedSpan = chapterHighlightIndex.spanById[hl.id]
@@ -1187,21 +1278,26 @@ internal fun BoxScope.OmniReaderLoadedContent(
             if (readiumEnabled && readiumController != null) {
                 readiumController.goIllustration(
                     chapterIndex = illus.chapterIndex,
-                    fileName = targetName.ifBlank { targetZipTail }
+                    fileName = targetName,
+                    zipHrefTail = targetZipTail
                 )
             } else {
                 scope.launch {
                     val loaded = withContext(Dispatchers.IO) {
                         activeSession.loadChapter(illus.chapterIndex)
                     }
-                    val matchedBlk = loaded.blocks.indexOfFirst { blk ->
-                        blk is EpubBlock.Illustration && (
-                            blk.illustrationIndex == illus.index ||
-                                blk.filePath.equals(illus.filePath, ignoreCase = true) ||
-                                (targetName.isNotBlank() && blk.filePath.substringAfterLast('/').equals(targetName, ignoreCase = true)) ||
-                                (targetZipTail.isNotBlank() && blk.filePath.lowercase().contains(targetZipTail))
-                            )
-                    }.takeIf { it >= 0 } ?: 0
+                    val chapterIllusBlocks = loaded.blocks.withIndex().filter { it.value is EpubBlock.Illustration }
+                    val matchedBlk = chapterIllusBlocks.firstOrNull { (_, blk) ->
+                        val img = blk as EpubBlock.Illustration
+                        img.filePath.equals(illus.filePath, ignoreCase = true) ||
+                            (targetName.isNotBlank() && img.filePath.substringAfterLast('/').equals(targetName, ignoreCase = true)) ||
+                            (targetZipTail.isNotBlank() && img.filePath.lowercase().contains(targetZipTail))
+                    }?.index ?: run {
+                        val allIllus = illustrations.ifEmpty { activeSession.getCurrentIllustrationsSnapshot() }
+                        val sameChapter = allIllus.filter { it.chapterIndex == illus.chapterIndex }
+                        val ordinal = sameChapter.indexOfFirst { it.filePath == illus.filePath && it.index == illus.index }
+                        chapterIllusBlocks.getOrNull(ordinal)?.index ?: chapterIllusBlocks.firstOrNull()?.index ?: 0
+                    }
                     onNavigateToChapter(illus.chapterIndex, matchedBlk, 0, false)
                 }
             }
@@ -1325,7 +1421,18 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 val restored = bm.locatorJson
                     ?.takeIf { it.isNotBlank() }
                     ?.let { readiumController?.goLocatorJson(it) } == true
-                if (!restored) readiumTextJump(bm.chapterIndex, bm.snippet)
+                if (!restored) {
+                    readiumTextJump(
+                        chIdx = bm.chapterIndex,
+                        matchText = bm.snippet,
+                        expectedChapterTitle = bm.chapterTitle,
+                        onResolvedChapter = { rCh, rBlk, rTitle ->
+                            repository.insertReaderBookmark(
+                                bm.copy(chapterIndex = rCh, blockIndex = rBlk, chapterTitle = rTitle)
+                            )
+                        }
+                    )
+                }
             } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex
@@ -1391,7 +1498,18 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 val restored = hl.locatorJson
                     ?.takeIf { it.isNotBlank() }
                     ?.let { readiumController?.goLocatorJson(it) } == true
-                if (!restored) readiumTextJump(hl.chapterIndex, hl.selectedText)
+                if (!restored) {
+                    readiumTextJump(
+                        chIdx = hl.chapterIndex,
+                        matchText = hl.selectedText,
+                        expectedChapterTitle = hl.chapterTitle,
+                        onResolvedChapter = { rCh, rBlk, rTitle ->
+                            repository.upsertReaderHighlight(
+                                hl.copy(chapterIndex = rCh, blockIndex = rBlk, chapterTitle = rTitle)
+                            )
+                        }
+                    )
+                }
             } else {
             val origCh = currentChapterIndex
             val origBlk = listState.firstVisibleItemIndex

@@ -1646,7 +1646,11 @@ class DetailViewModel(
             val targetId = _mediaId.value
             val effectiveItem = room.item?.takeIf { !room.isPreview && it.id == targetId }
                 ?: latestRoomItemCache[targetId]
+                ?: recentRoomItems.get(targetId)
             if (effectiveItem != null) {
+                if (room.item != null && !room.isPreview && room.item.id == targetId) {
+                    recentRoomItems.put(targetId, room.item)
+                }
                 val progressList = if (!room.isPreview && room.currentId == effectiveItem.id) {
                     room.progressList
                 } else {
@@ -1787,6 +1791,8 @@ class DetailViewModel(
                 EphemeralPreviewHolder.previewItem
             } else {
                 latestRoomItemCache[mediaId]
+                    ?: recentRoomItems.get(mediaId)
+                    ?: PreferenceManager.cachedStartupSummaries.firstOrNull { it.id == mediaId }?.toSeedMediaItemEntity()
             }
             if (pre != null) {
                 val pref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
@@ -10452,6 +10458,67 @@ class DetailViewModel(
     }
 
     companion object {
+        private val recentRoomItems = android.util.LruCache<Long, MediaItemEntity>(48)
+
+        private fun MediaCardSummary.toSeedMediaItemEntity(): MediaItemEntity = MediaItemEntity(
+            id = id,
+            title = title,
+            nativeTitle = nativeTitle,
+            coverUrl = coverUrl,
+            bannerUrl = bannerUrl,
+            mediaType = mediaType,
+            status = status,
+            currentProgress = currentProgress,
+            totalProgress = totalProgress,
+            userRating = userRating,
+            platform = platform,
+            anilistId = anilistId,
+            malId = malId,
+            traktId = traktId,
+            simklId = simklId,
+            tmdbId = tmdbId,
+            imdbId = imdbId,
+            vndbId = vndbId,
+            comickId = comickId,
+            hardcoverId = hardcoverId,
+            bangumiId = bangumiId,
+            igdbId = igdbId,
+            steamAppId = steamAppId,
+            originCountry = originCountry,
+            customCoverPath = customCoverPath,
+            customBannerPath = customBannerPath,
+            artworkRole = artworkRole,
+            clearartUrl = clearartUrl,
+            communityScore = communityScore,
+            imdbScore = imdbScore,
+            rtScore = rtScore,
+            metacriticScore = metacriticScore,
+            traktScore = traktScore,
+            audienceScore = audienceScore,
+            studioOrNetwork = studioOrNetwork,
+            runtimeMinutes = runtimeMinutes,
+            isFavorite = isFavorite,
+            playtimeHours = playtimeHours,
+            platforms = platforms,
+            gameCompletionTier = gameCompletionTier,
+            openLibraryId = openLibraryId,
+            bookAuthor = bookAuthor,
+            bookFormat = bookFormat,
+            bookTrackingMode = bookTrackingMode,
+            bookAudioMinutes = bookAudioMinutes,
+            bookTotalAudioMinutes = bookTotalAudioMinutes,
+            comicVineId = comicVineId,
+            metronId = metronId,
+            comicPublisher = comicPublisher,
+            comicFormat = comicFormat,
+            comicTrackingMode = comicTrackingMode,
+            isCustomEntry = isCustomEntry,
+            bannerFocalX = bannerFocalX,
+            bannerFocalY = bannerFocalY,
+            bannerZoom = bannerZoom,
+            lastUpdated = lastUpdated
+        )
+
         fun factory(
             repository: MediaRepository,
             mediaId: Long,

@@ -698,7 +698,7 @@ internal fun rememberOmniReaderReadiumState(
             currentChapterIndex, prog, ctx.before, ctx.highlight, ctx.after,
             liveReaderSettings.ttsHighlightColorArgb
         )
-        state.controller.ensureTtsDecorationVisible()
+        state.controller.ensureTtsDecorationVisible(fallbackProgression = prog)
     }
 
     // Live spoken word highlight layered cleanly on top of the active TTS sentence in Readium.

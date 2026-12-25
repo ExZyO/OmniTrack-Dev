@@ -809,17 +809,16 @@ class ReadiumReaderController {
 
     /**
      * Smoothly scrolls the Readium viewport when the currently highlighted TTS
-     * sentence is clipped at the top or bottom edge so the spoken line stays
-     * completely visible on screen. Retries briefly so the decoration box has
-     * time to paint into the DOM after `applyTtsDecoration`.
+     * sentence is clipped at the top or bottom edge — or completely off-screen —
+     * so the spoken line stays completely visible on screen.
      */
-    suspend fun ensureTtsDecorationVisible() {
-        val retryDelays = longArrayOf(0L, 65L, 140L, 240L)
+    suspend fun ensureTtsDecorationVisible(fallbackProgression: Double = -1.0) {
+        val retryDelays = longArrayOf(0L, 65L, 140L, 260L, 420L)
         for (waitMs in retryDelays) {
             if (waitMs > 0L) delay(waitMs)
             lastProgrammaticScrollMs = System.currentTimeMillis()
             val status = evaluateJs(
-                "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-hl-id=\"tts-sentence\"]');" +
+                "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-dec-id=\"tts-sentence\"]');" +
                 "if(!els||els.length===0)return 'miss';" +
                 "var top=1e9,bot=-1e9;" +
                 "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();" +
@@ -831,6 +830,16 @@ class ReadiumReaderController {
                 "return 'visible';})()"
             ).orEmpty()
             if (status.contains("scrolled") || status.contains("visible")) return
+        }
+        if (fallbackProgression in 0.0..1.0) {
+            lastProgrammaticScrollMs = System.currentTimeMillis()
+            evaluateJs(
+                "(function(){var el=document.scrollingElement||document.documentElement;" +
+                "if(!el)return;var maxS=Math.max(0,el.scrollHeight-window.innerHeight);" +
+                "var target=Math.round($fallbackProgression*maxS);" +
+                "if(Math.abs(el.scrollTop-target)>window.innerHeight*0.35){" +
+                "window.scrollTo({top:Math.max(0,target-window.innerHeight*0.24),behavior:'smooth'});}})()"
+            )
         }
     }
 
@@ -874,11 +883,15 @@ class ReadiumReaderController {
 
     /**
      * Jumps to [chapterIndex] and scrolls the exact illustration matching [fileName]
-     * into view inside Readium's WebView.
+     * or [zipHrefTail] into view inside Readium's WebView, waiting until the target
+     * chapter actually finishes loading.
      */
-    fun goIllustration(chapterIndex: Int, fileName: String) {
+    fun goIllustration(chapterIndex: Int, fileName: String, zipHrefTail: String = "") {
         val chapterHrefs = normalizedSessionChapterHrefs
-        val cleanName = fileName.substringAfterLast('/').lowercase()
+        val candidates = listOf(fileName, zipHrefTail)
+            .map { runCatching { Uri.decode(it) }.getOrDefault(it).substringAfterLast('/').trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
         dispatch { nav, pub ->
             val roIdx = mapSessionIndexToReadingOrderIndexNearest(
                 chapterHrefs, pub, chapterIndex, 1, cachedReadingOrderHrefs
@@ -890,22 +903,30 @@ class ReadiumReaderController {
                 prepareChapterSwitch(link.href.toString(), bottom = null)
                 nav.go(link, animated = false)
             }
-            if (cleanName.isNotBlank()) {
-                val quoted = JSONObject.quote(cleanName)
+            if (candidates.isNotEmpty()) {
+                val jsCandidates = candidates.joinToString(",") { JSONObject.quote(it) }
                 nav.lifecycleScope.launch {
-                    val waits = if (sameChapter) longArrayOf(0L, 80L) else longArrayOf(180L, 380L, 700L)
+                    if (!sameChapter) {
+                        val deadline = System.currentTimeMillis() + 3000L
+                        while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
+                            delay(60L)
+                        }
+                    }
+                    val waits = longArrayOf(0L, 120L, 280L, 520L)
                     for (w in waits) {
                         if (w > 0L) delay(w)
                         lastProgrammaticScrollMs = System.currentTimeMillis()
                         val res = runCatching {
                             nav.evaluateJavascript(
-                                "(function(){var q=$quoted;" +
+                                "(function(){var qs=[$jsCandidates];" +
                                 "var imgs=document.querySelectorAll('img,svg image');" +
                                 "for(var i=0;i<imgs.length;i++){" +
-                                "var el=imgs[i];var s=(el.getAttribute('src')||el.getAttribute('href')||el.getAttribute('xlink:href')||el.src||'').toLowerCase();" +
-                                "if(s.indexOf(q)!==-1){" +
-                                "var target=el.closest('svg')||el;" +
-                                "target.scrollIntoView({behavior:'auto',block:'center'});return 'ok';}}" +
+                                "var el=imgs[i];var raw=(el.getAttribute('src')||el.getAttribute('href')||el.getAttribute('xlink:href')||el.src||'');" +
+                                "var s=raw.toLowerCase();try{s=decodeURIComponent(s);}catch(e){}" +
+                                "for(var k=0;k<qs.length;k++){" +
+                                "if(s.indexOf(qs[k])!==-1){" +
+                                "var target=el.closest('figure,svg')||el;" +
+                                "target.scrollIntoView({behavior:'auto',block:'center'});return 'ok';}}}" +
                                 "return 'miss';})()"
                             )
                         }.getOrNull().orEmpty()
@@ -1451,6 +1472,7 @@ private fun buildOmniTrackDecorationTemplates(): HtmlDecorationTemplates {
             }
         }
         return "<div class=\"$cls\" " +
+            "data-ot-dec-id=\"${decoration.id}\" " +
             "data-ot-hl-id=\"$hlId\" " +
             "data-ot-hl-len=\"$spanLen\" " +
             "data-ot-hl-note=\"${if (hasNote) 1 else 0}\" " +
@@ -1526,30 +1548,38 @@ private suspend fun hitTestHighlightInJs(
         "if(vw<=0||vh<=0)return '';" +
         "var x=$fx*vw,y=$fy*vh;" +
         "var els=document.querySelectorAll('.ot-hl-box[data-ot-hl-id]');" +
-        "var exact=[],tiny=[];" +
+        "var exact=[],lineGap=[],tiny=[],byDec={};" +
         "for(var i=0;i<els.length;i++){" +
         "var el=els[i];var r=el.getBoundingClientRect();" +
         "if(r.width<=0||r.height<=0)continue;" +
         "var id=parseInt(el.getAttribute('data-ot-hl-id')||'0',10);" +
         "if(!id)continue;" +
+        "var decId=el.getAttribute('data-ot-dec-id')||('hl-'+id);" +
         "var len=parseInt(el.getAttribute('data-ot-hl-len')||'999999',10);" +
         "var note=parseInt(el.getAttribute('data-ot-hl-note')||'0',10);" +
         "var isTiny=(el.getAttribute('data-ot-hl-tiny')==='1')||r.width<20;" +
-        "var hitExact=x>=r.left-0.5&&x<=r.right+0.5&&y>=r.top-0.5&&y<=r.bottom+0.5;" +
-        "var item={id:id,len:len,note:note,l:r.left,tp:r.top,rt:r.right,bt:r.bottom};" +
+        "var hitExact=x>=r.left-1.5&&x<=r.right+1.5&&y>=r.top-1.5&&y<=r.bottom+1.5;" +
+        "var item={id:id,decId:decId,len:len,note:note,l:r.left,tp:r.top,rt:r.right,bt:r.bottom};" +
+        "if(!byDec[decId])byDec[decId]=[];byDec[decId].push(item);" +
         "if(hitExact&&!${if (tinyOnly) "true" else "false"})exact.push(item);" +
         "else if(isTiny&&x>=r.left-7&&x<=r.right+7&&y>=r.top-7&&y<=r.bottom+7)tiny.push(item);}" +
-        "var list=exact.length>0?exact:tiny;" +
+        "if(exact.length===0&&!${if (tinyOnly) "true" else "false"}){" +
+        "for(var dk in byDec){var grp=byDec[dk];if(grp.length<2)continue;" +
+        "grp.sort(function(a,b){return a.tp-b.tp;});" +
+        "for(var g=0;g<grp.length-1;g++){var a=grp[g],b=grp[g+1];" +
+        "if(y>=a.bt-2&&y<=b.tp+2&&(b.tp-a.bt)<=18){" +
+        "var minX=Math.min(a.l,b.l)-4,maxX=Math.max(a.rt,b.rt)+4;" +
+        "if(x>=minX&&x<=maxX){lineGap.push(a);break;}}}}}" +
+        "var list=exact.length>0?exact:(lineGap.length>0?lineGap:tiny);" +
         "if(list.length===0)return '';" +
         "list.sort(function(a,b){if(a.len!==b.len)return a.len-b.len;" +
         "if(a.note!==b.note)return b.note-a.note;return b.id-a.id;});" +
         "var w=list[0];" +
-        "var allForId=document.querySelectorAll('.ot-hl-box[data-ot-hl-id=\"'+w.id+'\"]');" +
+        "var sameDec=byDec[w.decId]||[w];" +
         "var minT=w.tp,maxB=w.bt,minL=w.l,maxR=w.rt;" +
-        "for(var j=0;j<allForId.length;j++){var br=allForId[j].getBoundingClientRect();" +
-        "if(br.width<=0||br.height<=0)continue;" +
-        "if(br.top<minT)minT=br.top;if(br.bottom>maxB)maxB=br.bottom;" +
-        "if(br.left<minL)minL=br.left;if(br.right>maxR)maxR=br.right;}" +
+        "for(var j=0;j<sameDec.length;j++){var br=sameDec[j];" +
+        "if(br.tp<minT)minT=br.tp;if(br.bt>maxB)maxB=br.bt;" +
+        "if(br.l<minL)minL=br.l;if(br.rt>maxR)maxR=br.rt;}" +
         "return JSON.stringify({id:w.id,l:minL,tp:minT,rt:maxR,bt:maxB,vw:vw,vh:vh});})()"
     )
     val decoded = runCatching {
@@ -2459,24 +2489,32 @@ fun ReadiumCanvasHost(
                     if (fresh && (frac < 0.15f || frac > 0.85f)) return true
                 }
                 val frame = gestureFrameRef
-                val hasTiny = highlightsState.value.any { it.selectedText.trim().length <= 2 }
-                if (hasTiny && frame != null && frame.width > 0 && frame.height > 0) {
+                if (highlightsState.value.isNotEmpty() && frame != null && frame.width > 0 && frame.height > 0) {
                     val tapX = event.point.x
                     val tapY = event.point.y
                     val fw = frame.width.toFloat()
                     val fh = frame.height.toFloat()
                     hostScope.launch {
-                        val tinyHit = hitTestHighlightInJs(
-                            controller, tapX, tapY, fw, fh, tinyOnly = true
+                        val hit = hitTestHighlightInJs(
+                            controller, tapX, tapY, fw, fh, tinyOnly = false
                         )
-                        val hl = tinyHit?.id?.let { id ->
+                        val hl = hit?.id?.let { id ->
                             highlightsState.value.firstOrNull { it.id == id }
                         }
                         if (hl != null) {
+                            if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
+                                val (bef, aft) = hl.locatorJson?.let { j ->
+                                    runCatching {
+                                        val t = JSONObject(j).optJSONObject("text")
+                                        t?.optString("before") to t?.optString("after")
+                                    }.getOrDefault(null to null)
+                                } ?: (null to null)
+                                controller.selectHighlightTextInJs(hl.selectedText, bef, aft)
+                            }
                             onHighlightTapState.value(
                                 hl,
-                                frameToRootAnchor(tinyHit.topAnchor),
-                                frameToRootY(tinyHit.bottomY)
+                                frameToRootAnchor(hit.topAnchor),
+                                frameToRootY(hit.bottomY)
                             )
                         } else {
                             onToggleOverlayState.value()

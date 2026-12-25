@@ -2107,8 +2107,9 @@ private fun HomeHeroCarouselSection(
                 ).distinct()
             val imageLoader = SingletonImageLoader.get(heroContext)
             val prefLang = PreferenceManager.cachedPreferredTitleLanguage
-            val logoW = (heroBannerW * 0.72f).roundToInt().coerceIn(320, 1080)
-            val logoH = with(density) { 110.dp.roundToPx() }.coerceIn(120, 360)
+            // Match HeroLogoOrTitle exact bounds (720 x 58.dp) so every swipe hits RAM cache on Frame 0
+            val logoW = 720
+            val logoH = with(density) { 58.dp.roundToPx() }.coerceIn(120, 360)
             targetIndices.forEach { idx ->
                 val slide = activeHeroSlides.getOrNull(idx) ?: return@forEach
                 val localItem = when (slide) {
@@ -2189,6 +2190,11 @@ private fun HomeHeroCarouselSection(
                     )
                 }
                 logoUrl?.let { url ->
+                    val logoKey = if (url == PreferenceManager.cachedLastHeroLogoUrl) {
+                        "hero_logo_0:$url"
+                    } else {
+                        "hero_logo:$url"
+                    }
                     imageLoader.enqueue(
                         buildBoundedArtworkRequest(
                             context = heroContext,
@@ -2197,7 +2203,8 @@ private fun HomeHeroCarouselSection(
                             heightPx = logoH,
                             scale = Scale.FIT,
                             allowHardware = perf.hardwareBitmaps,
-                            crossfade = false
+                            crossfade = false,
+                            memoryCacheKey = logoKey
                         )
                     )
                 }
@@ -2476,6 +2483,7 @@ private fun HomeHeroCarouselSection(
         EmptyHomeHeroCard(onDiscoverClick = actions.onNavigateToDiscover)
     } else {
         val cachedBanner = remember { PreferenceManager.cachedLastHeroBannerUrl }
+        val cachedLogo = remember { PreferenceManager.cachedLastHeroLogoUrl }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2515,6 +2523,33 @@ private fun HomeHeroCarouselSection(
                             )
                         )
                 )
+                if (showHeroTitleLogos && cachedLogo.isNotBlank()) {
+                    val snapLogoH = with(density) { 58.dp.roundToPx() }.coerceIn(120, 360)
+                    val snapLogoRequest = rememberBoundedArtworkRequest(
+                        model = cachedLogo,
+                        widthPx = 720,
+                        heightPx = snapLogoH,
+                        scale = Scale.FIT,
+                        allowHardware = perf.hardwareBitmaps,
+                        crossfade = false,
+                        memoryCacheKey = "hero_logo_0:$cachedLogo"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 146.dp, end = 18.dp, bottom = 58.dp)
+                    ) {
+                        AsyncImage(
+                            model = snapLogoRequest ?: cachedLogo,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomStart,
+                            modifier = Modifier
+                                .fillMaxWidth(0.92f)
+                                .heightIn(max = 58.dp)
+                        )
+                    }
+                }
             }
         }
     }

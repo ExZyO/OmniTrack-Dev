@@ -910,6 +910,7 @@ private fun ColorChannelSlider(label: String, value: Float, onValueChange: (Floa
 fun ReaderNotePopupCard(
     highlight: ReaderHighlightEntity,
     anchorOffset: Offset? = null,
+    anchorBottomY: Float? = null,
     onEdit: () -> Unit,
     onSelectHighlight: (() -> Unit)? = null,
     onDelete: () -> Unit,
@@ -933,16 +934,21 @@ fun ReaderNotePopupCard(
         val caretH = with(density) { 9.dp.toPx() }
         val topSafePx = with(density) { 36.dp.toPx() }
         val bottomSafePx = with(density) { 48.dp.toPx() }
+        val gapPx = with(density) { 6.dp.toPx() }
 
         val anchorX = anchorOffset?.x ?: (screenWidthPx * 0.5f)
         val anchorY = anchorOffset?.y ?: (screenHeightPx * 0.5f)
-        val placeAbove = (anchorY - cardHeightPx - caretH) >= topSafePx
+        val effectiveBottomY = anchorBottomY?.takeIf { it > anchorY + with(density) { 8.dp.toPx() } }
+            ?: (anchorY + with(density) { 40.dp.toPx() })
+        val totalBubbleH = cardHeightPx + caretH
+        val spaceAbove = anchorY - topSafePx - gapPx
+        val spaceBelow = (screenHeightPx - bottomSafePx) - (effectiveBottomY + gapPx)
+        val placeAbove = spaceAbove >= totalBubbleH || (spaceAbove > spaceBelow && spaceBelow < totalBubbleH)
+        val maxY = (screenHeightPx - totalBubbleH - bottomSafePx).coerceAtLeast(topSafePx)
         val yPx = if (placeAbove) {
-            (anchorY - cardHeightPx - caretH - with(density) { 4.dp.toPx() })
-                .coerceIn(topSafePx, (screenHeightPx - cardHeightPx - caretH - bottomSafePx).coerceAtLeast(topSafePx))
+            (anchorY - totalBubbleH - gapPx).coerceIn(topSafePx, maxY)
         } else {
-            (anchorY + with(density) { 26.dp.toPx() })
-                .coerceIn(topSafePx, (screenHeightPx - cardHeightPx - caretH - bottomSafePx).coerceAtLeast(topSafePx))
+            (effectiveBottomY + gapPx).coerceIn(topSafePx, maxY)
         }
         cardBoundsY = yPx..(yPx + cardHeightPx + caretH)
         val caretStartPx = (anchorX - sidePadPx - caretW / 2f)

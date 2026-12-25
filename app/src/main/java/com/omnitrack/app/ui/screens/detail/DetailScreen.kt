@@ -828,9 +828,14 @@ fun DetailScreen(
             }
             if (!sibBanner.isNullOrBlank()) {
                 val bannerData = ArtworkModelResolver.toCoilModel(sibBanner) ?: sibBanner
+                val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(context)
                 loader.enqueue(
                     ImageRequest.Builder(context)
                         .data(bannerData)
+                        .size(bannerW, bannerH)
+                        .scale(coil3.size.Scale.FILL)
+                        .precision(coil3.size.Precision.INEXACT)
+                        .memoryCacheKey("detail_banner:$sibBanner")
                         .crossfade(false)
                         .listener(onSuccess = { _, result ->
                             CoverArtworkCacheKeys.recordSlotKey(sibBanner, result.memoryCacheKey)
@@ -862,6 +867,7 @@ fun DetailScreen(
                         .size(720, 240)
                         .scale(coil3.size.Scale.FIT)
                         .precision(coil3.size.Precision.INEXACT)
+                        .memoryCacheKey("detail_logo:$sibClearart")
                         .crossfade(false)
                         .listener(onSuccess = { _, result ->
                             CoverArtworkCacheKeys.recordSlotKey(sibClearart, result.memoryCacheKey)
@@ -899,17 +905,57 @@ fun DetailScreen(
         }
     }
 
-    // Chimanew optimization: pre-decode active cover & banner immediately (including while Nuvio spinner runs)
-    LaunchedEffect(item?.id, effectiveCover, effectiveBanner) {
+    // Pre-decode active cover, banner & clearart with exact header bounds/keys for Frame-0 RAM hits
+    LaunchedEffect(item?.id, effectiveCover, effectiveBanner, uiState.heroClearLogoUrl) {
         if (item == null) return@LaunchedEffect
         val loader = coil3.SingletonImageLoader.get(context)
         if (!effectiveBanner.isNullOrBlank()) {
             val bannerData = ArtworkModelResolver.toCoilModel(effectiveBanner) ?: effectiveBanner
-            loader.enqueue(ImageRequest.Builder(context).data(bannerData).crossfade(false).build())
+            val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(context)
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(bannerData)
+                    .size(bannerW, bannerH)
+                    .scale(coil3.size.Scale.FILL)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .memoryCacheKey("detail_banner:$effectiveBanner")
+                    .crossfade(false)
+                    .listener(onSuccess = { _, result ->
+                        CoverArtworkCacheKeys.recordSlotKey(effectiveBanner, result.memoryCacheKey)
+                    })
+                    .build()
+            )
         }
         if (effectiveCover.isNotBlank()) {
             val coverData = ArtworkModelResolver.toCoilModel(effectiveCover) ?: LosslessCoverMapper.toLosslessUrl(effectiveCover)
-            loader.enqueue(ImageRequest.Builder(context).data(coverData).crossfade(false).build())
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(coverData)
+                    .size(2048, 2048)
+                    .scale(coil3.size.Scale.FIT)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .crossfade(false)
+                    .listener(onSuccess = { _, result ->
+                        CoverArtworkCacheKeys.recordSlotKey(effectiveCover, result.memoryCacheKey)
+                    })
+                    .build()
+            )
+        }
+        val activeLogo = uiState.heroClearLogoUrl?.takeIf { it.isNotBlank() } ?: item.clearartUrl?.takeIf { it.isNotBlank() }
+        if (!activeLogo.isNullOrBlank()) {
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(activeLogo)
+                    .size(720, 240)
+                    .scale(coil3.size.Scale.FIT)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .memoryCacheKey("detail_logo:$activeLogo")
+                    .crossfade(false)
+                    .listener(onSuccess = { _, result ->
+                        CoverArtworkCacheKeys.recordSlotKey(activeLogo, result.memoryCacheKey)
+                    })
+                    .build()
+            )
         }
     }
 
@@ -3535,6 +3581,10 @@ private fun androidx.compose.foundation.layout.BoxScope.DetailFloatingAndStickyH
                             val headerLogoRequest = remember(effectiveHeaderClearart) {
                                 ImageRequest.Builder(context)
                                     .data(effectiveHeaderClearart)
+                                    .size(720, 240)
+                                    .scale(coil3.size.Scale.FIT)
+                                    .precision(coil3.size.Precision.INEXACT)
+                                    .memoryCacheKey("detail_logo:$effectiveHeaderClearart")
                                     .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveHeaderClearart))
                                     .crossfade(false)
                                     .build()
@@ -5647,6 +5697,7 @@ private fun DetailHeroHeaderSection(
                                 .size(720, 240)
                                 .scale(coil3.size.Scale.FIT)
                                 .precision(coil3.size.Precision.INEXACT)
+                                .memoryCacheKey("detail_logo:$effectiveClearartUrl")
                                 .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                 .crossfade(false)
                                 .build()
@@ -5780,8 +5831,13 @@ private fun DetailHeroHeaderSection(
             kotlin.math.abs(item.bannerZoom - 1f) > 0.01f
         val focusState = rememberBackdropFocusState(cacheKey = backdropTargetUrl, enabled = !hasManualFraming)
         val bannerRequest = remember(backdropTargetUrl, heroContext) {
+            val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(heroContext)
             ImageRequest.Builder(heroContext)
                 .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
+                .size(bannerW, bannerH)
+                .scale(coil3.size.Scale.FILL)
+                .precision(coil3.size.Precision.INEXACT)
+                .memoryCacheKey("detail_banner:$backdropTargetUrl")
                 .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                 .crossfade(false)
                 .build()
@@ -6462,8 +6518,13 @@ private fun DetailClassicHeaderSection(
         ) {
             val classicContext = LocalContext.current
             val bannerRequest = remember(backdropTargetUrl, classicContext) {
+                val (bannerW, bannerH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(classicContext)
                 ImageRequest.Builder(classicContext)
                     .data(ArtworkModelResolver.toCoilModel(backdropTargetUrl) ?: backdropTargetUrl)
+                    .size(bannerW, bannerH)
+                    .scale(coil3.size.Scale.FILL)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .memoryCacheKey("detail_banner:$backdropTargetUrl")
                     .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(backdropTargetUrl))
                     .crossfade(false)
                     .build()
@@ -6746,6 +6807,7 @@ private fun DetailClassicHeaderSection(
                                     .size(720, 240)
                                     .scale(coil3.size.Scale.FIT)
                                     .precision(coil3.size.Precision.INEXACT)
+                                    .memoryCacheKey("detail_logo:$effectiveClearartUrl")
                                     .placeholderMemoryCacheKey(CoverArtworkCacheKeys.getSlotKey(effectiveClearartUrl))
                                     .crossfade(false)
                                     .build()

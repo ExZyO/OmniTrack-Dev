@@ -211,13 +211,11 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(limitMb.toLong() * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
+            .crossfade(false)
             .allowHardware(true)
             .maxBitmapSize(Size(2048, 2048))
-            // Bounded so cover bursts during fast scroll don't flood IO/CPU or
-            // spike graphics memory; decoders are the expensive stage.
-            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(6))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
             .build()
     }
 }

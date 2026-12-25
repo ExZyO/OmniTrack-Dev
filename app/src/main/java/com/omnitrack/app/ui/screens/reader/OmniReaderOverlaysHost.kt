@@ -71,6 +71,7 @@ fun OmniReaderOverlaysHost(
     editingNoteHighlight: ReaderHighlightEntity?,
     onEditingNoteHighlightChange: (ReaderHighlightEntity?) -> Unit,
     activeNotePopup: Pair<ReaderHighlightEntity, Offset?>?,
+    activeNoteAnchorBottomY: Float? = null,
     onActiveNotePopupChange: (Pair<ReaderHighlightEntity, Offset?>?) -> Unit,
     onSelectNoteHighlight: (ReaderHighlightEntity, Offset?) -> Unit = { _, _ -> },
     activeFootnotePopup: FootnotePopupState?,
@@ -341,6 +342,7 @@ fun OmniReaderOverlaysHost(
         ReaderNotePopupCard(
             highlight = noteHl,
             anchorOffset = noteAnchor,
+            anchorBottomY = activeNoteAnchorBottomY,
             onEdit = {
                 onActiveNotePopupChange(null)
                 onEditingNoteHighlightChange(noteHl)

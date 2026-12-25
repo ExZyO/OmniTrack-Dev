@@ -54,9 +54,7 @@ fun HeroLogoOrTitle(
     val holdBlankSlot = showLogoArt && activeLogoUrl == null && isResolvingLogo && !waitTimedOut
 
     Box(
-        modifier = modifier.animateContentSize(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-        ),
+        modifier = modifier,
         contentAlignment = alignment
     ) {
         when {
@@ -67,7 +65,9 @@ fun HeroLogoOrTitle(
                 val logoH = with(density) { maxLogoHeight.roundToPx() }.coerceIn(120, 360)
                 val cachedLogoKey = if (activeLogoUrl == com.omnitrack.app.data.preferences.PreferenceManager.cachedLastHeroLogoUrl) {
                     "hero_logo_0:$activeLogoUrl"
-                } else null
+                } else {
+                    "hero_logo:$activeLogoUrl"
+                }
                 val slotPlaceholder = remember(activeLogoUrl) {
                     CoverArtworkCacheKeys.getSlotKey(activeLogoUrl)
                 }

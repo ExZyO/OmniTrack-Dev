@@ -213,8 +213,7 @@ fun rememberFullResCoverRequest(
             .precision(Precision.INEXACT)
             .placeholderMemoryCacheKey(placeholderKey)
             .allowHardware(hardware)
-            // Swap immediately on top of slot placeholder (no fade-through-black dip)
-            .crossfade(placeholderKey == null)
+            .crossfade(false)
             .build()
     }
 }

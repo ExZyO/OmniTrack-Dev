@@ -157,7 +157,12 @@ fun SettingsView(
     }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
+    BackHandler(enabled = searchQuery.isNotEmpty()) {
+        searchQuery = ""
+        focusManager.clearFocus(force = true)
+    }
     LaunchedEffect(searchFocusTrigger) {
         if (searchFocusTrigger > 0) {
             kotlinx.coroutines.delay(60L)
