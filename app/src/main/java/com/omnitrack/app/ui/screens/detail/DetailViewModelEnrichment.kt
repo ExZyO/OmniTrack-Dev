@@ -347,27 +347,9 @@ internal suspend fun DetailViewModel.resolveUpgradedTmdbBanner(
     val currentBanner = item.bannerUrl?.takeIf { it.isNotBlank() }
         ?: return candidate
 
-    // Keep an already-persisted TMDB backdrop stable so swiping onto an entry
-    // never flashes and swaps the banner 300ms after landing.
-    if (currentBanner.contains("image.tmdb.org", ignoreCase = true)) {
-        return currentBanner
-    }
-
-    val currentSourceName = when {
-        currentBanner.contains("anilist.co", ignoreCase = true) -> "AniList GraphQL"
-        currentBanner.contains("bgm.tv", ignoreCase = true) || currentBanner.contains("bangumi", ignoreCase = true) -> "Bangumi"
-        currentBanner.contains("kitsu", ignoreCase = true) -> "Kitsu"
-        currentBanner.contains("mangadex", ignoreCase = true) -> "MangaDex API"
-        currentBanner.contains("tvmaze", ignoreCase = true) -> "TVMaze"
-        currentBanner.contains("thetvdb", ignoreCase = true) -> "TheTVDB"
-        else -> null
-    } ?: return item.bannerUrl
-
-    val priority = runCatching { prefs?.getBannerArtSourcePriority(item.mediaType)?.firstOrNull() }.getOrNull()
-        ?: PreferenceManager.getDefaultBannerSourcesFor(item.mediaType)
-    val tmdbRank = priority.indexOf("TMDb")
-    val currentRank = priority.indexOf(currentSourceName)
-    return if (tmdbRank in 0 until currentRank) candidate else item.bannerUrl
+    // Once an entry already has a persisted authentic banner URL (TMDB, AniList, Kitsu, etc.),
+    // keep it stable instead of swapping it to a different image ~1 second after opening.
+    return currentBanner
 }
 
 internal fun DetailViewModel.inferArtSourceFromUrl(url: String?, fallbackSource: String? = null): String? {

@@ -49,6 +49,11 @@ object ArtworkModelResolver {
         }
         if (filePath.isBlank()) return false
         localPathUsableCache[filePath]?.let { return it }
+        // Never block the Android UI thread with synchronous stat() syscalls during composition.
+        val isMainThread = runCatching {
+            android.os.Looper.getMainLooper()?.thread === Thread.currentThread()
+        }.getOrDefault(false)
+        if (isMainThread) return true
         val file = File(filePath)
         val usable = file.exists() && file.isFile && file.length() > 0L
         localPathUsableCache[filePath] = usable

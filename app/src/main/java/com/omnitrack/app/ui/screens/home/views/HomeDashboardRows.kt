@@ -98,7 +98,10 @@ internal fun LazyListScope.homeDashboardPrimaryRow(
                                     coverScale = coverScale,
                                     posterWidthDp = posterWidthDp,
                                     showQuickPlus = heroSettings.showQuickPlusOnContinue,
-                                    onClick = { actions.onItemClick(item.id) },
+                                    onClick = {
+                                        com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(continueItems.map { it.id })
+                                        actions.onItemClick(item.id)
+                                    },
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onShowActionSheet(item)
@@ -119,6 +122,10 @@ internal fun LazyListScope.homeDashboardPrimaryRow(
                     val activeHeroSettings = heroSettingsState.value
                     val openRelease: (CalendarReleaseItem) -> Unit = { release ->
                         if (release.localMediaId != null) {
+                            val upNextIds = activeUpNext.mapNotNull { it.localMediaId }.distinct()
+                            if (upNextIds.size > 1 && release.localMediaId in upNextIds) {
+                                com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(upNextIds)
+                            }
                             actions.onItemClick(release.localMediaId)
                         } else {
                             val safeSource = when (release.mediaType) {

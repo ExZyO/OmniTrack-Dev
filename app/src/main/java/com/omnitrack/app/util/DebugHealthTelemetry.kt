@@ -168,7 +168,12 @@ object DebugHealthTelemetry {
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         totalHttpRequests.incrementAndGet()
-        val key = "${method.uppercase(Locale.US)} $sanitizedUrl"
+        val upperMethod = method.uppercase(Locale.US)
+        // GraphQL POST endpoints multiplex distinct queries/mutations onto one URL; skip URL-only dup warnings.
+        if (upperMethod == "POST" && sanitizedUrl.lowercase(Locale.US).contains("graphql")) {
+            return false
+        }
+        val key = "$upperMethod $sanitizedUrl"
         var deltaMs = -1L
         val isDuplicate: Boolean
         synchronized(urlLock) {

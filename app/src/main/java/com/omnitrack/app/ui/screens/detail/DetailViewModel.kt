@@ -4004,7 +4004,29 @@ class DetailViewModel(
             val nextRole = if (item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
-                repository.updateMedia(latest.copy(customCoverPath = null, artworkRole = nextRole))
+                // For local EPUB entries, re-extract the embedded book cover when resetting to default
+                val restoredEpubCover = if (context != null) {
+                    val epubUri = latest.localEpubUri?.takeIf { it.isNotBlank() }
+                        ?: runCatching {
+                            repository.getLocalEpubsForMediaOnce(latest.id).firstOrNull()?.uri
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                    if (epubUri != null) {
+                        runCatching {
+                            com.omnitrack.app.data.reader.NativeEpubParser.extractCoverOnlyFast(context, epubUri)
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                    } else null
+                } else null
+                if (restoredEpubCover != null) {
+                    com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(restoredEpubCover)
+                }
+                val updated = latest.copy(
+                    coverUrl = restoredEpubCover ?: latest.coverUrl,
+                    customCoverPath = null,
+                    artworkRole = nextRole
+                )
+                repository.updateMedia(updated)
+                latestRoomItemCache[updated.id] = updated
+                recentRoomItems.put(updated.id, updated)
             }
             updatePreviewEntity { it.copy(customCoverPath = null, artworkRole = nextRole) }
         }

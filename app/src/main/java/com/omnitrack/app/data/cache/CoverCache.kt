@@ -76,6 +76,7 @@ class CoverCache(private val context: Context) {
         if (thumbnailUrl.isNullOrBlank()) return false
         val key = hashKey(thumbnailUrl)
         if (indexInitialized) return key in knownCoverHashes
+        if (android.os.Looper.getMainLooper().thread === Thread.currentThread()) return false
         val file = File(cacheDir, key)
         val exists = file.exists() && file.length() > 0
         if (exists) knownCoverHashes.add(key)
@@ -85,7 +86,11 @@ class CoverCache(private val context: Context) {
     fun getCachedCoverFileFast(thumbnailUrl: String?): File? {
         if (thumbnailUrl.isNullOrBlank()) return null
         val key = hashKey(thumbnailUrl)
-        if (indexInitialized && key !in knownCoverHashes) return null
+        if (indexInitialized) {
+            // Pure O(1) RAM lookup — zero disk stat() syscalls on the UI thread.
+            return if (key in knownCoverHashes) File(cacheDir, key) else null
+        }
+        if (android.os.Looper.getMainLooper().thread === Thread.currentThread()) return null
         val file = File(cacheDir, key)
         return if (file.exists() && file.length() > 0) {
             knownCoverHashes.add(key)

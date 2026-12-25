@@ -1,8 +1,10 @@
 package com.omnitrack.app.ui.screens.detail
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,12 +18,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +35,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +54,7 @@ import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AccentJade
 import com.omnitrack.app.ui.theme.TextPrimary
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UnboxedStatsRow(
     item: com.omnitrack.app.data.db.entity.MediaItemEntity,
@@ -55,9 +65,26 @@ internal fun UnboxedStatsRow(
     modifier: Modifier = Modifier
 ) {
     val statsCtx = LocalContext.current
-    val unboundTrackerMap by remember(statsCtx) {
-        (statsCtx.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager.unboundTrackerKeys
+    val haptic = LocalHapticFeedback.current
+    val statsScope = rememberCoroutineScope()
+    val prefManager = remember(statsCtx) {
+        (statsCtx.applicationContext as com.omnitrack.app.OmniTrackApplication).preferenceManager
+    }
+    val unboundTrackerMap by remember(prefManager) {
+        prefManager.unboundTrackerKeys
     }.collectAsState(initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedUnboundTrackerKeys)
+    val perEntryProgressUnits by remember(prefManager) {
+        prefManager.perEntryProgressUnits
+    }.collectAsState(initial = emptyMap())
+    val entryProgressUnit = remember(item.id, perEntryProgressUnits) {
+        item.id.takeIf { it > 0L }?.let { perEntryProgressUnits[it] }
+    }
+    var showProgressUnitMenu by remember { mutableStateOf(false) }
+    val supportsUnitPicker = item.id > 0L && (
+        item.mediaType == MediaType.BOOK ||
+            item.mediaType == MediaType.NOVEL ||
+            item.mediaType == MediaType.MANGA
+        )
     val boundCount = remember(item, unboundTrackerMap) {
         val suppressed = if (item.id > 0L) unboundTrackerMap[item.id].orEmpty() else emptySet()
         com.omnitrack.app.domain.rules.OmniTrackDisplayRules.countBoundTrackers(
@@ -80,48 +107,96 @@ internal fun UnboxedStatsRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Section 1: Option A - Clean Minimalist Counter (Zero pencil icon, Zero +1 badge)
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onEditProgress() }
-                .padding(vertical = 4.dp, horizontal = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            val progressNumber = when {
-                item.mediaType == MediaType.GAME || item.mediaType == MediaType.VISUAL_NOVEL ->
-                    String.format("%.1f hrs", item.playtimeHours)
-                item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.AUDIO_MINUTES ->
-                    formatBookDuration(item.bookAudioMinutes ?: 0) ?: "0m"
-                item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.PERCENT -> {
-                    val tot = item.totalProgress?.takeIf { it > 0.0 }
-                    val pct = if (tot != null) ((item.currentProgress / tot) * 100.0).toInt().coerceIn(0, 100) else item.currentProgress.toInt().coerceIn(0, 100)
-                    "$pct%"
+        // Section 1: Option A - Clean Minimalist Counter (Long-press to switch Pages / Chapters / Volumes)
+        Box {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = onEditProgress,
+                        onLongClick = if (supportsUnitPicker) {
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showProgressUnitMenu = true
+                            }
+                        } else null
+                    )
+                    .padding(vertical = 4.dp, horizontal = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val progressNumber = when {
+                    item.mediaType == MediaType.GAME || item.mediaType == MediaType.VISUAL_NOVEL ->
+                        String.format("%.1f hrs", item.playtimeHours)
+                    item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.AUDIO_MINUTES ->
+                        formatBookDuration(item.bookAudioMinutes ?: 0) ?: "0m"
+                    item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.PERCENT -> {
+                        val tot = item.totalProgress?.takeIf { it > 0.0 }
+                        val pct = if (tot != null) ((item.currentProgress / tot) * 100.0).toInt().coerceIn(0, 100) else item.currentProgress.toInt().coerceIn(0, 100)
+                        "$pct%"
+                    }
+                    else -> "${item.currentProgress.toInt()}${item.totalProgress?.let { " / ${it.toInt()}" } ?: ""}"
                 }
-                else -> "${item.currentProgress.toInt()}${item.totalProgress?.let { " / ${it.toInt()}" } ?: ""}"
+                Text(
+                    text = progressNumber,
+                    color = TextPrimary,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.2).sp
+                )
+                val statsUnitLabel = when {
+                    item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.AUDIO_MINUTES -> "AUDIOBOOK"
+                    item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.PERCENT -> "READ"
+                    !entryProgressUnit.isNullOrBlank() -> entryProgressUnit.uppercase()
+                    item.mediaType == MediaType.NOVEL && com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                        item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title
+                    ) == "LIGHT_NOVEL" -> "VOLUMES"
+                    else -> item.mediaType.unitLabel.uppercase()
+                }
+                Text(
+                    text = statsUnitLabel,
+                    color = AccentArctic,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
             }
-            Text(
-                text = progressNumber,
-                color = TextPrimary,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.2).sp
-            )
-            val statsUnitLabel = when {
-                item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.AUDIO_MINUTES -> "AUDIOBOOK"
-                item.mediaType == MediaType.BOOK && BookTrackingMode.fromName(item.bookTrackingMode) == BookTrackingMode.PERCENT -> "READ"
-                item.mediaType == MediaType.NOVEL && com.omnitrack.app.ui.screens.home.inferNovelSubtype(
-                    item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title
-                ) == "LIGHT_NOVEL" -> "VOLUMES"
-                else -> item.mediaType.unitLabel.uppercase()
+            if (supportsUnitPicker) {
+                val unitOptions = if (item.mediaType == MediaType.BOOK) {
+                    listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
+                } else {
+                    listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
+                }
+                val activeUnit = entryProgressUnit?.uppercase() ?: when {
+                    item.mediaType == MediaType.BOOK -> "PAGES"
+                    item.mediaType == MediaType.NOVEL && com.omnitrack.app.ui.screens.home.inferNovelSubtype(
+                        item.platform, item.originCountry, item.anilistId, item.malId, item.totalProgress, item.title
+                    ) == "LIGHT_NOVEL" -> "VOLUMES"
+                    else -> "CHAPTERS"
+                }
+                DropdownMenu(
+                    expanded = showProgressUnitMenu,
+                    onDismissRequest = { showProgressUnitMenu = false },
+                    containerColor = Color(0xFF1A1A1E)
+                ) {
+                    unitOptions.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    color = if (activeUnit == key) AccentGold else Color.White,
+                                    fontWeight = if (activeUnit == key) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            onClick = {
+                                showProgressUnitMenu = false
+                                statsScope.launch {
+                                    prefManager.setEntryProgressUnit(item.id, key)
+                                }
+                            }
+                        )
+                    }
+                }
             }
-            Text(
-                text = statsUnitLabel,
-                color = AccentArctic,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
         }
 
         // Vertical hairline

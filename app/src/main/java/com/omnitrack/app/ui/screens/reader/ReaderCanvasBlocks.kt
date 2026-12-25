@@ -266,9 +266,12 @@ fun ReaderChapterBlockItem(
                         if (isJumpFlashTarget) Modifier
                             .background(SEARCH_MATCH_GOLD.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
                             .drawBehind {
-                                drawRect(color = Color(0xFFF3C64F), topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+                                drawRect(
+                                    color = Color(0xFFF3C64F),
+                                    topLeft = Offset(-6.dp.toPx(), 0f),
+                                    size = Size(3.dp.toPx(), size.height)
+                                )
                             }
-                            .padding(start = 8.dp)
                         else Modifier
                     )
                     .padding(top = headingTopPad.dp, bottom = headingBottomPad.dp)
@@ -561,9 +564,12 @@ fun ReaderChapterBlockItem(
                     if (isJumpFlashTarget) Modifier
                         .background(SEARCH_MATCH_GOLD.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
                         .drawBehind {
-                            drawRect(color = Color(0xFFF3C64F), topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+                            drawRect(
+                                color = Color(0xFFF3C64F),
+                                topLeft = Offset(-6.dp.toPx(), 0f),
+                                size = Size(3.dp.toPx(), size.height)
+                            )
                         }
-                        .padding(start = 8.dp)
                     else Modifier
                 )
                 .then(

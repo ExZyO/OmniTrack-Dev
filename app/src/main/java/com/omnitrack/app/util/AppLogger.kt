@@ -45,6 +45,9 @@ object AppLogger {
     private var logFile: File? = null
     private var crashFile: File? = null
     private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val diskWriteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "OmniTrack-LogWriter").apply { isDaemon = true }
+    }
 
     private val _isLoggingEnabled = MutableStateFlow(false)
     val isLoggingEnabled: StateFlow<Boolean> = _isLoggingEnabled.asStateFlow()
@@ -181,11 +184,23 @@ object AppLogger {
 
         if (!loggingEnabled && tag != "FATAL_CRASH") return
 
-        // Append to persistent disk log file only when user enabled disk logging
-        try {
-            logFile?.appendText(entry.toFormattedString() + "\n")
-        } catch (_: Exception) {
-            // Ignore file write errors
+        // Append to persistent disk log file off the UI thread so StrictMode / Frame rendering never stalls
+        val targetFile = logFile ?: return
+        val formattedLine = entry.toFormattedString() + "\n"
+        if (tag == "FATAL_CRASH") {
+            try {
+                targetFile.appendText(formattedLine)
+            } catch (_: Exception) {}
+        } else {
+            runCatching {
+                diskWriteExecutor.execute {
+                    try {
+                        targetFile.appendText(formattedLine)
+                    } catch (_: Exception) {
+                        // Ignore file write errors
+                    }
+                }
+            }
         }
     }
 
@@ -204,10 +219,16 @@ object AppLogger {
         if (BuildConfig.DEBUG) {
             DebugHealthTelemetry.reset()
         }
-        try {
-            logFile?.writeText("")
-            crashFile?.writeText("")
-        } catch (_: Exception) {}
+        val lf = logFile
+        val cf = crashFile
+        runCatching {
+            diskWriteExecutor.execute {
+                try {
+                    lf?.writeText("")
+                    cf?.writeText("")
+                } catch (_: Exception) {}
+            }
+        }
         if (_isLoggingEnabled.value) {
             i("AppLogger", "Logs cleared by user.")
         }

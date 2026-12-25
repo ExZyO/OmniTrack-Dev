@@ -109,10 +109,12 @@ internal class OmniReaderReadiumState(
                     if (locProg != null && effectiveProg != null && abs(effectiveProg - locProg) > ReadiumParityLogic.BOOKMARK_MATCH_TOLERANCE) null else locatorJson
                 )
             } else {
-                // Cross-mode parity: match bookmarks saved in Normal reader (chapterIndex + blockIndex).
+                // Cross-mode parity: match bookmarks saved in Normal reader tightly at the exact block.
+                // For start-of-chapter bookmarks (block 0), hide the corner ribbon as soon as the user scrolls past the top.
                 bm.chapterIndex == chapterIndex &&
                     estimatedBlock >= 0 &&
-                    abs(bm.blockIndex - estimatedBlock) <= 1
+                    bm.blockIndex == estimatedBlock &&
+                    (bm.blockIndex > 0 || (effectiveProg != null && effectiveProg <= 0.008))
             }
         }
     }

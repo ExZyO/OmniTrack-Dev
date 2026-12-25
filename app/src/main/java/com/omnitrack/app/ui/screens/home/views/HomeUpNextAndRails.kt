@@ -440,7 +440,10 @@ internal fun MediaSummaryRail(
                     subtitle = sub,
                     rating = summaryUserRating ?: summaryTrackerRating,
                     isUserRated = summaryUserRating != null,
-                    onClick = { onItemClick(summary.id) },
+                    onClick = {
+                        com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(items.map { it.id })
+                        onItemClick(summary.id)
+                    },
                     cardWidth = cardWidth,
                     cardHeight = cardHeight,
                     isFanfic = summary.mediaType == MediaType.FANFICTION,

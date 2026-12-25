@@ -269,11 +269,16 @@ internal fun HomeHeroCarouselSection(
 
         LaunchedEffect(currentActualIndex, activeHeroSlides, showHeroTitleLogos) {
             if (!showHeroTitleLogos || activeHeroSlides.isEmpty()) return@LaunchedEffect
+            val count = activeHeroSlides.size
             val indices = buildList {
                 add(currentActualIndex)
-                if (activeHeroSlides.size > 1) add((currentActualIndex + 1) % activeHeroSlides.size)
-                if (activeHeroSlides.size > 2) add((currentActualIndex + 2) % activeHeroSlides.size)
-            }
+                if (count > 1) {
+                    add((currentActualIndex + 1) % count)
+                    add((currentActualIndex - 1 + count) % count)
+                }
+                if (count > 2) add((currentActualIndex + 2) % count)
+                if (count > 3) add((currentActualIndex + 3) % count)
+            }.distinct()
             val lookupPairs = indices.mapNotNull { idx ->
                 activeHeroSlides.getOrNull(idx)?.toLogoLookupPair()
             }
@@ -402,11 +407,16 @@ internal fun HomeHeroCarouselSection(
 
         LaunchedEffect(currentActualIndex, activeHeroSlides, activeHeroSettings.showRatings) {
             if (!activeHeroSettings.showRatings || activeHeroSlides.isEmpty()) return@LaunchedEffect
-            val targetIndices = if (activeHeroSlides.size > 1) {
-                listOf(currentActualIndex, (currentActualIndex + 1) % activeHeroSlides.size)
-            } else {
-                listOf(currentActualIndex)
-            }
+            val count = activeHeroSlides.size
+            val targetIndices = buildList {
+                add(currentActualIndex)
+                if (count > 1) {
+                    add((currentActualIndex + 1) % count)
+                    add((currentActualIndex - 1 + count) % count)
+                }
+                if (count > 2) add((currentActualIndex + 2) % count)
+                if (count > 3) add((currentActualIndex + 3) % count)
+            }.distinct()
             targetIndices.forEach { targetIdx ->
                 when (val targetSlide = activeHeroSlides.getOrNull(targetIdx)) {
                     is HomeHeroSlide.LocalSlide -> actions.onPrefetchLocalHeroRatings(targetSlide.item)
@@ -509,6 +519,12 @@ internal fun HomeHeroCarouselSection(
                             return@clickable
                         }
                         if (activeLibMatch != null) {
+                            val heroLibraryIds = activeHeroSlides.mapNotNull { s ->
+                                (s as? HomeHeroSlide.LocalSlide)?.item?.id
+                            }.distinct()
+                            if (heroLibraryIds.size > 1 && activeLibMatch.id in heroLibraryIds) {
+                                com.omnitrack.app.ui.screens.detail.ActiveSiblingHolder.setSiblings(heroLibraryIds)
+                            }
                             actions.onItemClick(activeLibMatch.id)
                         } else if (activeSlide is HomeHeroSlide.TrendingSlide) {
                             actions.onPreviewSearchItem(activeSlide.item)

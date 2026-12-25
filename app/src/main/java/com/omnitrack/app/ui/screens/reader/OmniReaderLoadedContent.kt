@@ -589,6 +589,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
                      else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
                         .toDouble() / chapterText.length
                 controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            } else if (resolvedBlockIdx == 0 && resolvedCharIdx <= 0) {
+                // Start-of-chapter bookmark: land cleanly at progression 0.0 showing the chapter title
+                controller.goChapter(resolvedCh)
             } else if (resolvedCharIdx >= 0 && chapterText.isNotEmpty()) {
                 val safeStart = resolvedCharIdx.coerceIn(0, chapterText.lastIndex)
                 val sliceLen = probe.length.coerceIn(4, 140).coerceAtMost(chapterText.length - safeStart)
@@ -785,6 +788,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 onNavigateToChapter(target, 0, 0, toBottom)
             },
             gesturesBlocked = { activeSelection != null || ttsState.isActive },
+            hasActiveHighlightToolbar = activeSelection != null,
             currentChapterPlainText = currentChapterPlainText,
             activeSearchQuery = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }?.query,
             activeSearchOccurrence = activeJumpSession?.takeIf { it.mode == ReaderJumpMode.SEARCH }
@@ -816,6 +820,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             },
             onCommitTtsScrub = {
+                readiumController.lastTtsScrubCommitMs = System.currentTimeMillis()
                 onIsTtsFingerScrubbingChange(false)
                 ttsController.commitScrollScrub()
             },

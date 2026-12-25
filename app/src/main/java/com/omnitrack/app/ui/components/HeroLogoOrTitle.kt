@@ -51,7 +51,6 @@ fun HeroLogoOrTitle(
     }
 
     val showLogo = activeLogoUrl != null && !logoFailed
-    val holdBlankSlot = showLogoArt && activeLogoUrl == null && isResolvingLogo && !waitTimedOut
 
     Box(
         modifier = modifier,
@@ -93,13 +92,6 @@ fun HeroLogoOrTitle(
                     modifier = Modifier
                         .fillMaxWidth(maxLogoWidthFraction)
                         .heightIn(max = maxLogoHeight)
-                )
-            }
-            holdBlankSlot -> {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth(maxLogoWidthFraction)
-                        .height((maxLogoHeight.value * 0.56f).dp)
                 )
             }
             else -> {

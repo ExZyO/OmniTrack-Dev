@@ -615,7 +615,7 @@ fun ArtworkPickerBottomSheet(
                                 ) {
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp), tint = TextSecondary)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Reset Auto", fontSize = 12.sp, color = TextSecondary)
+                                    Text("Reset Default", fontSize = 12.sp, color = TextSecondary)
                                 }
 
                                 OutlinedButton(

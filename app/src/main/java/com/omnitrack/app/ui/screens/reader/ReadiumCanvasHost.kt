@@ -182,6 +182,7 @@ class ReadiumReaderController {
     @Volatile var selectionActive: Boolean = false
         internal set
     @Volatile var lastProgrammaticScrollMs: Long = 0L
+    @Volatile var lastTtsScrubCommitMs: Long = 0L
         internal set
 
     /** True once a navigator is attached and its first locator has emitted. */
@@ -373,8 +374,57 @@ class ReadiumReaderController {
             }.getOrNull() ?: return@dispatch
             val locator = runCatching { Locator.fromJSON(json) }.getOrNull()
                 ?: return@dispatch
+            val targetHrefNorm = normalizeHrefPath(link.href.toString())
+            val sameChapter = targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()
             prepareChapterSwitch(link.href.toString(), bottom = null)
             nav.go(locator, animated = false)
+            if (highlight.isNotBlank() && progression > 0.005) {
+                val qTarget = JSONObject.quote(highlight.trim().take(120))
+                val qBefore = JSONObject.quote(before.trim().takeLast(24))
+                val qAfter = JSONObject.quote(after.trim().take(24))
+                nav.lifecycleScope.launch {
+                    if (!sameChapter) {
+                        val deadline = System.currentTimeMillis() + 2600L
+                        while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
+                            delay(45L)
+                        }
+                    }
+                    val waits = longArrayOf(80L, 180L, 320L)
+                    for (w in waits) {
+                        delay(w)
+                        lastProgrammaticScrollMs = System.currentTimeMillis()
+                        val res = evaluateJs(
+                            "(function(){try{" +
+                            "var target=$qTarget,bef=$qBefore,aft=$qAfter;" +
+                            "if(!target)return 'none';" +
+                            "var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
+                            "var nodes=[],acc='',n;" +
+                            "while((n=walker.nextNode())){var v=n.nodeValue||'';nodes.push({n:n,s:acc.length,e:acc.length+v.length});acc+=v;}" +
+                            "if(!acc)return 'none';" +
+                            "var idx=-1,pos=0,best=-1;" +
+                            "while((pos=acc.indexOf(target,pos))!==-1){" +
+                            "var sc=0;" +
+                            "if(bef&&acc.slice(Math.max(0,pos-bef.length-16),pos).indexOf(bef.slice(-10))!==-1)sc+=2;" +
+                            "if(aft&&acc.slice(pos+target.length,pos+target.length+aft.length+16).indexOf(aft.slice(0,10))!==-1)sc+=2;" +
+                            "if(sc>best){best=sc;idx=pos;}if(sc>=4)break;pos+=1;}" +
+                            "if(idx<0)return 'miss';" +
+                            "var endIdx=idx+target.length,sn=null,so=0,en=null,eo=0;" +
+                            "for(var i=0;i<nodes.length;i++){var it=nodes[i];" +
+                            "if(!sn&&idx>=it.s&&idx<=it.e){sn=it.n;so=idx-it.s;}" +
+                            "if(endIdx>=it.s&&endIdx<=it.e){en=it.n;eo=endIdx-it.s;break;}}" +
+                            "if(!sn||!en)return 'miss';" +
+                            "var rng=document.createRange();rng.setStart(sn,so);rng.setEnd(en,eo);" +
+                            "var rects=rng.getClientRects();" +
+                            "var r=(rects&&rects.length>0)?rects[0]:rng.getBoundingClientRect();" +
+                            "if(!r||r.height<=0)return 'miss';" +
+                            "var delta=r.top-36;" +
+                            "if(Math.abs(delta)>8){window.scrollBy(0,delta);}" +
+                            "return 'ok';}catch(e){return 'err';}})()"
+                        ).orEmpty()
+                        if (res.contains("ok")) break
+                    }
+                }
+            }
         }
     }
 
@@ -775,10 +825,12 @@ class ReadiumReaderController {
      * so the spoken line stays completely visible on screen.
      */
     suspend fun ensureTtsDecorationVisible(fallbackProgression: Double = -1.0) {
+        val inPostScrubGuard = (System.currentTimeMillis() - lastTtsScrubCommitMs) < 1_100L
+        val topGuardPx = if (inPostScrubGuard) 12 else 52
+        val botGuardPx = if (inPostScrubGuard) 24 else 150
         val retryDelays = longArrayOf(0L, 65L, 140L, 260L, 420L)
         for (waitMs in retryDelays) {
             if (waitMs > 0L) delay(waitMs)
-            lastProgrammaticScrollMs = System.currentTimeMillis()
             val status = evaluateJs(
                 "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-dec-id=\"tts-sentence\"]');" +
                 "if(!els||els.length===0)return 'miss';" +
@@ -787,13 +839,20 @@ class ReadiumReaderController {
                 "if(r.width<=0||r.height<=0)continue;if(r.top<top)top=r.top;if(r.bottom>bot)bot=r.bottom;}" +
                 "if(top>bot)return 'miss';" +
                 "var vh=window.innerHeight||800;" +
-                "if(top<48||bot>vh-145){" +
-                "var delta=(top-vh*0.24);window.scrollBy({top:delta,behavior:'smooth'});return 'scrolled';}" +
+                "if(top<$topGuardPx){" +
+                "var dUp=top-Math.round(vh*0.20);window.scrollBy({top:dUp,behavior:'smooth'});return 'scrolled';}" +
+                "if(bot>vh-$botGuardPx){" +
+                "var dDown=(bot-(vh-165));if(top-dDown<56)dDown=top-64;" +
+                "window.scrollBy({top:dDown,behavior:'smooth'});return 'scrolled';}" +
                 "return 'visible';})()"
             ).orEmpty()
-            if (status.contains("scrolled") || status.contains("visible")) return
+            if (status.contains("scrolled")) {
+                lastProgrammaticScrollMs = System.currentTimeMillis()
+                return
+            }
+            if (status.contains("visible")) return
         }
-        if (fallbackProgression in 0.0..1.0) {
+        if (!inPostScrubGuard && fallbackProgression in 0.0..1.0) {
             lastProgrammaticScrollMs = System.currentTimeMillis()
             evaluateJs(
                 "(function(){var el=document.scrollingElement||document.documentElement;" +
@@ -1091,6 +1150,7 @@ fun ReadiumCanvasHost(
     onPinchHud: (Int?) -> Unit = {},
     onChapterGesture: (targetIndex: Int, toBottom: Boolean) -> Unit = { _, _ -> },
     gesturesBlocked: () -> Boolean = { false },
+    hasActiveHighlightToolbar: Boolean = false,
     currentChapterPlainText: String = "",
     activeSearchQuery: String? = null,
     activeSearchOccurrence: Int = -1,
@@ -1299,8 +1359,8 @@ fun ReadiumCanvasHost(
             illustrationJumpMask = busy
         }
     }
-    LaunchedEffect(controller.selectionActive) {
-        if (!controller.selectionActive) {
+    LaunchedEffect(controller.selectionActive, hasActiveHighlightToolbar) {
+        if (!controller.selectionActive && !hasActiveHighlightToolbar) {
             tappedHighlightHandles = null
         }
     }
@@ -1374,13 +1434,8 @@ fun ReadiumCanvasHost(
                         }
                         if (hl != null) {
                             if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
-                                val (bef, aft) = hl.locatorJson?.let { j ->
-                                    runCatching {
-                                        val t = JSONObject(j).optJSONObject("text")
-                                        t?.optString("before") to t?.optString("after")
-                                    }.getOrDefault(null to null)
-                                } ?: (null to null)
-                                controller.selectHighlightTextInJs(hl.selectedText, bef, aft)
+                                // Keep custom visual handles without activating Chromium's DOM selection
+                                // (which steals vertical touch gestures and blocks page scrolling).
                                 tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
                                     hit.startTip to hit.endTip
                                 } else null
@@ -1669,13 +1724,6 @@ fun ReadiumCanvasHost(
                                     val anchorTop = frameToRootAnchor(hit.topAnchor ?: fallbackBounds?.first)
                                     val anchorBot = frameToRootY(hit.bottomY ?: fallbackBounds?.second)
                                     if (hl.noteText.isNullOrBlank() && hl.imagePath.isNullOrBlank()) {
-                                        val (bef, aft) = hl.locatorJson?.let { j ->
-                                            runCatching {
-                                                val t = JSONObject(j).optJSONObject("text")
-                                                t?.optString("before") to t?.optString("after")
-                                            }.getOrDefault(null to null)
-                                        } ?: (null to null)
-                                        controller.selectHighlightTextInJs(hl.selectedText, bef, aft)
                                         tappedHighlightHandles = if (hit.startTip != null && hit.endTip != null) {
                                             hit.startTip to hit.endTip
                                         } else null
@@ -1752,6 +1800,7 @@ fun ReadiumCanvasHost(
                     // Catches DOM-only user scrolls / flings while ignoring
                     // Chromium PopupWindow handle-drag auto-scroll and
                     // same-chapter programmatic jumps / TTS / auto-scroll.
+                    tappedHighlightHandles = null
                     onContentScrolledState.value()
                 }
             }
@@ -2258,6 +2307,7 @@ fun ReadiumCanvasHost(
                             dismissCover()
                         }
                         wrapper.onUserScrolled = {
+                            tappedHighlightHandles = null
                             onContentScrolledState.value()
                         }
                         wrapper.onUserTouchUp = {

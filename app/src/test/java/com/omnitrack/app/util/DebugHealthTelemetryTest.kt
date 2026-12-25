@@ -67,9 +67,12 @@ class DebugHealthTelemetryTest {
         assertFalse(DebugHealthTelemetry.recordHttpRequest("GET", url, nowMs = 15_000L))
         // Different HTTP method on the same URL is not a duplicate
         assertFalse(DebugHealthTelemetry.recordHttpRequest("POST", url, nowMs = 15_100L))
+        // GraphQL POST endpoints multiplex distinct queries onto one URL and should not trigger false duplicate alerts
+        assertFalse(DebugHealthTelemetry.recordHttpRequest("POST", "https://graphql.anilist.co/", nowMs = 15_200L))
+        assertFalse(DebugHealthTelemetry.recordHttpRequest("POST", "https://graphql.anilist.co/", nowMs = 15_300L))
 
         val snap = DebugHealthTelemetry.snapshot()
-        assertEquals(5L, snap.totalHttpRequests)
+        assertEquals(7L, snap.totalHttpRequests)
         assertEquals(2L, snap.duplicateHttpRequests)
         assertEquals(1, snap.topDuplicateUrls.size)
         assertEquals(2, snap.topDuplicateUrls.first().second)
