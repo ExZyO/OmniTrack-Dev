@@ -57,7 +57,6 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
-import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Size
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
 import com.omnitrack.app.data.artwork.LosslessCoverMapper

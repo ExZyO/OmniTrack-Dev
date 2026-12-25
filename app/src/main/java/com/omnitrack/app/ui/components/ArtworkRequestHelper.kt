@@ -8,7 +8,6 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
-import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Precision
 import coil3.size.Scale
 import kotlin.math.roundToInt

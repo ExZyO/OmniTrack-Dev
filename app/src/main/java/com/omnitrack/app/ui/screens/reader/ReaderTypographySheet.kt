@@ -123,7 +123,7 @@ fun ReaderTypographySheet(
                                     fontSizeSp = def.fontSizeSp,
                                     lineHeightMultiplier = def.lineHeightMultiplier,
                                     paragraphSpacingDp = def.paragraphSpacingDp,
-                                    sideMarginDp = def.sideMarginDp
+                                    horizontalMarginDp = def.horizontalMarginDp
                                 )
                                 latestDraft[0] = updated
                                 onUpdateSettings(updated)
