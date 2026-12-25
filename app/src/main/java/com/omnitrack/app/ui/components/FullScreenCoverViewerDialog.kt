@@ -55,6 +55,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
+import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Size
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
@@ -101,11 +102,16 @@ fun FullScreenCoverViewerDialog(
             )
         }
 
-        val fullImageRequest = remember(coverModel, context) {
+        // Zero-flash handoff: grid slot bitmap shows on Frame 0 while ORIGINAL decodes
+        val slotPlaceholderKey = remember(coverModel) {
+            CoverArtworkCacheKeys.getSlotKey(coverModel as? String)
+        }
+        val fullImageRequest = remember(coverModel, context, slotPlaceholderKey) {
             ImageRequest.Builder(context)
                 .data(coverModel)
                 .size(Size.ORIGINAL)
                 .maxBitmapSize(Size(4096, 4096))
+                .placeholderMemoryCacheKey(slotPlaceholderKey)
                 .crossfade(false)
                 .build()
         }

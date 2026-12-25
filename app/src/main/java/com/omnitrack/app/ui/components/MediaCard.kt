@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.components
 
+import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -57,10 +58,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.memory.MemoryCache
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.placeholderMemoryCacheKey
 import coil3.size.Precision
 import coil3.size.Scale
+import coil3.size.Size
 import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.dto.MediaCardSummary
 import com.omnitrack.app.data.db.entity.MediaItemEntity
@@ -148,6 +152,72 @@ fun MediaItemEntity.toSummary(): MediaCardSummary = MediaCardSummary(
 val LocalCustomPosterPattern = androidx.compose.runtime.compositionLocalOf { "" }
 val LocalHideUnratedPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
 val LocalHideUserPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
+
+/**
+ * Bounded registry mapping normalized cover URLs to their last decoded grid slot
+ * Coil MemoryCache.Key (keys only, zero Bitmap retention). Lets Detail / Pinch-Zoom
+ * display the already-cached grid image on Frame 0 with zero flash while full-res decodes.
+ */
+object CoverArtworkCacheKeys {
+    private val slotKeys = LruCache<String, MemoryCache.Key>(256)
+
+    fun recordSlotKey(sourceUrl: String?, key: MemoryCache.Key?) {
+        if (key == null) return
+        val norm = CoverGlowCache.normalizeKey(sourceUrl) ?: return
+        slotKeys.put(norm, key)
+    }
+
+    fun getSlotKey(sourceUrl: String?): MemoryCache.Key? {
+        val norm = CoverGlowCache.normalizeKey(sourceUrl) ?: return null
+        return slotKeys.get(norm)
+    }
+}
+
+/**
+ * Full-resolution sharp ImageRequest for Detail headers, poster sheets, and Pinch-Zoom viewers.
+ * - Always resolves full/lossless artwork (preferGridThumbnail = false).
+ * - Uses the grid slot's MemoryCache.Key as placeholder for a zero-flash instant handoff.
+ * - Caps extreme user photos at [maxDimensionPx] (2048px default = 100% native pixels for all
+ *   standard posters; pass 0 for Size.ORIGINAL on deep pinch-zoom).
+ */
+@Composable
+fun rememberFullResCoverRequest(
+    coverUrl: String?,
+    customCoverPath: String? = null,
+    maxDimensionPx: Int = 2048,
+    allowHardware: Boolean? = null
+): ImageRequest? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hardware = allowHardware ?: LocalPerformanceSettings.current.hardwareBitmaps
+    val effectiveSource = remember(customCoverPath, coverUrl) {
+        customCoverPath?.takeIf { it.isNotBlank() && it != "NONE" }
+            ?: coverUrl?.takeIf { it.isNotBlank() }
+    }
+    return remember(effectiveSource, maxDimensionPx, hardware) {
+        val src = effectiveSource ?: return@remember null
+        val fullModel: Any = com.omnitrack.app.data.artwork.ArtworkModelResolver.toCoilModel(
+            src,
+            preferGridThumbnail = false
+        ) ?: LosslessCoverMapper.toLosslessUrl(src)
+        val placeholderKey = CoverArtworkCacheKeys.getSlotKey(src)
+        ImageRequest.Builder(context)
+            .data(fullModel)
+            .apply {
+                if (maxDimensionPx > 0) {
+                    size(maxDimensionPx, maxDimensionPx)
+                    scale(Scale.FIT)
+                } else {
+                    size(Size.ORIGINAL)
+                }
+            }
+            .precision(Precision.INEXACT)
+            .placeholderMemoryCacheKey(placeholderKey)
+            .allowHardware(hardware)
+            // Swap immediately on top of slot placeholder (no fade-through-black dip)
+            .crossfade(placeholderKey == null)
+            .build()
+    }
+}
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.MediaCardLandscapeClearlogoOverlay(
@@ -310,7 +380,8 @@ fun MediaCard(
     showTypeBadge: Boolean = false,
     showScoreBadge: Boolean = false,
     isDenseGrid: Boolean = false,
-    isDiscoverCard: Boolean = false
+    isDiscoverCard: Boolean = false,
+    preferFullRes: Boolean = false
 ) {
     val perf = LocalPerformanceSettings.current
     val scope = rememberCoroutineScope()
@@ -333,7 +404,7 @@ fun MediaCard(
 
     // In landscape mode, prioritize bannerUrl (16:9 backdrop) over portrait cover
     // CONTRACT: Manual customBannerPath / customCoverPath strictly takes top priority
-    val downsampleCovers = perf.downsampleGridCovers
+    val downsampleCovers = perf.downsampleGridCovers && !preferFullRes
     val healedCover = if (!isLandscape) {
         com.omnitrack.app.data.artwork.CoverAutoHealManager.rememberHealedCoverUrl(
             url1 = item.customCoverPath,
@@ -393,6 +464,30 @@ fun MediaCard(
         rawFallbackModel
     } else {
         primaryModel
+    }
+
+    val glowSourceUrl = remember(
+        isLandscape,
+        healedCover,
+        item.customBannerPath,
+        item.bannerUrl,
+        item.customCoverPath,
+        item.coverUrl
+    ) {
+        if (isLandscape) {
+            item.customBannerPath?.takeIf { it != "NONE" && it.isNotBlank() }
+                ?: item.bannerUrl?.takeIf { it.isNotBlank() }
+                ?: item.coverUrl.takeIf { it.isNotBlank() }
+        } else {
+            healedCover?.takeIf { it.isNotBlank() }
+                ?: item.customCoverPath?.takeIf { it.isNotBlank() }
+                ?: item.coverUrl.takeIf { it.isNotBlank() }
+        }
+    }
+    remember(glowSourceUrl) {
+        CoverGlowCache.warmUp(context)
+        CoverGlowCache.notifyUiActivity()
+        true
     }
 
     val isInitiallyInLibrary = badgeText == "IN LIBRARY" || (!isDiscoverCard && item.id > 0L)
@@ -513,15 +608,34 @@ fun MediaCard(
                 } else capW
                 val bucketWPx = (((slotWPx + 59) / 60) * 60).coerceIn(240, capW)
                 val bucketHPx = if (isLandscape) bucketWPx * 9 / 16 else (bucketWPx / 0.68f).toInt()
-                val cardRequest = remember(activeModel, bucketWPx, bucketHPx, perf.hardwareBitmaps, perf.disableCardAnimations) {
+                val slotPlaceholderKey = remember(glowSourceUrl, activeModel) {
+                    CoverArtworkCacheKeys.getSlotKey(glowSourceUrl)
+                }
+                val cardRequest = remember(
+                    activeModel,
+                    bucketWPx,
+                    bucketHPx,
+                    preferFullRes,
+                    slotPlaceholderKey,
+                    perf.hardwareBitmaps,
+                    perf.disableCardAnimations
+                ) {
                     if (activeModel == null) null
                     else ImageRequest.Builder(context)
                         .data(activeModel)
-                        .size(bucketWPx, bucketHPx.coerceAtMost(capH))
-                        .scale(Scale.FILL)
+                        .apply {
+                            if (preferFullRes) {
+                                size(2048, 2048)
+                                scale(Scale.FIT)
+                            } else {
+                                size(bucketWPx, bucketHPx.coerceAtMost(capH))
+                                scale(Scale.FILL)
+                            }
+                        }
                         .precision(Precision.INEXACT)
+                        .placeholderMemoryCacheKey(slotPlaceholderKey)
                         .allowHardware(perf.hardwareBitmaps)
-                        .crossfade(!perf.disableCardAnimations)
+                        .crossfade(slotPlaceholderKey == null && !perf.disableCardAnimations)
                         .build()
                 }
                 AsyncImage(
@@ -573,7 +687,11 @@ fun MediaCard(
                             }
                         }
                     },
-                    onSuccess = {
+                    onSuccess = { state ->
+                        if (!preferFullRes) {
+                            CoverArtworkCacheKeys.recordSlotKey(glowSourceUrl, state.result.memoryCacheKey)
+                        }
+                        CoverGlowCache.enqueuePrecomputeIfMissing(context, glowSourceUrl)
                         if (activeModel is String && activeModel.startsWith("http") &&
                             coverCache != null && !coverCache.hasCachedCoverFast(activeModel)
                         ) {
