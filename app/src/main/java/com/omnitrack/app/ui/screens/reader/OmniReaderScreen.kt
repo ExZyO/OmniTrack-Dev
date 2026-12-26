@@ -291,22 +291,22 @@ fun OmniReaderScreen(
     // navigateToChapter. Used when leaving Readium (toggle off / fallback),
     // where the captured readiumEnabled may still read true.
     fun loadNativeChapterAt(targetIdx: Int, targetBlockIdx: Int = 0) {
-        val s = session ?: return
-        if (s.chapters.isEmpty()) return
-        val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
-        activeSelection = null
-        scope.launch {
-            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
-            val safeBlk = targetBlockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-            listState.requestScrollToItem(safeBlk, 0)
-            currentChapterIndex = safeIdx
-            currentChapter = loaded
-            pendingScrollToBottom = false
-            pendingBlockScrollIndex = safeBlk
-            pendingBlockScrollOffset = 0
-            scrollTriggerNonce++
-            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
-        }
+        performLoadNativeChapterAt(
+            scope = scope,
+            session = session,
+            listState = listState,
+            targetIdx = targetIdx,
+            targetBlockIdx = targetBlockIdx,
+            onClearSelection = { activeSelection = null },
+            onApplyLoaded = { safeIdx, loaded, safeBlk ->
+                currentChapterIndex = safeIdx
+                currentChapter = loaded
+                pendingScrollToBottom = false
+                pendingBlockScrollIndex = safeBlk
+                pendingBlockScrollOffset = 0
+                scrollTriggerNonce++
+            }
+        )
     }
 
     fun navigateToChapter(
@@ -315,76 +315,55 @@ fun OmniReaderScreen(
         scrollOffsetPx: Int = 0,
         scrollToBottom: Boolean = false
     ) {
-        val s = session ?: return
-        if (s.chapters.isEmpty()) return
-        val safeIdx = targetIdx.coerceIn(0, s.chapters.lastIndex)
-        activeSelection = null
-        if (readiumEnabled) {
-            readiumState.navigateToChapter(
-                scope, s, safeIdx, blockIdx, scrollToBottom,
-                { currentChapterIndex },
-                { currentChapterIndex = it },
-                { currentChapter = it }
-            )
-            return
-        }
-        scope.launch {
-            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
-            val destBlk = if (scrollToBottom) {
-                (loaded.blocks.size - 1).coerceAtLeast(0)
-            } else {
-                blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+        performNavigateToChapter(
+            scope = scope,
+            session = session,
+            readiumEnabled = readiumEnabled,
+            readiumState = readiumState,
+            listState = listState,
+            targetIdx = targetIdx,
+            blockIdx = blockIdx,
+            scrollOffsetPx = scrollOffsetPx,
+            scrollToBottom = scrollToBottom,
+            currentChapterIndexProvider = { currentChapterIndex },
+            onClearSelection = { activeSelection = null },
+            onSetChapterIndex = { currentChapterIndex = it },
+            onSetChapter = { currentChapter = it },
+            onApplyNativeLoaded = { safeIdx, loaded, destBlk, toBottom ->
+                currentChapterIndex = safeIdx
+                currentChapter = loaded
+                sessionWordsVisited += loaded.wordCount
+                pendingScrollToBottom = toBottom
+                pendingBlockScrollIndex = if (toBottom) destBlk else -1
+                pendingBlockScrollOffset = if (toBottom) 100_000 else 0
+                if (toBottom) scrollTriggerNonce++
             }
-            val destOff = if (scrollToBottom) 100_000 else scrollOffsetPx.coerceAtLeast(0)
-            listState.requestScrollToItem(destBlk, destOff)
-            currentChapterIndex = safeIdx
-            currentChapter = loaded
-            sessionWordsVisited += loaded.wordCount
-            pendingScrollToBottom = scrollToBottom
-            pendingBlockScrollIndex = if (scrollToBottom) destBlk else -1
-            pendingBlockScrollOffset = if (scrollToBottom) destOff else 0
-            if (scrollToBottom) scrollTriggerNonce++
-            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
-        }
+        )
     }
 
     fun navigateToTocNode(node: EpubTocNode) {
-        val s = session ?: return
-        if (s.chapters.isEmpty()) return
-        val resolvedFromHref = if (node.chapterIndex == 0 && node.href.isNotBlank()) {
-            s.resolveChapterIndexByHref(node.href)
-        } else null
-        val safeIdx = (resolvedFromHref ?: node.chapterIndex).coerceIn(0, s.chapters.lastIndex)
-        activeSelection = null
-        if (readiumEnabled) {
-            activeJumpJob?.cancel()
-            readiumState.navigateToTocNode(
-                scope, s, node, safeIdx,
-                { currentChapterIndex },
-                { currentChapterIndex = it },
-                { currentChapter = it }
-            )
-            return
-        }
-        activeJumpJob?.cancel()
-        activeJumpJob = scope.launch {
-            val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
-            val destBlock = node.anchorId?.let { rawAnchor ->
-                loaded.anchorToBlockIndex[rawAnchor]
-                    ?: loaded.anchorToBlockIndex[Uri.decode(rawAnchor)]
-                    ?: loaded.anchorToBlockIndex[rawAnchor.lowercase()]
-            } ?: 0
-            AppLogger.d("ReaderTOC", "TOC jump '${node.title}' href='${node.href}' anchor='${node.anchorId}' -> ch=$safeIdx blk=$destBlock")
-            val safeDest = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-            listState.requestScrollToItem(safeDest, 0)
-            currentChapterIndex = safeIdx
-            currentChapter = loaded
-            sessionWordsVisited += loaded.wordCount
-            pendingScrollToBottom = false
-            pendingBlockScrollIndex = -1
-            pendingBlockScrollOffset = 0
-            launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
-        }
+        performNavigateToTocNode(
+            scope = scope,
+            session = session,
+            readiumEnabled = readiumEnabled,
+            readiumState = readiumState,
+            listState = listState,
+            node = node,
+            currentChapterIndexProvider = { currentChapterIndex },
+            onCancelActiveJump = { activeJumpJob?.cancel() },
+            onSetActiveJumpJob = { activeJumpJob = it },
+            onClearSelection = { activeSelection = null },
+            onSetChapterIndex = { currentChapterIndex = it },
+            onSetChapter = { currentChapter = it },
+            onApplyNativeTocLoaded = { safeIdx, loaded ->
+                currentChapterIndex = safeIdx
+                currentChapter = loaded
+                sessionWordsVisited += loaded.wordCount
+                pendingScrollToBottom = false
+                pendingBlockScrollIndex = -1
+                pendingBlockScrollOffset = 0
+            }
+        )
     }
 
     fun jumpToAnnotationAndRepair(
@@ -697,34 +676,12 @@ fun OmniReaderScreen(
         }
 
         when {
-            isLoading -> {
-                Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
-                    Spacer(Modifier.height(14.dp))
-                    Text("Opening book…", color = Color.White, fontSize = 14.sp)
-                }
-            }
+            isLoading -> OmniReaderLoadingState()
 
-            loadError != null -> {
-                Column(
-                    modifier = Modifier.align(Alignment.Center).padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("Could not open EPUB", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Text(loadError.orEmpty(), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(18.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
-                            .clickable { onBack() }
-                            .padding(horizontal = 22.dp, vertical = 10.dp)
-                    ) {
-                        Text("Go Back", color = Color.Black, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+            loadError != null -> OmniReaderLoadErrorState(
+                loadError = loadError.orEmpty(),
+                onBack = onBack
+            )
 
             session != null && currentChapter != null &&
                 readiumState.looksLikeEpub && !readiumState.readerEngineOverrideLoaded -> {

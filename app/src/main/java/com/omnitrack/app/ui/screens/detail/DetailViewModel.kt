@@ -456,12 +456,12 @@ class DetailViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 val prev = repository.getMediaById(prevId).firstOrNull()
                 _previousItem.value = prev
-                if (prev != null) prefetchSiblingClearart(prev, isPrev = true)
+                if (prev != null) prefetchSiblingArtworkAndRatings(prev, isPrev = true)
             }
             viewModelScope.launch(Dispatchers.IO) {
                 val next = repository.getMediaById(nextId).firstOrNull()
                 _nextItem.value = next
-                if (next != null) prefetchSiblingClearart(next, isPrev = false)
+                if (next != null) prefetchSiblingArtworkAndRatings(next, isPrev = false)
             }
         } else {
             _previousItem.value = null
@@ -469,28 +469,81 @@ class DetailViewModel(
         }
     }
 
-    internal suspend fun prefetchSiblingClearart(sibling: MediaItemEntity, isPrev: Boolean) {
-        if (!sibling.clearartUrl.isNullOrBlank()) return
-        if (EnrichmentRepository.getCachedClearart(sibling) != null) return
+    internal suspend fun prefetchSiblingArtworkAndRatings(sibling: MediaItemEntity, isPrev: Boolean) {
+        if (sibling.isCustomEntry) return
         val fanartKey = preferenceManager?.fanartApiKey?.firstOrNull()?.ifBlank { null }
         val tmdbKey = preferenceManager?.tmdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
             ?: PreferenceManager.cachedTmdbApiKey.trim()
-        val resolved = runCatching {
-            enrichmentRepository.resolveClearartFast(
-                item = sibling,
-                fanartApiKey = fanartKey,
-                tmdbApiKey = tmdbKey
-            )
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return
-        EnrichmentRepository.putCachedClearart(sibling, resolved)
-        val updated = sibling.copy(clearartUrl = resolved)
-        runCatching { repository.updateMedia(updated) }
-        latestRoomItemCache[sibling.id] = updated
-        recentRoomItems.put(sibling.id, updated)
-        if (isPrev) {
-            if (_previousItem.value?.id == sibling.id) _previousItem.value = updated
-        } else {
-            if (_nextItem.value?.id == sibling.id) _nextItem.value = updated
+        val mdbKey = preferenceManager?.mdblistApiKey?.firstOrNull()?.ifBlank { null }
+        val omdbKey = preferenceManager?.omdbApiKey?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?: PreferenceManager.cachedOmdbApiKey.trim().ifBlank { null }
+
+        var working = sibling
+        // 1. Fast clearart preload if missing
+        if (working.clearartUrl.isNullOrBlank() && EnrichmentRepository.getCachedClearart(working) == null) {
+            val resolvedLogo = runCatching {
+                enrichmentRepository.resolveClearartFast(
+                    item = working,
+                    fanartApiKey = fanartKey,
+                    tmdbApiKey = tmdbKey
+                )
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (resolvedLogo != null) {
+                EnrichmentRepository.putCachedClearart(working, resolvedLogo)
+                working = working.copy(clearartUrl = resolvedLogo)
+            }
+        }
+
+        // 2. Quietly preload ratings & core metadata if missing so swiping onto this sibling
+        // renders scores, studio, runtime, and release year immediately on Frame 0.
+        val needsRatingsOrMeta = (working.imdbScore == null && working.communityScore == null) ||
+            working.releaseYear == null ||
+            (working.mediaType in setOf(MediaType.SHOW, MediaType.MOVIE, MediaType.ANIME) &&
+                working.imdbScore == null && working.traktScore == null && (!tmdbKey.isBlank() || !mdbKey.isNullOrBlank() || !omdbKey.isNullOrBlank()))
+        if (needsRatingsOrMeta) {
+            val enrichKey = "sib_${working.id}_${working.mediaType}"
+            if (enrichedKeys.add(enrichKey)) {
+                val enriched = runCatching {
+                    enrichmentRepository.enrich(
+                        item = working,
+                        fanartApiKey = fanartKey,
+                        tmdbApiKey = tmdbKey,
+                        mdblistApiKey = mdbKey,
+                        omdbApiKey = omdbKey
+                    )
+                }.getOrNull()
+                if (enriched != null) {
+                    val currentPref = com.omnitrack.app.data.preferences.PreferenceManager.cachedPreferredTitleLanguage
+                    val allowedLogo = enriched.clearartUrl?.takeIf {
+                        it.isNotBlank() && (!it.contains("thetvdb.com") || currentPref == com.omnitrack.app.data.preferences.PreferredTitleLanguage.NATIVE)
+                    }
+                    working = working.copy(
+                        clearartUrl = working.clearartUrl?.takeIf { it.isNotBlank() } ?: allowedLogo,
+                        communityScore = enriched.communityScore ?: working.communityScore,
+                        imdbScore = enriched.imdbScore ?: working.imdbScore,
+                        rtScore = enriched.rtScore ?: working.rtScore,
+                        metacriticScore = enriched.metacriticScore ?: working.metacriticScore,
+                        traktScore = enriched.traktScore ?: working.traktScore,
+                        audienceScore = enriched.audienceScore ?: working.audienceScore,
+                        releaseYear = enriched.releaseYear ?: working.releaseYear,
+                        studioOrNetwork = enriched.studioOrNetwork ?: working.studioOrNetwork,
+                        runtimeMinutes = enriched.runtimeMinutes ?: working.runtimeMinutes,
+                        contentRating = enriched.contentRating ?: working.contentRating,
+                        airStatus = enriched.airStatus ?: working.airStatus
+                    )
+                }
+            }
+        }
+
+        if (working != sibling) {
+            runCatching { repository.updateMedia(working) }
+            latestRoomItemCache[working.id] = working
+            recentRoomItems.put(working.id, working)
+            if (isPrev) {
+                if (_previousItem.value?.id == working.id) _previousItem.value = working
+            } else {
+                if (_nextItem.value?.id == working.id) _nextItem.value = working
+            }
         }
     }
 

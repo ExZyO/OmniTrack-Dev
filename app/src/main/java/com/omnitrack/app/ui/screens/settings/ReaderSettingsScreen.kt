@@ -444,227 +444,16 @@ fun ReaderSettingsScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-            ReaderSettingsSectionHeader("READ ALOUD (TTS)")
-
-            val engineOptions = listOf("EDGE" to "Built-in Edge-TTS", "SYSTEM" to "Android System TTS")
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                engineOptions.forEach { (key, label) ->
-                    val selected = live.ttsEngine == key
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = if (selected) 1f else 0.16f), RoundedCornerShape(8.dp))
-                            .clickable { commit(live.copy(ttsEngine = key)) }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.Black else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-
-            ReaderSettingsSliderRow(
-                label = "Volume",
-                valueText = "${live.ttsVolume}",
-                value = live.ttsVolume.toFloat(),
-                range = 0f..15f,
-                steps = 14,
-                onChange = { live = live.copy(ttsVolume = it.roundToInt().coerceIn(0, 15)) },
-                onCommit = { finalVal -> commit(live.copy(ttsVolume = finalVal.roundToInt().coerceIn(0, 15))) }
+            ReaderSettingsTtsAndToolsSection(
+                context = context,
+                live = live,
+                onLiveChange = { live = it },
+                onCommit = ::commit,
+                ttsFilterRuleCount = ttsFilterRules.size,
+                onOpenTtsCharFilters = { showTtsCharFilters = true },
+                onOpenGlobalNameReplacement = onOpenGlobalNameReplacement,
+                onOpenBackupImport = onOpenBackupImport
             )
-            ReaderSettingsSliderRow(
-                label = "Pitch(Tone)",
-                valueText = "${live.ttsPitch}",
-                value = live.ttsPitch.toFloat(),
-                range = 0f..20f,
-                steps = 19,
-                onChange = { live = live.copy(ttsPitch = it.roundToInt().coerceIn(0, 20)) },
-                onCommit = { finalVal -> commit(live.copy(ttsPitch = finalVal.roundToInt().coerceIn(0, 20))) }
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    ReaderSettingsSliderRow(
-                        label = "Speed",
-                        valueText = "${live.ttsSpeed}",
-                        value = live.ttsSpeed.toFloat(),
-                        range = 5f..35f,
-                        steps = 29,
-                        onChange = { live = live.copy(ttsSpeed = it.roundToInt().coerceIn(5, 35)) },
-                        onCommit = { finalVal -> commit(live.copy(ttsSpeed = finalVal.roundToInt().coerceIn(5, 35))) }
-                    )
-                }
-                IconButton(onClick = { commit(live.copy(ttsSpeed = 10)) }) {
-                    Icon(Icons.Filled.Replay, contentDescription = "Reset speed", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            var showTtsDivideMenu by remember { mutableStateOf(false) }
-            val activeTtsDivide = TtsDivideMode.fromKey(live.ttsDivideBy)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Divide content by", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Box {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
-                            .clickable { showTtsDivideMenu = true }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(activeTtsDivide.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose split mode", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(
-                        expanded = showTtsDivideMenu,
-                        onDismissRequest = { showTtsDivideMenu = false },
-                        containerColor = Color(0xFF1A1A1A)
-                    ) {
-                        TtsDivideMode.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = mode.label,
-                                        color = Color.White,
-                                        fontWeight = if (mode == activeTtsDivide) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    showTtsDivideMenu = false
-                                    commit(live.copy(ttsDivideBy = mode.key))
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            ReaderSettingsSliderRow(
-                label = "Speaking interval",
-                valueText = "${live.ttsSpeakingIntervalMs} ms",
-                value = live.ttsSpeakingIntervalMs.toFloat(),
-                range = 0f..1200f,
-                onChange = { live = live.copy(ttsSpeakingIntervalMs = ((it / 50f).roundToInt() * 50).coerceIn(0, 1200)) },
-                onCommit = { finalVal -> commit(live.copy(ttsSpeakingIntervalMs = ((finalVal / 50f).roundToInt() * 50).coerceIn(0, 1200))) }
-            )
-            ReaderSettingsSliderRow(
-                label = "Stop after (Sleep timer)",
-                valueText = if (live.ttsSleepTimerMinutes <= 0) "Off" else "${live.ttsSleepTimerMinutes} min",
-                value = live.ttsSleepTimerMinutes.toFloat(),
-                range = 0f..180f,
-                onChange = { live = live.copy(ttsSleepTimerMinutes = ((it / 5f).roundToInt() * 5).coerceIn(0, 180)) },
-                onCommit = { finalVal -> commit(live.copy(ttsSleepTimerMinutes = ((finalVal / 5f).roundToInt() * 5).coerceIn(0, 180))) }
-            )
-
-            ReaderSettingsToggleRow(
-                title = "Confirm before speaking",
-                subtitle = "Ask before starting Read Aloud",
-                checked = live.ttsConfirmBeforeSpeak,
-                onToggle = { commit(live.copy(ttsConfirmBeforeSpeak = it)) }
-            )
-            ReaderSettingsToggleRow(
-                title = "Disable AudioFocus",
-                subtitle = "Keep reading alongside other audio apps",
-                checked = live.ttsDisableAudioFocus,
-                onToggle = { commit(live.copy(ttsDisableAudioFocus = it)) }
-            )
-            ReaderSettingsToggleRow(
-                title = "Swipe pauses & resumes",
-                subtitle = "Drag to pause; release to read from there",
-                checked = live.ttsSwipePauseResume,
-                onToggle = { commit(live.copy(ttsSwipePauseResume = it)) }
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showTtsCharFilters = true }
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("TTS Character Filters", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = if (ttsFilterRules.isEmpty()) "No active rules (applies to both engines)" else "${ttsFilterRules.size} active rules (applies to both engines)",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = Color.White)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { openAndroidTtsSettings(context) }
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Android System TTS settings", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Configure Google or installed device voice packs", color = TextSecondary, fontSize = 11.5.sp)
-                }
-                Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
-            }
-
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-            ReaderSettingsSectionHeader("TOOLS & DATA")
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenGlobalNameReplacement)
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Global Name Replacement", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Edit global text replacement rules across all books", color = TextSecondary, fontSize = 11.5.sp)
-                }
-                Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenBackupImport)
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Import Reader Backup (.mrpro)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Import bookmarks, highlights, reading history, and positions", color = TextSecondary, fontSize = 11.5.sp)
-                }
-                Text("Import", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(Modifier.height(24.dp))
         }
     }
 
@@ -677,7 +466,7 @@ fun ReaderSettingsScreen(
 }
 
 @Composable
-private fun ReaderSettingsSectionHeader(title: String) {
+internal fun ReaderSettingsSectionHeader(title: String) {
     Text(
         text = title,
         color = TextMuted,
@@ -689,7 +478,7 @@ private fun ReaderSettingsSectionHeader(title: String) {
 }
 
 @Composable
-private fun ReaderSettingsSliderRow(
+internal fun ReaderSettingsSliderRow(
     label: String,
     valueText: String,
     value: Float,
@@ -717,7 +506,7 @@ private fun ReaderSettingsSliderRow(
 }
 
 @Composable
-private fun ReaderSettingsToggleRow(
+internal fun ReaderSettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,

@@ -183,6 +183,7 @@ class ReadiumReaderController {
         internal set
     @Volatile var lastProgrammaticScrollMs: Long = 0L
     @Volatile var lastTtsScrubCommitMs: Long = 0L
+    @Volatile var isTtsFingerScrubbing: Boolean = false
         internal set
 
     /** True once a navigator is attached and its first locator has emitted. */
@@ -825,12 +826,15 @@ class ReadiumReaderController {
      * so the spoken line stays completely visible on screen.
      */
     suspend fun ensureTtsDecorationVisible(fallbackProgression: Double = -1.0) {
-        val inPostScrubGuard = (System.currentTimeMillis() - lastTtsScrubCommitMs) < 1_100L
-        val topGuardPx = if (inPostScrubGuard) 12 else 52
-        val botGuardPx = if (inPostScrubGuard) 24 else 150
+        if (isTtsFingerScrubbing) return
+        val inPostScrubGuard = (System.currentTimeMillis() - lastTtsScrubCommitMs) < 1_500L
+        val topGuardPx = if (inPostScrubGuard) 0 else 52
+        val botGuardPx = if (inPostScrubGuard) 0 else 150
         val retryDelays = longArrayOf(0L, 65L, 140L, 260L, 420L)
         for (waitMs in retryDelays) {
+            if (isTtsFingerScrubbing) return
             if (waitMs > 0L) delay(waitMs)
+            if (isTtsFingerScrubbing) return
             val status = evaluateJs(
                 "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-dec-id=\"tts-sentence\"]');" +
                 "if(!els||els.length===0)return 'miss';" +
@@ -852,7 +856,7 @@ class ReadiumReaderController {
             }
             if (status.contains("visible")) return
         }
-        if (!inPostScrubGuard && fallbackProgression in 0.0..1.0) {
+        if (!inPostScrubGuard && !isTtsFingerScrubbing && fallbackProgression in 0.0..1.0) {
             lastProgrammaticScrollMs = System.currentTimeMillis()
             evaluateJs(
                 "(function(){var el=document.scrollingElement||document.documentElement;" +
@@ -2283,25 +2287,37 @@ fun ReadiumCanvasHost(
                         }
                         wrapper.isTtsActive = { isTtsActiveState.value }
                         wrapper.isTtsScreenLocked = { isTtsScreenLockedState.value }
+                        var ttsScrubMoveJob: kotlinx.coroutines.Job? = null
                         wrapper.onTtsTap = { onToggleOverlayState.value() }
-                        wrapper.onTtsScrubBegin = { onBeginTtsScrubState.value() }
+                        wrapper.onTtsScrubBegin = {
+                            controller.isTtsFingerScrubbing = true
+                            onBeginTtsScrubState.value()
+                        }
                         wrapper.onTtsScrubMove = { xPx, yPx ->
                             val fw = wrapper.width.toFloat()
                             val fh = wrapper.height.toFloat()
                             val edgePx = 72f * wrapper.resources.displayMetrics.density
-                            hostScope.launch {
+                            ttsScrubMoveJob?.cancel()
+                            ttsScrubMoveJob = hostScope.launch {
+                                if (!controller.isTtsFingerScrubbing) return@launch
                                 if (fh > 0f && yPx < edgePx) {
-                                    controller.scrollByJs(-34.0)
+                                    controller.scrollByJs(-30.0)
                                 } else if (fh > 0f && yPx > fh - edgePx) {
-                                    controller.scrollByJs(34.0)
+                                    controller.scrollByJs(30.0)
                                 }
                                 val hit = controller.hitTestParagraphAtHostPoint(xPx, yPx, fw, fh)
-                                if (hit != null) {
+                                if (hit != null && controller.isTtsFingerScrubbing) {
                                     onTtsScrubAtTextState.value(hit.first, hit.second)
                                 }
                             }
                         }
-                        wrapper.onTtsScrubEnd = { onCommitTtsScrubState.value() }
+                        wrapper.onTtsScrubEnd = {
+                            ttsScrubMoveJob?.cancel()
+                            ttsScrubMoveJob = null
+                            controller.isTtsFingerScrubbing = false
+                            controller.lastTtsScrubCommitMs = System.currentTimeMillis()
+                            onCommitTtsScrubState.value()
+                        }
                         wrapper.onUserTouchDown = {
                             controller.cancelLanding()
                             dismissCover()

@@ -97,8 +97,6 @@ class MainActivity : FragmentActivity() {
         handleAuthDeepLink(intent?.data, app)
         handleShareIntent(intent)
 
-        val startupReady = AtomicBoolean(false)
-
         setContent {
             val themeSettings by app.preferenceManager.themeSettings.collectAsState(initial = PreferenceManager.cachedThemeSettings)
             val perfSettings by app.preferenceManager.performanceSettings.collectAsState(initial = PreferenceManager.cachedPerformanceSettings)
@@ -169,124 +167,88 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        val contentView = findViewById<View>(android.R.id.content)
-        val markStartupReady = {
-            if (startupReady.compareAndSet(false, true)) {
-                contentView?.post { contentView.invalidate() }
-            }
-        }
+        // Fast non-blocking startup: resolve start route without waiting on image decodes,
+        // 7 DataStore flows, or a 550ms OnPreDrawListener black-screen gate.
         lifecycleScope.launch(Dispatchers.IO) {
-            var computedStart = Routes.HOME
-            withTimeoutOrNull(550L) {
-                coroutineScope {
-                    launch { runCatching { app.preferenceManager.themeSettings.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.homeHeroSettings.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.posterCardStyle.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.combineBooksAndNovels.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.presentationSettings.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.homeRowOrder.firstOrNull() } }
-                    launch { runCatching { app.preferenceManager.performanceSettings.firstOrNull() } }
-                    // Hydrate persisted cover glow palettes (~2-4ms) before Frame 0 so ambient glows never flash post-open.
-                    launch { runCatching { com.omnitrack.app.ui.components.CoverGlowCache.awaitHydrated(applicationContext) } }
-                    launch {
-                        runCatching {
-                            val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()
-                            val useHardware = app.preferenceManager.performanceSettings.firstOrNull()?.hardwareBitmaps
-                                ?: PreferenceManager.cachedPerformanceSettings.hardwareBitmaps
-                            val loader = coil3.SingletonImageLoader.get(applicationContext)
-                            val (targetW, targetH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(applicationContext)
-                            if (heroBanner.isNotBlank()) {
-                                val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toHeroBackdropModel(heroBanner) ?: heroBanner
-                                loader.execute(
-                                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
-                                        context = applicationContext,
-                                        model = model,
-                                        widthPx = targetW,
-                                        heightPx = targetH,
-                                        scale = coil3.size.Scale.FILL,
-                                        allowHardware = useHardware,
-                                        crossfade = false,
-                                        memoryCacheKey = "hero_slide_0:$heroBanner"
-                                    )
-                                )
-                                com.omnitrack.app.ui.components.prefetchBackdropFocus(applicationContext, model, heroBanner)
-                            }
-                            if (heroLogo.isNotBlank()) {
-                                // Match HeroLogoOrTitle exact pixel bounds (720 x 58.dp) + key for guaranteed Frame-0 RAM hit.
-                                val logoW = 720
-                                val logoH = (58f * resources.displayMetrics.density + 0.5f).toInt().coerceIn(120, 360)
-                                val logoResult = loader.execute(
-                                    com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
-                                        context = applicationContext,
-                                        model = heroLogo,
-                                        widthPx = logoW,
-                                        heightPx = logoH,
-                                        scale = coil3.size.Scale.FIT,
-                                        allowHardware = useHardware,
-                                        crossfade = false,
-                                        memoryCacheKey = "hero_logo_0:$heroLogo"
-                                    )
-                                )
-                                if (logoResult is coil3.request.SuccessResult) {
-                                    com.omnitrack.app.ui.components.CoverArtworkCacheKeys.recordSlotKey(
-                                        heroLogo,
-                                        logoResult.memoryCacheKey
-                                    )
-                                }
-                            }
-                        }
+            val fastPrefs = applicationContext.getSharedPreferences("omnitrack_boot_fast", MODE_PRIVATE)
+            val fastOnboarded = fastPrefs.getBoolean("onboarded", false)
+            if (fastOnboarded && startDestinationState.value == null) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (startDestinationState.value == null) {
+                        startDestinationState.value = Routes.HOME
                     }
-                    val onboardingCheck = launch {
-                        runCatching {
-                            val completed = app.preferenceManager.hasCompletedOnboarding.firstOrNull() ?: false
-                            val summaries = app.repository.getAllMediaSummaries().firstOrNull().orEmpty()
-                            app.preferenceManager.ensureDefaultThemeInitialized(
-                                isExistingInstall = completed || summaries.isNotEmpty()
-                            )
-                            app.preferenceManager.themeSettings.firstOrNull()
-                            if (summaries.isNotEmpty()) {
-                                PreferenceManager.cachedStartupSummaries = summaries
-                            }
-                            computedStart = if (!completed && summaries.isEmpty()) {
-                                Routes.ONBOARDING
-                            } else {
-                                if (!completed && summaries.isNotEmpty()) {
-                                    app.preferenceManager.setHasCompletedOnboarding(true)
-                                }
-                                Routes.HOME
-                            }
-                        }
-                    }
-                    onboardingCheck.join()
                 }
             }
-            withContext(Dispatchers.Main.immediate) {
-                if (startDestinationState.value == null) {
-                    startDestinationState.value = computedStart
+
+            // Warm cover glow palettes and enqueue (non-blocking) the last hero snapshot in parallel
+            launch { runCatching { com.omnitrack.app.ui.components.CoverGlowCache.awaitHydrated(applicationContext) } }
+            launch {
+                runCatching {
+                    val (heroBanner, heroLogo) = app.preferenceManager.loadLastHeroSnapshot()
+                    val useHardware = PreferenceManager.cachedPerformanceSettings.hardwareBitmaps
+                    val loader = coil3.SingletonImageLoader.get(applicationContext)
+                    val (targetW, targetH) = com.omnitrack.app.ui.components.computeHeroBannerBoundsPx(applicationContext)
+                    if (heroBanner.isNotBlank()) {
+                        val model = com.omnitrack.app.data.artwork.ArtworkModelResolver.toHeroBackdropModel(heroBanner) ?: heroBanner
+                        loader.enqueue(
+                            com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                                context = applicationContext,
+                                model = model,
+                                widthPx = targetW,
+                                heightPx = targetH,
+                                scale = coil3.size.Scale.FILL,
+                                allowHardware = useHardware,
+                                crossfade = false,
+                                memoryCacheKey = "hero_slide_0:$heroBanner"
+                            )
+                        )
+                        com.omnitrack.app.ui.components.prefetchBackdropFocus(applicationContext, model, heroBanner)
+                    }
+                    if (heroLogo.isNotBlank()) {
+                        val logoW = 720
+                        val logoH = (58f * resources.displayMetrics.density + 0.5f).toInt().coerceIn(120, 360)
+                        loader.enqueue(
+                            com.omnitrack.app.ui.components.buildBoundedArtworkRequest(
+                                context = applicationContext,
+                                model = heroLogo,
+                                widthPx = logoW,
+                                heightPx = logoH,
+                                scale = coil3.size.Scale.FIT,
+                                allowHardware = useHardware,
+                                crossfade = false,
+                                memoryCacheKey = "hero_logo_0:$heroLogo"
+                            )
+                        )
+                    }
                 }
-                markStartupReady()
+            }
+
+            // Confirm onboarding status & hydrate startup summaries quietly off the main thread
+            var computedStart = Routes.HOME
+            runCatching {
+                val completed = app.preferenceManager.hasCompletedOnboarding.firstOrNull() ?: fastOnboarded
+                val summaries = app.repository.getAllMediaSummaries().firstOrNull().orEmpty()
+                val isExisting = completed || summaries.isNotEmpty()
+                app.preferenceManager.ensureDefaultThemeInitialized(isExistingInstall = isExisting)
+                if (summaries.isNotEmpty()) {
+                    PreferenceManager.cachedStartupSummaries = summaries
+                }
+                if (isExisting) {
+                    if (!fastOnboarded) fastPrefs.edit().putBoolean("onboarded", true).apply()
+                    if (!completed) app.preferenceManager.setHasCompletedOnboarding(true)
+                    computedStart = Routes.HOME
+                } else {
+                    computedStart = Routes.ONBOARDING
+                }
+            }
+            if (startDestinationState.value == null) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (startDestinationState.value == null) {
+                        startDestinationState.value = computedStart
+                    }
+                }
             }
         }
-        contentView?.postDelayed({
-            if (startDestinationState.value == null) {
-                startDestinationState.value = Routes.HOME
-            }
-            markStartupReady()
-        }, 550L)
-        contentView?.viewTreeObserver?.addOnPreDrawListener(
-            object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    return if (startupReady.get()) {
-                        if (contentView.viewTreeObserver.isAlive) {
-                            contentView.viewTreeObserver.removeOnPreDrawListener(this)
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-            }
-        )
     }
 
     override fun onNewIntent(intent: Intent) {

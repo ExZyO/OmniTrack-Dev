@@ -594,20 +594,23 @@ fun MediaCard(
                     compact = isLandscape
                 )
             } else {
-              // Decode at the actual poster slot (bucketed to 60px for cache stability),
-              // capped at the previous fixed sizes so large slots keep full quality.
+              // Tiered slot-sized decode caps: matches actual card dp width so small 3-4 col
+              // grid cards use ~3x less Graphics RAM while keeping crisp detail on large cards.
               BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val density = LocalDensity.current
+                val cardW = maxWidth
                 val (capW, capH) = when {
-                    isLandscape -> 800 to 450
-                    isDenseGrid -> 380 to 560
-                    else -> 600 to 900
+                    isLandscape -> if (cardW < 220.dp) (560 to 315) else (720 to 405)
+                    preferFullRes -> 600 to 900
+                    isDenseGrid || cardW < 120.dp -> 340 to 500
+                    cardW < 175.dp -> 440 to 648
+                    else -> 560 to 824
                 }
-                val slotWPx = if (maxWidth.value.isFinite()) {
-                    with(density) { maxWidth.roundToPx() }
+                val slotWPx = if (cardW.value.isFinite()) {
+                    with(density) { cardW.roundToPx() }
                 } else capW
                 val bucketWPx = (((slotWPx + 59) / 60) * 60).coerceIn(240, capW)
-                val bucketHPx = if (isLandscape) bucketWPx * 9 / 16 else (bucketWPx / 0.68f).toInt()
+                val bucketHPx = if (isLandscape) bucketWPx * 9 / 16 else (bucketWPx / 0.68f).toInt().coerceAtMost(capH)
                 val slotPlaceholderKey = remember(glowSourceUrl, activeModel) {
                     CoverArtworkCacheKeys.getSlotKey(glowSourceUrl)
                 }

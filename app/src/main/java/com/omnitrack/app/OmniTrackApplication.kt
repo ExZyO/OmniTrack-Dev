@@ -197,7 +197,12 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        // Share OkHttp connection pool & dispatcher with NetworkClient, but disable OkHttp's
+        // duplicate HTTP disk cache for images since Coil's own DiskCache + CoverCache handle caching.
         val sharedClient = com.omnitrack.app.data.network.NetworkClient.getClient(this)
+            .newBuilder()
+            .cache(null)
+            .build()
 
         return ImageLoader.Builder(context)
             .apply {
@@ -216,7 +221,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.28)
+                    .maxSizePercent(context, 0.22)
                     .build()
             }
             .diskCache {
@@ -228,7 +233,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             }
             .crossfade(false)
             .allowHardware(true)
-            .maxBitmapSize(Size(2048, 2048))
+            .maxBitmapSize(Size(1600, 1600))
             .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
             .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
             .build()

@@ -494,121 +494,22 @@ internal fun BoxScope.OmniReaderLoadedContent(
         expectedChapterTitle: String = "",
         onResolvedChapter: (suspend (resolvedCh: Int, resolvedBlk: Int, title: String) -> Unit)? = null
     ) {
-        val controller = readiumController ?: return
-        if (recordHistory) onRecordCurrentPositionInHistory()
-        scope.launch {
-            val maxCh = (activeSession.chapters.size - 1).coerceAtLeast(0)
-            var resolvedCh = chIdx.coerceIn(0, maxCh)
-            var loaded = withContext(Dispatchers.IO) { activeSession.loadChapter(resolvedCh) }
-            val probe = matchText.trim()
-            var resolvedBlockIdx = 0
-            var resolvedCharIdx = -1
-
-            if (occurrenceInChapter < 0) {
-                val (bestCh, bestLoaded, bestLoc) = withContext(Dispatchers.Default) {
-                    val directLoc = if (probe.length >= 3) {
-                        ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
-                    } else null
-                    if (directLoc != null) {
-                        return@withContext Triple(resolvedCh, loaded, directLoc)
-                    }
-                    // Check chapter title match first when bookmark snippet is empty/short or off-by-1
-                    val cleanTitle = expectedChapterTitle.trim()
-                    val titleMatchedCh = if (cleanTitle.length >= 3) {
-                        activeSession.chapters.indexOfFirst { it.title.trim().equals(cleanTitle, ignoreCase = true) }
-                            .takeIf { it >= 0 && it != resolvedCh }
-                    } else null
-                    val candidates = buildList {
-                        if (titleMatchedCh != null) add(titleMatchedCh)
-                        for (delta in 1..4) {
-                            val next = resolvedCh + delta
-                            val prev = resolvedCh - delta
-                            if (next in 0..maxCh && next !in this) add(next)
-                            if (prev in 0..maxCh && prev !in this) add(prev)
-                        }
-                        if (probe.length >= 4) {
-                            val cleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
-                                .firstOrNull { it.length >= 4 }
-                            if (!cleaned.isNullOrBlank()) {
-                                val fts = activeSession.queryFtsCandidateChapters(cleaned.take(32))
-                                fts?.sortedBy { kotlin.math.abs(it - resolvedCh) }
-                                    ?.take(8)
-                                    ?.forEach { if (it in 0..maxCh && it !in this) add(it) }
-                            }
-                        }
-                    }
-                    if (probe.length >= 3) {
-                        for (cand in candidates) {
-                            val candLoaded = activeSession.loadChapter(cand)
-                            val candLoc = ReaderAnnotationLocator.locateInBlocks(candLoaded.blocks, probe)
-                            if (candLoc != null) {
-                                return@withContext Triple(cand, candLoaded, candLoc)
-                            }
-                        }
-                    }
-                    if (titleMatchedCh != null) {
-                        val titleLoaded = activeSession.loadChapter(titleMatchedCh)
-                        return@withContext Triple(titleMatchedCh, titleLoaded, null)
-                    }
-                    Triple(resolvedCh, loaded, null)
-                }
-                resolvedCh = bestCh
-                loaded = bestLoaded
-                if (bestLoc != null) {
-                    resolvedBlockIdx = bestLoc.blockIndex.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-                    val blockTexts = loaded.blocks.map { b ->
-                        ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
-                    }
-                    resolvedCharIdx = blockTexts.take(resolvedBlockIdx).sumOf { it.length + 1 } +
-                        bestLoc.startOffset.coerceAtLeast(0)
-                }
-                if (onResolvedChapter != null && (resolvedCh != chIdx || resolvedBlockIdx > 0)) {
-                    launch(Dispatchers.IO) {
-                        runCatching { onResolvedChapter(resolvedCh, resolvedBlockIdx, loaded.title) }
-                    }
-                }
-            }
-
-            onLoadedChapter(resolvedCh, loaded, resolvedBlockIdx)
-            val chapterText = loaded.blocks.joinToString("\n") { b ->
-                ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules)
-                    .orEmpty()
-            }
-            val logic = com.omnitrack.app.data.reader.ReadiumParityLogic
-            if (occurrenceInChapter >= 0) {
-                val occIdx = logic.occurrenceIndex(
-                    chapterText = chapterText,
-                    query = matchText,
-                    occurrence = occurrenceInChapter,
-                    caseSensitive = caseSensitive,
-                    wholeWord = wholeWord
-                )
-                val ctx = logic.textContext(chapterText, matchText, startIndex = occIdx)
-                val prog = if (chapterText.isEmpty()) 0.0 else
-                    (if (occIdx >= 0) occIdx
-                     else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
-                        .toDouble() / chapterText.length
-                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
-            } else if (resolvedBlockIdx == 0 && resolvedCharIdx <= 0) {
-                // Start-of-chapter bookmark: land cleanly at progression 0.0 showing the chapter title
-                controller.goChapter(resolvedCh)
-            } else if (resolvedCharIdx >= 0 && chapterText.isNotEmpty()) {
-                val safeStart = resolvedCharIdx.coerceIn(0, chapterText.lastIndex)
-                val sliceLen = probe.length.coerceIn(4, 140).coerceAtMost(chapterText.length - safeStart)
-                val snippetAtSpot = chapterText.substring(safeStart, (safeStart + sliceLen).coerceAtMost(chapterText.length))
-                    .substringBefore('\n').trim().ifBlank { probe.take(100) }
-                val ctx = logic.textContext(chapterText, snippetAtSpot, startIndex = safeStart)
-                val prog = safeStart.toDouble() / chapterText.length.coerceAtLeast(1)
-                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
-            } else if (probe.length >= 3) {
-                val ctx = logic.textContext(chapterText, probe)
-                val prog = if (chapterText.isEmpty()) 0.0 else
-                    chapterText.indexOf(ctx.highlight).coerceAtLeast(0).toDouble() / chapterText.length
-                controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
-            } else {
-                controller.goChapter(resolvedCh)
-            }
-        }
+        performReadiumTextJump(
+            scope = scope,
+            controller = readiumController,
+            activeSession = activeSession,
+            compiledReplaceRules = compiledReplaceRules,
+            chIdx = chIdx,
+            matchText = matchText,
+            recordHistory = recordHistory,
+            occurrenceInChapter = occurrenceInChapter,
+            caseSensitive = caseSensitive,
+            wholeWord = wholeWord,
+            expectedChapterTitle = expectedChapterTitle,
+            onRecordCurrentPositionInHistory = onRecordCurrentPositionInHistory,
+            onLoadedChapter = onLoadedChapter,
+            onResolvedChapter = onResolvedChapter
+        )
     }
     // Jump-bar prev/next: exact locator if stored, else text-context
     // jump (loads native chapter via onLoadedChapter, query fallback).
@@ -739,18 +640,83 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     hlLocatorJson = { it.locatorJson },
                     extractBeforeAfter = extractBA
                 )
+                // Resolve the real Native block & character offsets so highlights and notes created
+                // in Readium render identically if the user switches to Normal mode — and so Readium's
+                // fallback locator synthesizer always anchors to the exact paragraph even if locatorJson is null.
+                val nativeLoc = if (existingMatch != null) {
+                    null
+                } else {
+                    ReaderAnnotationLocator.locateInBlocks(blocks, text)
+                }
+                val resolvedBlockIdx = existingMatch?.blockIndex ?: nativeLoc?.blockIndex ?: 0
+                val resolvedBlockText = blocks.getOrNull(resolvedBlockIdx)?.let { blk ->
+                    ReaderAnnotationLocator.blockPlainText(blk, compiledReplaceRules)
+                }
+                val resolvedParaText = if (nativeLoc != null && !resolvedBlockText.isNullOrBlank() &&
+                    nativeLoc.startOffset in 0 until resolvedBlockText.length &&
+                    nativeLoc.endOffset in (nativeLoc.startOffset + 1)..resolvedBlockText.length
+                ) {
+                    resolvedBlockText
+                } else {
+                    text
+                }
+                val resolvedStartOff = if (nativeLoc != null && resolvedParaText === resolvedBlockText) {
+                    nativeLoc.startOffset
+                } else {
+                    existingMatch?.startOffset?.coerceIn(0, resolvedParaText.length) ?: 0
+                }
+                val resolvedEndOff = if (nativeLoc != null && resolvedParaText === resolvedBlockText) {
+                    nativeLoc.endOffset
+                } else {
+                    existingMatch?.endOffset?.coerceIn(resolvedStartOff, resolvedParaText.length)
+                        ?.takeIf { it > resolvedStartOff }
+                        ?: resolvedParaText.length
+                }
+                // Synthesize an exact text-context locator if Readium's Selection didn't supply one yet,
+                // guaranteeing immediate decoration paint in Readium mode.
+                val effectiveLocatorJson = locatorJson?.takeIf { it.isNotBlank() }
+                    ?: existingMatch?.locatorJson?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        val baseHref = readiumChapterHrefs.getOrNull(readiumChapterIndex)
+                            ?.takeIf { it.isNotBlank() }
+                        val chText = currentChapterPlainText
+                        if (baseHref != null && chText.isNotEmpty()) {
+                            val logic = com.omnitrack.app.data.reader.ReadiumParityLogic
+                            val approxChar = if (nativeLoc != null) {
+                                blocks.take(resolvedBlockIdx).sumOf { b ->
+                                    (ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules)?.length ?: 0) + 1
+                                } + resolvedStartOff
+                            } else {
+                                chText.indexOf(text.trim(), ignoreCase = true).coerceAtLeast(0)
+                            }
+                            val ctx = logic.textContext(chText, text.trim(), startIndex = approxChar)
+                            val prog = logic.progressionForChar(approxChar, chText.length.coerceAtLeast(1))
+                            org.json.JSONObject()
+                                .put("href", baseHref)
+                                .put("type", "application/xhtml+xml")
+                                .put("locations", org.json.JSONObject().put("progression", prog))
+                                .put(
+                                    "text",
+                                    org.json.JSONObject()
+                                        .put("before", ctx.before)
+                                        .put("highlight", ctx.highlight)
+                                        .put("after", ctx.after)
+                                )
+                                .toString()
+                        } else null
+                    }
                 onActiveSelectionChange(
                     ActiveInPlaceSelection(
-                        blockIndex = existingMatch?.blockIndex ?: 0,
-                        paragraphText = text,
-                        startOffset = 0,
-                        endOffset = text.length,
+                        blockIndex = resolvedBlockIdx,
+                        paragraphText = resolvedParaText,
+                        startOffset = resolvedStartOff,
+                        endOffset = resolvedEndOff,
                         style = existingMatch?.style ?: "HIGHLIGHT",
                         colorArgb = existingMatch?.colorArgb ?: liveReaderSettings.customHighlightColorArgb,
                         existingHighlight = existingMatch,
                         anchorOffset = anchorOffset,
                         anchorBottomY = anchorBottomY,
-                        locatorJson = locatorJson ?: existingMatch?.locatorJson,
+                        locatorJson = effectiveLocatorJson,
                         chapterIndexOverride = existingMatch?.chapterIndex ?: readiumChapterIndex
                     )
                 )
@@ -833,79 +799,18 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onStopAutoScroll = { onIsAutoScrollingChange(false) },
             modifier = Modifier.fillMaxSize()
         )
-        // Pinch-to-zoom live font-size HUD at the bottom (matches native).
-        AnimatedVisibility(
-            visible = pinchHudFontSize != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 48.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xDD1A1A1A))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "Font Size ${pinchHudFontSize ?: liveReaderSettings.fontSizeSp.roundToInt()}",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-        activeJumpSession?.let { jumpSes ->
-            ReaderJumpNavigatorBar(
-                session = jumpSes,
-                onPrevious = {
-                    val total = jumpSes.totalCount
-                    if (total > 0) {
-                        val idx = if (jumpSes.currentIndex > 0) jumpSes.currentIndex - 1 else total - 1
-                        onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
-                        jumpSes.targetAt(idx)?.let { t ->
-                            readiumJumpToTarget(t, jumpSes.query, jumpSes.caseSensitive, jumpSes.wholeWord)
-                        }
-                    }
-                },
-                onNext = {
-                    val total = jumpSes.totalCount
-                    if (total > 0) {
-                        val idx = (jumpSes.currentIndex + 1) % total
-                        onActiveJumpSessionChange(jumpSes.copy(currentIndex = idx))
-                        jumpSes.targetAt(idx)?.let { t ->
-                            readiumJumpToTarget(t, jumpSes.query, jumpSes.caseSensitive, jumpSes.wholeWord)
-                        }
-                    }
-                },
-                onReturnToList = {
-                    when (jumpSes.mode) {
-                        ReaderJumpMode.SEARCH -> {
-                            onSearchInitialQueryChange(jumpSes.query)
-                            onShowSearchChange(true)
-                        }
-                        ReaderJumpMode.BOOKMARKS -> onNavOverlayInitialTabChange(1)
-                        ReaderJumpMode.HIGHLIGHTS -> onNavOverlayInitialTabChange(2)
-                        ReaderJumpMode.NOTES -> onNavOverlayInitialTabChange(3)
-                    }
-                },
-                onReturnToOrigin = {
-                    val restored = jumpSes.originLocatorJson
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { readiumController.goLocatorJson(it) } == true
-                    if (!restored) {
-                        onNavigateToChapter(
-                            jumpSes.originChapterIndex,
-                            jumpSes.originBlockIndex, 0, false)
-                    }
-                },
-                onDismiss = { onActiveJumpSessionChange(null) },
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 40.dp)
-            )
-        }
+        ReadiumPinchHudAndJumpBar(
+            pinchHudFontSize = pinchHudFontSize,
+            fallbackFontSizeSp = liveReaderSettings.fontSizeSp.roundToInt(),
+            activeJumpSession = activeJumpSession,
+            readiumController = readiumController,
+            onActiveJumpSessionChange = onActiveJumpSessionChange,
+            onReadiumJumpToTarget = { t, q, cs, ww -> readiumJumpToTarget(t, q, cs, ww) },
+            onSearchInitialQueryChange = onSearchInitialQueryChange,
+            onShowSearchChange = onShowSearchChange,
+            onNavOverlayInitialTabChange = onNavOverlayInitialTabChange,
+            onNavigateToChapter = onNavigateToChapter
+        )
     } else {
     ReaderCanvasHost(
         activeSession = activeSession,
