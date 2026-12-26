@@ -181,7 +181,7 @@ class MediaRepository(
                     byKey[key] = prev.copy(
                         durationSeconds = maxOf(prev.durationSeconds, s.durationSeconds),
                         wordsRead = maxOf(prev.wordsRead, s.wordsRead),
-                        endProgressPercent = maxOf(prev.endProgressPercent, s.endProgressPercent),
+                        progressPercent = maxOf(prev.progressPercent, s.progressPercent),
                         updatedAtMs = maxOf(prev.updatedAtMs, s.updatedAtMs)
                     )
                 }
@@ -198,7 +198,7 @@ class MediaRepository(
                     val merged = cur.copy(
                         durationSeconds = maxOf(cur.durationSeconds, s.durationSeconds),
                         wordsRead = maxOf(cur.wordsRead, s.wordsRead),
-                        endProgressPercent = maxOf(cur.endProgressPercent, s.endProgressPercent),
+                        progressPercent = maxOf(cur.progressPercent, s.progressPercent),
                         updatedAtMs = maxOf(cur.updatedAtMs, s.updatedAtMs)
                     )
                     if (merged != cur) {
@@ -317,7 +317,7 @@ class MediaRepository(
                 val merged = existing.copy(
                     durationSeconds = maxOf(existing.durationSeconds, s.durationSeconds),
                     wordsRead = maxOf(existing.wordsRead, s.wordsRead),
-                    endProgressPercent = maxOf(existing.endProgressPercent, s.endProgressPercent),
+                    progressPercent = maxOf(existing.progressPercent, s.progressPercent),
                     updatedAtMs = maxOf(existing.updatedAtMs, s.updatedAtMs)
                 )
                 if (merged != existing) {
