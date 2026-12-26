@@ -136,8 +136,10 @@ fun ReaderChapterBlockItem(
                 "left" -> TextAlign.Start
                 else -> if (block.isCentered) TextAlign.Center else TextAlign.Start
             }
-            val headingTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 42f).takeIf { it > 0f } ?: 18f
-            val headingBottomPad = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 28f).takeIf { it > 0f } ?: 10f
+            val headingTopPad = emToClampedDp(block.marginTopEm, settings.fontSizeSp, 34f).takeIf { it > 0f } ?: 14f
+            // Collapse CSS heading bottom margin against ReaderCanvasHost's paragraphSpacingDp so it never double-stacks
+            val rawHeadingBottomDp = emToClampedDp(block.marginBottomEm, settings.fontSizeSp, 24f).takeIf { it > 0f } ?: 8f
+            val headingBottomPad = (rawHeadingBottomDp - settings.paragraphSpacingDp).coerceAtLeast(0f)
             val hasHeadingBottomBorder = block.borderBottomWidthDp > 0.05f
             val headingBorderColor = if (hasHeadingBottomBorder) {
                 ReaderPublisherColorAdapter.resolveBorderColor(
@@ -444,7 +446,22 @@ fun ReaderChapterBlockItem(
                 effectiveBlock.fontSizeScale != null -> (settings.fontSizeSp * effectiveBlock.fontSizeScale.coerceIn(0.75f, 1.55f))
                 else -> settings.fontSizeSp
             }
-            val effLineHeightMul = effectiveBlock.lineHeightScale?.coerceIn(1.15f, 2.2f) ?: settings.lineHeightMultiplier
+            val hasParaBoxDecor = (effectiveBlock.backgroundColorArgb != null || effectiveBlock.darkBackgroundColorArgb != null ||
+                effectiveBlock.borderLeftWidthDp > 0.05f || effectiveBlock.borderTopWidthDp > 0.05f || effectiveBlock.borderBottomWidthDp > 0.05f)
+            val useFloatedDropCap = effectiveBlock.isDropCap &&
+                effectiveBlock.text.isNotEmpty() &&
+                effectivePrefix.isEmpty() &&
+                !hasParaBoxDecor &&
+                !effectiveBlock.isBlockquote &&
+                !effectiveBlock.preserveWhitespace &&
+                !effectiveBlock.isSceneDivider &&
+                !effectiveBlock.isFootnote
+            // Honor the user's Line Spacing slider for regular prose paragraphs (never let EPUB `p { line-height: 1.85 }` lock it out)
+            val effLineHeightMul = if (effectiveBlock.preserveWhitespace || effectiveBlock.isFootnote) {
+                effectiveBlock.lineHeightScale?.coerceIn(1.15f, 1.55f) ?: settings.lineHeightMultiplier
+            } else {
+                settings.lineHeightMultiplier
+            }
             val effectiveTextColor = when {
                 effectiveBlock.isFootnote -> canvasTextColor.copy(alpha = 0.80f)
                 effectiveBlock.isSceneDivider -> (
@@ -477,7 +494,8 @@ fun ReaderChapterBlockItem(
                     searchHighlightQuery = activeSearchHighlightQuery,
                     searchCaseSensitive = activeSearchCaseSensitive,
                     searchWholeWord = activeSearchWholeWord,
-                    searchPrimaryRange = activeSearchPrimaryRange
+                    searchPrimaryRange = activeSearchPrimaryRange,
+                    skipInlineDropCap = useFloatedDropCap
                 )
             }
 
@@ -529,16 +547,16 @@ fun ReaderChapterBlockItem(
 
             val paraTopPad = when {
                 effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
-                else -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 28f)
+                else -> emToClampedDp(effectiveBlock.marginTopEm, settings.fontSizeSp, 24f)
             }
+            // Collapse CSS paragraph bottom margin against ReaderCanvasHost's paragraphSpacingDp so normal prose never double-spaces
             val paraBottomPad = when {
                 effectiveBlock.isSceneDivider -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 32f).takeIf { it > 0f } ?: 14f
-                else -> emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f)
+                hasParaBoxDecor || effectiveBlock.isBlockquote -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceAtLeast(0f)
+                else -> (emToClampedDp(effectiveBlock.marginBottomEm, settings.fontSizeSp, 24f) - settings.paragraphSpacingDp).coerceIn(0f, 6f)
             }
             val paraStartPad = emToClampedDp(effectiveBlock.marginStartEm, settings.fontSizeSp, 36f) + (effectiveBlock.indentLevel * 12f)
             val paraEndPad = emToClampedDp(effectiveBlock.marginEndEm, settings.fontSizeSp, 36f)
-            val hasParaBoxDecor = (effectiveBlock.backgroundColorArgb != null || effectiveBlock.darkBackgroundColorArgb != null ||
-                effectiveBlock.borderLeftWidthDp > 0.05f || effectiveBlock.borderTopWidthDp > 0.05f || effectiveBlock.borderBottomWidthDp > 0.05f)
             val paraBoxBg = if (hasParaBoxDecor) {
                 ReaderPublisherColorAdapter.resolveSurfaceColor(
                     effectiveBlock.backgroundColorArgb, effectiveBlock.darkBackgroundColorArgb, canvasTextColor
@@ -619,7 +637,34 @@ fun ReaderChapterBlockItem(
             val latestOnLinkClick by rememberUpdatedState(onLinkClick)
             val latestOnToggleOverlay by rememberUpdatedState(onToggleOverlayOrStopScroll)
 
-            Box(modifier = blockModifier) {
+            if (useFloatedDropCap) {
+                ReaderDropCapParagraph(
+                    blockIndex = blockIndex,
+                    effectiveBlock = effectiveBlock,
+                    annotated = annotated,
+                    paragraphStyle = paragraphStyle,
+                    effFontSize = effFontSize,
+                    effLineHeightMul = effLineHeightMul,
+                    resolvedParaFont = resolvedParaFont,
+                    canvasTextColor = canvasTextColor,
+                    blockModifier = blockModifier,
+                    resolvedHighlights = resolvedHighlights,
+                    selectionRegistry = selectionRegistry,
+                    selectionProvider = selectionProvider,
+                    ttsSentenceRangeProvider = ttsSentenceRangeProvider,
+                    ttsWordRangeProvider = ttsWordRangeProvider,
+                    ttsHighlightColor = ttsHighlightColor,
+                    allBlocks = allBlocks,
+                    compiledReplaceRules = compiledReplaceRules,
+                    onStartSelection = onStartSelection,
+                    onUpdateSelection = onUpdateSelection,
+                    onClearSelection = onClearSelection,
+                    onTapHighlight = onTapHighlight,
+                    onLinkClick = onLinkClick,
+                    onToggleOverlayOrStopScroll = onToggleOverlayOrStopScroll,
+                    onLongPressDragStateChange = onLongPressDragStateChange
+                )
+            } else Box(modifier = blockModifier) {
                 Text(
                     text = annotated,
                     style = paragraphStyle,

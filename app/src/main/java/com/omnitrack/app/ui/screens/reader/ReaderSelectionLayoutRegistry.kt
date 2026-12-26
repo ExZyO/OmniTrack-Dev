@@ -13,13 +13,22 @@ import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import com.omnitrack.app.data.reader.ReaderTextReplacer
 import com.omnitrack.app.util.AppLogger
 
+data class BlockLayoutSegment(
+    val layout: TextLayoutResult,
+    val rawStartOffset: Int,
+    val rawEndOffset: Int,
+    val offsetShift: Int,
+    val rootTopLeft: Offset
+)
+
 data class BlockLayoutSnapshot(
     val blockIndex: Int,
     val layout: TextLayoutResult,
     val rawText: String,
     val offsetShift: Int,
     val rootTopLeft: Offset,
-    val rootBottom: Float
+    val rootBottom: Float,
+    val extraSegments: List<BlockLayoutSegment> = emptyList()
 )
 
 /**
@@ -42,6 +51,53 @@ class ReaderSelectionLayoutRegistry {
     }
 
     fun snapshot(blockIndex: Int): BlockLayoutSnapshot? = entries[blockIndex]
+
+    private fun segmentForRawOffset(snap: BlockLayoutSnapshot, rawOffset: Int): BlockLayoutSegment? {
+        if (snap.extraSegments.isEmpty()) return null
+        return snap.extraSegments.firstOrNull { rawOffset in it.rawStartOffset until it.rawEndOffset }
+            ?: snap.extraSegments.lastOrNull()
+    }
+
+    private fun segmentForRootPos(snap: BlockLayoutSnapshot, rootPos: Offset): BlockLayoutSegment? {
+        if (snap.extraSegments.isEmpty()) return null
+        return snap.extraSegments.firstOrNull { seg ->
+            val left = seg.rootTopLeft.x
+            val top = seg.rootTopLeft.y
+            val right = left + seg.layout.size.width.toFloat()
+            val bottom = top + seg.layout.size.height.toFloat()
+            rootPos.x in (left - 12f)..(right + 12f) && rootPos.y in (top - 8f)..(bottom + 8f)
+        } ?: snap.extraSegments.minByOrNull { seg ->
+            val left = seg.rootTopLeft.x
+            val top = seg.rootTopLeft.y
+            val right = left + seg.layout.size.width.toFloat()
+            val bottom = top + seg.layout.size.height.toFloat()
+            val dx = when {
+                rootPos.x < left -> left - rootPos.x
+                rootPos.x > right -> rootPos.x - right
+                else -> 0f
+            }
+            val dy = when {
+                rootPos.y < top -> top - rootPos.y
+                rootPos.y > bottom -> rootPos.y - bottom
+                else -> 0f
+            }
+            dx * dx + dy * dy
+        }
+    }
+
+    private fun boundingBoxInRoot(snap: BlockLayoutSnapshot, rawCharIdx: Int): Pair<Offset, Rect>? {
+        val seg = segmentForRawOffset(snap, rawCharIdx)
+        if (seg != null) {
+            val segLen = (seg.rawEndOffset - seg.rawStartOffset).coerceAtLeast(1)
+            val localIdx = (rawCharIdx - seg.rawStartOffset + seg.offsetShift).coerceIn(0, segLen - 1)
+            val box = runCatching { seg.layout.getBoundingBox(localIdx) }.getOrNull() ?: return null
+            return seg.rootTopLeft to box
+        }
+        val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
+        val charIdx = (rawCharIdx + snap.offsetShift).coerceIn(0, maxIdx)
+        val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return null
+        return snap.rootTopLeft to box
+    }
 
     fun resolveCharAtRootPos(
         rootPos: Offset,
@@ -69,19 +125,36 @@ class ReaderSelectionLayoutRegistry {
             }
             ?: entries[fallbackBlockIndex]
             ?: return null
-        val localPos = Offset(
-            x = (rootPos.x - candidate.rootTopLeft.x).coerceAtLeast(0f),
-            y = (rootPos.y - candidate.rootTopLeft.y).coerceIn(0f, (candidate.layout.size.height - 1).coerceAtLeast(0).toFloat())
-        )
-        val annLen = (candidate.rawText.length + candidate.offsetShift).coerceAtLeast(1)
-        val annIdx = resolveCharIndexFromTouch(
-            layout = candidate.layout,
-            pos = localPos,
-            textLength = annLen,
-            isStartHandle = isStartHandle,
-            snapMarginPx = snapMarginPx
-        )
-        val rawIdx = (annIdx - candidate.offsetShift).coerceIn(0, candidate.rawText.length)
+        val seg = segmentForRootPos(candidate, rootPos)
+        val rawIdx = if (seg != null) {
+            val localPos = Offset(
+                x = (rootPos.x - seg.rootTopLeft.x).coerceAtLeast(0f),
+                y = (rootPos.y - seg.rootTopLeft.y).coerceIn(0f, (seg.layout.size.height - 1).coerceAtLeast(0).toFloat())
+            )
+            val segLen = (seg.rawEndOffset - seg.rawStartOffset + seg.offsetShift).coerceAtLeast(1)
+            val annIdx = resolveCharIndexFromTouch(
+                layout = seg.layout,
+                pos = localPos,
+                textLength = segLen,
+                isStartHandle = isStartHandle,
+                snapMarginPx = snapMarginPx
+            )
+            (seg.rawStartOffset + annIdx - seg.offsetShift).coerceIn(0, candidate.rawText.length)
+        } else {
+            val localPos = Offset(
+                x = (rootPos.x - candidate.rootTopLeft.x).coerceAtLeast(0f),
+                y = (rootPos.y - candidate.rootTopLeft.y).coerceIn(0f, (candidate.layout.size.height - 1).coerceAtLeast(0).toFloat())
+            )
+            val annLen = (candidate.rawText.length + candidate.offsetShift).coerceAtLeast(1)
+            val annIdx = resolveCharIndexFromTouch(
+                layout = candidate.layout,
+                pos = localPos,
+                textLength = annLen,
+                isStartHandle = isStartHandle,
+                snapMarginPx = snapMarginPx
+            )
+            (annIdx - candidate.offsetShift).coerceIn(0, candidate.rawText.length)
+        }
         val safeIdx = ReaderSelectionHandleMath.snapCharOffsetSafe(
             text = candidate.rawText,
             offset = rawIdx,
@@ -93,16 +166,12 @@ class ReaderSelectionLayoutRegistry {
     /** Returns start/end handle tip coordinates in root space for the active selection. */
     fun resolveHandleTipsInRoot(sel: ActiveInPlaceSelection): Pair<Offset?, Offset?> {
         val startTip = entries[sel.blockIndex]?.let { snap ->
-            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-            val charIdx = (sel.startOffset + snap.offsetShift).coerceIn(0, maxIdx)
-            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
-            Offset(snap.rootTopLeft.x + box.left, snap.rootTopLeft.y + box.bottom)
+            val (origin, box) = boundingBoxInRoot(snap, sel.startOffset) ?: return@let null
+            Offset(origin.x + box.left, origin.y + box.bottom)
         }
         val endTip = entries[sel.endBlockIndex]?.let { snap ->
-            val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-            val charIdx = (sel.endBlockOffset + snap.offsetShift - 1).coerceIn(0, maxIdx)
-            val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return@let null
-            Offset(snap.rootTopLeft.x + box.right, snap.rootTopLeft.y + box.bottom)
+            val (origin, box) = boundingBoxInRoot(snap, (sel.endBlockOffset - 1).coerceAtLeast(0)) ?: return@let null
+            Offset(origin.x + box.right, origin.y + box.bottom)
         }
         return startTip to endTip
     }
@@ -110,12 +179,10 @@ class ReaderSelectionLayoutRegistry {
     /** Returns vertical center of the active character at `(blockIndex, charOffset)` in root space for the magnifier loupe. */
     fun resolveMagnifierSourceInRoot(blockIndex: Int, charOffset: Int, isEnd: Boolean): Offset? {
         val snap = entries[blockIndex] ?: return null
-        val maxIdx = (snap.rawText.length + snap.offsetShift - 1).coerceAtLeast(0)
-        val adj = if (isEnd) charOffset - 1 else charOffset
-        val charIdx = (adj + snap.offsetShift).coerceIn(0, maxIdx)
-        val box = runCatching { snap.layout.getBoundingBox(charIdx) }.getOrNull() ?: return null
+        val adj = if (isEnd) (charOffset - 1).coerceAtLeast(0) else charOffset
+        val (origin, box) = boundingBoxInRoot(snap, adj) ?: return null
         val x = if (isEnd) box.right else box.left
-        return Offset(snap.rootTopLeft.x + x, snap.rootTopLeft.y + (box.top + box.bottom) * 0.5f)
+        return Offset(origin.x + x, origin.y + (box.top + box.bottom) * 0.5f)
     }
 
     fun buildSelectionBetween(
@@ -150,9 +217,9 @@ class ReaderSelectionLayoutRegistry {
             val safeS = sOff.coerceIn(0, startText.length)
             val safeE = eOff.coerceIn(safeS, startText.length).coerceAtLeast((safeS + 1).coerceAtMost(startText.length))
             val newAnchor = if (startSnap != null) {
-                val anchorChar = (safeS + startSnap.offsetShift).coerceIn(0, (startSnap.rawText.length + startSnap.offsetShift - 1).coerceAtLeast(0))
-                val newBox = runCatching { startSnap.layout.getBoundingBox(anchorChar) }.getOrNull()
-                if (newBox != null) startSnap.rootTopLeft + Offset((newBox.left + newBox.right) / 2f, newBox.top) else base.anchorOffset
+                boundingBoxInRoot(startSnap, safeS)?.let { (origin, newBox) ->
+                    origin + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+                } ?: base.anchorOffset
             } else base.anchorOffset
             return base.copy(
                 blockIndex = sBlk,
@@ -182,9 +249,9 @@ class ReaderSelectionLayoutRegistry {
             }
         }
         val newAnchor = if (startSnap != null) {
-            val anchorChar = (firstStart + startSnap.offsetShift).coerceIn(0, (startSnap.rawText.length + startSnap.offsetShift - 1).coerceAtLeast(0))
-            val newBox = runCatching { startSnap.layout.getBoundingBox(anchorChar) }.getOrNull()
-            if (newBox != null) startSnap.rootTopLeft + Offset((newBox.left + newBox.right) / 2f, newBox.top) else base.anchorOffset
+            boundingBoxInRoot(startSnap, firstStart)?.let { (origin, newBox) ->
+                origin + Offset((newBox.left + newBox.right) / 2f, newBox.top)
+            } ?: base.anchorOffset
         } else base.anchorOffset
         return base.copy(
             blockIndex = sBlk,

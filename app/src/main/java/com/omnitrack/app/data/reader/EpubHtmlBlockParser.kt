@@ -651,10 +651,12 @@ object EpubHtmlBlockParser {
         fun isCenteredElement(el: Element): Boolean = resolveTextAlign(el) == "center"
 
         fun isNeutralBlackOrWhite(argb: Int): Boolean {
-            val r = (argb ushr 16) and 0xFF
-            val g = (argb ushr 8) and 0xFF
-            val b = argb and 0xFF
-            return (r < 35 && g < 35 && b < 35) || (r > 220 && g > 220 && b > 220)
+            val r = ((argb ushr 16) and 0xFF) / 255f
+            val g = ((argb ushr 8) and 0xFF) / 255f
+            val b = (argb and 0xFF) / 255f
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
+            val sat = maxOf(r, g, b) - minOf(r, g, b)
+            return (lum < 0.15f && sat < 0.14f) || (lum > 0.88f && sat < 0.10f)
         }
 
         fun buildParagraphBlock(
@@ -687,14 +689,19 @@ object EpubHtmlBlockParser {
             val legacyAlign = resolveTextAlign(el)
             val align = if (st.explicitTextAlign && st.textAlign != null) st.textAlign else legacyAlign
             val inheritedColor = st.textColorArgb?.takeIf { !isNeutralBlackOrWhite(it) } ?: resolveTextColor(el)
-            val darkColor = st.darkTextColorArgb?.takeIf { !isNeutralBlackOrWhite(it) }
+            // Never strip explicit @media (prefers-color-scheme: dark) crisp light colors
+            val darkColor = st.darkTextColorArgb
             val clsLower = el.className().lowercase()
             val sceneDivider = !isFootnote && !isBlockquote && listPrefix == null &&
                 isOrnamentalSceneDivider(trimmed, clsLower)
-            val hasDropCapSpan = el.children().firstOrNull()?.let { first ->
+            val firstChildEl = el.children().firstOrNull()
+            val hasDropCapSpan = firstChildEl?.let { first ->
                 val fCls = first.className().lowercase()
                 DROPCAP_CLASS_HINTS.any { it in fCls }
             } == true
+            val dropCapSpanStyle = if (hasDropCapSpan && firstChildEl != null) {
+                EpubCssCascadeEngine.resolveElementStyle(firstChildEl, effectiveSheet, st)
+            } else null
             val isDropCap = !sceneDivider && !isFootnote && trimmed.length >= 24 &&
                 (st.hasDropCapFirstLetter || hasDropCapSpan)
             val explicitAlign = when {
@@ -741,6 +748,9 @@ object EpubHtmlBlockParser {
                 textTransform = st.textTransform?.takeIf { it != "none" },
                 preserveWhitespace = preserveWs,
                 isDropCap = isDropCap,
+                dropCapColorArgb = st.dropCapColorArgb ?: dropCapSpanStyle?.textColorArgb,
+                dropCapDarkColorArgb = st.dropCapDarkColorArgb ?: dropCapSpanStyle?.darkTextColorArgb,
+                dropCapFontSizeEm = st.dropCapFontSizeEm ?: dropCapSpanStyle?.fontSizeScale?.takeIf { it >= 1.6f },
                 isSceneDivider = sceneDivider,
                 backgroundColorArgb = if (isBoxParagraph) st.backgroundColorArgb else null,
                 darkBackgroundColorArgb = if (isBoxParagraph) st.darkBackgroundColorArgb else null,
@@ -1014,7 +1024,7 @@ object EpubHtmlBlockParser {
                                     textTransform = childStyle.textTransform?.takeIf { it != "none" },
                                     isItalic = childStyle.isItalic == true,
                                     textColorArgb = childStyle.textColorArgb?.takeIf { !isNeutralBlackOrWhite(it) } ?: resolveTextColor(child),
-                                    darkTextColorArgb = childStyle.darkTextColorArgb?.takeIf { !isNeutralBlackOrWhite(it) },
+                                    darkTextColorArgb = childStyle.darkTextColorArgb,
                                     marginTopEm = childStyle.marginTopEm,
                                     marginBottomEm = childStyle.marginBottomEm,
                                     borderBottomWidthDp = if (childStyle.borderBottom.isVisible) childStyle.borderBottom.widthDp else 0f,

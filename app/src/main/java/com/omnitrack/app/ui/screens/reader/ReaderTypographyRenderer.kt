@@ -157,25 +157,37 @@ internal object ReaderPublisherColorAdapter {
         val raw = (if (dark) darkArgb ?: lightArgb else lightArgb) ?: return null
         val c = Color(raw)
         val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
-        return if (dark && lum < 0.36f) {
-            // Preserve hue while lifting brightness cleanly for OLED legibility
-            val boost = (0.62f - lum).coerceIn(0.18f, 0.55f)
-            Color(
-                red = (c.red + (1f - c.red) * boost).coerceIn(0f, 1f),
-                green = (c.green + (1f - c.green) * boost).coerceIn(0f, 1f),
-                blue = (c.blue + (1f - c.blue) * boost).coerceIn(0f, 1f),
-                alpha = c.alpha
-            )
-        } else if (!dark && lum > 0.72f) {
-            val scale = (0.42f / lum.coerceAtLeast(0.01f)).coerceIn(0.35f, 0.75f)
-            Color(
-                red = (c.red * scale).coerceIn(0f, 1f),
-                green = (c.green * scale).coerceIn(0f, 1f),
-                blue = (c.blue * scale).coerceIn(0f, 1f),
-                alpha = c.alpha
-            )
+        val sat = max(c.red, max(c.green, c.blue)) - min(c.red, min(c.green, c.blue))
+        return if (dark) {
+            // Near-black neutral publisher ink (e.g. #0f172a, #111827, #1e293b) on a light paper theme
+            // should become crisp primary theme text on dark/OLED/cinematic canvases, not muddy grey.
+            if (darkArgb == null && lum < 0.16f && sat < 0.14f) {
+                null
+            } else if (lum < 0.42f) {
+                val boost = (0.64f - lum).coerceIn(0.20f, 0.58f)
+                Color(
+                    red = (c.red + (1f - c.red) * boost).coerceIn(0f, 1f),
+                    green = (c.green + (1f - c.green) * boost).coerceIn(0f, 1f),
+                    blue = (c.blue + (1f - c.blue) * boost).coerceIn(0f, 1f),
+                    alpha = c.alpha
+                )
+            } else {
+                c
+            }
         } else {
-            c
+            if (lum > 0.86f && sat < 0.10f) {
+                null
+            } else if (lum > 0.72f) {
+                val scale = (0.42f / lum.coerceAtLeast(0.01f)).coerceIn(0.35f, 0.75f)
+                Color(
+                    red = (c.red * scale).coerceIn(0f, 1f),
+                    green = (c.green * scale).coerceIn(0f, 1f),
+                    blue = (c.blue * scale).coerceIn(0f, 1f),
+                    alpha = c.alpha
+                )
+            } else {
+                c
+            }
         }
     }
 
@@ -210,12 +222,13 @@ internal object ReaderPublisherColorAdapter {
         val raw = (if (dark) darkArgb ?: lightArgb else lightArgb) ?: return fallback
         val c = Color(raw)
         val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
-        return if (dark && lum < 0.24f) {
+        return if (dark && lum < 0.42f) {
+            val lift = (0.58f - lum).coerceIn(0.18f, 0.42f)
             Color(
-                red = (c.red + 0.32f).coerceIn(0f, 1f),
-                green = (c.green + 0.32f).coerceIn(0f, 1f),
-                blue = (c.blue + 0.32f).coerceIn(0f, 1f),
-                alpha = 0.72f
+                red = (c.red + (1f - c.red) * lift).coerceIn(0f, 1f),
+                green = (c.green + (1f - c.green) * lift).coerceIn(0f, 1f),
+                blue = (c.blue + (1f - c.blue) * lift).coerceIn(0f, 1f),
+                alpha = 0.82f
             )
         } else if (!dark && lum > 0.85f) {
             Color(
@@ -225,7 +238,7 @@ internal object ReaderPublisherColorAdapter {
                 alpha = 0.72f
             )
         } else {
-            c.copy(alpha = 0.75f)
+            c.copy(alpha = 0.82f)
         }
     }
 }

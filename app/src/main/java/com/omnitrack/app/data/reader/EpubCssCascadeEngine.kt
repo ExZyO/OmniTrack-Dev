@@ -63,7 +63,10 @@ data class CssResolvedStyle(
     val darkBorderColorArgb: Int? = null,
     val borderRadiusDp: Float = 0f,
     val widthFraction: Float? = null, // e.g., hr { width: 35% } -> 0.35f
-    val hasDropCapFirstLetter: Boolean = false
+    val hasDropCapFirstLetter: Boolean = false,
+    val dropCapColorArgb: Int? = null,
+    val dropCapDarkColorArgb: Int? = null,
+    val dropCapFontSizeEm: Float? = null
 ) {
     val isHidden: Boolean get() = display == "none" || visibility == "hidden"
     val isBold: Boolean get() = (fontWeight ?: 400) >= 600
@@ -534,18 +537,15 @@ object EpubCssCascadeEngine {
     ): CssResolvedStyle {
         val matchedBase = ArrayList<CssRuleEntry>(6)
         val matchedDark = ArrayList<CssRuleEntry>(4)
-        var hasDropCap = false
+        val matchedFirstLetter = ArrayList<CssRuleEntry>(2)
+        val matchedFirstLetterDark = ArrayList<CssRuleEntry>(2)
 
         val candidates = stylesheet.candidateRulesFor(el)
         for (rule in candidates) {
             val matches = matchesSelectorFast(el, rule)
             if (!matches) continue
             if (rule.isFirstLetterPseudo) {
-                val hasLargeSize = rule.declarations.any { d ->
-                    (d.property == "font-size" && (parseFontSizeEm(d.value) ?: 1f) >= 1.6f) ||
-                        (d.property == "float" && d.value.equals("left", true))
-                }
-                if (hasLargeSize) hasDropCap = true
+                if (rule.darkModeOnly) matchedFirstLetterDark.add(rule) else matchedFirstLetter.add(rule)
                 continue
             }
             if (rule.darkModeOnly) matchedDark.add(rule) else matchedBase.add(rule)
@@ -554,12 +554,44 @@ object EpubCssCascadeEngine {
         val comparator = compareBy<CssRuleEntry>({ it.specificity }, { it.order })
         if (matchedBase.size > 1) matchedBase.sortWith(comparator)
         if (matchedDark.size > 1) matchedDark.sortWith(comparator)
+        if (matchedFirstLetter.size > 1) matchedFirstLetter.sortWith(comparator)
+        if (matchedFirstLetterDark.size > 1) matchedFirstLetterDark.sortWith(comparator)
+
+        var hasDropCap = false
+        var dropCapColorArgb: Int? = null
+        var dropCapDarkColorArgb: Int? = null
+        var dropCapFontSizeEm: Float? = null
+        for (rule in matchedFirstLetter) {
+            for (d in rule.declarations) {
+                when (d.property) {
+                    "font-size" -> {
+                        val sz = parseFontSizeEm(d.value)
+                        if (sz != null && sz >= 1.6f) {
+                            hasDropCap = true
+                            dropCapFontSizeEm = sz.coerceIn(1.8f, 3.6f)
+                        }
+                    }
+                    "float" -> if (d.value.equals("left", true)) hasDropCap = true
+                    "color" -> parseAnyColorArgb(d.value)?.let { dropCapColorArgb = it }
+                }
+            }
+        }
+        for (rule in matchedFirstLetterDark) {
+            for (d in rule.declarations) {
+                if (d.property == "color") {
+                    parseAnyColorArgb(d.value)?.let { dropCapDarkColorArgb = it }
+                }
+            }
+        }
 
         val inlineDecls = el.attr("style").takeIf { it.isNotBlank() }?.let(::parseDeclarations).orEmpty()
 
         // Start with inherited properties from parentStyle
         val acc = MutableResolvedStyle.fromInherited(parentStyle)
         acc.hasDropCapFirstLetter = hasDropCap
+        acc.dropCapColorArgb = dropCapColorArgb
+        acc.dropCapDarkColorArgb = dropCapDarkColorArgb
+        acc.dropCapFontSizeEm = dropCapFontSizeEm
 
         // Apply HTML User-Agent defaults (lowest cascade priority, overridden by any author CSS or inline style)
         val tagLower = el.tagName().lowercase()
@@ -682,6 +714,9 @@ object EpubCssCascadeEngine {
         var borderRadiusDp: Float = 0f
         var widthFraction: Float? = null
         var hasDropCapFirstLetter: Boolean = false
+        var dropCapColorArgb: Int? = null
+        var dropCapDarkColorArgb: Int? = null
+        var dropCapFontSizeEm: Float? = null
 
         fun toImmutable(): CssResolvedStyle = CssResolvedStyle(
             display = display,
@@ -722,7 +757,10 @@ object EpubCssCascadeEngine {
             darkBorderColorArgb = darkBorderColorArgb,
             borderRadiusDp = borderRadiusDp,
             widthFraction = widthFraction,
-            hasDropCapFirstLetter = hasDropCapFirstLetter
+            hasDropCapFirstLetter = hasDropCapFirstLetter,
+            dropCapColorArgb = dropCapColorArgb,
+            dropCapDarkColorArgb = dropCapDarkColorArgb,
+            dropCapFontSizeEm = dropCapFontSizeEm
         )
 
         companion object {

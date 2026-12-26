@@ -336,22 +336,27 @@ internal fun buildParagraphAnnotatedString(
     searchHighlightQuery: String? = null,
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
-    searchPrimaryRange: IntRange? = null
+    searchPrimaryRange: IntRange? = null,
+    skipInlineDropCap: Boolean = false
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val transformedBody = applyLengthSafeTextTransform(block.text, block.textTransform)
     val fullText = indentPrefix + transformedBody
     return buildAnnotatedString {
         append(fullText)
-        if (block.isDropCap && transformedBody.isNotEmpty()) {
+        if (!skipInlineDropCap && block.isDropCap && transformedBody.isNotEmpty()) {
             val firstLetterIdx = transformedBody.indexOfFirst { it.isLetterOrDigit() }
             if (firstLetterIdx in 0..2) {
                 val dcStart = offsetShift + firstLetterIdx
                 val dcEnd = (dcStart + 1).coerceAtMost(fullText.length)
+                val dcColor = ReaderPublisherColorAdapter.resolveTextColor(
+                    block.dropCapColorArgb, block.dropCapDarkColorArgb, canvasTextColor
+                ) ?: Color.Unspecified
                 addStyle(
                     SpanStyle(
                         fontSize = TextUnit(2.15f, TextUnitType.Em),
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = dcColor
                     ),
                     start = dcStart,
                     end = dcEnd

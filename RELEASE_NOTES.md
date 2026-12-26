@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Native Reader Drop-Caps, Brighter Headings & Matching Paragraph Spacing:**
+  - Opening drop-cap letters in the Native reader (such as chapter openings with oversized first letters) now float cleanly across multiple lines with the opening lines wrapping beside them instead of sitting awkwardly on line 1, while keeping text selection, highlighting, notes, links, search, and Read Aloud fully accurate.
+  - Chapter titles and the thin horizontal divider line underneath now stay crisp and clearly visible on dark/OLED/cinematic themes instead of dimming into muddy grey.
+  - Regular prose paragraphs now strictly follow your **Line Spacing** slider and no longer double-stack the book's built-in bottom margins on top of your **Paragraph Spacing** setting, matching Readium's cleaner density.
 - **Image Cache Limit Up to 5 GB & Immediate Cleanup When Changing Artwork:**
   - Raised the **Image Cache Limit** slider inside **Performance & Smoothness** settings from **2.00 GB** up to **5.00 GB** (range **100 MB – 5.00 GB**, default **350 MB**, applies after restarting the app) so large libraries with high-resolution covers, banners, and title logos can stay cached offline without constant re-downloading.
   - Replacing a custom cover or banner (whether a local gallery image or an alternate online poster/banner) now immediately cleans up the old replaced image from storage instead of waiting until your next restart, and picking a custom gallery cover no longer accidentally removes a custom gallery banner saved on the same entry.
@@ -179,6 +183,11 @@
 
 ## Technical Details
 
+- **Native Reader Floated Drop-Caps, Dark-Mode Heading Contrast & Margin Collapse (`EpubCssCascadeEngine`, `EpubHtmlBlockParser`, `NativeEpubParser`, `ReaderTypographyRenderer`, `ReaderSelectionLayoutRegistry`, `ReaderCanvasDrawHelpers`, `ReaderDropCapParagraph`, `ReaderCanvasBlocks`):**
+  - Captured `::first-letter` and drop-cap `<span>` `font-size`/`color`/dark-mode color metadata inside `EpubCssCascadeEngine`, `EpubHtmlBlockParser`, and `EpubBlock.Paragraph`.
+  - Added modular `ReaderDropCapParagraph.kt` (509 lines) rendering floated multi-line drop-cap paragraphs via `TextMeasurer` line splitting with `PlatformTextStyle(includeFontPadding = false)`, `DisposableEffect` cleanup, and full multi-segment `BlockLayoutSegment` support inside `ReaderSelectionLayoutRegistry` so selection handles, magnifier loupe, highlights, links, search, and TTS offsets remain exact across drop-cap, side-wrap, and full-width segments.
+  - Preserved explicit `@media (prefers-color-scheme: dark)` light colors (`darkTextColorArgb`) and refined `isNeutralBlackOrWhite` / `ReaderPublisherColorAdapter.resolveTextColor` & `resolveBorderColor` so dark-theme headings and dividers render crisply instead of dim grey.
+  - Honored user `lineHeightMultiplier` on regular prose paragraphs and collapsed CSS heading/paragraph bottom margins against `paragraphSpacingDp` in `ReaderCanvasBlocks.kt` to prevent double-spaced layouts.
 - **5 GB Image Cache Limit & Immediate Replaced-Artwork Eviction (`PreferenceManager`, `PerformanceSettingsSheet`, `SettingsDeepSearchCatalog`, `DetailViewModel`, `CoverCache`):**
   - Raised `PreferenceManager.MAX_IMAGE_DISK_CACHE_MB` from `2048` to `5120` (5.00 GB), updated `PerformanceSettingsSheet.snapCacheMb` to step in 50 MB increments below 1 GB and exact 128 MB (0.125 GB) increments from 1.00 GB to 5.00 GB, and updated `SettingsDeepSearchCatalog` title to `"Image Cache Limit (100 MB - 5 GB)"`.
   - Upgraded `DetailViewModel.deleteLocalArtFileIfNeeded` to offload local deletes onto `Dispatchers.IO` and immediately evict replaced custom remote artwork URLs (plus their lossless variants, excluding active fallback `coverUrl`/`bannerUrl`) from both `OmniTrackApplication.instance.coverCache` and Coil memory/disk caches.
