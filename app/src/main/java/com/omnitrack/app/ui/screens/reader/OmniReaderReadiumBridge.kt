@@ -85,6 +85,7 @@ internal class OmniReaderReadiumState(
     var chapterIndex by mutableIntStateOf(0)
     var locatorJson by mutableStateOf<String?>(null)
     var locatorEmitted by mutableStateOf(false)
+    var pendingNativeToReadiumJump by mutableStateOf<Triple<Int, String, Double>?>(null)
 
     fun isEnabled(globalDefault: Boolean): Boolean =
         looksLikeEpub && readerEngineOverrideLoaded &&
@@ -271,7 +272,8 @@ internal class OmniReaderReadiumState(
         nativeProgress: Float,
         onClearSelection: () -> Unit,
         onStopAutoScroll: () -> Unit,
-        onLoadNativeChapter: (Int, Int) -> Unit
+        onLoadNativeChapter: (Int, Int) -> Unit,
+        onCommitEngineSettings: () -> Unit = {}
     ) {
         if (enabled == wasReadium) return
         onClearSelection()
@@ -280,7 +282,9 @@ internal class OmniReaderReadiumState(
             var resolvedNativeBlock = 0
             runCatching {
                 if (wasReadium) {
-                    val liveProg = liveChapterProgression.takeIf { it > 0.0 } ?: controller.chapterProgression
+                    // Capture live JS visible paragraph BEFORE unmounting ReadiumCanvasHost
+                    val liveProg = liveChapterProgression.takeIf { it.isFinite() && it > 0.0 }
+                        ?: controller.chapterProgression
                     val topSnippet = runCatching { controller.visibleTopParagraphSnippet() }.getOrNull()
                     val loaded = session?.let { s ->
                         withContext(Dispatchers.IO) { runCatching { s.loadChapter(chapterIndex) }.getOrNull() }
@@ -312,6 +316,7 @@ internal class OmniReaderReadiumState(
             runCatching {
                 repository.updateReaderEngineOverride(epubUri, if (enabled) 1 else 0)
             }
+            onCommitEngineSettings()
             if (enabled) {
                 val loaded = currentChapter?.takeIf { it.chapterIndex == nativeChapter }
                     ?: session?.let { s ->
@@ -325,6 +330,7 @@ internal class OmniReaderReadiumState(
                 } else 0.0
                 val blockText = blocks.getOrNull(nativeBlock)
                     ?.let { ReaderAnnotationLocator.blockPlainText(it, compiledReplaceRules) }
+                    ?.replace(Regex("\\s+"), " ")
                     ?.trim()
                     .orEmpty()
                 val synthesizedJson = if (chapterHref.isNotBlank()) {
@@ -355,12 +361,16 @@ internal class OmniReaderReadiumState(
                     }.getOrNull()
                 } else null
                 initialLocatorJson = synthesizedJson ?: locatorJson?.takeIf { chapterIndex == nativeChapter }
+                pendingNativeToReadiumJump = if (blockText.length >= 6 && nativeBlock > 0) {
+                    Triple(nativeChapter, blockText.take(160), exactBlockProg)
+                } else null
                 chapterIndex = nativeChapter
                 progression = nativeProgress
                 liveChapterProgression = exactBlockProg
                 locatorEmitted = false
                 readerEngineOverride = 1
             } else {
+                pendingNativeToReadiumJump = null
                 readerEngineOverride = 0
                 onLoadNativeChapter(chapterIndex, resolvedNativeBlock)
             }
@@ -478,7 +488,8 @@ internal class OmniReaderReadiumState(
         mediaId: Long,
         bookmarks: List<ReaderBookmarkEntity>,
         session: EpubBookSession?,
-        currentChapter: ParsedChapterContent?
+        currentChapter: ParsedChapterContent?,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
     ) {
         val chIdx = chapterIndex
         val curLocator = controller.currentLocatorJson() ?: locatorJson
@@ -506,23 +517,59 @@ internal class OmniReaderReadiumState(
             } else {
                 val title = session?.chapters?.getOrNull(chIdx)?.title
                     ?: currentChapter?.title.orEmpty()
-                val snippet = controller.currentLocatorText()
+                // Capture the actual first visible paragraph/sentence on screen (not the chapter title!)
+                val visibleSnippet = runCatching { controller.visibleTopParagraphSnippet() }
+                    .getOrNull()
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(280)
+                    ?.takeIf { it.length >= 4 }
+                val locatorSnippet = controller.currentLocatorText()
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(280)
-                    ?.takeIf { it.isNotBlank() } ?: title
+                    ?.takeIf { it.isNotBlank() }
+                val snippet = visibleSnippet ?: locatorSnippet ?: title
+                val loaded = currentChapter?.takeIf { it.chapterIndex == chIdx }
+                    ?: session?.let { s ->
+                        withContext(Dispatchers.IO) { runCatching { s.loadChapter(chIdx) }.getOrNull() }
+                    }
+                val exactBlock = resolveExactNativeBlock(
+                    loaded = loaded,
+                    topSnippet = visibleSnippet ?: locatorSnippet,
+                    chapterProgression = effectiveProg,
+                    compiledReplaceRules = compiledReplaceRules
+                )
+                // Enrich saved locatorJson with exact live progression and visible text context
+                val enrichedLocator = runCatching {
+                    val baseObj = if (!curLocator.isNullOrBlank()) JSONObject(curLocator) else JSONObject()
+                    if (baseObj.optString("href").isBlank()) {
+                        session?.chapters?.getOrNull(chIdx)?.href?.takeIf { it.isNotBlank() }?.let {
+                            baseObj.put("href", it).put("type", "application/xhtml+xml")
+                        }
+                    }
+                    val locs = baseObj.optJSONObject("locations") ?: JSONObject()
+                    locs.put("progression", effectiveProg.coerceIn(0.0, 1.0))
+                    locs.put("totalProgression", progression.toDouble().coerceIn(0.0, 1.0))
+                    baseObj.put("locations", locs)
+                    if (!visibleSnippet.isNullOrBlank()) {
+                        val txtObj = baseObj.optJSONObject("text") ?: JSONObject()
+                        if (txtObj.optString("highlight").isBlank()) {
+                            txtObj.put("highlight", visibleSnippet.take(180))
+                        }
+                        baseObj.put("text", txtObj)
+                    }
+                    baseObj.toString()
+                }.getOrNull() ?: curLocator
                 repository.insertReaderBookmark(
                     ReaderBookmarkEntity(
                         epubUri = epubUri,
                         mediaId = mediaId.takeIf { it > 0L },
                         chapterIndex = chIdx,
-                        blockIndex = ReadiumParityLogic.blockIndexForProgression(
-                            controller.chapterProgression,
-                            currentChapter?.blocks?.size ?: 0
-                        ),
+                        blockIndex = exactBlock,
                         scrollOffsetPx = 0,
                         progressPercent = progression,
                         chapterTitle = title,
                         snippet = snippet,
-                        locatorJson = curLocator
+                        locatorJson = enrichedLocator
                     )
                 )
                 Toast.makeText(context, "Bookmarked", Toast.LENGTH_SHORT).show()
@@ -665,6 +712,33 @@ internal fun rememberOmniReaderReadiumState(
                 }
             }
         }
+    }
+
+    // Exact paragraph handoff after switching Native -> Readium: once the WebView finishes
+    // loading the target chapter, scroll via DOM text range to the exact paragraph instead of
+    // leaving it at rough blockIndex/blocks.size progression.
+    LaunchedEffect(readiumEnabled, state.locatorEmitted, state.pendingNativeToReadiumJump) {
+        if (!readiumEnabled || !state.locatorEmitted) return@LaunchedEffect
+        val pending = state.pendingNativeToReadiumJump ?: return@LaunchedEffect
+        val (targetCh, targetText, fallbackProg) = pending
+        state.pendingNativeToReadiumJump = null
+        delay(120L)
+        val loaded = currentChapter?.takeIf { it.chapterIndex == targetCh }
+        val chapterText = loaded?.blocks?.joinToString("\n") { b ->
+            ReaderAnnotationLocator.blockPlainText(b, compiledReplaceRules).orEmpty()
+        }.orEmpty()
+        val ctx = if (chapterText.isNotEmpty()) {
+            ReadiumParityLogic.textContext(chapterText, targetText.take(120))
+        } else {
+            ReadiumParityLogic.TextContext("", targetText.take(120), "")
+        }
+        state.controller.goTextContext(
+            chapterIndex = targetCh,
+            progression = fallbackProg,
+            before = ctx.before,
+            highlight = ctx.highlight.ifBlank { targetText.take(120) },
+            after = ctx.after
+        )
     }
 
     // TTS sentence follow + auto-scroll into view + clear highlight on stop.

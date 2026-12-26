@@ -1018,7 +1018,8 @@ fun MediaCard(
                     color = TextSecondary,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 13.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
@@ -1028,7 +1029,8 @@ fun MediaCard(
                     color = TextSecondary,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 13.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
@@ -1046,7 +1048,8 @@ fun MediaCard(
                     color = TextSecondary,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 13.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
@@ -1062,7 +1065,8 @@ fun MediaCard(
                     color = TextSecondary,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 13.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
@@ -1079,7 +1083,8 @@ fun MediaCard(
                     color = TextSecondary,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 13.5.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )

@@ -91,6 +91,23 @@ class MainActivity : FragmentActivity() {
         supportFragmentManager.fragmentFactory =
             com.omnitrack.app.data.reader.ReadiumEpubEngine.createDummyNavigatorFactory()
         super.onCreate(savedInstanceState)
+        // Immediately detach any process-death-restored dummy Readium fragments BEFORE
+        // Activity.onStart() runs performActivityCreated() on their restored child fragments,
+        // preventing IllegalStateException("Fragment omnitrack_readium_canvas_navigator does not have a view").
+        if (savedInstanceState != null) {
+            listOf(
+                "omnitrack_readium_canvas_navigator",
+                "omnitrack_readium_spike_navigator"
+            ).forEach { tag ->
+                supportFragmentManager.findFragmentByTag(tag)?.let { orphan ->
+                    runCatching {
+                        supportFragmentManager.beginTransaction()
+                            .remove(orphan)
+                            .commitNowAllowingStateLoss()
+                    }
+                }
+            }
+        }
         enableEdgeToEdge()
 
         val app = application as OmniTrackApplication

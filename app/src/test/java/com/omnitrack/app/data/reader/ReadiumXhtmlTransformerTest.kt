@@ -296,5 +296,41 @@ class ReadiumXhtmlTransformerTest {
         )
         assertTrue(withSplit.contains("hyphens:auto !important;"))
     }
+
+    @Test
+    fun misnestedTags_repairedIntoWellFormedXhtml() {
+        val broken = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch 1</title></head><body>
+<p><strong><em>Overlord</strong>: The great King of Terror.</em></p>
+</body></html>"""
+        val repaired = ReadiumXhtmlTransformer.transformXhtml(broken, config(darkTheme = true))
+        // Must be valid XML without any misnested <strong><em>...</strong>...</em>
+        val spf = javax.xml.parsers.SAXParserFactory.newInstance()
+        spf.newSAXParser().parse(
+            org.xml.sax.InputSource(java.io.StringReader(repaired)),
+            org.xml.sax.helpers.DefaultHandler()
+        )
+        assertTrue(repaired.contains("Overlord"))
+        assertTrue(repaired.contains("The great King of Terror."))
+        assertTrue(repaired.contains("body blockquote:not"))
+    }
+
+    @Test
+    fun sanitizeContainerXml_stripsTrailingJunkAfterContainerClose() {
+        val corrupt = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+   <rootfiles>
+      <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+   </rootfiles>
+</container>
+    ve"""
+        val fixed = ReadiumEpubEngine.sanitizeContainerXml(corrupt)
+        assertTrue(fixed != null && fixed.endsWith("</container>") && !fixed.contains("ve"))
+        // Verify sanitized XML parses cleanly
+        javax.xml.parsers.SAXParserFactory.newInstance().newSAXParser().parse(
+            org.xml.sax.InputSource(java.io.StringReader(fixed!!)),
+            org.xml.sax.helpers.DefaultHandler()
+        )
+    }
 }
 

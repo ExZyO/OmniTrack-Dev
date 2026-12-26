@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,7 +99,11 @@ internal fun ReaderDropCapParagraph(
             lineHeight = (effFontSize * dropCapScale * 0.85f).sp,
             fontWeight = FontWeight.Bold,
             fontFamily = resolvedParaFont,
-            platformStyle = PlatformTextStyle(includeFontPadding = false)
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Top,
+                trim = LineHeightStyle.Trim.FirstLineTop
+            )
         )
     }
 
@@ -194,7 +200,10 @@ internal fun ReaderDropCapParagraph(
                     DropCapInteractiveSegment(
                         text = dropCapAnnotated,
                         style = dropCapStyle,
-                        modifier = Modifier.padding(end = sideGapDp, top = 2.dp),
+                        // Align oversized serif cap-height flush with line 1's ascenders (matches CSS float:left)
+                        modifier = Modifier
+                            .padding(end = sideGapDp)
+                            .offset(y = (-(effFontSize * 0.24f)).dp),
                         blockIndex = blockIndex,
                         fullRawText = bodyText,
                         rawStartOffset = 0,

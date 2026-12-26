@@ -198,9 +198,39 @@ object ReaderBackupLineParsers {
 
     fun normalizeAuthorStrippedStem(rawPathOrName: String): String {
         val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
-        val noTail = base.substringBefore(" -- ").trim()
+        val noTail = base.substringBefore(" -- ").substringBefore(" - by ").trim()
         val stripped = BRACKET_TAG_REGEX.replace(noTail, " ")
         return NON_ALNUM_REGEX.replace(stripped, "")
+    }
+
+    private val ARTICLE_WORDS_REGEX = Regex("""\b(?:the|a|an)\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Article-tolerant stem so e.g. `"Lord of the Mysteries.epub"` and `"Lord of Mysteries.epub"`
+     * match cleanly without false positives on unrelated titles.
+     */
+    fun normalizeArticleStrippedStem(rawPathOrName: String): String {
+        val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
+        val noTail = base.substringBefore(" -- ").trim()
+        val stripped = BRACKET_TAG_REGEX.replace(noTail, " ")
+        val noArticles = ARTICLE_WORDS_REGEX.replace(stripped, " ")
+        return NON_ALNUM_REGEX.replace(noArticles, "")
+    }
+
+    /**
+     * Extracts subtitle segment after `:` or ` - ` when present (e.g. `"Lord of Mysteries 2: Circle of Inevitability"`
+     * -> `"circleofinevitability"`).
+     */
+    fun normalizeSubtitleStem(rawPathOrName: String): String {
+        val base = normalizeFileNameKey(rawPathOrName).substringBeforeLast('.')
+        val stripped = BRACKET_TAG_REGEX.replace(base, " ").trim()
+        val sub = when {
+            stripped.contains(": ") -> stripped.substringAfter(": ").trim()
+            stripped.contains(" - ") -> stripped.substringAfter(" - ").trim()
+            else -> ""
+        }
+        if (sub.length < 6) return ""
+        return NON_ALNUM_REGEX.replace(ARTICLE_WORDS_REGEX.replace(sub, " "), "")
     }
 
     /** Normalized forms of a staged `pending://` key, computed once for batch matching. */
@@ -208,14 +238,18 @@ object ReaderBackupLineParsers {
         val exact: String,
         val stem: String,
         val bracketStrippedStem: String,
-        val authorStrippedStem: String
+        val authorStrippedStem: String,
+        val articleStrippedStem: String = "",
+        val subtitleStem: String = ""
     )
 
     fun pendingKeyForms(pendingKey: String): PendingKeyForms = PendingKeyForms(
         exact = normalizeFileNameKey(pendingKey),
         stem = normalizeAlphanumericStem(pendingKey),
         bracketStrippedStem = normalizeBracketStrippedStem(pendingKey),
-        authorStrippedStem = normalizeAuthorStrippedStem(pendingKey)
+        authorStrippedStem = normalizeAuthorStrippedStem(pendingKey),
+        articleStrippedStem = normalizeArticleStrippedStem(pendingKey),
+        subtitleStem = normalizeSubtitleStem(pendingKey)
     )
 
     /**
@@ -241,6 +275,10 @@ object ReaderBackupLineParsers {
             .filterTo(HashSet()) { it.length >= 2 }
         private val authorKeys = rawCandidates.mapTo(HashSet()) { normalizeAuthorStrippedStem(it) }
             .filterTo(HashSet()) { it.length >= 2 }
+        private val articleKeys = rawCandidates.mapTo(HashSet()) { normalizeArticleStrippedStem(it) }
+            .filterTo(HashSet()) { it.length >= 4 }
+        private val subtitleKeys = rawCandidates.mapTo(HashSet()) { normalizeSubtitleStem(it) }
+            .filterTo(HashSet()) { it.length >= 6 }
 
         fun matches(pendingKey: String): Boolean =
             matchStrength(pendingKey) != PendingMatchStrength.NONE
@@ -260,6 +298,17 @@ object ReaderBackupLineParsers {
                 return PendingMatchStrength.EXACT
             }
             if (forms.authorStrippedStem.length >= 2 && forms.authorStrippedStem in authorKeys) {
+                return PendingMatchStrength.EXACT
+            }
+            if (forms.articleStrippedStem.length >= 4 && forms.articleStrippedStem in articleKeys) {
+                return PendingMatchStrength.EXACT
+            }
+            if (forms.subtitleStem.length >= 6 &&
+                (forms.subtitleStem in articleKeys || forms.subtitleStem in subtitleKeys)
+            ) {
+                return PendingMatchStrength.EXACT
+            }
+            if (forms.articleStrippedStem.length >= 6 && forms.articleStrippedStem in subtitleKeys) {
                 return PendingMatchStrength.EXACT
             }
             if (forms.authorStrippedStem.length >= 6) {
@@ -370,13 +419,16 @@ object ReaderBackupImporter {
         private val byAuthorStrippedStem = uniqueEpubBy(localEpubs) {
             listOf(parsers.normalizeAuthorStrippedStem(it.fileName).takeIf { stem -> stem.length >= 2 }.orEmpty())
         }
+        private val byArticleStrippedStem = uniqueEpubBy(localEpubs) {
+            listOf(parsers.normalizeArticleStrippedStem(it.fileName).takeIf { stem -> stem.length >= 4 }.orEmpty())
+        }
         private val byTitleExact = uniqueEpubBy(localEpubs) { epub ->
             listOfNotNull(epub.displayTitle, epub.mediaId?.let { mediaTitleById[it] })
                 .map { parsers.normalizeFileNameKey(it) }
         }
         private val byTitleStem = uniqueEpubBy(localEpubs) { epub ->
             listOfNotNull(epub.displayTitle, epub.mediaId?.let { mediaTitleById[it] })
-                .map { parsers.normalizeAlphanumericStem(it) }
+                .flatMap { listOf(parsers.normalizeAlphanumericStem(it), parsers.normalizeArticleStrippedStem(it)) }
                 .filter { it.length >= 4 }
         }
 
@@ -387,6 +439,8 @@ object ReaderBackupImporter {
                 byStem[stem]?.let { return it }
                 byBracketStrippedStem[parsers.normalizeBracketStrippedStem(normFileName)]?.let { return it }
                 byAuthorStrippedStem[parsers.normalizeAuthorStrippedStem(normFileName)]?.let { return it }
+                val articleStem = parsers.normalizeArticleStrippedStem(normFileName)
+                if (articleStem.length >= 4) byArticleStrippedStem[articleStem]?.let { return it }
             }
             val moonTitle = bookTitlesByKey[normFileName]
                 ?: if (stem.isNotBlank()) bookTitlesByKey[stem] else null
@@ -394,10 +448,16 @@ object ReaderBackupImporter {
                 byTitleExact[parsers.normalizeFileNameKey(moonTitle)]?.let { return it }
                 val titleStem = parsers.normalizeAlphanumericStem(moonTitle)
                 if (titleStem.length >= 4) byTitleStem[titleStem]?.let { return it }
+                val titleArticleStem = parsers.normalizeArticleStrippedStem(moonTitle)
+                if (titleArticleStem.length >= 4) byTitleStem[titleArticleStem]?.let { return it }
+                val titleSubStem = parsers.normalizeSubtitleStem(moonTitle)
+                if (titleSubStem.length >= 6) byTitleStem[titleSubStem]?.let { return it }
             }
             // Title-fallback key (Moon+ filename was blank): the key itself is the title.
             byTitleExact[normFileName]?.let { return it }
             if (stem.length >= 4) byTitleStem[stem]?.let { return it }
+            val keyArticle = parsers.normalizeArticleStrippedStem(normFileName)
+            if (keyArticle.length >= 4) byTitleStem[keyArticle]?.let { return it }
             return null
         }
     }

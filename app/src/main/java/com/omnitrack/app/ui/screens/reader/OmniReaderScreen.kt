@@ -889,8 +889,6 @@ fun OmniReaderScreen(
                     },
                     onToggleReadiumEngine = { enabled ->
                         val updatedSettings = liveReaderSettings.copy(useReadiumBetaEngine = enabled)
-                        liveReaderSettings = updatedSettings
-                        scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
                         readiumState.setEngineEnabled(
                             enabled = enabled,
                             wasReadium = readiumEnabled,
@@ -905,7 +903,11 @@ fun OmniReaderScreen(
                             nativeProgress = overallProgressFraction,
                             onClearSelection = { activeSelection = null },
                             onStopAutoScroll = { isAutoScrolling = false },
-                            onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) }
+                            onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) },
+                            onCommitEngineSettings = {
+                                liveReaderSettings = updatedSettings
+                                scope.launch { prefManager.setReaderThemeSettings(updatedSettings) }
+                            }
                         )
                     },
                     onReadiumFallbackToNative = {
@@ -923,7 +925,8 @@ fun OmniReaderScreen(
                     },
                     readiumChapterIndex = readiumState.chapterIndex,
                     readiumChapterProgression = {
-                        readiumState.controller.chapterProgression
+                        readiumState.liveChapterProgression.takeIf { it.isFinite() && it > 0.0 }
+                            ?: readiumState.controller.chapterProgression
                     },
                     onReadiumFootnoteHref = { href, label ->
                         readiumState.handleFootnoteHref(

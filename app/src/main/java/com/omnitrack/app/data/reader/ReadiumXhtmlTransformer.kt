@@ -75,10 +75,57 @@ object ReadiumXhtmlTransformer {
         var result = stripPublisherScripts(cleaned)
         result = repairVoidTags(result)
         result = rewriteTextSegments(result, config.replaceRules)
-        result = injectStyle(result, config)
         result = repairClosures(result)
+        // If chapter XHTML still contains misnested or broken tags (e.g. `<strong><em>...</strong>...</em>`),
+        // Chromium's strict `application/xhtml+xml` parser halts with a red XML error banner.
+        // Fast-check well-formedness (~0.2ms on valid chapters) and repair via Jsoup only when invalid.
+        if (!isWellFormedXml(result)) {
+            result = repairMalformedXmlWithJsoup(result)
+        }
+        result = injectStyle(result, config)
         result = injectScript(result)
         return result
+    }
+
+    private fun isWellFormedXml(xhtml: String): Boolean {
+        return try {
+            val spf = javax.xml.parsers.SAXParserFactory.newInstance().apply {
+                isNamespaceAware = false
+                isValidating = false
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+                runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            }
+            val parser = spf.newSAXParser()
+            parser.parse(
+                org.xml.sax.InputSource(java.io.StringReader(xhtml)),
+                org.xml.sax.helpers.DefaultHandler()
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun repairMalformedXmlWithJsoup(xhtml: String): String {
+        return runCatching {
+            val doc = org.jsoup.Jsoup.parse(xhtml)
+            doc.outputSettings()
+                .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
+                .escapeMode(org.jsoup.nodes.Entities.EscapeMode.xhtml)
+                .charset(Charsets.UTF_8)
+                .prettyPrint(false)
+            val htmlEl = doc.selectFirst("html")
+            if (htmlEl != null && htmlEl.attr("xmlns").isBlank()) {
+                htmlEl.attr("xmlns", "http://www.w3.org/1999/xhtml")
+            }
+            val serialized = doc.outerHtml()
+            if (serialized.startsWith("<?xml", ignoreCase = true)) {
+                serialized
+            } else {
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n$serialized"
+            }
+        }.getOrDefault(xhtml)
     }
 
     // HTML void elements that must be self-closed (`/>`) in strict XHTML/XML mode;
@@ -466,6 +513,9 @@ object ReadiumXhtmlTransformer {
                 css.append("body a{color:#6cb2f5 !important;}")
                 css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
                     .append(text).append(" !important;}")
+                // Neutralize publisher navy/slate dark-mode blockquote fills so boxes stay crisp OLED/glass
+                css.append("body blockquote:not([class*=\"author-note\"]){background-color:rgba(255,255,255,0.05) !important;")
+                    .append("color:").append(text).append(" !important;border-left-color:rgba(255,255,255,0.28) !important;}")
             }
         } else {
             val bg = config.bgColorHex.takeIf { HEX_COLOR.matches(it) }
@@ -489,6 +539,10 @@ object ReadiumXhtmlTransformer {
                 .append(" !important;}")
             css.append("body h1 a,body h2 a,body h3 a,body h4 a{color:")
                 .append(text).append(" !important;}")
+            if (config.darkTheme) {
+                css.append("body blockquote:not([class*=\"author-note\"]){background-color:rgba(255,255,255,0.05) !important;")
+                    .append("color:").append(text).append(" !important;border-left-color:rgba(255,255,255,0.28) !important;}")
+            }
         }
         return css.toString()
     }

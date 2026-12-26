@@ -43,6 +43,7 @@ import com.omnitrack.app.data.model.TrackingStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 
 class MediaRepository(
     private val mediaDao: MediaDao,
@@ -304,9 +305,23 @@ class MediaRepository(
         }
         // Source URI (pending:// key or orphaned dead URI) -> match strength.
         // Orphans from a rename/move/unlink claim on exact identity only.
+        val backupTitles = runCatching {
+            com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.importedBackupBookTitles.first()
+        }.getOrDefault(emptyMap())
+        fun matchPendingKeyWithTitle(rawPendingKey: String): com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength {
+            val direct = matcher.matchStrength(rawPendingKey)
+            if (direct == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT) return direct
+            val stem = parsers.normalizeAlphanumericStem(rawPendingKey)
+            val title = backupTitles[rawPendingKey] ?: backupTitles[stem]
+            if (!title.isNullOrBlank()) {
+                val titleMatch = matcher.matchStrength(title)
+                if (titleMatch.ordinal > direct.ordinal) return titleMatch
+            }
+            return direct
+        }
         val sourceStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
         allPendingUris.forEach { pUri ->
-            val s = matcher.matchStrength(pUri.removePrefix("pending://"))
+            val s = matchPendingKeyWithTitle(pUri.removePrefix("pending://"))
             if (s != com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE) {
                 sourceStrengths[pUri] = s
             }
@@ -401,11 +416,58 @@ class MediaRepository(
                 "ReaderClaim",
                 "Claimed bm=$totalBm hl=$totalHl sess=$totalSess rules=$totalRules for '$fileName'"
             )
-        } else if (allPendingUris.isNotEmpty()) {
-            com.omnitrack.app.util.AppLogger.d(
-                "ReaderClaim",
-                "No pending match for candidates=$candidateRawNames pendingKeys=${allPendingUris.size} sample=${allPendingUris.take(5)}"
-            )
+        } else {
+            // Cross-URI same-book recovery: if this opened copy (e.g. from Downloads or a newly
+            // re-linked folder) still has 0 bookmarks and 0 highlights while another copy of the
+            // exact same book in Room already claimed the imported backup data, mirror those
+            // annotations onto this copy so opening the book never appears empty.
+            val existingBm = readerBookmarkDao?.getForEpubOnce(epubUri).orEmpty()
+            val existingHl = readerHighlightDao?.getForEpubOnce(epubUri).orEmpty()
+            if (existingBm.isEmpty() && existingHl.isEmpty()) {
+                val siblingEpubs = localEpubDao?.getAllOnce().orEmpty()
+                    .filter { other ->
+                        other.uri != epubUri &&
+                            matcher.matchStrength(other.fileName) ==
+                                com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.EXACT
+                    }
+                var clonedBm = 0
+                var clonedHl = 0
+                val ownerMediaId = localEpubDao?.getByUri(epubUri)?.mediaId
+                for (sib in siblingEpubs) {
+                    val sibBms = readerBookmarkDao?.getForEpubOnce(sib.uri).orEmpty()
+                    val sibHls = readerHighlightDao?.getForEpubOnce(sib.uri).orEmpty()
+                    if (sibBms.isEmpty() && sibHls.isEmpty()) continue
+                    if (sibBms.isNotEmpty()) {
+                        readerBookmarkDao?.upsertAll(
+                            sibBms.map { it.copy(id = 0L, epubUri = epubUri, mediaId = ownerMediaId ?: it.mediaId) }
+                        )
+                        clonedBm += sibBms.size
+                    }
+                    if (sibHls.isNotEmpty()) {
+                        readerHighlightDao?.upsertAll(
+                            sibHls.map { it.copy(id = 0L, epubUri = epubUri) }
+                        )
+                        clonedHl += sibHls.size
+                    }
+                    break
+                }
+                if (clonedBm > 0 || clonedHl > 0) {
+                    com.omnitrack.app.util.AppLogger.i(
+                        "ReaderClaim",
+                        "Mirrored bm=$clonedBm hl=$clonedHl from sibling copy onto '$fileName'"
+                    )
+                } else if (allPendingUris.isNotEmpty()) {
+                    com.omnitrack.app.util.AppLogger.d(
+                        "ReaderClaim",
+                        "No pending match for candidates=$candidateRawNames pendingKeys=${allPendingUris.size} sample=${allPendingUris.take(5)}"
+                    )
+                }
+            } else if (allPendingUris.isNotEmpty()) {
+                com.omnitrack.app.util.AppLogger.d(
+                    "ReaderClaim",
+                    "No pending match for candidates=$candidateRawNames pendingKeys=${allPendingUris.size} sample=${allPendingUris.take(5)}"
+                )
+            }
         }
 
         val matchedPositions = positionStrengths

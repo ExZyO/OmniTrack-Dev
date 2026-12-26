@@ -693,13 +693,9 @@ fun CustomEntryEditorSheet(
                     }
                 }
 
-                // Progress unit selector for Books (Pages/Chapters/Volumes) & Novels (Chapters/Volumes)
+                // Progress unit selector for Books & Novels (Pages / Chapters / Volumes)
                 if (selectedType == MediaType.BOOK || selectedType == MediaType.NOVEL) {
-                    val unitOptions = if (selectedType == MediaType.BOOK) {
-                        listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
-                    } else {
-                        listOf("CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
-                    }
+                    val unitOptions = listOf("PAGES" to "Pages", "CHAPTERS" to "Chapters", "VOLUMES" to "Volumes")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

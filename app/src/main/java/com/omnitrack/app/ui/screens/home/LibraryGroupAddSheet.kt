@@ -179,7 +179,8 @@ internal fun AddEntriesToGroupSheet(
                                 color = TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                maxLines = 2,
+                                lineHeight = 18.sp,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(

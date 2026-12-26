@@ -406,7 +406,8 @@ internal fun GroupReorderList(
                             color = TextPrimary,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = 3,
+                            lineHeight = 18.5.sp,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(

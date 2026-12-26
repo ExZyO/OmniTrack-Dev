@@ -655,6 +655,12 @@ class TrackerSyncEngine(
             } else {
                 TrackerSyncOutcome("COMICK", true, 200, "Comick linked (pull/read-only API)")
             }
+            "STEAM" -> if (tokens.steamApiKey.isNullOrBlank() || tokens.steamId64.isNullOrBlank()) {
+                TrackerSyncOutcome("STEAM", false, null, "Steam not connected")
+            } else {
+                TrackerSyncOutcome("STEAM", true, 200, "Steam linked (pull/read-only API)")
+            }
+            "IGDB" -> TrackerSyncOutcome("IGDB", true, 200, "IGDB linked (metadata/read-only API)")
             else -> TrackerSyncOutcome(normKey, false, null, "Unsupported tracker: $trackerKey")
         }
     }

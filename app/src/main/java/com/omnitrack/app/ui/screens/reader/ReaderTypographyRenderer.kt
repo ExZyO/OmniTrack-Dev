@@ -202,7 +202,9 @@ internal object ReaderPublisherColorAdapter {
         val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
         val sat = max(c.red, max(c.green, c.blue)) - min(c.red, min(c.green, c.blue))
         return when {
-            dark && darkArgb != null && lum < 0.35f -> c.copy(alpha = c.alpha.coerceAtMost(0.55f))
+            // Neutralize publisher dark slate-blue surfaces (e.g. #1e293b) on dark/OLED/cinematic themes
+            dark && darkArgb != null && lum < 0.35f && sat < 0.22f -> Color.White.copy(alpha = 0.06f)
+            dark && darkArgb != null && lum < 0.35f -> c.copy(alpha = c.alpha.coerceAtMost(0.45f))
             dark && lum > 0.62f && sat < 0.15f -> Color.White.copy(alpha = 0.06f)
             dark && lum > 0.50f -> c.copy(alpha = 0.14f)
             dark -> c.copy(alpha = c.alpha.coerceAtMost(0.32f))

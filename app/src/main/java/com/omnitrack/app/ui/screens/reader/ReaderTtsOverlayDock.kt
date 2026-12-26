@@ -118,14 +118,18 @@ fun ReaderTtsDockHost(
     }
 
     val density = androidx.compose.ui.platform.LocalDensity.current
-    var wasScrubbing by remember { mutableStateOf(false) }
-    var lastScrubEndMs by remember { mutableStateOf(0L) }
-    LaunchedEffect(isTtsFingerScrubbing) {
-        if (wasScrubbing && !isTtsFingerScrubbing) {
-            lastScrubEndMs = System.currentTimeMillis()
+    val scrubTrackState = remember {
+        object {
+            var wasScrubbing = false
+            var lastScrubEndMs = 0L
         }
-        wasScrubbing = isTtsFingerScrubbing
     }
+    // Record scrub-release timestamp synchronously during composition BEFORE LaunchedEffect runs
+    // so releasing a downward drag can never race and fire an extra trailing auto-scroll jump.
+    if (scrubTrackState.wasScrubbing && !isTtsFingerScrubbing) {
+        scrubTrackState.lastScrubEndMs = System.currentTimeMillis()
+    }
+    scrubTrackState.wasScrubbing = isTtsFingerScrubbing
     LaunchedEffect(
         ttsState.isActive,
         ttsState.currentSegment?.blockIndex,
@@ -140,23 +144,23 @@ fun ReaderTtsDockHost(
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height
         if (viewportH <= 0) return@LaunchedEffect
-        val topMargin = with(density) { 48.dp.roundToPx() }
+        val topMargin = with(density) { 44.dp.roundToPx() }
         val bottomMargin = with(density) {
-            (if (showTtsControls && !isScreenLocked) 248.dp else 72.dp).roundToPx()
+            (if (showTtsControls && !isScreenLocked) 248.dp else 44.dp).roundToPx()
         }
         val safeBottom = (viewportH - bottomMargin).coerceAtLeast(topMargin + 120)
         val safeHeight = (safeBottom - topMargin).coerceAtLeast(120)
         val targetInfo = visible.firstOrNull { it.index == blkIdx }
-        val justFinishedScrub = System.currentTimeMillis() - lastScrubEndMs < 900L
+        val justFinishedScrub = System.currentTimeMillis() - scrubTrackState.lastScrubEndMs < 1_500L
         if (targetInfo == null) {
             runCatching { listState.animateScrollToItem(blkIdx, -topMargin) }
             return@LaunchedEffect
         }
         val blockTop = targetInfo.offset
         val blockBottom = targetInfo.offset + targetInfo.size
-        // Right after finger-scrub release, do NOT scroll extra if the selected block is already
-        // visibly inside the viewport (prevents the jarring extra trailing scroll after stopping).
-        if (justFinishedScrub && blockBottom > topMargin && blockTop < safeBottom) {
+        // Right after finger-scrub release, NEVER add extra trailing scroll when the selected block
+        // is already visible anywhere on screen (fixes extra downward jump after stopping a scrub).
+        if (justFinishedScrub && blockBottom > 0 && blockTop < viewportH) {
             return@LaunchedEffect
         }
         val smoothSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)

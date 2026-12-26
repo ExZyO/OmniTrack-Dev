@@ -292,7 +292,7 @@ fun ReaderSideEffectsHost(
         val candidates = highlights.filter { hl ->
             hl.blockIndex == 0 &&
                 hl.startOffset == 0 &&
-                abs(hl.chapterIndex - ch.chapterIndex) <= 3 &&
+                abs(hl.chapterIndex - ch.chapterIndex) <= 8 &&
                 hl.selectedText.length >= 3
         }
         if (candidates.isEmpty()) return@LaunchedEffect
@@ -326,19 +326,23 @@ fun ReaderSideEffectsHost(
         if (s.chapters.isEmpty()) return@LaunchedEffect
         val unposBookmarks = bookmarks.filter {
             it.blockIndex == 0 && it.scrollOffsetPx == 0 && it.snippet.trim().length >= 6
-        }.take(250)
+        }
         val unposHighlights = highlights.filter {
             it.blockIndex == 0 && it.startOffset == 0 && it.selectedText.trim().length >= 6
-        }.take(250)
+        }
         if (unposBookmarks.isEmpty() && unposHighlights.isEmpty()) return@LaunchedEffect
 
         launch(Dispatchers.Default) {
             suspend fun findChapterFast(probe: String, origCh: Int): Int? {
-                val cleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                val baseCleaned = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
+                val extraMid = probe.replace(Regex("\\s+"), " ").trim().let { flat ->
+                    if (flat.length >= 48) flat.substring(flat.length / 3, (flat.length / 3 + 36).coerceAtMost(flat.length)).trim() else ""
+                }
+                val cleaned = (baseCleaned + listOfNotNull(extraMid.takeIf { it.length >= 10 }))
                     .map { ReaderAnnotationLocator.normalizeForProbeMatch(it).lowercase(Locale.ROOT).take(36) }
                     .filter { it.length >= 4 }
                     .distinct()
-                    .take(3)
+                    .take(4)
                 if (cleaned.isEmpty()) return null
                 val mmap = s.getTextMmapStore()
                 val totalCh = mmap?.chapterCount ?: idx.searchChapters.size
