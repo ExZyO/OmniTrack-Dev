@@ -87,8 +87,18 @@ object ReadiumXhtmlTransformer {
         return result
     }
 
+    private val NON_XML_NAMED_ENTITY = Regex("""&(?!(?:amp|lt|gt|quot|apos);)[A-Za-z][A-Za-z0-9]*;""")
+
     private fun isWellFormedXml(xhtml: String): Boolean {
         return try {
+            // Standard HTML named entities like &nbsp; or &mdash; are common in EPUBs without
+            // an inline DTD; neutralize them only for the SAX tag-structure well-formedness check
+            // so clean chapters don't unnecessarily go through Jsoup re-serialization.
+            val checkInput = if (xhtml.indexOf('&') >= 0) {
+                NON_XML_NAMED_ENTITY.replace(xhtml, " ")
+            } else {
+                xhtml
+            }
             val spf = javax.xml.parsers.SAXParserFactory.newInstance().apply {
                 isNamespaceAware = false
                 isValidating = false
@@ -98,7 +108,7 @@ object ReadiumXhtmlTransformer {
             }
             val parser = spf.newSAXParser()
             parser.parse(
-                org.xml.sax.InputSource(java.io.StringReader(xhtml)),
+                org.xml.sax.InputSource(java.io.StringReader(checkInput)),
                 org.xml.sax.helpers.DefaultHandler()
             )
             true

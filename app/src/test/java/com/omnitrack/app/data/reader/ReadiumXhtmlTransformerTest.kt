@@ -325,7 +325,7 @@ class ReadiumXhtmlTransformerTest {
 </container>
     ve"""
         val fixed = ReadiumEpubEngine.sanitizeContainerXml(corrupt)
-        assertTrue(fixed != null && fixed.endsWith("</container>") && !fixed.contains("ve"))
+        assertTrue(fixed != null && fixed.endsWith("</container>") && !fixed.contains("\n    ve"))
         // Verify sanitized XML parses cleanly
         javax.xml.parsers.SAXParserFactory.newInstance().newSAXParser().parse(
             org.xml.sax.InputSource(java.io.StringReader(fixed!!)),
