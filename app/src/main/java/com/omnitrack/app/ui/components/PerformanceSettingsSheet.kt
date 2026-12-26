@@ -258,8 +258,13 @@ fun PerformanceSettingsContent(
         )
         var sliderCacheMb by remember(savedCacheMb) { mutableFloatStateOf(savedCacheMb.toFloat()) }
         fun snapCacheMb(raw: Float): Int {
-            if (raw >= 2024f) return PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
-            return (kotlin.math.round(raw / 50f).toInt() * 50).coerceIn(
+            if (raw >= PreferenceManager.MAX_IMAGE_DISK_CACHE_MB - 64f) return PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
+            val snapped = if (raw < 1024f) {
+                kotlin.math.round(raw / 50f).toInt() * 50
+            } else {
+                kotlin.math.round(raw / 128f).toInt() * 128
+            }
+            return snapped.coerceIn(
                 PreferenceManager.MIN_IMAGE_DISK_CACHE_MB,
                 PreferenceManager.MAX_IMAGE_DISK_CACHE_MB
             )
@@ -295,7 +300,7 @@ fun PerformanceSettingsContent(
                 )
             }
             Text(
-                text = "Limits how much storage covers and banners can use (100 MB – 2.00 GB, default 350 MB). Applies after restarting the app.",
+                text = "Limits how much storage covers and banners can use (100 MB – 5.00 GB, default 350 MB). Applies after restarting the app.",
                 fontSize = 11.5.sp,
                 color = TextMuted,
                 lineHeight = 15.sp

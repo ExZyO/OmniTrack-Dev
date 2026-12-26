@@ -3952,12 +3952,33 @@ class DetailViewModel(
         }
     }
 
-    internal fun deleteLocalArtFileIfNeeded(path: String?) {
-        if (path.isNullOrBlank() || path == "NONE" || path.startsWith("http://") || path.startsWith("https://")) return
-        try {
-            java.io.File(path).delete()
-            com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(path)
-        } catch (_: Exception) {
+    internal fun deleteLocalArtFileIfNeeded(path: String?, keepUrls: Set<String> = emptySet()) {
+        if (path.isNullOrBlank() || path == "NONE" || path in keepUrls) return
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val app = com.omnitrack.app.OmniTrackApplication.instance
+                    val lossless = com.omnitrack.app.data.artwork.LosslessCoverMapper.toLosslessUrl(path)
+                    val variants = listOfNotNull(path, lossless).distinct().filter { it !in keepUrls }
+                    variants.forEach { url ->
+                        app.coverCache.deleteCover(url)
+                    }
+                    val loader = coil3.SingletonImageLoader.get(app)
+                    variants.forEach { url ->
+                        loader.memoryCache?.remove(coil3.memory.MemoryCache.Key(url))
+                        @Suppress("OPT_IN_USAGE")
+                        loader.diskCache?.remove(url)
+                    }
+                }
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                java.io.File(path).delete()
+                com.omnitrack.app.data.artwork.ArtworkModelResolver.invalidateLocalPathCache(path)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -3965,7 +3986,8 @@ class DetailViewModel(
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
             if (!item.customCoverPath.isNullOrBlank() && item.customCoverPath != newCoverUrl) {
-                deleteLocalArtFileIfNeeded(item.customCoverPath)
+                val keep = setOfNotNull(item.coverUrl, item.bannerUrl, newCoverUrl)
+                deleteLocalArtFileIfNeeded(item.customCoverPath, keep)
             }
             val nextRole = if (item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
@@ -3990,7 +4012,8 @@ class DetailViewModel(
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
             if (!item.customBannerPath.isNullOrBlank() && item.customBannerPath != newBannerUrl) {
-                deleteLocalArtFileIfNeeded(item.customBannerPath)
+                val keep = setOfNotNull(item.coverUrl, item.bannerUrl, newBannerUrl)
+                deleteLocalArtFileIfNeeded(item.customBannerPath, keep)
             }
             val nextRole = if (item.artworkRole == "DISABLE_BANNER" || item.artworkRole == "COVER_AS_BANNER") {
                 "DEFAULT"
@@ -4019,7 +4042,8 @@ class DetailViewModel(
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
             if (!item.customCoverPath.isNullOrBlank() && item.customCoverPath != path) {
-                deleteLocalArtFileIfNeeded(item.customCoverPath)
+                val keep = setOfNotNull(item.coverUrl, item.bannerUrl, path)
+                deleteLocalArtFileIfNeeded(item.customCoverPath, keep)
             }
             val nextRole = if (path != null && item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
@@ -4034,7 +4058,8 @@ class DetailViewModel(
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
             if (!item.customBannerPath.isNullOrBlank() && item.customBannerPath != path) {
-                deleteLocalArtFileIfNeeded(item.customBannerPath)
+                val keep = setOfNotNull(item.coverUrl, item.bannerUrl, path)
+                deleteLocalArtFileIfNeeded(item.customBannerPath, keep)
             }
             val nextRole = when {
                 path == "NONE" -> "DISABLE_BANNER"
@@ -4053,7 +4078,7 @@ class DetailViewModel(
     fun resetCover(context: android.content.Context? = null) {
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
-            deleteLocalArtFileIfNeeded(item.customCoverPath)
+            deleteLocalArtFileIfNeeded(item.customCoverPath, setOfNotNull(item.coverUrl, item.bannerUrl))
             val nextRole = if (item.artworkRole == "BANNER_AS_COVER") "DEFAULT" else item.artworkRole
             if (item.id > 0) {
                 val latest = repository.getMediaById(item.id).firstOrNull() ?: item
@@ -4088,7 +4113,7 @@ class DetailViewModel(
     fun resetBanner(context: android.content.Context? = null) {
         viewModelScope.launch {
             val item = _previewItem.value ?: uiState.value.item ?: return@launch
-            deleteLocalArtFileIfNeeded(item.customBannerPath)
+            deleteLocalArtFileIfNeeded(item.customBannerPath, setOfNotNull(item.coverUrl, item.bannerUrl))
             val nextRole = if (item.artworkRole == "DISABLE_BANNER" || item.artworkRole == "COVER_AS_BANNER") {
                 "DEFAULT"
             } else {

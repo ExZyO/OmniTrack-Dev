@@ -64,7 +64,7 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.Speed,
-        title = "Image Cache Limit (100 MB - 2 GB)",
+        title = "Image Cache Limit (100 MB - 5 GB)",
         sectionBreadcrumb = "Performance & Smoothness",
         keywords = "image cache limit coil disk cache mb gb storage size slider budget",
         onClick = onOpenPerformanceSheet

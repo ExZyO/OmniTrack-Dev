@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Image Cache Limit Up to 5 GB & Immediate Cleanup When Changing Artwork:**
+  - Raised the **Image Cache Limit** slider inside **Performance & Smoothness** settings from **2.00 GB** up to **5.00 GB** (range **100 MB – 5.00 GB**, default **350 MB**, applies after restarting the app) so large libraries with high-resolution covers, banners, and title logos can stay cached offline without constant re-downloading.
+  - Replacing a custom cover or banner (whether a local gallery image or an alternate online poster/banner) now immediately cleans up the old replaced image from storage instead of waiting until your next restart, and picking a custom gallery cover no longer accidentally removes a custom gallery banner saved on the same entry.
 - **Word Hyphenation Option in Reader Settings & Typography:**
   - Added a **Wrap Whole Words / Hyphenate Words** choice inside the in-reader **Typography** sheet and a **Hyphenate Split Words** toggle inside **Built-in Reader Settings** (and Settings Search) so you can choose whether long words split with a hyphen across lines (like `Spec-tral`) or move cleanly onto the next line intact (default: **Wrap Whole Words**, works in both Normal and Readium modes).
 - **Instant Cold Start, Lower Graphics Memory, Zero Compiler-Limit Alerts, Sibling Ratings Preload & Readium Fixes:**
@@ -176,6 +179,10 @@
 
 ## Technical Details
 
+- **5 GB Image Cache Limit & Immediate Replaced-Artwork Eviction (`PreferenceManager`, `PerformanceSettingsSheet`, `SettingsDeepSearchCatalog`, `DetailViewModel`, `CoverCache`):**
+  - Raised `PreferenceManager.MAX_IMAGE_DISK_CACHE_MB` from `2048` to `5120` (5.00 GB), updated `PerformanceSettingsSheet.snapCacheMb` to step in 50 MB increments below 1 GB and exact 128 MB (0.125 GB) increments from 1.00 GB to 5.00 GB, and updated `SettingsDeepSearchCatalog` title to `"Image Cache Limit (100 MB - 5 GB)"`.
+  - Upgraded `DetailViewModel.deleteLocalArtFileIfNeeded` to offload local deletes onto `Dispatchers.IO` and immediately evict replaced custom remote artwork URLs (plus their lossless variants, excluding active fallback `coverUrl`/`bannerUrl`) from both `OmniTrackApplication.instance.coverCache` and Coil memory/disk caches.
+  - Fixed `CoverCache.saveCustomCoverUri` and `CoverCache.setCustomCover` file-cleanup filters to exclude `${mediaId}_banner_` files so saving a custom gallery cover never deletes the entry's custom gallery banner.
 - **Reader Word-Hyphenation Setting (`PreferenceManager`, `ReaderCanvasBlocks`, `ReadiumXhtmlTransformer`, `ReadiumCanvasHost`, `ReaderTypographySheet`, `ReaderSettingsScreen`, `SettingsDeepSearchCatalog`, `ReadiumXhtmlTransformerTest`):**
   - Added `hyphenateWords: Boolean = false` to `ReaderThemeSettings` and `ReadiumTransformConfig`; gated Native `Hyphens.Auto` vs `Hyphens.None` in `ReaderCanvasBlocks.kt` and Readium CSS `hyphens:auto` vs `hyphens:none; word-break:normal; overflow-wrap:break-word` in `ReadiumXhtmlTransformer.kt`; exposed **Wrap Whole Words / Hyphenate Words** in `ReaderTypographySheet`, **Hyphenate Split Words** in `ReaderSettingsScreen`, and deep-search entry in `SettingsDeepSearchCatalog`, plus unit test `hyphenateWords_controlsCssHyphensAutoVsNone`.
 - **Startup Gate Removal, Tiered Cover Sizing, Single-Cache Coil Image Client, Reader/Settings Compiler-Limit Split, Sibling Aux Preload & Readium Notes/TTS Fixes (`MainActivity`, `MediaCard`, `OmniTrackApplication`, `DetailViewModel`, `ReadiumCanvasHost`, `OmniReaderLoadedContent`, `OmniReaderLoadedHelpers`, `OmniReaderScreen`, `OmniReaderScreenHelpers`, `ReaderSettingsScreen`, `ReaderSettingsTtsAndToolsSection`):**

@@ -4179,7 +4179,7 @@ class PreferenceManager(private val context: Context) {
         var cachedAniListEnglishSynonymFallback: Boolean = true
 
         const val MIN_IMAGE_DISK_CACHE_MB = 100
-        const val MAX_IMAGE_DISK_CACHE_MB = 2048
+        const val MAX_IMAGE_DISK_CACHE_MB = 5120
         const val DEFAULT_IMAGE_DISK_CACHE_MB = 350
         private const val COIL_CACHE_PREFS_NAME = "omnitrack_coil_cache_prefs"
         private const val COIL_CACHE_LIMIT_MB_KEY = "disk_cache_mb"

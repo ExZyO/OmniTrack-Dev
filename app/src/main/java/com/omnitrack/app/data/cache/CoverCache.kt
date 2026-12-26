@@ -136,9 +136,9 @@ class CoverCache(private val context: Context) {
             val bitmap = android.graphics.BitmapFactory.decodeStream(inputStream, null, options) ?: return@withContext null
             inputStream.close()
 
-            // Clean up previous custom cover versions
+            // Clean up previous custom cover versions (strictly preserve any custom banner for this mediaId)
             customCoverDir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg")) {
+                if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") && !file.name.startsWith("${mediaId}_banner_")) {
                     file.delete()
                     ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
                 }
@@ -209,9 +209,9 @@ class CoverCache(private val context: Context) {
      * Deletes previous custom cover files for this media item so old files don't accumulate.
      */
     fun setCustomCover(mediaId: Long, inputStream: InputStream): File {
-        // Clean up previous custom cover versions for this item
+        // Clean up previous custom cover versions for this item (strictly preserve any custom banner)
         customCoverDir.listFiles()?.forEach { file ->
-            if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg")) {
+            if (file.isFile && (file.name.startsWith("${mediaId}_") || file.name == "$mediaId.jpg") && !file.name.startsWith("${mediaId}_banner_")) {
                 file.delete()
                 ArtworkModelResolver.invalidateLocalPathCache(file.absolutePath)
             }
