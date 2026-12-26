@@ -4,6 +4,8 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Word Hyphenation Option in Reader Settings & Typography:**
+  - Added a **Wrap Whole Words / Hyphenate Words** choice inside the in-reader **Typography** sheet and a **Hyphenate Split Words** toggle inside **Built-in Reader Settings** (and Settings Search) so you can choose whether long words split with a hyphen across lines (like `Spec-tral`) or move cleanly onto the next line intact (default: **Wrap Whole Words**, works in both Normal and Readium modes).
 - **Instant Cold Start, Lower Graphics Memory, Zero Compiler-Limit Alerts, Sibling Ratings Preload & Readium Fixes:**
   - **Removed the 550 ms Startup Waiting Gate:** Opening OmniTrack now renders **Home** immediately without holding a blank black screen waiting on preferences, library queries, or hero image decodes (hero artwork warms up non-blocking in the background).
   - **Smaller Smart Cover Sizing & Lower Memory Footprint:** Poster cards now match their decoded image size cleanly to how wide the card actually is on screen (small 3–4 column grids decode much leaner while keeping full sharpness), lowered Coil's RAM image pool cap, capped maximum bitmap dimensions, and removed double image disk-caching between Coil and OkHttp.
@@ -174,6 +176,8 @@
 
 ## Technical Details
 
+- **Reader Word-Hyphenation Setting (`PreferenceManager`, `ReaderCanvasBlocks`, `ReadiumXhtmlTransformer`, `ReadiumCanvasHost`, `ReaderTypographySheet`, `ReaderSettingsScreen`, `SettingsDeepSearchCatalog`, `ReadiumXhtmlTransformerTest`):**
+  - Added `hyphenateWords: Boolean = false` to `ReaderThemeSettings` and `ReadiumTransformConfig`; gated Native `Hyphens.Auto` vs `Hyphens.None` in `ReaderCanvasBlocks.kt` and Readium CSS `hyphens:auto` vs `hyphens:none; word-break:normal; overflow-wrap:break-word` in `ReadiumXhtmlTransformer.kt`; exposed **Wrap Whole Words / Hyphenate Words** in `ReaderTypographySheet`, **Hyphenate Split Words** in `ReaderSettingsScreen`, and deep-search entry in `SettingsDeepSearchCatalog`, plus unit test `hyphenateWords_controlsCssHyphensAutoVsNone`.
 - **Startup Gate Removal, Tiered Cover Sizing, Single-Cache Coil Image Client, Reader/Settings Compiler-Limit Split, Sibling Aux Preload & Readium Notes/TTS Fixes (`MainActivity`, `MediaCard`, `OmniTrackApplication`, `DetailViewModel`, `ReadiumCanvasHost`, `OmniReaderLoadedContent`, `OmniReaderLoadedHelpers`, `OmniReaderScreen`, `OmniReaderScreenHelpers`, `ReaderSettingsScreen`, `ReaderSettingsTtsAndToolsSection`):**
   - Removed `OnPreDrawListener`, `startupReady`, `withTimeoutOrNull(550L)`, and blocking `loader.execute(...)` decodes from `MainActivity.onCreate`; introduced fast-boot `omnitrack_boot_fast` onboarding flag check on `Dispatchers.IO` with non-blocking `loader.enqueue(...)` hero prewarm.
   - Tightened `MediaCard` `BoxWithConstraints` decode tiers (`< 120.dp` / `isDenseGrid` -> `340x500`, `< 175.dp` -> `440x648`, landscape `< 220.dp` -> `560x315`, max `720x405`); configured `OmniTrackApplication.newImageLoader` with `sharedClient.newBuilder().cache(null).build()` (eliminating Coil/OkHttp double image disk caching), `MemoryCache` `0.22`, and `maxBitmapSize(Size(1600, 1600))`.

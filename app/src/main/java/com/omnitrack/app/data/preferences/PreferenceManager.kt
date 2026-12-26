@@ -852,6 +852,7 @@ data class ReaderThemeSettings(
     /** Readium engine layout: true = continuous scroll, false = paginated. */
     val readiumScrollMode: Boolean = true,
     val textJustified: Boolean = true,
+    val hyphenateWords: Boolean = false,
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,
     val chapterSwipeToSwitch: Boolean = true,

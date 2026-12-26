@@ -131,6 +131,13 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.AutoStories,
+        title = "Hyphenate Split Words (Wrap Whole Words)",
+        sectionBreadcrumb = "External Apps > Local Books > Built-in Reader Settings",
+        keywords = "hyphenate hyphen split words wrap whole word newline justify reader typography",
+        onClick = onNavigateToLocalBooks
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.AutoStories,
         title = "Local Books Folder & EPUB Sync",
         sectionBreadcrumb = "External Apps > Local Books",
         keywords = "local books folder epub scan sync relink storage import reader backup",

@@ -318,6 +318,35 @@ fun ReaderTypographySheet(
                         )
                     }
 
+                    Spacer(Modifier.height(10.dp))
+
+                    // Word Wrapping (No Split vs Hyphenate)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TypographyOptionChip(
+                            label = "Wrap Whole Words",
+                            selected = !settings.hyphenateWords,
+                            onClick = {
+                                val updated = settings.copy(hyphenateWords = false)
+                                onUpdateSettings(updated)
+                                onCommitSettings(updated)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TypographyOptionChip(
+                            label = "Hyphenate Words",
+                            selected = settings.hyphenateWords,
+                            onClick = {
+                                val updated = settings.copy(hyphenateWords = true)
+                                onUpdateSettings(updated)
+                                onCommitSettings(updated)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     Spacer(Modifier.height(14.dp))
 
                     // Font Choice

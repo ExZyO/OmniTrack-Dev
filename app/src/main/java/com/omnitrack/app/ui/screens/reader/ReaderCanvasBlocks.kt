@@ -506,7 +506,7 @@ fun ReaderChapterBlockItem(
                         wordBreak = LineBreak.WordBreak.Default
                     )
                 },
-                hyphens = if (resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace && effectiveBlock.text.length >= 60) {
+                hyphens = if (settings.hyphenateWords && resolvedTextAlign == TextAlign.Justify && !effectiveBlock.preserveWhitespace && effectiveBlock.text.length >= 60) {
                     Hyphens.Auto
                 } else {
                     Hyphens.None

@@ -279,5 +279,22 @@ class ReadiumXhtmlTransformerTest {
         assertTrue(result.contains("__otExpanding"))
         assertFalse(result.contains("payload!==lastSelSent"))
     }
+
+    @Test
+    fun hyphenateWords_controlsCssHyphensAutoVsNone() {
+        val noSplit = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>Spectral</p>"),
+            config(textJustified = true).copy(hyphenateWords = false)
+        )
+        assertTrue(noSplit.contains("hyphens:none !important;"))
+        assertTrue(noSplit.contains("word-break:normal !important;"))
+        assertFalse(noSplit.contains("hyphens:auto"))
+
+        val withSplit = ReadiumXhtmlTransformer.transformXhtml(
+            doc("<p>Spectral</p>"),
+            config(textJustified = true).copy(hyphenateWords = true)
+        )
+        assertTrue(withSplit.contains("hyphens:auto !important;"))
+    }
 }
 

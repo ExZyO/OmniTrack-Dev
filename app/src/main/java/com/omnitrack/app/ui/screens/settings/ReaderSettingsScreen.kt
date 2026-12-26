@@ -277,6 +277,12 @@ fun ReaderSettingsScreen(
                 onToggle = { commit(live.copy(textJustified = it)) }
             )
             ReaderSettingsToggleRow(
+                title = "Hyphenate Split Words",
+                subtitle = "Split long words with a hyphen across lines (off moves whole word to the next line)",
+                checked = live.hyphenateWords,
+                onToggle = { commit(live.copy(hyphenateWords = it)) }
+            )
+            ReaderSettingsToggleRow(
                 title = "First-Line Paragraph Indent",
                 subtitle = "Indent the opening line of each body paragraph",
                 checked = live.paragraphIndent,

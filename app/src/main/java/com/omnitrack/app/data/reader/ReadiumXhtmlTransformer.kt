@@ -16,6 +16,7 @@ data class ReadiumTransformConfig(
     val replaceRules: List<CompiledReplaceRule> = emptyList(),
     val lineHeight: Double = 1.6,
     val textJustified: Boolean = false,
+    val hyphenateWords: Boolean = false,
     val paragraphIndent: Boolean = false,
     val darkTheme: Boolean = false,
     val scrollMode: Boolean = false,
@@ -386,6 +387,12 @@ object ReadiumXhtmlTransformer {
             .append(",body li,body blockquote{line-height:").append(lineHeightText)
             .append(" !important;}")
         css.append(proseP).append("{text-align:").append(align).append(" !important;}")
+        if (config.hyphenateWords) {
+            css.append(proseP).append(",body li,body blockquote{hyphens:auto !important;-webkit-hyphens:auto !important;}")
+        } else {
+            css.append("body,body p,body li,body blockquote,body h1,body h2,body h3,body h4,body div,body span")
+                .append("{hyphens:none !important;-webkit-hyphens:none !important;word-break:normal !important;overflow-wrap:break-word !important;}")
+        }
         if (config.paragraphIndent) {
             css.append(proseP).append(":not(:first-of-type){text-indent:1.2em !important;}")
         }
