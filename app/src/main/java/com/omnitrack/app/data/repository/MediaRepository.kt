@@ -106,16 +106,33 @@ class MediaRepository(
         replaceRules: List<ReaderReplaceRuleEntity>
     ) {
         if (bookmarks.isNotEmpty()) {
-            val existingBmKeys = readerBookmarkDao?.getAllOnce()
-                ?.mapTo(HashSet()) { "${it.epubUri}|${it.chapterIndex}|${it.snippet.trim().lowercase()}" }
-                ?: HashSet()
+            val existingBms = readerBookmarkDao?.getAllOnce().orEmpty()
+            val existingBmKeys = HashSet<String>(existingBms.size * 2)
+            val existingBmTsKeys = HashSet<String>(existingBms.size)
+            for (it in existingBms) {
+                val sn = it.snippet.trim().lowercase()
+                existingBmKeys.add("${it.epubUri}|${it.chapterIndex}|$sn")
+                if (it.createdAtMs > 0L) existingBmTsKeys.add("${it.epubUri}|${it.createdAtMs}|$sn")
+            }
             val uniqueBookmarks = bookmarks.filter { bm ->
-                existingBmKeys.add("${bm.epubUri}|${bm.chapterIndex}|${bm.snippet.trim().lowercase()}")
+                val sn = bm.snippet.trim().lowercase()
+                val exactKey = "${bm.epubUri}|${bm.chapterIndex}|$sn"
+                val tsKey = if (bm.createdAtMs > 0L) "${bm.epubUri}|${bm.createdAtMs}|$sn" else null
+                val alreadyByTs = tsKey != null && tsKey in existingBmTsKeys
+                val alreadyByExact = exactKey in existingBmKeys
+                if (alreadyByTs || alreadyByExact) {
+                    false
+                } else {
+                    existingBmKeys.add(exactKey)
+                    if (tsKey != null) existingBmTsKeys.add(tsKey)
+                    true
+                }
             }
             uniqueBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
         }
         if (highlights.isNotEmpty()) {
-            val existingHlKeys = HashSet<String>()
+            val existingHlExactKeys = HashSet<String>()
+            val existingHlTsKeys = HashSet<String>()
             val hlDao = readerHighlightDao
             if (hlDao != null) {
                 var afterId = Long.MIN_VALUE
@@ -124,9 +141,13 @@ class MediaRepository(
                     val page = hlDao.getPageAfterId(afterId, pageSize)
                     if (page.isEmpty()) break
                     for (it in page) {
-                        existingHlKeys.add(
-                            "${it.epubUri}|${it.chapterIndex}|${it.selectedText.trim().lowercase()}|${it.noteText.orEmpty().trim().lowercase()}|${it.imagePath.orEmpty()}"
-                        )
+                        val sel = it.selectedText.trim().lowercase()
+                        // Match by (epubUri, chapterIndex, selectedText) OR (epubUri, createdAtMs, selectedText)
+                        // so editing a note, healing a note photo, or repairing chapter index never duplicates on re-import.
+                        existingHlExactKeys.add("${it.epubUri}|${it.chapterIndex}|$sel")
+                        if (it.createdAtMs > 0L) {
+                            existingHlTsKeys.add("${it.epubUri}|${it.createdAtMs}|$sel")
+                        }
                     }
                     val lastId = page.last().id
                     if (page.size < pageSize || lastId <= afterId) break
@@ -134,21 +155,184 @@ class MediaRepository(
                 }
             }
             val uniqueHighlights = highlights.filter { hl ->
-                existingHlKeys.add(
-                    "${hl.epubUri}|${hl.chapterIndex}|${hl.selectedText.trim().lowercase()}|${hl.noteText.orEmpty().trim().lowercase()}|${hl.imagePath.orEmpty()}"
-                )
+                val sel = hl.selectedText.trim().lowercase()
+                val exactKey = "${hl.epubUri}|${hl.chapterIndex}|$sel"
+                val tsKey = if (hl.createdAtMs > 0L) "${hl.epubUri}|${hl.createdAtMs}|$sel" else null
+                val dup = exactKey in existingHlExactKeys || (tsKey != null && tsKey in existingHlTsKeys)
+                if (dup) {
+                    false
+                } else {
+                    existingHlExactKeys.add(exactKey)
+                    if (tsKey != null) existingHlTsKeys.add(tsKey)
+                    true
+                }
             }
             uniqueHighlights.chunked(250).forEach { hlDao?.upsertAll(it) }
         }
         if (sessions.isNotEmpty()) {
-            sessions.chunked(250).forEach { readerSessionDao?.upsertAll(it) }
+            val existingSessions = readerSessionDao?.getAllOnce().orEmpty()
+            val byKey = LinkedHashMap<String, ReaderSessionEntity>(existingSessions.size + sessions.size)
+            for (s in existingSessions) {
+                val key = "${s.epubUri}|${s.dateEpochDay}"
+                val prev = byKey[key]
+                if (prev == null) {
+                    byKey[key] = s
+                } else {
+                    byKey[key] = prev.copy(
+                        durationSeconds = maxOf(prev.durationSeconds, s.durationSeconds),
+                        wordsRead = maxOf(prev.wordsRead, s.wordsRead),
+                        endProgressPercent = maxOf(prev.endProgressPercent, s.endProgressPercent),
+                        updatedAtMs = maxOf(prev.updatedAtMs, s.updatedAtMs)
+                    )
+                }
+            }
+            val toUpsert = LinkedHashMap<String, ReaderSessionEntity>()
+            for (s in sessions) {
+                val key = "${s.epubUri}|${s.dateEpochDay}"
+                val cur = toUpsert[key] ?: byKey[key]
+                if (cur == null) {
+                    val fresh = s.copy(id = 0L)
+                    byKey[key] = fresh
+                    toUpsert[key] = fresh
+                } else {
+                    val merged = cur.copy(
+                        durationSeconds = maxOf(cur.durationSeconds, s.durationSeconds),
+                        wordsRead = maxOf(cur.wordsRead, s.wordsRead),
+                        endProgressPercent = maxOf(cur.endProgressPercent, s.endProgressPercent),
+                        updatedAtMs = maxOf(cur.updatedAtMs, s.updatedAtMs)
+                    )
+                    if (merged != cur) {
+                        byKey[key] = merged
+                        toUpsert[key] = merged
+                    }
+                }
+            }
+            toUpsert.values.toList().chunked(250).forEach { readerSessionDao?.upsertAll(it) }
         }
         if (pendingPositions.isNotEmpty()) {
-            pendingPositions.chunked(250).forEach { readerPendingPositionDao?.upsertAll(it) }
+            val existingPending = readerPendingPositionDao?.getAllOnce()
+                ?.associateBy { it.normalizedFileName }
+                .orEmpty()
+            val mergedPending = pendingPositions.mapNotNull { incoming ->
+                val cur = existingPending[incoming.normalizedFileName]
+                if (cur == null || incoming.progressPercent >= cur.progressPercent ||
+                    (cur.progressPercent <= 0.1f && incoming.chapterIndex > cur.chapterIndex)
+                ) {
+                    incoming
+                } else {
+                    null
+                }
+            }
+            mergedPending.chunked(250).forEach { readerPendingPositionDao?.upsertAll(it) }
         }
         if (replaceRules.isNotEmpty()) {
-            replaceRules.chunked(250).forEach { readerReplaceRuleDao?.upsertAll(it) }
+            val existingRuleKeys = readerReplaceRuleDao?.getAllOnce()
+                ?.mapTo(HashSet()) { r ->
+                    "${r.scopeKey}|${r.isTtsFilter}|${r.isRegex}|${r.caseSensitive}|${r.originalText}|${r.replacementText}"
+                }
+                ?: HashSet()
+            val uniqueRules = replaceRules.filter { r ->
+                existingRuleKeys.add(
+                    "${r.scopeKey}|${r.isTtsFilter}|${r.isRegex}|${r.caseSensitive}|${r.originalText}|${r.replacementText}"
+                )
+            }
+            uniqueRules.chunked(250).forEach { readerReplaceRuleDao?.upsertAll(it) }
         }
+    }
+
+    private suspend fun claimBookmarksDeduped(sourceUri: String, targetUri: String): Int {
+        val dao = readerBookmarkDao ?: return 0
+        if (sourceUri == targetUri) return 0
+        val sourceRows = dao.getForEpubOnce(sourceUri)
+        if (sourceRows.isEmpty()) return 0
+        val targetRows = dao.getForEpubOnce(targetUri)
+        val knownExact = HashSet<String>(targetRows.size * 2)
+        val knownTs = HashSet<String>(targetRows.size)
+        for (bm in targetRows) {
+            val sn = bm.snippet.trim().lowercase()
+            knownExact.add("${bm.chapterIndex}|$sn")
+            if (bm.createdAtMs > 0L) knownTs.add("${bm.createdAtMs}|$sn")
+        }
+        val duplicateIds = ArrayList<Long>()
+        var kept = 0
+        for (bm in sourceRows) {
+            val sn = bm.snippet.trim().lowercase()
+            val exactKey = "${bm.chapterIndex}|$sn"
+            val tsKey = if (bm.createdAtMs > 0L) "${bm.createdAtMs}|$sn" else null
+            if (exactKey in knownExact || (tsKey != null && tsKey in knownTs)) {
+                duplicateIds.add(bm.id)
+            } else {
+                knownExact.add(exactKey)
+                if (tsKey != null) knownTs.add(tsKey)
+                kept++
+            }
+        }
+        if (duplicateIds.isNotEmpty()) dao.deleteByIds(duplicateIds)
+        return if (kept > 0) dao.reassignEpubUri(sourceUri, targetUri) else 0
+    }
+
+    private suspend fun claimHighlightsDeduped(sourceUri: String, targetUri: String): Int {
+        val dao = readerHighlightDao ?: return 0
+        if (sourceUri == targetUri) return 0
+        val sourceRows = dao.getForEpubOnce(sourceUri)
+        if (sourceRows.isEmpty()) return 0
+        val targetRows = dao.getForEpubOnce(targetUri)
+        val knownExact = HashSet<String>(targetRows.size * 2)
+        val knownTs = HashSet<String>(targetRows.size)
+        for (hl in targetRows) {
+            val sel = hl.selectedText.trim().lowercase()
+            knownExact.add("${hl.chapterIndex}|$sel")
+            if (hl.createdAtMs > 0L) knownTs.add("${hl.createdAtMs}|$sel")
+        }
+        val duplicateIds = ArrayList<Long>()
+        var kept = 0
+        for (hl in sourceRows) {
+            val sel = hl.selectedText.trim().lowercase()
+            val exactKey = "${hl.chapterIndex}|$sel"
+            val tsKey = if (hl.createdAtMs > 0L) "${hl.createdAtMs}|$sel" else null
+            if (exactKey in knownExact || (tsKey != null && tsKey in knownTs)) {
+                duplicateIds.add(hl.id)
+            } else {
+                knownExact.add(exactKey)
+                if (tsKey != null) knownTs.add(tsKey)
+                kept++
+            }
+        }
+        if (duplicateIds.isNotEmpty()) dao.deleteByIds(duplicateIds)
+        return if (kept > 0) dao.reassignEpubUri(sourceUri, targetUri) else 0
+    }
+
+    private suspend fun claimSessionsDeduped(sourceUri: String, targetUri: String): Int {
+        val dao = readerSessionDao ?: return 0
+        if (sourceUri == targetUri) return 0
+        val sourceRows = dao.getForEpubOnce(sourceUri)
+        if (sourceRows.isEmpty()) return 0
+        val targetByDay = dao.getForEpubOnce(targetUri).associateBy { it.dateEpochDay }.toMutableMap()
+        val duplicateIds = ArrayList<Long>()
+        val updates = ArrayList<ReaderSessionEntity>()
+        var moved = 0
+        for (s in sourceRows) {
+            val existing = targetByDay[s.dateEpochDay]
+            if (existing != null) {
+                val merged = existing.copy(
+                    durationSeconds = maxOf(existing.durationSeconds, s.durationSeconds),
+                    wordsRead = maxOf(existing.wordsRead, s.wordsRead),
+                    endProgressPercent = maxOf(existing.endProgressPercent, s.endProgressPercent),
+                    updatedAtMs = maxOf(existing.updatedAtMs, s.updatedAtMs)
+                )
+                if (merged != existing) {
+                    targetByDay[s.dateEpochDay] = merged
+                    updates.add(merged)
+                }
+                duplicateIds.add(s.id)
+            } else {
+                targetByDay[s.dateEpochDay] = s.copy(epubUri = targetUri)
+                moved++
+            }
+        }
+        if (updates.isNotEmpty()) dao.upsertAll(updates)
+        if (duplicateIds.isNotEmpty()) dao.deleteByIds(duplicateIds)
+        return if (moved > 0) dao.reassignEpubUri(sourceUri, targetUri) else 0
     }
 
     /**
@@ -338,7 +522,7 @@ class MediaRepository(
         }
         val allPendingPositions = readerPendingPositionDao?.getAllOnce().orEmpty()
         val positionStrengths = allPendingPositions.mapNotNull { pos ->
-            val s = matcher.matchStrength(pos.normalizedFileName)
+            val s = matchPendingKeyWithTitle(pos.normalizedFileName)
             if (s == com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength.NONE) {
                 null
             } else {
@@ -398,9 +582,9 @@ class MediaRepository(
         val ruleScopeKey = com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(fileName)
         sourceStrengths.forEach { (sourceUri, s) ->
             if (!claimable(s, sourceUri.removePrefix("pending://"))) return@forEach
-            totalBm += readerBookmarkDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
-            totalHl += readerHighlightDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
-            totalSess += readerSessionDao?.reassignEpubUri(sourceUri, epubUri) ?: 0
+            totalBm += claimBookmarksDeduped(sourceUri, epubUri)
+            totalHl += claimHighlightsDeduped(sourceUri, epubUri)
+            totalSess += claimSessionsDeduped(sourceUri, epubUri)
             if (sourceUri.startsWith("pending://") && ruleScopeKey.isNotBlank()) {
                 totalRules += claimReplaceRulesDeduped(sourceUri, ruleScopeKey)
             }
@@ -508,8 +692,10 @@ class MediaRepository(
                     }
                 }
             }
-            matchedPositions.forEach { pos ->
-                readerPendingPositionDao?.deleteByFileName(pos.normalizedFileName)
+            if (current != null) {
+                matchedPositions.forEach { pos ->
+                    readerPendingPositionDao?.deleteByFileName(pos.normalizedFileName)
+                }
             }
         }
     }
@@ -556,15 +742,28 @@ class MediaRepository(
             val uriStrengths: Map<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>,
             val positionStrengths: Map<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>
         )
+        val backupTitles = runCatching {
+            com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.importedBackupBookTitles.first()
+        }.getOrDefault(emptyMap())
         val pendingUriForms = allPendingUris.associateWith { pUri ->
             parsers.pendingKeyForms(pUri.removePrefix("pending://"))
         }
+        val pendingUriTitleForms = allPendingUris.mapNotNull { pUri ->
+            val rawKey = pUri.removePrefix("pending://")
+            val title = backupTitles[rawKey] ?: backupTitles[parsers.normalizeAlphanumericStem(rawKey)]
+            if (!title.isNullOrBlank()) pUri to parsers.pendingKeyForms(title) else null
+        }.toMap()
         val orphanUriForms = orphanUris.associateWith { orphanUri ->
             parsers.pendingKeyForms(parsers.normalizeFileNameKey(orphanUri))
         }
         val pendingPosForms = allPendingPositions.associateWith { pos ->
             parsers.pendingKeyForms(pos.normalizedFileName)
         }
+        val pendingPosTitleForms = allPendingPositions.mapNotNull { pos ->
+            val title = backupTitles[pos.normalizedFileName]
+                ?: backupTitles[parsers.normalizeAlphanumericStem(pos.normalizedFileName)]
+            if (!title.isNullOrBlank()) pos to parsers.pendingKeyForms(title) else null
+        }.toMap()
         val matchesByBook = books.map { book ->
             val candidates = listOfNotNull(book.fileName, book.displayTitle, book.mediaTitle)
                 .map { it.trim() }.filter { it.isNotBlank() }
@@ -574,7 +773,14 @@ class MediaRepository(
                 val matcher = com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingKeyMatcher(candidates)
                 val uriStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
                 allPendingUris.forEach { pUri ->
-                    val strength = matcher.matchStrength(pendingUriForms.getValue(pUri))
+                    var strength = matcher.matchStrength(pendingUriForms.getValue(pUri))
+                    if (strength != exact) {
+                        val titleForms = pendingUriTitleForms[pUri]
+                        if (titleForms != null) {
+                            val ts = matcher.matchStrength(titleForms)
+                            if (ts.ordinal > strength.ordinal) strength = ts
+                        }
+                    }
                     if (strength != none) uriStrengths[pUri] = strength
                 }
                 orphanUris.forEach { orphanUri ->
@@ -585,7 +791,14 @@ class MediaRepository(
                 }
                 val positionStrengths = LinkedHashMap<String, com.omnitrack.app.data.reader.ReaderBackupLineParsers.PendingMatchStrength>()
                 allPendingPositions.forEach { pos ->
-                    val strength = matcher.matchStrength(pendingPosForms.getValue(pos))
+                    var strength = matcher.matchStrength(pendingPosForms.getValue(pos))
+                    if (strength != exact) {
+                        val titleForms = pendingPosTitleForms[pos]
+                        if (titleForms != null) {
+                            val ts = matcher.matchStrength(titleForms)
+                            if (ts.ordinal > strength.ordinal) strength = ts
+                        }
+                    }
                     if (strength != none) positionStrengths[pos.normalizedFileName] = strength
                 }
                 BookMatches(book, uriStrengths, positionStrengths)
@@ -716,9 +929,9 @@ class MediaRepository(
                 val ruleScopeKey =
                     com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(book.fileName)
                 claimableUris.forEach { sourceUri ->
-                    totalBm += readerBookmarkDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
-                    totalHl += readerHighlightDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
-                    totalSess += readerSessionDao?.reassignEpubUri(sourceUri, book.epubUri) ?: 0
+                    totalBm += claimBookmarksDeduped(sourceUri, book.epubUri)
+                    totalHl += claimHighlightsDeduped(sourceUri, book.epubUri)
+                    totalSess += claimSessionsDeduped(sourceUri, book.epubUri)
                     if (sourceUri.startsWith("pending://") && ruleScopeKey.isNotBlank()) {
                         totalRules += claimReplaceRulesDeduped(sourceUri, ruleScopeKey)
                     }
@@ -1552,7 +1765,34 @@ class MediaRepository(
 
     suspend fun getAllMediaOnce(): List<MediaItemEntity> = mediaDao.getAllMediaOnce()
 
+    private suspend fun cleanupOrphanedDataForDeletedMedia(mediaId: Long) {
+        val existingMedia = mediaDao.getMediaByIdOnce(mediaId)
+        val linkedChimanewId = existingMedia?.chimanewMangaId
+        if (linkedChimanewId != null && linkedChimanewId > 0L) {
+            runCatching {
+                com.omnitrack.app.OmniTrackApplication.instance.preferenceManager
+                    .addDismissedChimanewMangaId(linkedChimanewId)
+            }
+        }
+        val epubs = localEpubDao?.getForMediaOnce(mediaId).orEmpty()
+        for (epub in epubs) {
+            readerBookmarkDao?.deleteForEpub(epub.uri)
+            readerHighlightDao?.deleteAllForEpub(epub.uri)
+            readerSessionDao?.deleteAllForEpub(epub.uri)
+            val ruleKey = com.omnitrack.app.data.reader.ReaderTextReplacer.normalizeBookRuleKey(epub.fileName)
+            if (ruleKey.isNotBlank()) {
+                readerReplaceRuleDao?.deleteScope(ruleKey, isTtsFilter = false)
+            }
+            val normKey = com.omnitrack.app.data.reader.ReaderBackupLineParsers.normalizeFileNameKey(epub.fileName)
+            if (normKey.isNotBlank()) {
+                readerPendingPositionDao?.deleteByFileName(normKey)
+            }
+        }
+        syncQueueDao?.deleteForMedia(mediaId)
+    }
+
     suspend fun deleteMediaById(id: Long) {
+        cleanupOrphanedDataForDeletedMedia(id)
         localEpubDao?.deleteByMediaId(id)
         mediaDao.deleteMediaById(id)
     }
@@ -1683,6 +1923,7 @@ class MediaRepository(
         mediaDao.updateEnrichment(id, clearart, score, imdb, rt, meta, trakt, audience)
 
     suspend fun deleteMedia(item: MediaItemEntity) {
+        cleanupOrphanedDataForDeletedMedia(item.id)
         localEpubDao?.deleteByMediaId(item.id)
         mediaDao.deleteMedia(item)
     }

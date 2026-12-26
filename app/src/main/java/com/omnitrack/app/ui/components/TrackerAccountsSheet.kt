@@ -752,6 +752,7 @@ fun TrackerAccountsSheet(
                             } else {
                                 tokenManager.clearTrackerToken(activeService.name)
                             }
+                            runCatching { app.repository.deleteAllSyncTasksForTracker(activeService.name) }
                             Toast.makeText(context, "${activeService.title} disconnected", Toast.LENGTH_SHORT).show()
                         }
                     },

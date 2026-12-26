@@ -552,9 +552,35 @@ object ChimanewBridgeManager {
             }
         }
 
+        // Clear stale chimanewMangaId links on entries that were removed from Chimanew's library
+        // so "Open in Chimanew" never launches a dead ID (keeps the OmniTrack entry & progress safe).
+        if (parsed.isNotEmpty()) {
+            val liveChimanewIds = parsed.mapNotNullTo(HashSet()) { it.chimanewMangaId.takeIf { id -> id > 0L } }
+            for (existing in allManga) {
+                val linkedId = existing.chimanewMangaId ?: continue
+                if (existing.id !in matchedGroups && linkedId !in liveChimanewIds) {
+                    repository.updateMedia(existing.copy(chimanewMangaId = null))
+                }
+            }
+        }
+
+        val dismissedChimanewIds = runCatching { preferenceManager.dismissedChimanewMangaIds.first() }.getOrDefault(emptySet())
         var autoImportedCount = 0
         val remainingUntracked = if (settings.autoImportNewChimanewTitles && unmatchedParsed.isNotEmpty()) {
-            val groupedNew = unmatchedParsed.groupBy { LocalEpubScanner.normalizeMatchKey(it.title) }
+            val eligibleUnmatched = unmatchedParsed.filter { entry ->
+                entry.chimanewMangaId <= 0L || entry.chimanewMangaId !in dismissedChimanewIds
+            }
+            // Group by canonical tracker ID first (AniList / MAL) so 2 sources of the same manga
+            // using English vs Romaji titles merge into one entry instead of duplicating.
+            val groupedNew = eligibleUnmatched.groupBy { entry ->
+                val al = entry.trackerIds[TRACKER_ANILIST]?.trim().orEmpty()
+                val mal = entry.trackerIds[TRACKER_MAL]?.trim().orEmpty()
+                when {
+                    al.isNotEmpty() -> "AL:$al"
+                    mal.isNotEmpty() -> "MAL:$mal"
+                    else -> "T:${LocalEpubScanner.normalizeMatchKey(entry.title)}"
+                }
+            }
             val now = System.currentTimeMillis()
             for ((normKey, groupCopies) in groupedNew) {
                 if (normKey.isBlank()) continue

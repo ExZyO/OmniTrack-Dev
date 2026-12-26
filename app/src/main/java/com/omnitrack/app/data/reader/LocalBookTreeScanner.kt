@@ -3,6 +3,8 @@ package com.omnitrack.app.data.reader
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.omnitrack.app.data.backup.PendingEpubRelinkEntry
+import com.omnitrack.app.data.backup.PendingEpubRelinkStore
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.MediaType
@@ -240,6 +242,51 @@ object LocalBookTreeScanner {
             val allExistingMedia = repository.getAllMediaOnce()
             val existingById = allExistingMedia.associateBy { it.id }
             val existingEpubsByUri = repository.getAllLocalEpubsOnce().associateBy { it.uri }
+            // Load restored backup relink manifest so picking a Books folder after restoring an
+            // .omnibk backup re-attaches restored entries without duplicates or lost positions.
+            val pendingRelinks = PendingEpubRelinkStore.loadEntries(context)
+            val relinkByPath = HashMap<String, PendingEpubRelinkEntry>()
+            val relinkByFileName = HashMap<String, PendingEpubRelinkEntry>()
+            val relinkByStem = HashMap<String, PendingEpubRelinkEntry>()
+            for (entry in pendingRelinks) {
+                if (existingById[entry.mediaId] == null) continue
+                entry.readablePath?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { relinkByPath.putIfAbsent(it, entry) }
+                val fnLower = entry.fileName.trim().lowercase()
+                if (fnLower.isNotBlank()) relinkByFileName.putIfAbsent(fnLower, entry)
+                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(entry.fileName)
+                if (stem.isNotBlank()) relinkByStem.putIfAbsent(stem, entry)
+            }
+            val claimedRelinkMediaIds = HashSet<Long>()
+            val claimedRelinkFileNamesLower = HashSet<String>()
+            fun findPendingRelink(file: ScannedBookFile): PendingEpubRelinkEntry? {
+                if (pendingRelinks.isEmpty()) return null
+                val pathKey = file.relativePath.trim().lowercase()
+                val fnKey = file.fileName.trim().lowercase()
+                val stemKey = ReaderBackupLineParsers.normalizeAlphanumericStem(file.fileName)
+                val hit = relinkByPath[pathKey] ?: relinkByFileName[fnKey] ?: relinkByStem[stemKey]
+                return hit?.takeIf { it.mediaId !in claimedRelinkMediaIds }
+            }
+            fun applyRelinkToEntity(entity: LocalEpubFileEntity, relink: PendingEpubRelinkEntry?): LocalEpubFileEntity {
+                if (relink == null) return entity
+                claimedRelinkMediaIds.add(relink.mediaId)
+                claimedRelinkFileNamesLower.add(relink.fileName.lowercase())
+                return entity.copy(
+                    readerChapterIndex = if (entity.readerProgressPercent <= 0.1f && entity.readerChapterIndex == 0) relink.readerChapterIndex else entity.readerChapterIndex,
+                    readerBlockIndex = if (entity.readerProgressPercent <= 0.1f && entity.readerBlockIndex == 0) relink.readerBlockIndex else entity.readerBlockIndex,
+                    readerScrollOffsetPx = if (entity.readerProgressPercent <= 0.1f && entity.readerScrollOffsetPx == 0) relink.readerScrollOffsetPx else entity.readerScrollOffsetPx,
+                    readerProgressPercent = maxOf(entity.readerProgressPercent, relink.readerProgressPercent),
+                    readerLastOpenedMs = maxOf(entity.readerLastOpenedMs, relink.readerLastOpenedMs),
+                    readerLocatorJson = entity.readerLocatorJson ?: relink.readerLocatorJson,
+                    progressMode = relink.progressMode,
+                    chapterOffset = relink.chapterOffset,
+                    manualProgressLocked = relink.manualProgressLocked,
+                    readerEngineOverride = entity.readerEngineOverride ?: relink.readerEngineOverride,
+                    isPinned = entity.isPinned || relink.isPinned,
+                    moonProgressPercent = entity.moonProgressPercent ?: relink.moonProgressPercent,
+                    moonChapterIndex = entity.moonChapterIndex ?: relink.moonChapterIndex,
+                    moonLastReadMs = entity.moonLastReadMs ?: relink.moonLastReadMs
+                )
+            }
             val existingByExactPath = HashMap<String, MediaItemEntity>().apply {
                 existingEpubsByUri.values.forEach { epub ->
                     val media = existingById[epub.mediaId] ?: return@forEach
@@ -282,7 +329,9 @@ object LocalBookTreeScanner {
                     val exactPathKey = file.relativePath.trim().lowercase()
                     val strictFileKey = "${folderTitle.trim().lowercase()}||${file.fileName.trim().lowercase()}"
                     val existingByUri = existingEpubsByUri[file.uri]
+                    val relink = if (existingByUri == null) findPendingRelink(file) else null
                     val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
+                        ?: relink?.mediaId?.let { existingById[it] }
                         ?: existingByExactPath[exactPathKey]
                         ?: existingByExactPath[strictFileKey]
                     // Preserve manual volume links (isPinned / manualSortOrder != null); otherwise enforce 1 EPUB = 1 entry.
@@ -340,26 +389,29 @@ object LocalBookTreeScanner {
                     }
                     val existingRow = existingEpubsByUri[file.uri]
                     allEntitiesToUpsert.add(
-                        (existingRow ?: LocalEpubFileEntity(
-                            uri = file.uri,
-                            folderId = rootFolderId,
-                            mediaId = mediaId,
-                            fileName = file.fileName,
-                            displayTitle = cleanDisplay,
-                            seriesTitle = folderTitle
-                        )).copy(
-                            folderId = rootFolderId,
-                            mediaId = mediaId,
-                            fileName = file.fileName,
-                            displayTitle = existingRow?.displayTitle ?: cleanDisplay,
-                            seriesTitle = folderTitle,
-                            volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
-                            volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
-                            volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
-                            lastModifiedMs = file.lastModifiedMs,
-                            fileSizeBytes = file.sizeBytes,
-                            subfolderGroup = null,
-                            readablePath = file.relativePath
+                        applyRelinkToEntity(
+                            (existingRow ?: LocalEpubFileEntity(
+                                uri = file.uri,
+                                folderId = rootFolderId,
+                                mediaId = mediaId,
+                                fileName = file.fileName,
+                                displayTitle = cleanDisplay,
+                                seriesTitle = folderTitle
+                            )).copy(
+                                folderId = rootFolderId,
+                                mediaId = mediaId,
+                                fileName = file.fileName,
+                                displayTitle = existingRow?.displayTitle ?: cleanDisplay,
+                                seriesTitle = folderTitle,
+                                volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
+                                volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
+                                volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
+                                lastModifiedMs = file.lastModifiedMs,
+                                fileSizeBytes = file.sizeBytes,
+                                subfolderGroup = null,
+                                readablePath = file.relativePath
+                            ),
+                            relink
                         )
                     )
                 } else {
@@ -381,9 +433,11 @@ object LocalBookTreeScanner {
                         val subKey = file.subfolderGroup?.trim()?.lowercase().orEmpty()
                         val strictFileKey = "${folderTitle.trim().lowercase()}|$subKey|${file.fileName.trim().lowercase()}"
                         val existingByUri = existingEpubsByUri[file.uri]
-                        // STRICT 1-EPUB-per-entry: match only by exact URI or exact folder+subfolder+filename path.
+                        val relink = if (existingByUri == null) findPendingRelink(file) else null
+                        // STRICT 1-EPUB-per-entry: match only by exact URI, restored relink manifest, or exact folder+subfolder+filename path.
                         // Never auto-merge separate EPUBs across main folder, subfolders, or fanfiction subfolders.
                         val candidateExisting = existingByUri?.mediaId?.let { existingById[it] }
+                            ?: relink?.mediaId?.let { existingById[it] }
                             ?: existingByExactPath[exactPathKey]
                             ?: existingByExactPath[strictFileKey]
                         val isManuallyLinked = existingByUri != null && (existingByUri.isPinned || existingByUri.manualSortOrder != null)
@@ -451,26 +505,29 @@ object LocalBookTreeScanner {
 
                         val existingRow = existingEpubsByUri[file.uri]
                         allEntitiesToUpsert.add(
-                            (existingRow ?: LocalEpubFileEntity(
-                                uri = file.uri,
-                                folderId = rootFolderId,
-                                mediaId = mediaId,
-                                fileName = file.fileName,
-                                displayTitle = cleanDisplay,
-                                seriesTitle = folderTitle
-                            )).copy(
-                                folderId = rootFolderId,
-                                mediaId = mediaId,
-                                fileName = file.fileName,
-                                displayTitle = existingRow?.displayTitle ?: cleanDisplay,
-                                seriesTitle = folderTitle,
-                                volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
-                                volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
-                                volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
-                                lastModifiedMs = file.lastModifiedMs,
-                                fileSizeBytes = file.sizeBytes,
-                                subfolderGroup = file.subfolderGroup,
-                                readablePath = file.relativePath
+                            applyRelinkToEntity(
+                                (existingRow ?: LocalEpubFileEntity(
+                                    uri = file.uri,
+                                    folderId = rootFolderId,
+                                    mediaId = mediaId,
+                                    fileName = file.fileName,
+                                    displayTitle = cleanDisplay,
+                                    seriesTitle = folderTitle
+                                )).copy(
+                                    folderId = rootFolderId,
+                                    mediaId = mediaId,
+                                    fileName = file.fileName,
+                                    displayTitle = existingRow?.displayTitle ?: cleanDisplay,
+                                    seriesTitle = folderTitle,
+                                    volumeNumber = existingRow?.volumeNumber ?: volToken?.volumeNumber,
+                                    volumeLabel = existingRow?.volumeLabel ?: volToken?.label,
+                                    volumeSortKey = existingRow?.volumeSortKey ?: volToken?.sortKey,
+                                    lastModifiedMs = file.lastModifiedMs,
+                                    fileSizeBytes = file.sizeBytes,
+                                    subfolderGroup = file.subfolderGroup,
+                                    readablePath = file.relativePath
+                                ),
+                                relink
                             )
                         )
                     }
@@ -488,6 +545,13 @@ object LocalBookTreeScanner {
             if (allEntitiesToUpsert.isNotEmpty()) {
                 allEntitiesToUpsert.chunked(250).forEach { chunk ->
                     repository.upsertLocalEpubs(chunk)
+                }
+                if (claimedRelinkMediaIds.isNotEmpty()) {
+                    PendingEpubRelinkStore.removeClaimed(
+                        context = context,
+                        claimedMediaIds = claimedRelinkMediaIds,
+                        claimedFileNamesLower = claimedRelinkFileNamesLower
+                    )
                 }
                 // Apply Moon+ group member ordering if present in preferences
                 if (moonGroupOrder.isNotEmpty() && prefManager != null) {

@@ -855,6 +855,7 @@ data class ReaderThemeSettings(
     val hyphenateWords: Boolean = false,
     val paragraphIndent: Boolean = true,
     val chapterPullToSwitch: Boolean = true,
+    val continuousChapterScroll: Boolean = false,
     val chapterSwipeToSwitch: Boolean = true,
     val useCinematicReaderBackground: Boolean = false,
     val enableHtmlBoxStyling: Boolean = true,
@@ -1011,6 +1012,7 @@ class PreferenceManager(private val context: Context) {
         val NO_COVER_EPUB_SENTINELS = stringSetPreferencesKey("no_cover_epub_sentinels")
         val PINNED_MEDIA_IDS = stringSetPreferencesKey("pinned_media_ids")
         val PINNED_GROUP_IDS = stringSetPreferencesKey("pinned_group_ids")
+        val DISMISSED_CHIMANEW_MANGA_IDS = stringSetPreferencesKey("dismissed_chimanew_manga_ids")
         val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
         val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
         val CATEGORY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("category_episode_layout_modes_json")
@@ -3786,6 +3788,20 @@ class PreferenceManager(private val context: Context) {
         .map { prefs ->
             prefs[PreferencesKeys.PINNED_GROUP_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         }
+
+    val dismissedChimanewMangaIds: Flow<Set<Long>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            prefs[PreferencesKeys.DISMISSED_CHIMANEW_MANGA_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        }
+
+    suspend fun addDismissedChimanewMangaId(chimanewMangaId: Long) {
+        if (chimanewMangaId <= 0L) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[PreferencesKeys.DISMISSED_CHIMANEW_MANGA_IDS].orEmpty()
+            prefs[PreferencesKeys.DISMISSED_CHIMANEW_MANGA_IDS] = cur + chimanewMangaId.toString()
+        }
+    }
         .onEach { cachedPinnedGroupIds = it }
 
     suspend fun togglePinSelection(mediaIds: Set<Long>, groupIds: Set<Long>): Boolean {
@@ -4190,6 +4206,18 @@ class PreferenceManager(private val context: Context) {
                     .getInt(COIL_CACHE_LIMIT_MB_KEY, DEFAULT_IMAGE_DISK_CACHE_MB)
                     .coerceIn(MIN_IMAGE_DISK_CACHE_MB, MAX_IMAGE_DISK_CACHE_MB)
             }.getOrDefault(DEFAULT_IMAGE_DISK_CACHE_MB)
+        }
+
+        fun mirrorImageDiskCacheLimitMbSync(context: Context, limitMb: Int) {
+            runCatching {
+                context.getSharedPreferences(COIL_CACHE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(
+                        COIL_CACHE_LIMIT_MB_KEY,
+                        limitMb.coerceIn(MIN_IMAGE_DISK_CACHE_MB, MAX_IMAGE_DISK_CACHE_MB)
+                    )
+                    .apply()
+            }
         }
 
         private val ENGLISH_HINT_WORDS = setOf(

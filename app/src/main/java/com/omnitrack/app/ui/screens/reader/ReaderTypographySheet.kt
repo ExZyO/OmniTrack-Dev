@@ -488,6 +488,15 @@ fun ReaderTypographySheet(
                         }
                     )
                     TypographyToggleRow(
+                        label = "Continuous Chapter Scroll",
+                        checked = settings.continuousChapterScroll,
+                        onCheckedChange = {
+                            val updated = settings.copy(continuousChapterScroll = it)
+                            onUpdateSettings(updated)
+                            onCommitSettings(updated)
+                        }
+                    )
+                    TypographyToggleRow(
                         label = "First-Line Paragraph Indent",
                         checked = settings.paragraphIndent,
                         onCheckedChange = {

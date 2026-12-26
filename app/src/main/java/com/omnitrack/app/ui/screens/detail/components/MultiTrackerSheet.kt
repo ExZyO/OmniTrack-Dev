@@ -1008,7 +1008,10 @@ fun MultiTrackerSheet(
                         matchedSnapshots = matchedSnapshots,
                         commitLocalUpdate = { commitLocalUpdate(it) },
                         onMarkTrackerUnbound = { key ->
-                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, key) }
+                            scope.launch {
+                                app.preferenceManager.markTrackerUnbound(localItem.id, key)
+                                runCatching { app.repository.deletePendingSyncTasksFor(localItem.id, key) }
+                            }
                         },
                         onSyncStatusBanner = { syncStatusBanner = it },
                         onRequestDeleteDialog = { deleteDialogTracker = it }
@@ -1094,7 +1097,10 @@ fun MultiTrackerSheet(
                     Button(
                         onClick = {
                             deleteDialogTracker = null
-                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, trk.key) }
+                            scope.launch {
+                                app.preferenceManager.markTrackerUnbound(localItem.id, trk.key)
+                                runCatching { app.repository.deletePendingSyncTasksFor(localItem.id, trk.key) }
+                            }
                             val unlinked = trk.onUpdateBoundId(null)
                             val nextSnaps = matchedSnapshots.toMutableMap().apply { remove(trk.key) }
                             val cleaned = unlinked.copy(matchedTrackerMetaJson = TrackerMetadataCodec.encodeMatchedSnapshots(nextSnaps))
@@ -1128,7 +1134,10 @@ fun MultiTrackerSheet(
                     Button(
                         onClick = {
                             deleteDialogTracker = null
-                            scope.launch { app.preferenceManager.markTrackerUnbound(localItem.id, trk.key) }
+                            scope.launch {
+                                app.preferenceManager.markTrackerUnbound(localItem.id, trk.key)
+                                runCatching { app.repository.deletePendingSyncTasksFor(localItem.id, trk.key) }
+                            }
                             val unlinked = trk.onUpdateBoundId(null)
                             val runner: (String, Boolean, MediaItemEntity, (TrackerSyncOutcome, Boolean) -> Unit) -> Unit =
                                 onDeleteFromRemote ?: { k, alsoLocal, u, cb ->

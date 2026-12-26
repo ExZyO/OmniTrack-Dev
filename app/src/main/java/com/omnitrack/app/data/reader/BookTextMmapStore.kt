@@ -310,9 +310,6 @@ class BookTextMmapStore private constructor(
                 fpTmp.writeText(rulesFingerprint, StandardCharsets.UTF_8)
             }
 
-            if (binDst.exists()) binDst.delete()
-            if (idxDst.exists()) idxDst.delete()
-            if (fpDst != null && fpDst.exists()) fpDst.delete()
             val binOk = binTmp.renameTo(binDst)
             val idxOk = idxTmp.renameTo(idxDst)
             val fpOk = fpTmp == null || fpDst == null || fpTmp.renameTo(fpDst)

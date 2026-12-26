@@ -530,7 +530,12 @@ object ReaderBackupImporter {
                     epubUpdates.add(epub.copy(displayTitle = moonTitle))
                 }
                 val media = allMediaById[epub.mediaId]
-                if (media != null && media.isCustomEntry && media.title != moonTitle) {
+                val rawFileStem = epub.fileName.substringBeforeLast('.').trim()
+                val looksAutoNamed = media != null && (
+                    media.title.trim().equals(rawFileStem, ignoreCase = true) ||
+                        media.title.trim().equals(epub.displayTitle.trim(), ignoreCase = true)
+                    )
+                if (media != null && media.isCustomEntry && looksAutoNamed && media.title != moonTitle) {
                     val updated = media.copy(title = moonTitle, lastUpdated = System.currentTimeMillis())
                     allMediaById[media.id] = updated
                     mediaUpdates.add(updated)
@@ -595,7 +600,9 @@ object ReaderBackupImporter {
                             chapterIndex = pos.chapterIndex,
                             blockIndex = 0,
                             scrollOffsetPx = 0,
-                            progressPercent = pos.progressPercent
+                            progressPercent = pos.progressPercent,
+                            // Clear any stale older Readium locator so Readium opens at the imported position
+                            locatorJson = ""
                         )
                         updatedPositionsCount++
                     }
@@ -803,6 +810,12 @@ object ReaderBackupImporter {
                             scopeKey = ReaderTextReplacer.GLOBAL_SCOPE,
                             isTtsFilter = true
                         )
+                    )
+                }
+
+                if (dbEntry == null && posEntry == null && globalReplaceEntry == null && ttsEntry == null && replaceRules.isEmpty()) {
+                    throw IllegalArgumentException(
+                        "The selected file ($displayName) is not a valid reader backup archive."
                     )
                 }
             }

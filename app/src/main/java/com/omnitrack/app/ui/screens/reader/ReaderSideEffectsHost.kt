@@ -13,8 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -37,6 +43,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -180,14 +187,17 @@ fun ReaderSideEffectsHost(
             }.onFailure { err ->
                 AppLogger.w("ReaderClaim", "Reader-open claim failed: ${err.message}")
             }
+            // Re-fetch after pending claim so a freshly claimed reading position opens at
+            // the real chapter instead of Chapter 0 (which would otherwise get saved over it).
+            val effectiveSaved = runCatching { repository.getLocalEpubByUri(epubUri) }.getOrNull() ?: saved
             onSessionChange(opened)
-            val savedChapter = (saved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
+            val savedChapter = (effectiveSaved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
             onCurrentChapterIndexChange(savedChapter)
             val loadedChapter = opened.loadChapter(savedChapter)
             onCurrentChapterChange(loadedChapter)
             onAddSessionWordsVisited(loadedChapter.wordCount)
-            val destBlk = (saved?.readerBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
-            val destOff = (saved?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
+            val destBlk = (effectiveSaved?.readerBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
+            val destOff = (effectiveSaved?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
             listState.requestScrollToItem(destBlk, destOff)
             onIsLoadingChange(false)
 
@@ -248,26 +258,79 @@ fun ReaderSideEffectsHost(
         }
     }
 
-    // Close session & log reading session on exit
-    DisposableEffect(epubUri) {
-        onDispose {
-            val activeSession = latestSession
-            val elapsedSec = ((System.currentTimeMillis() - sessionStartedAtMs) / 1000L).coerceAtLeast(0L)
-            val totalChapters = activeSession?.chapters?.size?.coerceAtLeast(1) ?: 1
-            val endPct = ((latestChapterIndex + 0.5f) / totalChapters.toFloat()).coerceIn(0f, 1f)
-            if (elapsedSec >= 5L) {
-                scope.launch(Dispatchers.IO) {
+    // Persist position & reading session on pause/backgrounding and clean exit using an
+    // app-scoped IO coroutine (so Back-exit disposal or OS process death never cancels writes,
+    // and screen-off/background time is never counted as active reading time).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestReadiumEnabled by rememberUpdatedState(readiumEnabled)
+    var activeSegmentStartMs by remember(epubUri) { mutableLongStateOf(sessionStartedAtMs) }
+    var flushedWordsBaseline by remember(epubUri) { mutableLongStateOf(0L) }
+
+    fun flushActiveReadingProgressAndSession() {
+        val activeSession = latestSession
+        val now = System.currentTimeMillis()
+        val segStart = activeSegmentStartMs
+        val elapsedSec = if (segStart > 0L) ((now - segStart) / 1000L).coerceAtLeast(0L) else 0L
+        activeSegmentStartMs = 0L
+        val curWords = sessionWordsVisitedProvider().toLong().coerceAtLeast(0L)
+        val deltaWords = (curWords - flushedWordsBaseline).coerceAtLeast(0L).toInt()
+        flushedWordsBaseline = curWords
+
+        val totalChapters = activeSession?.chapters?.size?.coerceAtLeast(1) ?: 1
+        val ch = latestChapter
+        val chIdx = latestChapterIndex
+        val blkIdx = listState.firstVisibleItemIndex.coerceAtLeast(0)
+        val offPx = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+        val chFrac = if (ch != null && ch.blocks.isNotEmpty()) blkIdx.toFloat() / ch.blocks.size.toFloat() else 0.5f
+        val endPct = ((chIdx + chFrac) / totalChapters.toFloat()).coerceIn(0f, 1f)
+        val flushNativePos = !latestReadiumEnabled && activeSession != null && ch != null
+
+        if (elapsedSec >= 5L || flushNativePos) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                if (flushNativePos) {
+                    runCatching {
+                        repository.updateLocalEpubReaderPosition(
+                            uri = epubUri,
+                            chapterIndex = chIdx,
+                            blockIndex = blkIdx,
+                            scrollOffsetPx = offPx,
+                            progressPercent = endPct * 100f
+                        )
+                    }
+                }
+                if (elapsedSec >= 5L) {
                     runCatching {
                         repository.recordReaderSession(
                             epubUri = epubUri,
                             durationSecondsDelta = elapsedSec.toInt(),
-                            wordsReadDelta = sessionWordsVisitedProvider().coerceAtLeast(10),
+                            wordsReadDelta = deltaWords.coerceAtLeast(10),
                             progressPercent = endPct * 100f
                         )
                     }
                 }
             }
-            runCatching { activeSession?.close() }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, epubUri) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (activeSegmentStartMs == 0L) {
+                        activeSegmentStartMs = System.currentTimeMillis()
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    flushActiveReadingProgressAndSession()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            flushActiveReadingProgressAndSession()
+            runCatching { latestSession?.close() }
         }
     }
 

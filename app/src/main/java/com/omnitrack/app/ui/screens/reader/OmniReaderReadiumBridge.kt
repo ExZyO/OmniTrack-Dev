@@ -733,7 +733,7 @@ internal fun rememberOmniReaderReadiumState(
             ReadiumParityLogic.TextContext("", targetText.take(120), "")
         }
         state.controller.goTextContext(
-            chapterIndex = targetCh,
+            sessionChapterIndex = targetCh,
             progression = fallbackProg,
             before = ctx.before,
             highlight = ctx.highlight.ifBlank { targetText.take(120) },
@@ -983,6 +983,7 @@ internal fun rememberChapterSwitchNestedScroll(
     return remember(densityLocal, listState, haptic, boundaryPullRef) {
         fun resolveThresholdPx(startedAtEdge: Boolean): Float = with(densityLocal) {
             when {
+                latestSettings.continuousChapterScroll -> 40.dp.toPx()
                 startedAtEdge -> 72.dp.toPx()
                 latestSettings.chapterPullToSwitch -> 130.dp.toPx()
                 else -> 92.dp.toPx()

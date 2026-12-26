@@ -139,9 +139,10 @@ fun ReaderSearchScreen(
     }
 
     // Lazily ensure rules-applied mmap store exists when opening search on a book with active replace rules
-    LaunchedEffect(onEnsureRulesMmapStore, textMmapStore) {
-        if (onEnsureRulesMmapStore != null && textMmapStore != null && builtRulesStore == null) {
-            val ready = withContext(Dispatchers.IO) { onEnsureRulesMmapStore() }
+    LaunchedEffect(compiledReplaceRules, textMmapStore) {
+        val builder = onEnsureRulesMmapStore
+        if (builder != null && textMmapStore != null && builtRulesStore == null) {
+            val ready = withContext(Dispatchers.IO) { builder() }
             if (ready != null) {
                 builtRulesStore = ready
             }

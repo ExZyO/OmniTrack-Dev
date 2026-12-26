@@ -1090,7 +1090,16 @@ object OmniBackupManager {
                                             ?: rawUri.takeIf { targetByLocalUri.containsKey(it) }
                                     }
                                     val matched = mappedEpubUri?.let(targetByLocalUri::get)
-                                        ?: if (source.localEpubUri == null && source.id !in backupLocalBookMediaIds) {
+                                        ?: if (isLocalBook && mappedEpubUri == null && restoreMode == BackupRestoreMode.MERGE) {
+                                            // Reuse already-restored unlinked local-book entries on repeated MERGE restores
+                                            // before the Books SAF folder is re-granted so local books never duplicate.
+                                            targetMediaForLookup.firstOrNull { target ->
+                                                target.localEpubUri == null &&
+                                                    target.mediaType == source.mediaType &&
+                                                    target.title.trim().equals(source.title.trim(), ignoreCase = true) &&
+                                                    target.bookAuthor.orEmpty().trim().equals(source.bookAuthor.orEmpty().trim(), ignoreCase = true)
+                                            }
+                                        } else if (!isLocalBook) {
                                             targetMediaForLookup.firstOrNull { target ->
                                                 target.localEpubUri == null && target.mediaType == source.mediaType && (
                                                     (source.anilistId != null && target.anilistId == source.anilistId) ||
@@ -1687,6 +1696,12 @@ object OmniBackupManager {
                             }
                         }
                         restoredSettings = true
+                        // Mirror restored image disk cache limit into Coil's startup SharedPreferences
+                        // so the restored budget takes effect on next launch without touching the slider.
+                        val restoredCacheMb = prefs[intPreferencesKey("image_disk_cache_limit_mb")]
+                        if (restoredCacheMb != null) {
+                            PreferenceManager.mirrorImageDiskCacheLimitMbSync(context, restoredCacheMb)
+                        }
                     }
 
                     if (options.includeCredentials) {

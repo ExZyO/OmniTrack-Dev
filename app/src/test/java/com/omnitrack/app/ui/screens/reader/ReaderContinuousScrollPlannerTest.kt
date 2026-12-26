@@ -1,0 +1,107 @@
+package com.omnitrack.app.ui.screens.reader
+
+import com.omnitrack.app.data.reader.EpubBlock
+import com.omnitrack.app.data.reader.ParsedChapterContent
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReaderContinuousScrollPlannerTest {
+
+    private fun fakeChapter(index: Int, wordCount: Int, blockCount: Int = 2): ParsedChapterContent {
+        val blocks = (0 until blockCount).map { b ->
+            EpubBlock.Paragraph(chapterIndex = index, text = "Chapter $index block $b")
+        }
+        return ParsedChapterContent(
+            chapterIndex = index,
+            title = "Section ${index + 1}",
+            blocks = blocks,
+            wordCount = wordCount,
+            charCount = wordCount * 5,
+            footnotesById = emptyMap(),
+            anchorToBlockIndex = emptyMap()
+        )
+    }
+
+    @Test
+    fun loadTrailingChapters_mergesMultipleShortFrontMatterPages() = runBlocking {
+        // Simulates front-matter split into tiny spine files (Copyright, Title, Epigraph, Prologue)
+        val chapters = listOf(
+            fakeChapter(0, wordCount = 40, blockCount = 2),
+            fakeChapter(1, wordCount = 30, blockCount = 1),
+            fakeChapter(2, wordCount = 15, blockCount = 1),
+            fakeChapter(3, wordCount = 120, blockCount = 3),
+            fakeChapter(4, wordCount = 2500, blockCount = 20),
+            fakeChapter(5, wordCount = 2800, blockCount = 22)
+        )
+        val trailing = ReaderContinuousScrollPlanner.loadTrailingChapters(
+            activeChapterIndex = 0,
+            totalChapters = chapters.size,
+            loadChapter = { chapters[it] }
+        )
+        // Loads 1, 2, 3, and stops right after 4 crosses the 1,200-word budget (does not load 5)
+        assertEquals(listOf(1, 2, 3, 4), trailing.map { it.chapterIndex })
+    }
+
+    @Test
+    fun loadTrailingChapters_stopsAfterOneFullChapter() = runBlocking {
+        val chapters = listOf(
+            fakeChapter(0, wordCount = 2200, blockCount = 25),
+            fakeChapter(1, wordCount = 2400, blockCount = 25),
+            fakeChapter(2, wordCount = 2100, blockCount = 25)
+        )
+        val trailing = ReaderContinuousScrollPlanner.loadTrailingChapters(
+            activeChapterIndex = 0,
+            totalChapters = chapters.size,
+            loadChapter = { chapters[it] }
+        )
+        assertEquals(listOf(1), trailing.map { it.chapterIndex })
+    }
+
+    @Test
+    fun resolvePromotion_mapsExactBlockAndPixelOffsetAcrossMultipleTrailingChapters() {
+        val trailing = listOf(
+            fakeChapter(1, wordCount = 30, blockCount = 2), // divider @ 5, blocks @ 6..7
+            fakeChapter(2, wordCount = 40, blockCount = 3)  // divider @ 8, blocks @ 9..11
+        )
+        // Still inside active chapter (blocks 0..4) or on first divider (5)
+        assertNull(ReaderContinuousScrollPlanner.resolvePromotion(4, 120, 5, trailing))
+        assertNull(ReaderContinuousScrollPlanner.resolvePromotion(5, 10, 5, trailing))
+
+        // Inside first trailing chapter block 1
+        val hit1 = ReaderContinuousScrollPlanner.resolvePromotion(7, 84, 5, trailing)
+        assertNotNull(hit1)
+        assertEquals(1, hit1!!.chapter.chapterIndex)
+        assertEquals(1, hit1.blockIndex)
+        assertEquals(84, hit1.scrollOffsetPx)
+        assertEquals(0, hit1.trailingPosition)
+
+        // Fast fling straight into second trailing chapter block 2
+        val hit2 = ReaderContinuousScrollPlanner.resolvePromotion(11, 33, 5, trailing)
+        assertNotNull(hit2)
+        assertEquals(2, hit2!!.chapter.chapterIndex)
+        assertEquals(2, hit2.blockIndex)
+        assertEquals(33, hit2.scrollOffsetPx)
+        assertEquals(1, hit2.trailingPosition)
+    }
+
+    @Test
+    fun shouldPromoteNow_waitsForFlingSettleUnlessNearingBufferEnd() {
+        val first = ReaderContinuousScrollPlanner.PromotedChapterTarget(
+            chapter = fakeChapter(1, 50, 2),
+            blockIndex = 0,
+            scrollOffsetPx = 0,
+            trailingPosition = 0
+        )
+        // With 3 trailing chapters buffered, do not interrupt active drag on trailing[0]
+        assertFalse(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = true, trailingCount = 3, totalChapters = 10))
+        // Immediately promote once scroll settles
+        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = false, trailingCount = 3, totalChapters = 10))
+        // Proactively promote mid-scroll if only 1 chapter is buffered and more remain
+        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = true, trailingCount = 1, totalChapters = 10))
+    }
+}

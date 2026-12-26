@@ -429,6 +429,25 @@ class TrackerSyncEngine(
             }
 
             AppLogger.i("TrackerSync", "drainQueue(${normalizedTarget ?: "ALL"}): pushing ${tasks.size} pending task(s)")
+            // If the device is currently offline, keep queued tasks untouched instead of burning
+            // retryCount and dropping offline edits before connectivity returns.
+            val isNetworkAvailable = runCatching {
+                val cm = com.omnitrack.app.OmniTrackApplication.instance
+                    .getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(true)
+            if (!isNetworkAvailable) {
+                AppLogger.d("TrackerSync", "drainQueue deferred: device offline (${tasks.size} task(s) preserved)")
+                return@withLock TrackerDrainSummary(
+                    trackerKey = normalizedTarget,
+                    totalPending = tasks.size,
+                    pushed = 0,
+                    failed = 0,
+                    expiredAuth = false,
+                    lastError = "Offline — queued edits saved for reconnect"
+                )
+            }
             var activeTokens = tokenManager.tokens.firstOrNull() ?: return@withLock TrackerDrainSummary(
                 trackerKey = normalizedTarget,
                 totalPending = tasks.size,
@@ -460,8 +479,24 @@ class TrackerSyncEngine(
                 }
 
                 val mediaItem = repository.getMediaById(task.mediaId).firstOrNull()
-                if (mediaItem == null) {
+                if (mediaItem == null || PreferenceManager.isTrackerUnbound(task.mediaId, key)) {
                     syncQueueDao.deleteTask(task.id)
+                    continue
+                }
+                val hasTokenForKey = when (key) {
+                    "ANILIST" -> !activeTokens.anilistToken.isNullOrBlank()
+                    "MAL" -> !activeTokens.malToken.isNullOrBlank()
+                    "TRAKT" -> !activeTokens.traktToken.isNullOrBlank()
+                    "SIMKL" -> !activeTokens.simklToken.isNullOrBlank()
+                    "MDBLIST" -> isMdblistSyncReady(activeTokens)
+                    "BANGUMI" -> !activeTokens.bangumiToken.isNullOrBlank()
+                    "VNDB" -> !activeTokens.vndbToken.isNullOrBlank()
+                    "TMDB" -> !activeTokens.tmdbToken.isNullOrBlank() && !activeTokens.tmdbSessionId.isNullOrBlank()
+                    "HARDCOVER" -> !activeTokens.hardcoverToken.isNullOrBlank()
+                    else -> true
+                }
+                if (!hasTokenForKey) {
+                    syncQueueDao.deleteAllForTracker(key)
                     continue
                 }
 
@@ -548,7 +583,6 @@ class TrackerSyncEngine(
                     if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank()) add("VNDB")
                     if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank()) add("TMDB")
                     if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank()) add("HARDCOVER")
-                    if (!item.comickId.isNullOrBlank() && !tokens.comickToken.isNullOrBlank()) add("COMICK")
                 }
                 if (selectedTrackerKeys != null) {
                     val normalizedFilter = selectedTrackerKeys.map { it.trim().uppercase() }.toSet()

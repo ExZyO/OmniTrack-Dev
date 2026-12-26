@@ -237,8 +237,9 @@ internal fun LibraryPagerPageContent(
             childrenByParent[gid].orEmpty().forEach { child -> collectAllMembers(child.id, seen, out) }
         }
         val rawModels = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
-            val members = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
-            collectAllMembers(g.id, HashSet(), members)
+            val rawMembers = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
+            collectAllMembers(g.id, HashSet(), rawMembers)
+            val members = rawMembers.distinctBy { it.mediaId }
             val matchingMembersInTab = members.filter { it.mediaId in visibleItemIds }
             val hasAnyMemberInCategory = isAllTab || members.any { it.mediaId in tabScopedItemIds }
             val nameMatchesQuery = q.isNotEmpty() && g.name.lowercase().contains(q) && hasAnyMemberInCategory

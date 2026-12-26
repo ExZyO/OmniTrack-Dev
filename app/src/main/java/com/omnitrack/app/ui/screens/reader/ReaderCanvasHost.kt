@@ -39,12 +39,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +91,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -147,6 +150,7 @@ fun ReaderCanvasHost(
     lastChapterSwitchMsProvider: () -> Long,
     onLastChapterSwitchMsChange: (Long) -> Unit,
     onLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
+    onPromoteContinuousChapter: (loaded: ParsedChapterContent, blockIdx: Int, scrollOffsetPx: Int) -> Unit = { _, _, _ -> },
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onJumpToAnnotationAndRepair: (
         chIdx: Int,
@@ -198,6 +202,52 @@ fun ReaderCanvasHost(
     val latestLocalCanvasHeight by rememberUpdatedState(localCanvasHeightPx)
     val handleDragState = remember { SelectionHandleDragState() }
     val latestAllBlocks by rememberUpdatedState(blocks)
+    val trailingSelectionRegistry = remember { ReaderSelectionLayoutRegistry() }
+    var trailingChapters by remember { mutableStateOf<List<ParsedChapterContent>>(emptyList()) }
+    val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
+    val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
+
+    LaunchedEffect(activeSession, activeChapter.chapterIndex, continuousEnabled) {
+        if (!continuousEnabled) {
+            trailingChapters = emptyList()
+            return@LaunchedEffect
+        }
+        trailingChapters = ReaderContinuousScrollPlanner.loadTrailingChapters(
+            activeChapterIndex = activeChapter.chapterIndex,
+            totalChapters = activeSession.chapters.size,
+            loadChapter = { idx -> activeSession.loadChapter(idx) }
+        )
+    }
+
+    LaunchedEffect(activeChapter.chapterIndex, blocks.size, trailingChapters, continuousEnabled) {
+        if (!continuousEnabled || trailingChapters.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (firstIdx, firstOff, scrolling) ->
+                if (latestSelection != null) return@collect
+                val promo = ReaderContinuousScrollPlanner.resolvePromotion(
+                    firstVisibleItemIndex = firstIdx,
+                    firstVisibleItemScrollOffset = firstOff,
+                    activeBlocksCount = blocks.size,
+                    trailingChapters = trailingChapters
+                ) ?: return@collect
+                if (ReaderContinuousScrollPlanner.shouldPromoteNow(
+                        target = promo,
+                        isScrollInProgress = scrolling,
+                        trailingCount = trailingChapters.size,
+                        totalChapters = activeSession.chapters.size
+                    )
+                ) {
+                    latestOnPromoteContinuous(promo.chapter, promo.blockIndex, promo.scrollOffsetPx)
+                }
+            }
+    }
     val latestReplaceRules by rememberUpdatedState(compiledReplaceRules)
     val latestOnSelectionChange by rememberUpdatedState(onActiveSelectionChange)
     val magnifierLiftPx = with(densityLocal) { 64.dp.toPx() }
@@ -658,6 +708,73 @@ fun ReaderCanvasHost(
                             onClearSelection = { onActiveSelectionChange(null) },
                             onOpenIllustration = onOpenIllustration
                         )
+                    }
+                }
+                if (continuousEnabled && trailingChapters.isNotEmpty()) {
+                    trailingChapters.forEach { trailCh ->
+                        val trailBlocks = trailCh.blocks
+                        item(key = "continuous_divider_${trailCh.chapterIndex}") {
+                            ReaderContinuousChapterDivider(
+                                chapterTitle = trailCh.title,
+                                textColor = canvasTextColor
+                            )
+                        }
+                        itemsIndexed(
+                            trailBlocks,
+                            key = { tIdx, _ -> "trail_${trailCh.chapterIndex}_$tIdx" }
+                        ) { tIdx, tBlock ->
+                            val prevT = if (tIdx > 0) trailBlocks[tIdx - 1] else null
+                            val nextT = if (tIdx < trailBlocks.lastIndex) trailBlocks[tIdx + 1] else null
+                            val isImgT = tBlock is EpubBlock.Illustration
+                            val prevIsImgT = prevT is EpubBlock.Illustration
+                            val nextIsImgT = nextT is EpubBlock.Illustration
+                            val suppressIndentT = prevT is EpubBlock.Heading || prevT is EpubBlock.Divider ||
+                                (prevT is EpubBlock.Paragraph && prevT.isSceneDivider)
+                            val gapAfterT = if (isImgT && nextIsImgT) 0.dp else liveReaderSettings.paragraphSpacingDp.dp
+                            Box(modifier = Modifier.fillMaxWidth().padding(bottom = gapAfterT)) {
+                                ReaderChapterBlockItem(
+                                    block = tBlock,
+                                    blockIndex = tIdx,
+                                    settings = liveReaderSettings,
+                                    canvasTextColor = canvasTextColor,
+                                    bodyFontFamily = bodyFontFamily,
+                                    fontRegistry = fontRegistry,
+                                    suppressAutoIndentAfter = suppressIndentT,
+                                    baseFontStyle = baseFontStyle,
+                                    textAlign = textAlign,
+                                    indentPrefix = indentPrefix,
+                                    compiledReplaceRules = compiledReplaceRules,
+                                    blockHighlights = emptyList(),
+                                    projectedBlockHighlights = null,
+                                    bookWideHighlights = bookWideHighlights,
+                                    activeSelection = null,
+                                    selectionProvider = { null },
+                                    selectionRegistry = trailingSelectionRegistry,
+                                    activeSearchHighlightQuery = activeSearchQuery,
+                                    activeSearchCaseSensitive = activeSearchCaseSens,
+                                    activeSearchWholeWord = activeSearchWholeWord,
+                                    activeSearchPrimaryRange = null,
+                                    ttsSentenceRangeProvider = { null },
+                                    ttsWordRangeProvider = { null },
+                                    ttsHighlightColor = Color(liveReaderSettings.ttsHighlightColorArgb),
+                                    allBlocks = trailBlocks,
+                                    isJumpFlashTarget = false,
+                                    onLongPressDragStateChange = { _, _ -> },
+                                    compactPrevImage = isImgT && prevIsImgT,
+                                    compactNextImage = isImgT && nextIsImgT,
+                                    onToggleOverlayOrStopScroll = onToggleOverlayOrStopScroll,
+                                    onLinkClick = onLinkClick,
+                                    onTapHighlight = { _, _, _, _, _ -> onToggleOverlayOrStopScroll() },
+                                    onSelectExistingHighlight = { _, _, _, _, _ -> },
+                                    onStartSelection = {
+                                        latestOnPromoteContinuous(trailCh, tIdx, 0)
+                                    },
+                                    onUpdateSelection = {},
+                                    onClearSelection = { onActiveSelectionChange(null) },
+                                    onOpenIllustration = onOpenIllustration
+                                )
+                            }
+                        }
                     }
                 }
             }

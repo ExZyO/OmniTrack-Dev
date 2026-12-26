@@ -318,6 +318,12 @@ fun ReaderSettingsScreen(
                 onToggle = { commit(live.copy(chapterPullToSwitch = it)) }
             )
             ReaderSettingsToggleRow(
+                title = "Continuous Chapter Scroll",
+                subtitle = "Flow straight across short front-matter pages and consecutive chapters without stopping at chapter breaks",
+                checked = live.continuousChapterScroll,
+                onToggle = { commit(live.copy(continuousChapterScroll = it)) }
+            )
+            ReaderSettingsToggleRow(
                 title = "Keep Screen Awake",
                 subtitle = "Prevent the display from sleeping while reading",
                 checked = live.keepScreenAwake,

@@ -138,6 +138,13 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.AutoStories,
+        title = "Continuous Chapter Scroll",
+        sectionBreadcrumb = "External Apps > Local Books > Built-in Reader Settings",
+        keywords = "continuous chapter scroll seamless flow merge front matter pages break wall",
+        onClick = onNavigateToLocalBooks
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.AutoStories,
         title = "Local Books Folder & EPUB Sync",
         sectionBreadcrumb = "External Apps > Local Books",
         keywords = "local books folder epub scan sync relink storage import reader backup",

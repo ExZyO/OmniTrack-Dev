@@ -811,6 +811,16 @@ fun OmniReaderScreen(
                         pendingBlockScrollIndex = -1
                         pendingBlockScrollOffset = 0
                     },
+                    onPromoteContinuousChapter = { loaded, blockIdx, scrollOffsetPx ->
+                        val safeBlk = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                        listState.requestScrollToItem(safeBlk, scrollOffsetPx.coerceAtLeast(0))
+                        currentChapterIndex = loaded.chapterIndex
+                        currentChapter = loaded
+                        sessionWordsVisited += loaded.wordCount
+                        pendingScrollToBottom = false
+                        pendingBlockScrollIndex = -1
+                        pendingBlockScrollOffset = 0
+                    },
                     onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
                         currentChapterIndex = targetCh
                         currentChapter = loaded

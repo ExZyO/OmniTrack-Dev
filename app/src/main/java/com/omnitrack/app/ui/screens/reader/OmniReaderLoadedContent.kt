@@ -404,6 +404,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     lastChapterSwitchMsProvider: () -> Long,
     onLastChapterSwitchMsChange: (Long) -> Unit,
     onLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
+    onPromoteContinuousChapter: (loaded: ParsedChapterContent, blockIdx: Int, scrollOffsetPx: Int) -> Unit = { _, _, _ -> },
     onScrubTargetChapterLoaded: (targetCh: Int, targetBlk: Int, loaded: ParsedChapterContent) -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: (EpubTocNode) -> Unit,
@@ -861,6 +862,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         lastChapterSwitchMsProvider = lastChapterSwitchMsProvider,
         onLastChapterSwitchMsChange = onLastChapterSwitchMsChange,
         onLoadedChapter = onLoadedChapter,
+        onPromoteContinuousChapter = onPromoteContinuousChapter,
         onNavigateToChapter = onNavigateToChapter,
         onJumpToAnnotationAndRepair = onJumpToAnnotationAndRepair,
         onReturnToList = { ses ->
