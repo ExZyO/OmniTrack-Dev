@@ -3788,6 +3788,7 @@ class PreferenceManager(private val context: Context) {
         .map { prefs ->
             prefs[PreferencesKeys.PINNED_GROUP_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         }
+        .onEach { cachedPinnedGroupIds = it }
 
     val dismissedChimanewMangaIds: Flow<Set<Long>> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
@@ -3802,7 +3803,6 @@ class PreferenceManager(private val context: Context) {
             prefs[PreferencesKeys.DISMISSED_CHIMANEW_MANGA_IDS] = cur + chimanewMangaId.toString()
         }
     }
-        .onEach { cachedPinnedGroupIds = it }
 
     suspend fun togglePinSelection(mediaIds: Set<Long>, groupIds: Set<Long>): Boolean {
         if (mediaIds.isEmpty() && groupIds.isEmpty()) return false
