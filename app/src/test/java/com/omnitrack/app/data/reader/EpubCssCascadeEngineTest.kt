@@ -61,6 +61,12 @@ class EpubCssCascadeEngineTest {
         val p1 = parsed.blocks[1] as EpubBlock.Paragraph
         assertTrue("h1 + p must suppress indent", p1.suppressIndent)
         assertTrue("h1 + p::first-letter must activate drop cap", p1.isDropCap)
+        assertEquals(
+            "h1 + p::first-letter font-size: 3.2em must not be clamped to 2.2em",
+            3.2f,
+            p1.dropCapFontSizeEm ?: 0f,
+            0.01f
+        )
 
         val p2 = parsed.blocks[2] as EpubBlock.Paragraph
         assertFalse("Second paragraph must not suppress indent", p2.suppressIndent)

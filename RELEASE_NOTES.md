@@ -5,7 +5,7 @@
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
 - **Native Reader Drop-Caps, Brighter Headings & Matching Paragraph Spacing:**
-  - Opening drop-cap letters in the Native reader (such as chapter openings with oversized first letters) now float cleanly across multiple lines with the opening lines wrapping beside them instead of sitting awkwardly on line 1, while keeping text selection, highlighting, notes, links, search, and Read Aloud fully accurate.
+  - Opening drop-cap letters in the Native reader (such as chapter openings with oversized first letters) now render at the book's full drop-cap scale (e.g. `3.2x` instead of being capped at `2.2x`) and float cleanly across both opening lines so the text wraps beside them, while keeping text selection, highlighting, notes, links, search, and Read Aloud fully accurate.
   - Chapter titles and the thin horizontal divider line underneath now stay crisp and clearly visible on dark/OLED/cinematic themes instead of dimming into muddy grey.
   - Regular prose paragraphs now strictly follow your **Line Spacing** slider and no longer double-stack the book's built-in bottom margins on top of your **Paragraph Spacing** setting, matching Readium's cleaner density.
 - **Image Cache Limit Up to 5 GB & Immediate Cleanup When Changing Artwork:**
@@ -184,8 +184,8 @@
 ## Technical Details
 
 - **Native Reader Floated Drop-Caps, Dark-Mode Heading Contrast & Margin Collapse (`EpubCssCascadeEngine`, `EpubHtmlBlockParser`, `NativeEpubParser`, `ReaderTypographyRenderer`, `ReaderSelectionLayoutRegistry`, `ReaderCanvasDrawHelpers`, `ReaderDropCapParagraph`, `ReaderCanvasBlocks`):**
-  - Captured `::first-letter` and drop-cap `<span>` `font-size`/`color`/dark-mode color metadata inside `EpubCssCascadeEngine`, `EpubHtmlBlockParser`, and `EpubBlock.Paragraph`.
-  - Added modular `ReaderDropCapParagraph.kt` (509 lines) rendering floated multi-line drop-cap paragraphs via `TextMeasurer` line splitting with `PlatformTextStyle(includeFontPadding = false)`, `DisposableEffect` cleanup, and full multi-segment `BlockLayoutSegment` support inside `ReaderSelectionLayoutRegistry` so selection handles, magnifier loupe, highlights, links, search, and TTS offsets remain exact across drop-cap, side-wrap, and full-width segments.
+  - Captured `::first-letter` and drop-cap `<span>` `font-size`/`color`/dark-mode color metadata inside `EpubCssCascadeEngine`, `EpubHtmlBlockParser`, and `EpubBlock.Paragraph`, passing `maxEm = 4.0f` when parsing `::first-letter` `font-size` so `3.2em` drop-caps are no longer clamped down to `2.2em` (covered by unit test in `EpubCssCascadeEngineTest`).
+  - Added modular `ReaderDropCapParagraph.kt` (509 lines) rendering floated multi-line drop-cap paragraphs at full publisher scale (default `3.2x`, clamped `2.6x..3.8x`, `0.85x` line-height to avoid descender clipping) via `TextMeasurer` line splitting with `PlatformTextStyle(includeFontPadding = false)`, `DisposableEffect` cleanup, and full multi-segment `BlockLayoutSegment` support inside `ReaderSelectionLayoutRegistry`.
   - Preserved explicit `@media (prefers-color-scheme: dark)` light colors (`darkTextColorArgb`) and refined `isNeutralBlackOrWhite` / `ReaderPublisherColorAdapter.resolveTextColor` & `resolveBorderColor` so dark-theme headings and dividers render crisply instead of dim grey.
   - Honored user `lineHeightMultiplier` on regular prose paragraphs and collapsed CSS heading/paragraph bottom margins against `paragraphSpacingDp` in `ReaderCanvasBlocks.kt` to prevent double-spaced layouts.
 - **5 GB Image Cache Limit & Immediate Replaced-Artwork Eviction (`PreferenceManager`, `PerformanceSettingsSheet`, `SettingsDeepSearchCatalog`, `DetailViewModel`, `CoverCache`):**

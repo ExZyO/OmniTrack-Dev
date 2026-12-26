@@ -83,7 +83,7 @@ internal fun ReaderDropCapParagraph(
         onDispose { selectionRegistry?.unregister(blockIndex) }
     }
 
-    val dropCapScale = (effectiveBlock.dropCapFontSizeEm ?: 3.05f).coerceIn(2.2f, 3.35f)
+    val dropCapScale = (effectiveBlock.dropCapFontSizeEm ?: 3.2f).coerceIn(2.6f, 3.8f)
     val dropCapColor = ReaderPublisherColorAdapter.resolveTextColor(
         effectiveBlock.dropCapColorArgb,
         effectiveBlock.dropCapDarkColorArgb,
@@ -94,7 +94,7 @@ internal fun ReaderDropCapParagraph(
         TextStyle(
             color = dropCapColor,
             fontSize = (effFontSize * dropCapScale).sp,
-            lineHeight = (effFontSize * dropCapScale * 0.80f).sp,
+            lineHeight = (effFontSize * dropCapScale * 0.85f).sp,
             fontWeight = FontWeight.Bold,
             fontFamily = resolvedParaFont,
             platformStyle = PlatformTextStyle(includeFontPadding = false)

@@ -565,10 +565,10 @@ object EpubCssCascadeEngine {
             for (d in rule.declarations) {
                 when (d.property) {
                     "font-size" -> {
-                        val sz = parseFontSizeEm(d.value)
+                        val sz = parseFontSizeEm(d.value, maxEm = 4.0f)
                         if (sz != null && sz >= 1.6f) {
                             hasDropCap = true
-                            dropCapFontSizeEm = sz.coerceIn(1.8f, 3.6f)
+                            dropCapFontSizeEm = sz.coerceIn(1.8f, 4.0f)
                         }
                     }
                     "float" -> if (d.value.equals("left", true)) hasDropCap = true
@@ -1066,7 +1066,7 @@ object EpubCssCascadeEngine {
         }
     }
 
-    fun parseFontSizeEm(raw: String): Float? {
+    fun parseFontSizeEm(raw: String, maxEm: Float = 2.2f): Float? {
         val clean = raw.trim().lowercase()
         when (clean) {
             "xx-small" -> return 0.65f
@@ -1079,7 +1079,7 @@ object EpubCssCascadeEngine {
         }
         val em = parseLengthToEm(clean) ?: return null
         if (em <= 0f) return null
-        return em.coerceIn(0.65f, 2.2f)
+        return em.coerceIn(0.65f, maxEm)
     }
 
     fun parseAnyColorArgb(raw: String): Int? {
