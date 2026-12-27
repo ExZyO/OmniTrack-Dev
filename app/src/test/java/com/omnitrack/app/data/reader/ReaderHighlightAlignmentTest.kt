@@ -18,14 +18,17 @@ class ReaderHighlightAlignmentTest {
     @Test
     fun resolveHighlightSpan_prefersWholeWordAndClosestOccurrenceToMoonPos() {
         val b0 = EpubBlock.Paragraph(
+            chapterIndex = 7,
             text = "First mention of Demonbarrows happened early in the chapter among Jesters.",
             spans = emptyList()
         )
         val b1 = EpubBlock.Paragraph(
+            chapterIndex = 7,
             text = "Filler paragraph with enough text to push the second occurrence much further down the chapter.",
             spans = emptyList()
         )
         val b2 = EpubBlock.Paragraph(
+            chapterIndex = 7,
             text = "Later, Simon recalled what passed for humor in Demonbarrows as Jester laughed.",
             spans = emptyList()
         )
