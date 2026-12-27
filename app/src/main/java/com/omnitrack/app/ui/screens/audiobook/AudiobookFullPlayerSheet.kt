@@ -268,7 +268,7 @@ fun AudiobookFullPlayerSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = 10.dp)
                         )
-                        val relocate = onRelocateFile ?: onAttachAudiobookFile
+                        val relocate = onRelocateFile ?: onReplaceAudiobookFile
                         if (relocate != null) {
                             Text(
                                 text = "Locate File",

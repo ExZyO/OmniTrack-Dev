@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
 fun AudiobookAudioFxSheet(
     state: AudiobookPlayerUiState,
     settings: AudiobookSettings,
-    coverModel: Any? = null,
+    coverModel: String? = null,
     onDismiss: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetSkipSilence: (Boolean) -> Unit,
@@ -209,7 +209,7 @@ fun AudiobookAudioFxSheet(
 fun AudiobookSleepTimerSheet(
     sleepState: AudiobookSleepUiState,
     settings: AudiobookSettings,
-    coverModel: Any? = null,
+    coverModel: String? = null,
     onDismiss: () -> Unit,
     onStartMinutes: (Int) -> Unit,
     onStartEndOfChapter: () -> Unit,
@@ -334,7 +334,7 @@ fun AudiobookChaptersAndClipsSheet(
     linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
     activeAudiobookUri: String? = null,
     useCinematicBackdrop: Boolean = false,
-    coverModel: Any? = null,
+    coverModel: String? = null,
     onDismiss: () -> Unit,
     onJumpToChapter: (Int) -> Unit,
     onAddBookmark: (String) -> Unit,
@@ -453,7 +453,7 @@ fun AudiobookChaptersAndClipsSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(DarkSurfaceElevated)
+                            .background(Color.White.copy(alpha = 0.08f))
                             .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
                         BasicTextField(
@@ -540,7 +540,7 @@ fun AudiobookChaptersAndClipsSheet(
 private fun SheetBackdropContainer(
     title: String,
     useCinematicBackdrop: Boolean = false,
-    coverModel: Any? = null,
+    coverModel: String? = null,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {

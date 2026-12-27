@@ -62,7 +62,7 @@ fun ReaderListenChooserSheet(
     linkedVolumes: List<LocalAudiobookEntity>,
     allScannedAudiobooks: List<LocalAudiobookEntity>,
     useCinematicBackdrop: Boolean,
-    coverModel: Any?,
+    coverModel: String?,
     onDismiss: () -> Unit,
     onStartOrFocusTts: () -> Unit,
     onStopTts: () -> Unit,
