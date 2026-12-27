@@ -30,6 +30,9 @@ interface ReaderBookmarkDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<ReaderBookmarkEntity>)
 
+    @Query("SELECT * FROM reader_bookmarks WHERE id = :id LIMIT 1")
+    suspend fun getByIdOnce(id: Long): ReaderBookmarkEntity?
+
     @Query("DELETE FROM reader_bookmarks WHERE id = :id")
     suspend fun deleteById(id: Long)
 

@@ -1,6 +1,11 @@
 package com.omnitrack.app
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -27,7 +32,9 @@ import com.omnitrack.app.ui.theme.OmniThemeState
 import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
@@ -129,6 +136,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
             launch { preferenceManager.hideUserPosterRatings.collect { } }
             launch { preferenceManager.unboundTrackerKeys.collect { } }
             launch { preferenceManager.readerThemeSettings.collect { } }
+            launch { preferenceManager.deletedReaderAnnotationKeys.collect { } }
             launch { preferenceManager.pinnedSubfolderGroups.collect { } }
             launch { preferenceManager.trackerAutoBindEnabled.collect { } }
             launch { preferenceManager.trackerAutoPullEnabled.collect { } }
@@ -183,6 +191,30 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                         OmniThemeState.apply(themeCfg)
                     }
                 }
+            }
+        }
+
+        // Automatically drain queued offline tracker updates whenever network connectivity returns
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                var reconnectDrainJob: Job? = null
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        reconnectDrainJob?.cancel()
+                        reconnectDrainJob = appScope.launch {
+                            delay(2_500L)
+                            runCatching {
+                                if (database.syncQueueDao().getPendingTasks().isNotEmpty()) {
+                                    trackerSyncEngine.drainQueue()
+                                }
+                            }
+                        }
+                    }
+                })
             }
         }
 

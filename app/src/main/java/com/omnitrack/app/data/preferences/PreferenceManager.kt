@@ -1013,6 +1013,7 @@ class PreferenceManager(private val context: Context) {
         val PINNED_MEDIA_IDS = stringSetPreferencesKey("pinned_media_ids")
         val PINNED_GROUP_IDS = stringSetPreferencesKey("pinned_group_ids")
         val DISMISSED_CHIMANEW_MANGA_IDS = stringSetPreferencesKey("dismissed_chimanew_manga_ids")
+        val DELETED_READER_ANNOTATION_KEYS = stringSetPreferencesKey("deleted_reader_annotation_keys")
         val IMPORTED_MOON_GROUP_ORDER_JSON = stringPreferencesKey("imported_moon_group_order_json")
         val PER_ENTRY_PROGRESS_UNIT_JSON = stringPreferencesKey("per_entry_progress_unit_json")
         val CATEGORY_EPISODE_LAYOUT_MODES_JSON = stringPreferencesKey("category_episode_layout_modes_json")
@@ -3804,6 +3805,36 @@ class PreferenceManager(private val context: Context) {
         }
     }
 
+    val deletedReaderAnnotationKeys: Flow<Set<String>> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs -> prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty() }
+        .onEach { cachedDeletedReaderAnnotationKeys = it }
+
+    suspend fun addDeletedReaderAnnotationKeys(keys: Collection<String>) {
+        val clean = keys.map { it.trim() }.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val merged = (prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty() + clean)
+            val capped = if (merged.size > 2000) merged.drop(merged.size - 2000).toSet() else merged
+            cachedDeletedReaderAnnotationKeys = capped
+            prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS] = capped
+        }
+    }
+
+    suspend fun removeDeletedReaderAnnotationKeys(keys: Collection<String>) {
+        val clean = keys.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty()
+            val next = cur - clean
+            if (next.size != cur.size) {
+                cachedDeletedReaderAnnotationKeys = next
+                if (next.isEmpty()) prefs.remove(PreferencesKeys.DELETED_READER_ANNOTATION_KEYS)
+                else prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS] = next
+            }
+        }
+    }
+
     suspend fun togglePinSelection(mediaIds: Set<Long>, groupIds: Set<Long>): Boolean {
         if (mediaIds.isEmpty() && groupIds.isEmpty()) return false
         var nowPinned = true
@@ -4095,6 +4126,9 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedPinnedGroupIds: Set<Long> = emptySet()
+
+        @Volatile
+        var cachedDeletedReaderAnnotationKeys: Set<String> = emptySet()
 
         @Volatile
         var cachedLastHeroBannerUrl: String = ""

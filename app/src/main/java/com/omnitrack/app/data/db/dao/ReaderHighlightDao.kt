@@ -34,6 +34,9 @@ interface ReaderHighlightDao {
     @Query("UPDATE reader_highlights SET noteText = :noteText, style = :style, colorArgb = :colorArgb WHERE id = :id")
     suspend fun updateStyleAndNote(id: Long, style: String, colorArgb: Int, noteText: String?)
 
+    @Query("SELECT * FROM reader_highlights WHERE id = :id LIMIT 1")
+    suspend fun getByIdOnce(id: Long): ReaderHighlightEntity?
+
     @Query("DELETE FROM reader_highlights WHERE id = :id")
     suspend fun deleteById(id: Long)
 

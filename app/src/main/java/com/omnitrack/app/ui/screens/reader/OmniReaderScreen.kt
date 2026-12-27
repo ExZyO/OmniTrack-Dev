@@ -134,9 +134,11 @@ fun OmniReaderScreen(
     var liveReaderSettings by remember { mutableStateOf(readerSettings) }
     LaunchedEffect(readerSettings) { liveReaderSettings = readerSettings }
 
-    val bookmarks by repository.observeReaderBookmarks(epubUri).collectAsState(initial = emptyList())
-    val highlights by repository.observeReaderHighlights(epubUri).collectAsState(initial = emptyList())
-    val sessions by repository.observeReaderSessions(epubUri).collectAsState(initial = emptyList())
+    var activeEpubUri by remember(epubUri) { mutableStateOf(epubUri) }
+
+    val bookmarks by repository.observeReaderBookmarks(activeEpubUri).collectAsState(initial = emptyList())
+    val highlights by repository.observeReaderHighlights(activeEpubUri).collectAsState(initial = emptyList())
+    val sessions by repository.observeReaderSessions(activeEpubUri).collectAsState(initial = emptyList())
     val totalWordsReadAllBooks by repository.observeTotalWordsReadAllBooks().collectAsState(initial = 0L)
     val searchHistory by prefManager.readerSearchHistory.collectAsState(initial = emptyList())
     val mediaItem by remember(mediaId) {
@@ -160,41 +162,14 @@ fun OmniReaderScreen(
     var pendingScrollToBottom by remember { mutableStateOf(false) }
     var scrollTriggerNonce by remember { mutableIntStateOf(0) }
 
-    // Overlay / submenu visibility
-    var showOverlay by remember { mutableStateOf(false) }
-    var showTopOverflowMenu by remember { mutableStateOf(false) }
-    var showBookInfo by remember { mutableStateOf(false) }
-    var navOverlayInitialTab by remember { mutableStateOf<Int?>(null) }
-    var showSearch by remember { mutableStateOf(false) }
-    var searchInitialQuery by remember { mutableStateOf("") }
-    var showNameReplacement by remember { mutableStateOf(false) }
-    var showTypographySheet by remember { mutableStateOf(false) }
-    var showAutoScrollSheet by remember { mutableStateOf(false) }
-    var showTtsVoicePicker by remember { mutableStateOf(false) }
-    var showTtsOptions by remember { mutableStateOf(false) }
-    var showTtsCharFilters by remember { mutableStateOf(false) }
-    var showTtsConfirmDialog by remember { mutableStateOf(false) }
-    var showTtsControls by remember { mutableStateOf(false) }
-    var isTtsScreenLocked by remember { mutableStateOf(false) }
-    var isTtsFingerScrubbing by remember { mutableStateOf(false) }
-    var ttsScrubEdgeRootPos by remember { mutableStateOf<Offset?>(null) }
-    var pendingTtsAutoContinue by remember { mutableStateOf(false) }
-    var viewerIllustrationPath by remember { mutableStateOf<String?>(null) }
-    var viewerNoteImagePath by remember { mutableStateOf<String?>(null) }
-    var activeJumpSession by remember { mutableStateOf<ReaderJumpSession?>(null) }
-    var pinchHudFontSize by remember { mutableStateOf<Int?>(null) }
+    val ui = remember { OmniReaderOverlayUiState() }
     val selectionRegistry = remember { ReaderSelectionLayoutRegistry() }
     val swipeOffsetX = remember { Animatable(0f) }
     val swipeAlpha = remember { Animatable(1f) }
-    var isDraggingSelectionHandle by remember { mutableStateOf(false) }
-    var isLongPressDraggingSelection by remember { mutableStateOf(false) }
-    var longPressDragRootPos by remember { mutableStateOf<Offset?>(null) }
-    var activeJumpJob by remember { mutableStateOf<Job?>(null) }
-    var flashJumpBlock by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val chapterSearchHitsCache = remember { HashMap<String, List<com.omnitrack.app.data.reader.LocatedAnnotation>>() }
     var lastSearchCacheKey by remember { mutableStateOf("") }
-    LaunchedEffect(activeJumpSession?.query, activeJumpSession?.caseSensitive, activeJumpSession?.wholeWord) {
-        val nextKey = "${activeJumpSession?.query.orEmpty()}|${activeJumpSession?.caseSensitive}|${activeJumpSession?.wholeWord}"
+    LaunchedEffect(ui.activeJumpSession?.query, ui.activeJumpSession?.caseSensitive, ui.activeJumpSession?.wholeWord) {
+        val nextKey = "${ui.activeJumpSession?.query.orEmpty()}|${ui.activeJumpSession?.caseSensitive}|${ui.activeJumpSession?.wholeWord}"
         if (nextKey != lastSearchCacheKey) {
             chapterSearchHitsCache.clear()
             lastSearchCacheKey = nextKey
@@ -202,19 +177,7 @@ fun OmniReaderScreen(
     }
     var canvasRootTopY by remember { mutableFloatStateOf(0f) }
     var canvasHeightPx by remember { mutableFloatStateOf(0f) }
-
-    // Highlight, note, footnote, and back-jump history popups
-    var activeSelection by remember { mutableStateOf<ActiveInPlaceSelection?>(null) }
-    var activeNotePopup by remember { mutableStateOf<Pair<ReaderHighlightEntity, Offset?>?>(null) }
-    var editingNoteHighlight by remember { mutableStateOf<ReaderHighlightEntity?>(null) }
-    var activeFootnotePopup by remember { mutableStateOf<FootnotePopupState?>(null) }
     var positionHistory by remember { mutableStateOf<List<ReaderPositionJumpPoint>>(emptyList()) }
-    var showPositionHistoryPopup by remember { mutableStateOf(false) }
-
-    // Auto-scroll state
-    var isAutoScrolling by remember { mutableStateOf(false) }
-    var showRsvpOverlay by remember { mutableStateOf(false) }
-    var rollingBlindFraction by remember { mutableFloatStateOf(0f) }
 
     val sessionStartedAtMs = remember { System.currentTimeMillis() }
     var sessionWordsVisited by remember { mutableIntStateOf(0) }
@@ -231,7 +194,7 @@ fun OmniReaderScreen(
 
     // Unified Read Aloud controller (zero-gap Edge-TTS + Android System TTS)
     val ttsOnChapterFinishedRef = remember { java.util.concurrent.atomic.AtomicReference<() -> Unit>({}) }
-    val ttsController = remember(epubUri) {
+    val ttsController = remember(activeEpubUri) {
         ReaderTtsController(context) { ttsOnChapterFinishedRef.get().invoke() }
     }
     DisposableEffect(ttsController) {
@@ -240,14 +203,14 @@ fun OmniReaderScreen(
     val ttsState by ttsController.uiState.collectAsState()
     LaunchedEffect(ttsState.isActive) {
         if (!ttsState.isActive) {
-            showTtsControls = false
-            isTtsScreenLocked = false
+            ui.showTtsControls = false
+            ui.isTtsScreenLocked = false
         }
     }
 
     // Readium (Build 1) engine state, held in OmniReaderReadiumBridge.kt.
     val readiumState = rememberOmniReaderReadiumState(
-        epubUri = epubUri,
+        epubUri = activeEpubUri,
         repository = repository,
         liveReaderSettings = liveReaderSettings,
         ttsState = ttsState,
@@ -256,6 +219,39 @@ fun OmniReaderScreen(
         compiledReplaceRules = compiledReplaceRules
     )
     val readiumEnabled = readiumState.isEnabled(liveReaderSettings.useReadiumBetaEngine)
+
+    val locateEpubLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val newUriStr = pickedUri.toString()
+        scope.launch {
+            val pickedName = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.query(
+                        pickedUri,
+                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null, null, null
+                    )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull()
+            }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    repository.relinkSingleEpubUri(
+                        oldUri = activeEpubUri,
+                        newUri = newUriStr,
+                        mediaId = mediaId,
+                        newFileName = pickedName
+                    )
+                }
+            }
+            activeEpubUri = newUriStr
+            Toast.makeText(context, "EPUB relinked", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val customFontFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -297,7 +293,7 @@ fun OmniReaderScreen(
             listState = listState,
             targetIdx = targetIdx,
             targetBlockIdx = targetBlockIdx,
-            onClearSelection = { activeSelection = null },
+            onClearSelection = { ui.activeSelection = null },
             onApplyLoaded = { safeIdx, loaded, safeBlk ->
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
@@ -326,16 +322,17 @@ fun OmniReaderScreen(
             scrollOffsetPx = scrollOffsetPx,
             scrollToBottom = scrollToBottom,
             currentChapterIndexProvider = { currentChapterIndex },
-            onClearSelection = { activeSelection = null },
+            onClearSelection = { ui.activeSelection = null },
             onSetChapterIndex = { currentChapterIndex = it },
             onSetChapter = { currentChapter = it },
             onApplyNativeLoaded = { safeIdx, loaded, destBlk, toBottom ->
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
                 sessionWordsVisited += loaded.wordCount
-                pendingScrollToBottom = toBottom
+                val stayInChapterBounds = toBottom && liveReaderSettings.continuousChapterScroll
+                pendingScrollToBottom = toBottom && !stayInChapterBounds
                 pendingBlockScrollIndex = if (toBottom) destBlk else -1
-                pendingBlockScrollOffset = if (toBottom) 100_000 else 0
+                pendingBlockScrollOffset = if (toBottom && !stayInChapterBounds) 100_000 else 0
                 if (toBottom) scrollTriggerNonce++
             }
         )
@@ -350,9 +347,9 @@ fun OmniReaderScreen(
             listState = listState,
             node = node,
             currentChapterIndexProvider = { currentChapterIndex },
-            onCancelActiveJump = { activeJumpJob?.cancel() },
-            onSetActiveJumpJob = { activeJumpJob = it },
-            onClearSelection = { activeSelection = null },
+            onCancelActiveJump = { ui.activeJumpJob?.cancel() },
+            onSetActiveJumpJob = { ui.activeJumpJob = it },
+            onClearSelection = { ui.activeSelection = null },
             onSetChapterIndex = { currentChapterIndex = it },
             onSetChapter = { currentChapter = it },
             onApplyNativeTocLoaded = { safeIdx, loaded ->
@@ -385,9 +382,9 @@ fun OmniReaderScreen(
             )
             return
         }
-        activeSelection = null
-        activeJumpJob?.cancel()
-        activeJumpJob = performNativeAnnotationJumpAndRepair(
+        ui.activeSelection = null
+        ui.activeJumpJob?.cancel()
+        ui.activeJumpJob = performNativeAnnotationJumpAndRepair(
             scope = scope,
             session = s,
             currentChapter = currentChapter,
@@ -398,7 +395,7 @@ fun OmniReaderScreen(
             blockIdx = blockIdx,
             matchText = matchText,
             scrollOffsetPx = scrollOffsetPx,
-            onFlashJumpBlock = { flashJumpBlock = it },
+            onFlashJumpBlock = { ui.flashJumpBlock = it },
             onApplyLoadedChapter = { chIdx, loaded, destBlk ->
                 listState.requestScrollToItem(destBlk, 0)
                 currentChapterIndex = chIdx
@@ -445,7 +442,7 @@ fun OmniReaderScreen(
     ttsOnChapterFinishedRef.set {
         val s = session
         if (s != null && currentChapterIndex < s.chapters.lastIndex) {
-            pendingTtsAutoContinue = true
+            ui.pendingTtsAutoContinue = true
             navigateToChapter(currentChapterIndex + 1, 0)
         } else {
             ttsController.stop()
@@ -453,66 +450,18 @@ fun OmniReaderScreen(
     }
 
     // Unified Back navigation: overlays -> lock toast -> 2-step Read Aloud pause/stop -> reader history
-    OmniReaderBackHandler(
+    OmniReaderScreenBackBridge(
         context = context,
-        viewerNoteImagePath = viewerNoteImagePath,
-        onClearViewerNoteImagePath = { viewerNoteImagePath = null },
-        viewerIllustrationPath = viewerIllustrationPath,
-        onClearViewerIllustrationPath = { viewerIllustrationPath = null },
-        showRsvpOverlay = showRsvpOverlay,
-        onCloseRsvpOverlay = { showRsvpOverlay = false },
-        showTtsCharFilters = showTtsCharFilters,
-        onCloseTtsCharFilters = { showTtsCharFilters = false },
-        showTtsConfirmDialog = showTtsConfirmDialog,
-        onCloseTtsConfirmDialog = { showTtsConfirmDialog = false },
-        showTtsVoicePicker = showTtsVoicePicker,
-        onCloseTtsVoicePicker = { showTtsVoicePicker = false },
-        showTtsOptions = showTtsOptions,
-        onCloseTtsOptions = { showTtsOptions = false },
-        editingNoteHighlight = editingNoteHighlight,
-        onClearEditingNoteHighlight = { editingNoteHighlight = null },
-        activeSelection = activeSelection,
-        onClearActiveSelection = {
-            activeSelection = null
-            readiumState.controller.clearSelection()
-        },
-        activeNotePopup = activeNotePopup,
-        onClearActiveNotePopup = { activeNotePopup = null },
-        activeFootnotePopup = activeFootnotePopup,
-        onClearActiveFootnotePopup = { activeFootnotePopup = null },
-        showTopOverflowMenu = showTopOverflowMenu,
-        onCloseTopOverflowMenu = { showTopOverflowMenu = false },
-        showNameReplacement = showNameReplacement,
-        onCloseNameReplacement = { showNameReplacement = false },
-        showSearch = showSearch,
-        onCloseSearch = { showSearch = false },
-        showTypographySheet = showTypographySheet,
-        onCloseTypographySheet = { showTypographySheet = false },
-        showAutoScrollSheet = showAutoScrollSheet,
-        onCloseAutoScrollSheet = { showAutoScrollSheet = false },
-        navOverlayInitialTab = navOverlayInitialTab,
-        onCloseNavOverlay = { navOverlayInitialTab = null },
-        showBookInfo = showBookInfo,
-        onCloseBookInfo = { showBookInfo = false },
-        showOverlay = showOverlay,
-        onCloseOverlay = { showOverlay = false },
-        activeJumpSession = activeJumpSession,
-        onClearActiveJumpSession = { activeJumpSession = null },
-        showPositionHistoryPopup = showPositionHistoryPopup,
-        onShowPositionHistoryPopupChange = { showPositionHistoryPopup = it },
+        ui = ui,
+        readiumState = readiumState,
         hasPositionHistory = positionHistory.isNotEmpty(),
         ttsState = ttsState,
-        ttsController = ttsController,
-        isTtsScreenLocked = isTtsScreenLocked,
-        isAutoScrolling = isAutoScrolling,
-        onStopAutoScroll = { isAutoScrolling = false },
-        onShowTtsControlsChange = { showTtsControls = it },
-        onIsTtsScreenLockedChange = { isTtsScreenLocked = it }
+        ttsController = ttsController
     )
     LaunchedEffect(currentChapter, compiledReplaceRules, compiledTtsFilters) {
         val ch = currentChapter ?: return@LaunchedEffect
-        val autoCont = pendingTtsAutoContinue
-        pendingTtsAutoContinue = false
+        val autoCont = ui.pendingTtsAutoContinue
+        ui.pendingTtsAutoContinue = false
         ttsController.updateChapterBlocks(
             blocks = ch.blocks,
             startBlockIndex = 0,
@@ -584,7 +533,7 @@ fun OmniReaderScreen(
     ReaderSideEffectsHost(
         context = context,
         scope = scope,
-        epubUri = epubUri,
+        epubUri = activeEpubUri,
         mediaId = mediaId,
         repository = repository,
         listState = listState,
@@ -612,32 +561,32 @@ fun OmniReaderScreen(
         onAddSessionWordsVisited = { sessionWordsVisited += it },
         sessionStartedAtMs = sessionStartedAtMs,
         sessionWordsVisitedProvider = { sessionWordsVisited },
-        showSearch = showSearch,
+        showSearch = ui.showSearch,
         bookmarks = bookmarks,
         highlights = highlights,
         liveReaderSettings = liveReaderSettings,
         compiledReplaceRules = compiledReplaceRules,
         selectionRegistry = selectionRegistry,
-        flashJumpBlock = flashJumpBlock,
-        onClearFlashJumpBlock = { flashJumpBlock = null },
-        activeSelection = activeSelection,
-        onActiveSelectionChange = { activeSelection = it },
-        activeNotePopup = activeNotePopup,
-        onClearNotePopup = { activeNotePopup = null },
-        activeFootnotePopup = activeFootnotePopup,
-        onClearFootnotePopup = { activeFootnotePopup = null },
-        isDraggingSelectionHandle = isDraggingSelectionHandle,
-        isLongPressDraggingSelection = isLongPressDraggingSelection,
-        longPressDragRootPos = longPressDragRootPos,
-        ttsScrubEdgeRootPos = ttsScrubEdgeRootPos,
+        flashJumpBlock = ui.flashJumpBlock,
+        onClearFlashJumpBlock = { ui.flashJumpBlock = null },
+        activeSelection = ui.activeSelection,
+        onActiveSelectionChange = { ui.activeSelection = it },
+        activeNotePopup = ui.activeNotePopup,
+        onClearNotePopup = { ui.activeNotePopup = null },
+        activeFootnotePopup = ui.activeFootnotePopup,
+        onClearFootnotePopup = { ui.activeFootnotePopup = null },
+        isDraggingSelectionHandle = ui.isDraggingSelectionHandle,
+        isLongPressDraggingSelection = ui.isLongPressDraggingSelection,
+        longPressDragRootPos = ui.longPressDragRootPos,
+        ttsScrubEdgeRootPos = ui.ttsScrubEdgeRootPos,
         ttsController = ttsController,
         canvasRootTopY = canvasRootTopY,
         canvasHeightPx = canvasHeightPx,
-        isAutoScrolling = isAutoScrolling,
-        onIsAutoScrollingChange = { isAutoScrolling = it },
-        onShowRsvpOverlayChange = { showRsvpOverlay = it },
-        rollingBlindFractionProvider = { rollingBlindFraction },
-        onRollingBlindFractionChange = { rollingBlindFraction = it },
+        isAutoScrolling = ui.isAutoScrolling,
+        onIsAutoScrollingChange = { ui.isAutoScrolling = it },
+        onShowRsvpOverlayChange = { ui.showRsvpOverlay = it },
+        rollingBlindFractionProvider = { ui.rollingBlindFraction },
+        onRollingBlindFractionChange = { ui.rollingBlindFraction = it },
         onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) },
         readiumEnabled = readiumEnabled
     )
@@ -650,7 +599,7 @@ fun OmniReaderScreen(
         liveReaderSettings = liveReaderSettings,
         session = session,
         currentChapterIndex = currentChapterIndex,
-        activeSelection = activeSelection,
+        activeSelection = ui.activeSelection,
         ttsActive = ttsState.isActive,
         gestureStartedAtBottomProvider = { gestureStartedAtBottom },
         gestureStartedAtTopProvider = { gestureStartedAtTop },
@@ -680,17 +629,12 @@ fun OmniReaderScreen(
 
             loadError != null -> OmniReaderLoadErrorState(
                 loadError = loadError.orEmpty(),
+                onLocateEpub = { locateEpubLauncher.launch(arrayOf("application/epub+zip", "*/*")) },
                 onBack = onBack
             )
 
             session != null && currentChapter != null &&
                 readiumState.looksLikeEpub && !readiumState.readerEngineOverrideLoaded -> {
-                // Cold-open: don't mount native canvas until engine
-                // override is known (avoids native->Readium flash).
-                // No spinner: Room lookup is milliseconds, and an opaque
-                // box would cover the cinematic backdrop / vanish on
-                // light themes. effectiveCanvasBg is transparent in
-                // cinematic mode so the backdrop shows through.
                 Box(
                     modifier = Modifier.fillMaxSize()
                         .background(effectiveCanvasBg)
@@ -701,7 +645,7 @@ fun OmniReaderScreen(
                 OmniReaderLoadedContent(
                     context = context,
                     scope = scope,
-                    epubUri = epubUri,
+                    epubUri = activeEpubUri,
                     mediaId = mediaId,
                     mediaItem = mediaItem,
                     bookRuleKey = bookRuleKey,
@@ -734,59 +678,59 @@ fun OmniReaderScreen(
                     isCurrentPositionBookmarked = isCurrentPositionBookmarked,
                     listState = listState,
                     selectionRegistry = selectionRegistry,
-                    activeSelection = activeSelection,
-                    onActiveSelectionChange = { activeSelection = it },
-                    hideSelectionToolbar = isDraggingSelectionHandle || isLongPressDraggingSelection,
+                    activeSelection = ui.activeSelection,
+                    onActiveSelectionChange = { ui.activeSelection = it },
+                    hideSelectionToolbar = ui.isDraggingSelectionHandle || ui.isLongPressDraggingSelection,
                     onLongPressDragStateChange = { dragging, rootPos ->
-                        isLongPressDraggingSelection = dragging
-                        longPressDragRootPos = rootPos
+                        ui.isLongPressDraggingSelection = dragging
+                        ui.longPressDragRootPos = rootPos
                     },
-                    onDraggingSelectionHandleChange = { isDraggingSelectionHandle = it },
-                    activeNotePopup = activeNotePopup,
-                    onActiveNotePopupChange = { activeNotePopup = it },
-                    editingNoteHighlight = editingNoteHighlight,
-                    onEditingNoteHighlightChange = { editingNoteHighlight = it },
-                    activeFootnotePopup = activeFootnotePopup,
-                    onActiveFootnotePopupChange = { activeFootnotePopup = it },
-                    showPositionHistoryPopup = showPositionHistoryPopup,
-                    onShowPositionHistoryPopupChange = { showPositionHistoryPopup = it },
-                    showOverlay = showOverlay,
-                    onShowOverlayChange = { showOverlay = it },
-                    showTopOverflowMenu = showTopOverflowMenu,
-                    onShowTopOverflowMenuChange = { showTopOverflowMenu = it },
-                    showBookInfo = showBookInfo,
-                    onShowBookInfoChange = { showBookInfo = it },
-                    navOverlayInitialTab = navOverlayInitialTab,
-                    onNavOverlayInitialTabChange = { navOverlayInitialTab = it },
-                    showSearch = showSearch,
-                    onShowSearchChange = { showSearch = it },
-                    searchInitialQuery = searchInitialQuery,
-                    onSearchInitialQueryChange = { searchInitialQuery = it },
-                    showNameReplacement = showNameReplacement,
-                    onShowNameReplacementChange = { showNameReplacement = it },
-                    showTypographySheet = showTypographySheet,
-                    onShowTypographySheetChange = { showTypographySheet = it },
-                    showAutoScrollSheet = showAutoScrollSheet,
-                    onShowAutoScrollSheetChange = { showAutoScrollSheet = it },
-                    isAutoScrolling = isAutoScrolling,
-                    onIsAutoScrollingChange = { isAutoScrolling = it },
-                    showRsvpOverlay = showRsvpOverlay,
-                    onShowRsvpOverlayChange = { showRsvpOverlay = it },
-                    rollingBlindFraction = rollingBlindFraction,
-                    viewerIllustrationPath = viewerIllustrationPath,
-                    onViewerIllustrationPathChange = { viewerIllustrationPath = it },
-                    viewerNoteImagePath = viewerNoteImagePath,
-                    onViewerNoteImagePathChange = { viewerNoteImagePath = it },
-                    activeJumpSession = activeJumpSession,
-                    activeJumpSessionProvider = { activeJumpSession },
-                    onActiveJumpSessionChange = { activeJumpSession = it },
-                    activeJumpJobProvider = { activeJumpJob },
-                    onActiveJumpJobChange = { activeJumpJob = it },
+                    onDraggingSelectionHandleChange = { ui.isDraggingSelectionHandle = it },
+                    activeNotePopup = ui.activeNotePopup,
+                    onActiveNotePopupChange = { ui.activeNotePopup = it },
+                    editingNoteHighlight = ui.editingNoteHighlight,
+                    onEditingNoteHighlightChange = { ui.editingNoteHighlight = it },
+                    activeFootnotePopup = ui.activeFootnotePopup,
+                    onActiveFootnotePopupChange = { ui.activeFootnotePopup = it },
+                    showPositionHistoryPopup = ui.showPositionHistoryPopup,
+                    onShowPositionHistoryPopupChange = { ui.showPositionHistoryPopup = it },
+                    showOverlay = ui.showOverlay,
+                    onShowOverlayChange = { ui.showOverlay = it },
+                    showTopOverflowMenu = ui.showTopOverflowMenu,
+                    onShowTopOverflowMenuChange = { ui.showTopOverflowMenu = it },
+                    showBookInfo = ui.showBookInfo,
+                    onShowBookInfoChange = { ui.showBookInfo = it },
+                    navOverlayInitialTab = ui.navOverlayInitialTab,
+                    onNavOverlayInitialTabChange = { ui.navOverlayInitialTab = it },
+                    showSearch = ui.showSearch,
+                    onShowSearchChange = { ui.showSearch = it },
+                    searchInitialQuery = ui.searchInitialQuery,
+                    onSearchInitialQueryChange = { ui.searchInitialQuery = it },
+                    showNameReplacement = ui.showNameReplacement,
+                    onShowNameReplacementChange = { ui.showNameReplacement = it },
+                    showTypographySheet = ui.showTypographySheet,
+                    onShowTypographySheetChange = { ui.showTypographySheet = it },
+                    showAutoScrollSheet = ui.showAutoScrollSheet,
+                    onShowAutoScrollSheetChange = { ui.showAutoScrollSheet = it },
+                    isAutoScrolling = ui.isAutoScrolling,
+                    onIsAutoScrollingChange = { ui.isAutoScrolling = it },
+                    showRsvpOverlay = ui.showRsvpOverlay,
+                    onShowRsvpOverlayChange = { ui.showRsvpOverlay = it },
+                    rollingBlindFraction = ui.rollingBlindFraction,
+                    viewerIllustrationPath = ui.viewerIllustrationPath,
+                    onViewerIllustrationPathChange = { ui.viewerIllustrationPath = it },
+                    viewerNoteImagePath = ui.viewerNoteImagePath,
+                    onViewerNoteImagePathChange = { ui.viewerNoteImagePath = it },
+                    activeJumpSession = ui.activeJumpSession,
+                    activeJumpSessionProvider = { ui.activeJumpSession },
+                    onActiveJumpSessionChange = { ui.activeJumpSession = it },
+                    activeJumpJobProvider = { ui.activeJumpJob },
+                    onActiveJumpJobChange = { ui.activeJumpJob = it },
                     chapterSearchHitsCache = chapterSearchHitsCache,
-                    flashJumpBlock = flashJumpBlock,
-                    onFlashJumpBlock = { flashJumpBlock = it },
-                    pinchHudFontSize = pinchHudFontSize,
-                    onPinchHudFontSizeChange = { pinchHudFontSize = it },
+                    flashJumpBlock = ui.flashJumpBlock,
+                    onFlashJumpBlock = { ui.flashJumpBlock = it },
+                    pinchHudFontSize = ui.pinchHudFontSize,
+                    onPinchHudFontSizeChange = { ui.pinchHudFontSize = it },
                     swipeOffsetX = swipeOffsetX,
                     swipeAlpha = swipeAlpha,
                     chapterSwitchNestedScroll = chapterSwitchNestedScroll,
@@ -843,7 +787,7 @@ fun OmniReaderScreen(
                             href, label, anchor,
                             { recordCurrentPositionInHistory() },
                             { ch, blk -> navigateToChapter(ch, blk) },
-                            { activeFootnotePopup = it }
+                            { ui.activeFootnotePopup = it }
                         )
                     },
                     onToggleBookmark = {
@@ -854,7 +798,7 @@ fun OmniReaderScreen(
                             )
                         } else {
                             toggleNativeBookmarkAtCurrentPosition(
-                                context, scope, repository, epubUri, mediaId,
+                                context, scope, repository, activeEpubUri, mediaId,
                                 currentChapter, currentChapterIndex, listState,
                                 overallProgressFraction, bookmarks
                             )
@@ -866,21 +810,21 @@ fun OmniReaderScreen(
                     onBack = onBack,
                     ttsController = ttsController,
                     ttsState = ttsState,
-                    showTtsControls = showTtsControls,
-                    onShowTtsControlsChange = { showTtsControls = it },
-                    isTtsScreenLocked = isTtsScreenLocked,
-                    onIsTtsScreenLockedChange = { isTtsScreenLocked = it },
-                    isTtsFingerScrubbing = isTtsFingerScrubbing,
-                    onIsTtsFingerScrubbingChange = { isTtsFingerScrubbing = it },
-                    onTtsScrubEdgePosChange = { ttsScrubEdgeRootPos = it },
-                    showTtsVoicePicker = showTtsVoicePicker,
-                    onShowTtsVoicePickerChange = { showTtsVoicePicker = it },
-                    showTtsOptions = showTtsOptions,
-                    onShowTtsOptionsChange = { showTtsOptions = it },
-                    showTtsCharFilters = showTtsCharFilters,
-                    onShowTtsCharFiltersChange = { showTtsCharFilters = it },
-                    showTtsConfirmDialog = showTtsConfirmDialog,
-                    onShowTtsConfirmDialogChange = { showTtsConfirmDialog = it },
+                    showTtsControls = ui.showTtsControls,
+                    onShowTtsControlsChange = { ui.showTtsControls = it },
+                    isTtsScreenLocked = ui.isTtsScreenLocked,
+                    onIsTtsScreenLockedChange = { ui.isTtsScreenLocked = it },
+                    isTtsFingerScrubbing = ui.isTtsFingerScrubbing,
+                    onIsTtsFingerScrubbingChange = { ui.isTtsFingerScrubbing = it },
+                    onTtsScrubEdgePosChange = { ui.ttsScrubEdgeRootPos = it },
+                    showTtsVoicePicker = ui.showTtsVoicePicker,
+                    onShowTtsVoicePickerChange = { ui.showTtsVoicePicker = it },
+                    showTtsOptions = ui.showTtsOptions,
+                    onShowTtsOptionsChange = { ui.showTtsOptions = it },
+                    showTtsCharFilters = ui.showTtsCharFilters,
+                    onShowTtsCharFiltersChange = { ui.showTtsCharFilters = it },
+                    showTtsConfirmDialog = ui.showTtsConfirmDialog,
+                    onShowTtsConfirmDialogChange = { ui.showTtsConfirmDialog = it },
                     prefManager = prefManager,
                     repository = repository,
                     haptic = haptic,
@@ -911,8 +855,8 @@ fun OmniReaderScreen(
                             nativeBlock = listState.firstVisibleItemIndex,
                             nativeOffset = listState.firstVisibleItemScrollOffset,
                             nativeProgress = overallProgressFraction,
-                            onClearSelection = { activeSelection = null },
-                            onStopAutoScroll = { isAutoScrolling = false },
+                            onClearSelection = { ui.activeSelection = null },
+                            onStopAutoScroll = { ui.isAutoScrolling = false },
                             onLoadNativeChapter = { chIdx, blkIdx -> loadNativeChapterAt(chIdx, blkIdx) },
                             onCommitEngineSettings = {
                                 liveReaderSettings = updatedSettings
@@ -923,15 +867,15 @@ fun OmniReaderScreen(
                     onReadiumFallbackToNative = {
                         readiumState.fallbackToNative(
                             scope, repository,
-                            { activeSelection = null },
-                            { isAutoScrolling = false },
+                            { ui.activeSelection = null },
+                            { ui.isAutoScrolling = false },
                             { loadNativeChapterAt(it) }
                         )
                     },
                     onOpenReadiumIllustrationHref = { href ->
                         readiumState.openIllustrationHref(
                             context, scope, href, illustrations, session
-                        ) { viewerIllustrationPath = it }
+                        ) { ui.viewerIllustrationPath = it }
                     },
                     readiumChapterIndex = readiumState.chapterIndex,
                     readiumChapterProgression = {
@@ -943,10 +887,10 @@ fun OmniReaderScreen(
                             context, scope, session, href, label,
                             { currentChapterIndex },
                             { recordCurrentPositionInHistory() },
-                            { activeSelection = null },
+                            { ui.activeSelection = null },
                             { currentChapterIndex = it },
                             { currentChapter = it },
-                            { activeFootnotePopup = it }
+                            { ui.activeFootnotePopup = it }
                         )
                     },
                     onRestoreHistoryEntry = { entry ->

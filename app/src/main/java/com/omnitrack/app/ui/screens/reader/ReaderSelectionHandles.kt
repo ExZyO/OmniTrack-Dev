@@ -42,6 +42,7 @@ class SelectionHandleDragState {
     var fixedAnchorOffset by mutableStateOf(0)
     var grabDelta by mutableStateOf(Offset.Zero)
     var lastTargetRootPos by mutableStateOf<Offset?>(null)
+    var lastFingerRootPos by mutableStateOf<Offset?>(null)
     var magnifierSourceInParent by mutableStateOf<Offset?>(null)
     var lastHapticKey by mutableStateOf<Pair<Int, Int>?>(null)
 
@@ -49,6 +50,7 @@ class SelectionHandleDragState {
         activeHandle = null
         grabDelta = Offset.Zero
         lastTargetRootPos = null
+        lastFingerRootPos = null
         magnifierSourceInParent = null
         lastHapticKey = null
     }
@@ -149,10 +151,10 @@ fun ReaderSelectionHandlesOverlay(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val edgeZonePx = with(density) { 110.dp.toPx() }
+    val edgeZonePx = with(density) { 125.dp.toPx() }
     val snapMarginPx = with(density) { 12.dp.toPx() }
-    val minScrollStepPx = with(density) { 2.5.dp.toPx() }
-    val maxScrollStepPx = with(density) { 14.dp.toPx() }
+    val minScrollStepPx = with(density) { 3.dp.toPx() }
+    val maxScrollStepPx = with(density) { 16.dp.toPx() }
     val handleHalfWPx = with(density) { 12.dp.toPx() }
 
     var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
@@ -169,11 +171,12 @@ fun ReaderSelectionHandlesOverlay(
         latestOnDraggingChange(dragging)
         if (!dragging) return@LaunchedEffect
         while (dragState.activeHandle != null) {
-            val finger = dragState.lastTargetRootPos
+            val finger = dragState.lastFingerRootPos ?: dragState.lastTargetRootPos
+            val targetPos = dragState.lastTargetRootPos ?: finger
             val topY = overlayRootPos.y
             val botY = overlayRootPos.y + overlayHeightPx
             val isStart = dragState.activeHandle == true
-            if (finger != null && overlayHeightPx > 200f) {
+            if (finger != null && targetPos != null && overlayHeightPx > 200f) {
                 val distFromTop = finger.y - topY
                 val distFromBot = botY - finger.y
                 val delta = when {
@@ -192,7 +195,7 @@ fun ReaderSelectionHandlesOverlay(
                     val curSel = latestSelection
                     if (curSel != null) {
                         val hit = selectionRegistry.resolveCharAtRootPos(
-                            rootPos = finger,
+                            rootPos = targetPos,
                             fallbackBlockIndex = if (isStart) curSel.blockIndex else curSel.endBlockIndex,
                             viewportTop = topY,
                             viewportBottom = botY,

@@ -161,6 +161,11 @@ fun HistoryView(
         onMultiSelectChanged(isMultiSelectMode)
     }
 
+    androidx.activity.compose.BackHandler(enabled = isMultiSelectMode) {
+        isMultiSelectMode = false
+        selectedIds = emptySet()
+    }
+
     val activeHistoryMedia = remember(allMedia) {
         allMedia.filter { it.lastUpdated > 0L }
     }

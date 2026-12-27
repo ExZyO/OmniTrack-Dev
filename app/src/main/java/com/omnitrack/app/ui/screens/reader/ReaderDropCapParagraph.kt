@@ -367,8 +367,8 @@ private fun DropCapInteractiveSegment(
                 )
             }
             .pointerInput(blockIndex, fullRawText, rawStartOffset) {
-                val touchSlop = viewConfiguration.touchSlop
-                val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)
+                val longPressTimeout = (viewConfiguration.longPressTimeoutMillis + 150L).coerceAtLeast(520L)
                 val linkHitRadiusPx = 24.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -379,6 +379,10 @@ private fun DropCapInteractiveSegment(
                     val longPressResult = withTimeoutOrNull(longPressTimeout) {
                         while (true) {
                             val ev = awaitPointerEvent()
+                            if (ev.changes.count { it.pressed } > 1) {
+                                cancelledOrDragged = true
+                                break
+                            }
                             val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.changedToUpIgnoreConsumed()) {
                                 upEventPos = change.position

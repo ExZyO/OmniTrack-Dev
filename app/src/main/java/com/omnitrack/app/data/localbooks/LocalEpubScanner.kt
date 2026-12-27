@@ -65,6 +65,16 @@ object LocalEpubScanner {
     @Volatile
     private var hasRunStartupAutoScan: Boolean = false
 
+    fun hasFolderReadPermission(context: Context, treeUriStr: String): Boolean {
+        val target = treeUriStr.trim()
+        if (target.isBlank()) return false
+        return runCatching {
+            context.contentResolver.persistedUriPermissions.any { perm ->
+                perm.isReadPermission && perm.uri.toString() == target
+            }
+        }.getOrDefault(false)
+    }
+
     fun startScanFoldersInBackground(
         context: Context,
         folders: List<LocalEpubFolderConfig>,
@@ -74,15 +84,26 @@ object LocalEpubScanner {
     ) {
         if (folders.isEmpty() || _scanState.value.isScanning) return
         val appCtx = context.applicationContext
+        val accessibleFolders = folders.filter { hasFolderReadPermission(appCtx, it.treeUri) }
+        if (accessibleFolders.isEmpty()) {
+            _scanState.value = LocalEpubScanState(
+                isScanning = false,
+                statusText = "Folder access needed (restored from backup or another device) — pick your Books folder to relink",
+                activeFolderId = null
+            )
+            return
+        }
+        val skippedNoPermCount = folders.size - accessibleFolders.size
+        val pendingBefore = com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(appCtx).size
         _scanState.value = LocalEpubScanState(
             isScanning = true,
-            statusText = "Scanning ${folders.first().displayName}...",
-            activeFolderId = folders.first().id
+            statusText = "Scanning ${accessibleFolders.first().displayName}...",
+            activeFolderId = accessibleFolders.first().id
         )
         com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
             id = "local_epub_scan",
             label = "Scanning local books",
-            detail = folders.first().displayName
+            detail = accessibleFolders.first().displayName
         )
         scannerScope.launch {
             var totalEpubsAll = 0
@@ -90,7 +111,7 @@ object LocalEpubScanner {
             var totalLinkedAll = 0
             var anySucceeded = false
             try {
-                for (folder in folders) {
+                for (folder in accessibleFolders) {
                     _scanState.value = LocalEpubScanState(
                         isScanning = true,
                         statusText = "Scanning ${folder.displayName}...",
@@ -154,10 +175,21 @@ object LocalEpubScanner {
                         }
                     }
                 }
+                val pendingAfter = com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(appCtx).size
+                val relinkedFromBackup = (pendingBefore - pendingAfter).coerceAtLeast(0)
+                val permSuffix = if (skippedNoPermCount > 0) " · $skippedNoPermCount folder(s) need access" else ""
                 val finalSummary = when {
-                    !anySucceeded -> "Could not read folder"
-                    folders.size == 1 -> "Found $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)"
-                    else -> "Rescanned ${folders.size} folders · $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)"
+                    !anySucceeded -> "Could not read folder — check folder access permission"
+                    pendingBefore > 0 && relinkedFromBackup == 0 && totalLinkedAll == 0 ->
+                        "0 of $pendingBefore restored books matched in ${accessibleFolders.first().displayName} — your Library entries are safe. Try picking your main Books folder."
+                    relinkedFromBackup > 0 && pendingAfter > 0 ->
+                        "Relinked $relinkedFromBackup books ($pendingAfter still unlinked — may not be on this device)$permSuffix"
+                    relinkedFromBackup > 0 ->
+                        "Relinked $relinkedFromBackup restored books cleanly ($totalEpubsAll EPUBs scanned)$permSuffix"
+                    accessibleFolders.size == 1 ->
+                        "Found $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)$permSuffix"
+                    else ->
+                        "Rescanned ${accessibleFolders.size} folders · $totalEpubsAll EPUBs ($totalCreatedAll added, $totalLinkedAll linked)$permSuffix"
                 }
                 _scanState.value = LocalEpubScanState(isScanning = false, statusText = finalSummary, activeFolderId = null)
             } catch (e: Exception) {
@@ -208,6 +240,7 @@ object LocalEpubScanner {
         val appCtx = context.applicationContext
         var totalCreated = 0
         for (folder in folders) {
+            if (!hasFolderReadPermission(appCtx, folder.treeUri)) continue
             val result = runCatching {
                 scanFolder(
                     context = appCtx,
@@ -247,12 +280,16 @@ object LocalEpubScanner {
         onProgress: (String) -> Unit = {}
     ): EpubScanResult = withContext(Dispatchers.IO) {
         val treeUri = Uri.parse(folder.treeUri)
+        if (!hasFolderReadPermission(context, folder.treeUri)) {
+            throw SecurityException("Missing persisted read permission for folder ${folder.displayName}")
+        }
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return@withContext EpubScanResult(0, 0, 0, 0)
+            ?: throw IllegalStateException("Invalid tree URI for folder ${folder.displayName}")
 
         onProgress("Listing EPUBs in ${folder.displayName}...")
         val discovered = mutableListOf<DiscoveredDoc>()
         var detectedMoonUri: String? = null
+        var rootQuerySucceeded = false
         val queue = ArrayDeque<String>()
         queue.add(rootDocId)
 
@@ -269,6 +306,7 @@ object LocalEpubScanner {
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
             runCatching {
                 context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    if (dirId == rootDocId) rootQuerySucceeded = true
                     val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -297,6 +335,9 @@ object LocalEpubScanner {
                     }
                 }
             }
+        }
+        if (!rootQuerySucceeded) {
+            throw SecurityException("Folder ${folder.displayName} is unavailable or moved")
         }
 
         val appPrefs = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.preferenceManager

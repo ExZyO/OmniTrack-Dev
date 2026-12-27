@@ -114,6 +114,7 @@ internal fun ReaderStyledBoxBlock(
         combinedText,
         block.isCentered,
         canvasTextColor,
+        resolvedHighlights,
         activeSearchHighlightQuery,
         activeSearchCaseSensitive,
         activeSearchWholeWord,
@@ -243,6 +244,20 @@ internal fun ReaderStyledBoxBlock(
                             s,
                             e
                         )
+                    }
+                }
+            }
+            // Keep highlighted text inside gray/tinted quote & status boxes crisp pure white on
+            // dark themes (pure black on light themes) so publisher muted colors stay readable.
+            val isLightTextTheme = (0.299f * canvasTextColor.red + 0.587f * canvasTextColor.green + 0.114f * canvasTextColor.blue) > 0.5f
+            val crispHighlightTextColor = if (isLightTextTheme) Color.White else Color.Black
+            for (hl in resolvedHighlights) {
+                val styleKey = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+                if (styleKey == "HIGHLIGHT") {
+                    val hs = hl.startOffset.coerceIn(0, length)
+                    val he = hl.endOffset.coerceIn(hs, length)
+                    if (he > hs) {
+                        addStyle(SpanStyle(color = crispHighlightTextColor), hs, he)
                     }
                 }
             }
@@ -396,8 +411,8 @@ internal fun ReaderStyledBoxBlock(
                     )
                 }
                 .pointerInput(blockIndex, combinedText) {
-                    val touchSlop = viewConfiguration.touchSlop
-                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                    val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)
+                    val longPressTimeout = (viewConfiguration.longPressTimeoutMillis + 150L).coerceAtLeast(520L)
                     val linkHitRadiusPx = 24.dp.toPx()
                     val highlightHitPadPx = 18.dp.toPx()
                     awaitEachGesture {
@@ -409,6 +424,10 @@ internal fun ReaderStyledBoxBlock(
                         val longPressResult = withTimeoutOrNull(longPressTimeout) {
                             while (true) {
                                 val ev = awaitPointerEvent()
+                                if (ev.changes.count { it.pressed } > 1) {
+                                    cancelledOrDragged = true
+                                    break
+                                }
                                 val change = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (change.changedToUpIgnoreConsumed()) {
                                     upEventPos = change.position

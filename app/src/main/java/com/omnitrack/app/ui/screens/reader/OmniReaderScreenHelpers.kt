@@ -1,11 +1,15 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,17 +18,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.EpubBookSession
 import com.omnitrack.app.data.reader.EpubTocNode
 import com.omnitrack.app.data.reader.ParsedChapterContent
+import com.omnitrack.app.data.reader.tts.ReaderTtsController
+import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +160,112 @@ internal fun performNavigateToTocNode(
     )
 }
 
+@Stable
+internal class OmniReaderOverlayUiState {
+    var showOverlay by mutableStateOf(false)
+    var showTopOverflowMenu by mutableStateOf(false)
+    var showBookInfo by mutableStateOf(false)
+    var navOverlayInitialTab by mutableStateOf<Int?>(null)
+    var showSearch by mutableStateOf(false)
+    var searchInitialQuery by mutableStateOf("")
+    var showNameReplacement by mutableStateOf(false)
+    var showTypographySheet by mutableStateOf(false)
+    var showAutoScrollSheet by mutableStateOf(false)
+    var showTtsVoicePicker by mutableStateOf(false)
+    var showTtsOptions by mutableStateOf(false)
+    var showTtsCharFilters by mutableStateOf(false)
+    var showTtsConfirmDialog by mutableStateOf(false)
+    var showTtsControls by mutableStateOf(false)
+    var isTtsScreenLocked by mutableStateOf(false)
+    var isTtsFingerScrubbing by mutableStateOf(false)
+    var ttsScrubEdgeRootPos by mutableStateOf<Offset?>(null)
+    var pendingTtsAutoContinue by mutableStateOf(false)
+    var viewerIllustrationPath by mutableStateOf<String?>(null)
+    var viewerNoteImagePath by mutableStateOf<String?>(null)
+    var activeJumpSession by mutableStateOf<ReaderJumpSession?>(null)
+    var pinchHudFontSize by mutableStateOf<Int?>(null)
+    var isDraggingSelectionHandle by mutableStateOf(false)
+    var isLongPressDraggingSelection by mutableStateOf(false)
+    var longPressDragRootPos by mutableStateOf<Offset?>(null)
+    var activeJumpJob by mutableStateOf<Job?>(null)
+    var flashJumpBlock by mutableStateOf<Pair<Int, Int>?>(null)
+    var activeSelection by mutableStateOf<ActiveInPlaceSelection?>(null)
+    var activeNotePopup by mutableStateOf<Pair<ReaderHighlightEntity, Offset?>?>(null)
+    var editingNoteHighlight by mutableStateOf<ReaderHighlightEntity?>(null)
+    var activeFootnotePopup by mutableStateOf<FootnotePopupState?>(null)
+    var showPositionHistoryPopup by mutableStateOf(false)
+    var isAutoScrolling by mutableStateOf(false)
+    var showRsvpOverlay by mutableStateOf(false)
+    var rollingBlindFraction by mutableFloatStateOf(0f)
+}
+
+@Composable
+internal fun OmniReaderScreenBackBridge(
+    context: Context,
+    ui: OmniReaderOverlayUiState,
+    readiumState: OmniReaderReadiumState,
+    hasPositionHistory: Boolean,
+    ttsState: ReaderTtsUiState,
+    ttsController: ReaderTtsController
+) {
+    OmniReaderBackHandler(
+        context = context,
+        viewerNoteImagePath = ui.viewerNoteImagePath,
+        onClearViewerNoteImagePath = { ui.viewerNoteImagePath = null },
+        viewerIllustrationPath = ui.viewerIllustrationPath,
+        onClearViewerIllustrationPath = { ui.viewerIllustrationPath = null },
+        showRsvpOverlay = ui.showRsvpOverlay,
+        onCloseRsvpOverlay = { ui.showRsvpOverlay = false },
+        showTtsCharFilters = ui.showTtsCharFilters,
+        onCloseTtsCharFilters = { ui.showTtsCharFilters = false },
+        showTtsConfirmDialog = ui.showTtsConfirmDialog,
+        onCloseTtsConfirmDialog = { ui.showTtsConfirmDialog = false },
+        showTtsVoicePicker = ui.showTtsVoicePicker,
+        onCloseTtsVoicePicker = { ui.showTtsVoicePicker = false },
+        showTtsOptions = ui.showTtsOptions,
+        onCloseTtsOptions = { ui.showTtsOptions = false },
+        editingNoteHighlight = ui.editingNoteHighlight,
+        onClearEditingNoteHighlight = { ui.editingNoteHighlight = null },
+        activeSelection = ui.activeSelection,
+        onClearActiveSelection = {
+            ui.activeSelection = null
+            readiumState.controller.clearSelection()
+        },
+        activeNotePopup = ui.activeNotePopup,
+        onClearActiveNotePopup = { ui.activeNotePopup = null },
+        activeFootnotePopup = ui.activeFootnotePopup,
+        onClearActiveFootnotePopup = { ui.activeFootnotePopup = null },
+        showTopOverflowMenu = ui.showTopOverflowMenu,
+        onCloseTopOverflowMenu = { ui.showTopOverflowMenu = false },
+        showNameReplacement = ui.showNameReplacement,
+        onCloseNameReplacement = { ui.showNameReplacement = false },
+        showSearch = ui.showSearch,
+        onCloseSearch = { ui.showSearch = false },
+        showTypographySheet = ui.showTypographySheet,
+        onCloseTypographySheet = { ui.showTypographySheet = false },
+        showAutoScrollSheet = ui.showAutoScrollSheet,
+        onCloseAutoScrollSheet = { ui.showAutoScrollSheet = false },
+        navOverlayInitialTab = ui.navOverlayInitialTab,
+        onCloseNavOverlay = { ui.navOverlayInitialTab = null },
+        showBookInfo = ui.showBookInfo,
+        onCloseBookInfo = { ui.showBookInfo = false },
+        showOverlay = ui.showOverlay,
+        onCloseOverlay = { ui.showOverlay = false },
+        activeJumpSession = ui.activeJumpSession,
+        onClearActiveJumpSession = { ui.activeJumpSession = null },
+        showPositionHistoryPopup = ui.showPositionHistoryPopup,
+        onShowPositionHistoryPopupChange = { ui.showPositionHistoryPopup = it },
+        hasPositionHistory = hasPositionHistory,
+        ttsState = ttsState,
+        ttsController = ttsController,
+        isTtsScreenLocked = ui.isTtsScreenLocked,
+        isAutoScrolling = ui.isAutoScrolling,
+        onStopAutoScroll = { ui.isAutoScrolling = false },
+        onShowTtsControlsChange = { ui.showTtsControls = it },
+        onIsTtsScreenLockedChange = { ui.isTtsScreenLocked = it }
+    )
+}
+
 @Composable
 internal fun BoxScope.OmniReaderLoadingState() {
     Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -159,6 +278,7 @@ internal fun BoxScope.OmniReaderLoadingState() {
 @Composable
 internal fun BoxScope.OmniReaderLoadErrorState(
     loadError: String,
+    onLocateEpub: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     Column(
@@ -168,15 +288,36 @@ internal fun BoxScope.OmniReaderLoadErrorState(
         Text("Could not open EPUB", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         Text(loadError, color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(18.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White)
-                .clickable { onBack() }
-                .padding(horizontal = 22.dp, vertical = 10.dp)
-        ) {
-            Text("Go Back", color = Color.Black, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (onLocateEpub != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White)
+                        .clickable { onLocateEpub() }
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    Text("Locate EPUB", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (onLocateEpub != null) Color.White.copy(alpha = 0.1f) else Color.White)
+                    .then(
+                        if (onLocateEpub != null) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
+                        else Modifier
+                    )
+                    .clickable { onBack() }
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "Go Back",
+                    color = if (onLocateEpub != null) Color.White else Color.Black,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

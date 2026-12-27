@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -91,7 +92,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LocalBookSortMode(val label: String) {
     FILENAME("Filename"),
@@ -162,6 +167,10 @@ fun LocalBookPickerScreen(
     var isImporting by remember { mutableStateOf(false) }
     var importProgressText by remember { mutableStateOf("") }
     var importProgressFraction by remember { mutableStateOf(0f) }
+
+    BackHandler(enabled = isImporting) {
+        Toast.makeText(context, "Adding books — please wait…", Toast.LENGTH_SHORT).show()
+    }
 
     fun extractFolderLabel(uri: Uri): String {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
@@ -354,11 +363,11 @@ fun LocalBookPickerScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, enabled = !isImporting) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = TextPrimary
+                        tint = if (isImporting) TextMuted else TextPrimary
                     )
                 }
                 Text(
@@ -872,26 +881,34 @@ fun LocalBookPickerScreen(
                             .background(AccentGold)
                             .clickable {
                                 val fId = activeFolderId ?: "local_picker"
+                                val filesSnapshot = selectedVisibleFiles.toList()
+                                val appCtx = context.applicationContext
                                 isImporting = true
                                 importProgressFraction = 0f
-                                scope.launch {
-                                    val (created, imported) = LocalBookTreeScanner.importSelectedBooks(
-                                        context = context,
-                                        rootFolderId = fId,
-                                        selectedFiles = selectedVisibleFiles,
-                                        repository = repository,
-                                        onProgress = { cur, tot, name ->
-                                            importProgressText = "Adding $cur / $tot · $name"
-                                            importProgressFraction = if (tot > 0) cur.toFloat() / tot else 0f
-                                        }
-                                    )
-                                    isImporting = false
-                                    Toast.makeText(
-                                        context,
-                                        "Added $imported book${if (imported == 1) "" else "s"} ($created new title${if (created == 1) "" else "s"})",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onBack()
+                                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                                    val (created, imported) = runCatching {
+                                        LocalBookTreeScanner.importSelectedBooks(
+                                            context = appCtx,
+                                            rootFolderId = fId,
+                                            selectedFiles = filesSnapshot,
+                                            repository = repository,
+                                            onProgress = { cur, tot, name ->
+                                                scope.launch {
+                                                    importProgressText = "Adding $cur / $tot · $name"
+                                                    importProgressFraction = if (tot > 0) cur.toFloat() / tot else 0f
+                                                }
+                                            }
+                                        )
+                                    }.getOrDefault(0 to 0)
+                                    withContext(Dispatchers.Main) {
+                                        isImporting = false
+                                        Toast.makeText(
+                                            appCtx,
+                                            "Added $imported book${if (imported == 1) "" else "s"} ($created new title${if (created == 1) "" else "s"})",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onBack()
+                                    }
                                 }
                             }
                             .padding(vertical = 13.dp),

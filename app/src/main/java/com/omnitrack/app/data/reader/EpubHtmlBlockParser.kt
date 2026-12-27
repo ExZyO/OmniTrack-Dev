@@ -1420,7 +1420,13 @@ object EpubHtmlBlockParser {
                         node.wholeText.replace('\r', ' ').replace('\n', ' ')
                     }
                     if (raw.isEmpty()) return
-                    val normalized = if (keepWs) raw else raw.replace(Regex("\\s+"), " ")
+                    val normalized0 = if (keepWs) raw else raw.replace(Regex("\\s+"), " ")
+                    val normalized = if (!keepWs && sb.isNotEmpty() && sb.last() == '\n') {
+                        normalized0.trimStart(' ', '\t')
+                    } else {
+                        normalized0
+                    }
+                    if (normalized.isEmpty()) return
                     val start = sb.length
                     sb.append(normalized)
                     val end = sb.length
@@ -1518,6 +1524,12 @@ object EpubHtmlBlockParser {
                         node.attr("href").trim().takeIf { it.isNotBlank() } ?: linkHref
                     } else linkHref
                     val nextKeepWs = keepWs || tag == "pre" || nodeStyle?.preservesWhitespace == true
+                    val isBlockInlineChild = !isRootEl && nodeStyle?.display == "block"
+                    if (isBlockInlineChild && sb.isNotEmpty() && sb.last() != '\n') {
+                        while (sb.isNotEmpty() && sb.last() == ' ') sb.deleteCharAt(sb.length - 1)
+                        if (sb.isNotEmpty() && sb.last() != '\n') sb.append('\n')
+                    }
+                    val beforeLen = sb.length
                     for (child in node.childNodes()) {
                         walk(
                             child,
@@ -1540,6 +1552,9 @@ object EpubHtmlBlockParser {
                             nextKeepWs,
                             nodeStyle ?: curParentStyle
                         )
+                    }
+                    if (isBlockInlineChild && sb.length > beforeLen && sb.last() != '\n') {
+                        sb.append('\n')
                     }
                 }
             }

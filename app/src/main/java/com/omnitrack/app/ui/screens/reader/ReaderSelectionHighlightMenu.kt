@@ -266,16 +266,20 @@ fun ReaderSelectionToolbar(
         val screenHeightPx = with(density) { maxHeight.toPx() }
         val marginTopPx = with(density) { 52.dp.toPx() }
         val marginBottomPx = with(density) { 56.dp.toPx() }
-        val gapPx = with(density) { 14.dp.toPx() }
+        val topGapPx = with(density) { 20.dp.toPx() }
+        // Generous bottom clearance so the toolbar NEVER covers Chromium/Native blue teardrop
+        // selection handles sticking ~48dp below the bottom line of the selection.
+        val bottomGapPx = with(density) { 68.dp.toPx() }
         val anchorY = selection.anchorOffset?.y ?: (screenHeightPx * 0.42f)
         val anchorBottom = selection.anchorBottomY?.takeIf { it >= anchorY }
             ?: (anchorY + with(density) { 44.dp.toPx() })
         val maxY = (screenHeightPx - toolbarHeightPx - marginBottomPx).coerceAtLeast(marginTopPx)
-        val placeAbove = anchorY - toolbarHeightPx - gapPx >= marginTopPx
-        val yPx = if (placeAbove) {
-            (anchorY - toolbarHeightPx - gapPx).coerceIn(marginTopPx, maxY)
-        } else {
-            (anchorBottom + gapPx).coerceIn(marginTopPx, maxY)
+        val fitsAbove = anchorY - toolbarHeightPx - topGapPx >= marginTopPx
+        val fitsBelow = anchorBottom + bottomGapPx + toolbarHeightPx <= screenHeightPx - marginBottomPx
+        val yPx = when {
+            fitsAbove -> (anchorY - toolbarHeightPx - topGapPx).coerceIn(marginTopPx, maxY)
+            fitsBelow -> (anchorBottom + bottomGapPx).coerceIn(marginTopPx, maxY)
+            else -> marginTopPx
         }
 
         Column(

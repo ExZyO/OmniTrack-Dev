@@ -316,10 +316,8 @@ internal fun resolveBlockHighlightsForText(
                 val foundIdx = blockText.indexOf(needle, ignoreCase = true)
                 if (foundIdx >= 0) {
                     list.add(ResolvedBlockHighlight(hl, foundIdx, (foundIdx + needle.length).coerceAtMost(blockText.length)))
-                } else if (!isMultiLine && eRaw > sRaw && eRaw <= blockText.length) {
-                    list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
                 }
-            } else if (!isMultiLine && eRaw > sRaw && eRaw <= blockText.length) {
+            } else if (needle.isEmpty() && !isMultiLine && eRaw > sRaw && eRaw <= blockText.length) {
                 list.add(ResolvedBlockHighlight(hl, sRaw, eRaw))
             }
         }

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -61,7 +62,11 @@ import com.omnitrack.app.data.reader.BackupScanSummary
 import com.omnitrack.app.data.reader.ReaderBackupImporter
 import java.text.NumberFormat
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Full-screen Reader Backup (.mrpro) Importer styled in pure OLED black + cinematic backdrop
@@ -92,6 +97,10 @@ fun ReaderBackupImportScreen(
     var importResult by remember { mutableStateOf<BackupImportResult?>(null) }
     var pendingAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var notePhotosFolderStatus by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = isImporting) {
+        Toast.makeText(context, "Import in progress — please wait…", Toast.LENGTH_SHORT).show()
+    }
 
     val pickNotePhotosFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -177,8 +186,12 @@ fun ReaderBackupImportScreen(
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                IconButton(onClick = onBack, enabled = !isImporting) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (isImporting) Color.White.copy(alpha = 0.35f) else Color.White
+                    )
                 }
                 Text(
                     text = "Import Reader Data",
@@ -441,29 +454,37 @@ fun ReaderBackupImportScreen(
                             .clickable {
                                 val targetUri = selectedUri
                                 if (targetUri != null && importResult == null && !isImporting) {
-                                    // Vault bookmarks/highlights/positions/sessions first so newly scanned EPUBs attach them in one pass!
+                                    // Vault bookmarks/highlights/positions/sessions first in an app-scoped coroutine
+                                    // so Room writes finish cleanly even if the screen leaves composition.
                                     runWithNoteImagePermissionIfNeeded {
                                         isImporting = true
-                                        scope.launch {
-                                            runCatching {
+                                        val appCtx = context.applicationContext
+                                        val chosenOptions = options
+                                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                                            val result = runCatching {
                                                 ReaderBackupImporter.executeImport(
-                                                    context = context,
+                                                    context = appCtx,
                                                     uri = targetUri,
-                                                    options = options,
+                                                    options = chosenOptions,
                                                     repository = repository,
                                                     onProgress = { msg, frac ->
-                                                        importStageText = msg
-                                                        importProgress = frac
+                                                        scope.launch {
+                                                            importStageText = msg
+                                                            importProgress = frac
+                                                        }
                                                     }
                                                 )
-                                            }.onSuccess { res ->
-                                                importResult = res
-                                                isImporting = false
-                                                onImportMatchingEpubs()
-                                            }.onFailure { err ->
-                                                scanError = err.message ?: "Import failed"
-                                                isImporting = false
-                                                onImportMatchingEpubs()
+                                            }
+                                            withContext(Dispatchers.Main) {
+                                                result.onSuccess { res ->
+                                                    importResult = res
+                                                    isImporting = false
+                                                    onImportMatchingEpubs()
+                                                }.onFailure { err ->
+                                                    scanError = err.message ?: "Import failed"
+                                                    isImporting = false
+                                                    onImportMatchingEpubs()
+                                                }
                                             }
                                         }
                                     }
@@ -491,25 +512,32 @@ fun ReaderBackupImportScreen(
                                 runWithNoteImagePermissionIfNeeded {
                                     isImporting = true
                                     importResult = null
-                                    scope.launch {
-                                        runCatching {
+                                    val appCtx = context.applicationContext
+                                    val chosenOptions = options
+                                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                                        val result = runCatching {
                                             ReaderBackupImporter.executeImport(
-                                                context = context,
+                                                context = appCtx,
                                                 uri = targetUri,
-                                                options = options,
+                                                options = chosenOptions,
                                                 repository = repository,
                                                 onProgress = { msg, frac ->
-                                                    importStageText = msg
-                                                    importProgress = frac
+                                                    scope.launch {
+                                                        importStageText = msg
+                                                        importProgress = frac
+                                                    }
                                                 }
                                             )
-                                        }.onSuccess { res ->
-                                            importResult = res
-                                            isImporting = false
-                                            Toast.makeText(context, "Reader data imported", Toast.LENGTH_SHORT).show()
-                                        }.onFailure { err ->
-                                            scanError = err.message ?: "Import failed"
-                                            isImporting = false
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            result.onSuccess { res ->
+                                                importResult = res
+                                                isImporting = false
+                                                Toast.makeText(appCtx, "Reader data imported", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                scanError = err.message ?: "Import failed"
+                                                isImporting = false
+                                            }
                                         }
                                     }
                                 }

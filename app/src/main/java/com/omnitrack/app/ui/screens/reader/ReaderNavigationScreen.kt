@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,12 +31,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,7 +54,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -146,39 +150,44 @@ fun ReaderNavigationScreen(
     var showExportMenu by remember { mutableStateOf(false) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
 
-    // Art selection mode state
+    // Unified multi-select & range-select state across Bookmarks, Highlights, Notes & Art
     var isArtSelectionMode by remember { mutableStateOf(false) }
     var selectedArtIndices by remember { mutableStateOf(setOf<Int>()) }
+    var artAnchorDisplayIdx by remember { mutableStateOf<Int?>(null) }
     var isSavingArt by remember { mutableStateOf(false) }
+
+    var isListSelectionMode by remember { mutableStateOf(false) }
+    var selectedListIds by remember { mutableStateOf(setOf<Long>()) }
+    var listAnchorIdx by remember { mutableStateOf<Int?>(null) }
+
+    fun clearAllSelectionModes() {
+        isArtSelectionMode = false
+        selectedArtIndices = emptySet()
+        artAnchorDisplayIdx = null
+        isListSelectionMode = false
+        selectedListIds = emptySet()
+        listAnchorIdx = null
+    }
+
+    val isAnySelectionMode = isArtSelectionMode || isListSelectionMode
+    BackHandler(enabled = isAnySelectionMode) {
+        clearAllSelectionModes()
+    }
 
     // Collapsible TOC state (expanded by default)
     val collapsedNodeKeys = remember { mutableStateMapOf<String, Boolean>() }
 
-    val tocListState = rememberLazyListState()
-    val bookmarksListState = rememberLazyListState()
-    val highlightsListState = rememberLazyListState()
-    val notesListState = rememberLazyListState()
-    val artGridState = rememberLazyGridState()
+    // Key list/grid states on isReversed so reversing order ALWAYS starts cleanly at item 0
+    // on frame 1 instead of Compose anchoring the scroll to the old top item now at the bottom.
+    val tocListState = remember(isReversed) { LazyListState() }
+    val bookmarksListState = remember(isReversed) { LazyListState() }
+    val highlightsListState = remember(isReversed) { LazyListState() }
+    val notesListState = remember(isReversed) { LazyListState() }
+    val artGridState = remember(isReversed) { LazyGridState() }
 
-    // Reset Art selection mode when swiping away from Art tab
+    // Reset selection mode whenever switching tabs
     LaunchedEffect(activeTab) {
-        if (activeTab != 4 && isArtSelectionMode) {
-            isArtSelectionMode = false
-            selectedArtIndices = emptySet()
-        }
-    }
-
-    // Reversing order always jumps cleanly back to the top across all 5 tabs
-    var prevReversed by remember { mutableStateOf(isReversed) }
-    LaunchedEffect(isReversed) {
-        if (prevReversed != isReversed) {
-            prevReversed = isReversed
-            runCatching { tocListState.scrollToItem(0) }
-            runCatching { bookmarksListState.scrollToItem(0) }
-            runCatching { highlightsListState.scrollToItem(0) }
-            runCatching { notesListState.scrollToItem(0) }
-            runCatching { artGridState.scrollToItem(0) }
-        }
+        clearAllSelectionModes()
     }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
@@ -303,22 +312,22 @@ fun ReaderNavigationScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = {
-                    if (isArtSelectionMode) {
-                        isArtSelectionMode = false
-                        selectedArtIndices = emptySet()
+                    if (isAnySelectionMode) {
+                        clearAllSelectionModes()
                     } else {
                         onDismiss()
                     }
                 }) {
                     Icon(
-                        imageVector = if (isArtSelectionMode) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = if (isAnySelectionMode) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
                         tint = Color.White
                     )
                 }
 
+                val currentSelectionCount = if (isArtSelectionMode) selectedArtIndices.size else selectedListIds.size
                 Text(
-                    text = if (isArtSelectionMode) "${selectedArtIndices.size} selected" else bookTitle,
+                    text = if (isAnySelectionMode) "$currentSelectionCount selected" else bookTitle,
                     color = Color.White,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -357,7 +366,7 @@ fun ReaderNavigationScreen(
                 }
 
                 // Global Reverse Order icon (no text) across all 5 tabs
-                if (!isArtSelectionMode) {
+                if (!isAnySelectionMode) {
                     IconButton(onClick = { isReversed = !isReversed }) {
                         Icon(
                             imageVector = Icons.Filled.SwapVert,
@@ -367,10 +376,70 @@ fun ReaderNavigationScreen(
                     }
                 }
 
+                // Multi-select toolbar actions for Bookmarks (1), Highlights (2), Notes (3):
+                // Action icons stay left of Select All/None icon so Select All/None never shifts.
+                if (isListSelectionMode && activeTab in 1..3) {
+                    val currentIds: List<Long> = when (activeTab) {
+                        1 -> filteredBookmarks.map { it.id }
+                        2 -> filteredHighlights.map { it.id }
+                        else -> filteredNotes.map { it.id }
+                    }
+                    val allListSelected = currentIds.isNotEmpty() && selectedListIds.size >= currentIds.size
+                    if (activeTab == 2 || activeTab == 3) {
+                        IconButton(
+                            enabled = selectedListIds.isNotEmpty(),
+                            onClick = {
+                                val src = if (activeTab == 3) filteredNotes else filteredHighlights
+                                val picked = src.filter { it.id in selectedListIds }
+                                if (picked.isNotEmpty()) {
+                                    copyToClipboard(bookTitle, ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, picked))
+                                    clearAllSelectionModes()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy selected",
+                                tint = if (selectedListIds.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.32f)
+                            )
+                        }
+                    }
+                    IconButton(
+                        enabled = selectedListIds.isNotEmpty(),
+                        onClick = {
+                            when (activeTab) {
+                                1 -> filteredBookmarks.filter { it.id in selectedListIds }.forEach(onDeleteBookmark)
+                                2 -> filteredHighlights.filter { it.id in selectedListIds }.forEach(onDeleteHighlight)
+                                3 -> filteredNotes.filter { it.id in selectedListIds }.forEach(onDeleteHighlight)
+                            }
+                            clearAllSelectionModes()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete selected",
+                            tint = if (selectedListIds.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.32f)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            selectedListIds = if (allListSelected) emptySet() else currentIds.toSet()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (allListSelected) Icons.Filled.RemoveDone else Icons.Filled.SelectAll,
+                            contentDescription = if (allListSelected) "Select None" else "Select All",
+                            tint = if (allListSelected) accent else Color.White
+                        )
+                    }
+                }
+
                 // Bookmarks / Highlights / Notes Export & Copy menu
-                val hasExportableList = (activeTab == 1 && filteredBookmarks.isNotEmpty()) ||
-                    (activeTab == 2 && filteredHighlights.isNotEmpty()) ||
-                    (activeTab == 3 && filteredNotes.isNotEmpty())
+                val hasExportableList = !isAnySelectionMode && (
+                    (activeTab == 1 && filteredBookmarks.isNotEmpty()) ||
+                        (activeTab == 2 && filteredHighlights.isNotEmpty()) ||
+                        (activeTab == 3 && filteredNotes.isNotEmpty())
+                    )
                 if (hasExportableList) {
                     Box {
                         IconButton(onClick = { showExportMenu = true }) {
@@ -381,30 +450,32 @@ fun ReaderNavigationScreen(
                             onDismissRequest = { showExportMenu = false },
                             containerColor = Color(0xFF1A1A1A)
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Copy All as TXT", color = Color.White) },
-                                onClick = {
-                                    showExportMenu = false
-                                    val txt = when (activeTab) {
-                                        1 -> ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, filteredBookmarks)
-                                        3 -> ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
-                                        else -> ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                            if (activeTab != 1) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy All as TXT", color = Color.White) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val txt = if (activeTab == 3) {
+                                            ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredNotes)
+                                        } else {
+                                            ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, filteredHighlights)
+                                        }
+                                        copyToClipboard(bookTitle, txt)
                                     }
-                                    copyToClipboard(bookTitle, txt)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Copy All as HTML", color = Color.White) },
-                                onClick = {
-                                    showExportMenu = false
-                                    val html = when (activeTab) {
-                                        1 -> ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, filteredBookmarks)
-                                        3 -> ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
-                                        else -> ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Copy All as HTML", color = Color.White) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val html = if (activeTab == 3) {
+                                            ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredNotes)
+                                        } else {
+                                            ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, filteredHighlights)
+                                        }
+                                        copyToClipboard(bookTitle, html)
                                     }
-                                    copyToClipboard(bookTitle, html)
-                                }
-                            )
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Export TXT File", color = Color.White) },
                                 onClick = {
@@ -433,67 +504,60 @@ fun ReaderNavigationScreen(
                     }
                 }
 
-                // Art tab top actions: Select -> Select All / Select None + Save (N)
+                // Art tab top actions: fixed-position Save icon + Select All / Select None icon
+                // (never shifts Select All/None around when toggling selection!)
                 if (activeTab == 4 && illustrations.isNotEmpty()) {
                     if (!isArtSelectionMode) {
-                        Text(
-                            text = "Select",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { isArtSelectionMode = true }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                        IconButton(onClick = { isArtSelectionMode = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.SelectAll,
+                                contentDescription = "Select illustrations",
+                                tint = Color.White
+                            )
+                        }
                     } else {
                         val allSelected = selectedArtIndices.size == illustrations.size
-                        Text(
-                            text = if (allSelected) "Select None" else "Select All",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    selectedArtIndices = if (allSelected) emptySet() else illustrations.indices.toSet()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
-                        if (selectedArtIndices.isNotEmpty() && !isSavingArt) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .clickable {
-                                        isSavingArt = true
-                                        val toSave = selectedArtIndices.sorted().mapNotNull { illustrations.getOrNull(it) }
-                                        scope.launch {
-                                            if (onEnsureIllustrationFile != null) {
-                                                toSave.forEach { onEnsureIllustrationFile(it) }
-                                            }
-                                            val saved = ReaderImageExporter.saveAllIllustrations(
-                                                context = context,
-                                                bookTitle = bookTitle,
-                                                illustrations = toSave
-                                            ).getOrDefault(0)
-                                            isSavingArt = false
-                                            isArtSelectionMode = false
-                                            selectedArtIndices = emptySet()
-                                            Toast.makeText(
-                                                context,
-                                                "Saved $saved of ${toSave.size} illustrations",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
+                        IconButton(
+                            enabled = selectedArtIndices.isNotEmpty() && !isSavingArt,
+                            onClick = {
+                                isSavingArt = true
+                                val toSave = selectedArtIndices.sorted().mapNotNull { illustrations.getOrNull(it) }
+                                scope.launch {
+                                    if (onEnsureIllustrationFile != null) {
+                                        toSave.forEach { onEnsureIllustrationFile(it) }
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = "Save", tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Save (${selectedArtIndices.size})", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    val saved = ReaderImageExporter.saveAllIllustrations(
+                                        context = context,
+                                        bookTitle = bookTitle,
+                                        illustrations = toSave
+                                    ).getOrDefault(0)
+                                    isSavingArt = false
+                                    clearAllSelectionModes()
+                                    Toast.makeText(
+                                        context,
+                                        "Saved $saved of ${toSave.size} illustrations",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = "Save selected illustrations",
+                                tint = if (selectedArtIndices.isNotEmpty() && !isSavingArt) Color.White else Color.White.copy(alpha = 0.32f)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedArtIndices = if (allSelected) emptySet() else illustrations.indices.toSet()
+                                artAnchorDisplayIdx = null
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (allSelected) Icons.Filled.RemoveDone else Icons.Filled.SelectAll,
+                                contentDescription = if (allSelected) "Select None" else "Select All",
+                                tint = if (allSelected) accent else Color.White
+                            )
                         }
                     }
                 }
@@ -719,21 +783,61 @@ fun ReaderNavigationScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
                             ) {
-                                items(filteredBookmarks, key = { it.id }) { bm ->
+                                lazyListItemsIndexed(filteredBookmarks, key = { _, bm -> bm.id }) { rowIdx, bm ->
+                                    val isSel = isListSelectionMode && bm.id in selectedListIds
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable {
-                                                if (onJumpToBookmarkWithContext != null) {
-                                                    onJumpToBookmarkWithContext(bm, filteredBookmarks)
-                                                } else {
-                                                    onJumpToBookmark(bm)
+                                            .background(if (isSel) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isListSelectionMode) {
+                                                        selectedListIds = if (isSel) selectedListIds - bm.id else selectedListIds + bm.id
+                                                        listAnchorIdx = rowIdx
+                                                        if (selectedListIds.isEmpty()) clearAllSelectionModes()
+                                                    } else {
+                                                        if (onJumpToBookmarkWithContext != null) {
+                                                            onJumpToBookmarkWithContext(bm, filteredBookmarks)
+                                                        } else {
+                                                            onJumpToBookmark(bm)
+                                                        }
+                                                        onDismiss()
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!isListSelectionMode) {
+                                                        isListSelectionMode = true
+                                                        selectedListIds = setOf(bm.id)
+                                                        listAnchorIdx = rowIdx
+                                                    } else {
+                                                        val anchor = listAnchorIdx ?: rowIdx
+                                                        val lo = minOf(anchor, rowIdx).coerceIn(0, filteredBookmarks.lastIndex)
+                                                        val hi = maxOf(anchor, rowIdx).coerceIn(0, filteredBookmarks.lastIndex)
+                                                        val rangeIds = (lo..hi).map { filteredBookmarks[it].id }
+                                                        selectedListIds = selectedListIds + rangeIds
+                                                        listAnchorIdx = rowIdx
+                                                    }
                                                 }
-                                                onDismiss()
-                                            }
+                                            )
                                             .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        if (isListSelectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(end = 12.dp)
+                                                    .size(22.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(if (isSel) accent else Color.Transparent)
+                                                    .border(1.5.dp, if (isSel) accent else Color.White.copy(alpha = 0.55f), RoundedCornerShape(4.dp)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSel) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                                                }
+                                            }
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = bm.chapterTitle.ifBlank { "Chapter ${bm.chapterIndex + 1}" },
@@ -753,25 +857,10 @@ fun ReaderNavigationScreen(
                                                 )
                                             }
                                         }
-                                        HoldableCopyIconButton(
-                                            onQuickCopy = {
-                                                copyToClipboard("Bookmark", bm.snippet.ifBlank { bm.chapterTitle })
-                                            },
-                                            onCopyTxt = {
-                                                copyToClipboard("Bookmark", ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, listOf(bm)))
-                                            },
-                                            onCopyHtml = {
-                                                copyToClipboard("Bookmark", ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, listOf(bm)))
-                                            },
-                                            onExportTxt = {
-                                                launchExportTxt("${safeBase}_bookmark.txt", ReaderAnnotationsExporter.formatBookmarksAsTxt(bookTitle, listOf(bm)))
-                                            },
-                                            onExportHtml = {
-                                                launchExportHtml("${safeBase}_bookmark.html", ReaderAnnotationsExporter.formatBookmarksAsHtml(bookTitle, listOf(bm)))
+                                        if (!isListSelectionMode) {
+                                            IconButton(onClick = { onDeleteBookmark(bm) }) {
+                                                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
                                             }
-                                        )
-                                        IconButton(onClick = { onDeleteBookmark(bm) }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
                                         }
                                     }
                                     HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
@@ -806,18 +895,42 @@ fun ReaderNavigationScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
                             ) {
-                                items(filteredHighlights, key = { it.id }) { hl ->
+                                lazyListItemsIndexed(filteredHighlights, key = { _, hl -> hl.id }) { rowIdx, hl ->
+                                    val isSel = isListSelectionMode && hl.id in selectedListIds
                                     HighlightOrNoteRow(
                                         hl = hl,
                                         bookTitle = bookTitle,
                                         safeBase = safeBase,
+                                        isSelectionMode = isListSelectionMode,
+                                        isSelected = isSel,
+                                        accentColor = accent,
                                         onJump = {
-                                            if (onJumpToHighlightWithContext != null) {
-                                                onJumpToHighlightWithContext(hl, filteredHighlights, false)
+                                            if (isListSelectionMode) {
+                                                selectedListIds = if (isSel) selectedListIds - hl.id else selectedListIds + hl.id
+                                                listAnchorIdx = rowIdx
+                                                if (selectedListIds.isEmpty()) clearAllSelectionModes()
                                             } else {
-                                                onJumpToHighlight(hl)
+                                                if (onJumpToHighlightWithContext != null) {
+                                                    onJumpToHighlightWithContext(hl, filteredHighlights, false)
+                                                } else {
+                                                    onJumpToHighlight(hl)
+                                                }
+                                                onDismiss()
                                             }
-                                            onDismiss()
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!isListSelectionMode) {
+                                                isListSelectionMode = true
+                                                selectedListIds = setOf(hl.id)
+                                                listAnchorIdx = rowIdx
+                                            } else {
+                                                val anchor = listAnchorIdx ?: rowIdx
+                                                val lo = minOf(anchor, rowIdx).coerceIn(0, filteredHighlights.lastIndex)
+                                                val hi = maxOf(anchor, rowIdx).coerceIn(0, filteredHighlights.lastIndex)
+                                                selectedListIds = selectedListIds + (lo..hi).map { filteredHighlights[it].id }
+                                                listAnchorIdx = rowIdx
+                                            }
                                         },
                                         onOpenImage = onOpenNoteImageFullScreen,
                                         onCopy = ::copyToClipboard,
@@ -857,19 +970,43 @@ fun ReaderNavigationScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp, end = 12.dp)
                             ) {
-                                items(filteredNotes, key = { "note_${it.id}" }) { hl ->
+                                lazyListItemsIndexed(filteredNotes, key = { _, hl -> "note_${hl.id}" }) { rowIdx, hl ->
+                                    val isSel = isListSelectionMode && hl.id in selectedListIds
                                     HighlightOrNoteRow(
                                         hl = hl,
                                         bookTitle = bookTitle,
                                         safeBase = safeBase,
                                         emphasizeNoteFirst = true,
+                                        isSelectionMode = isListSelectionMode,
+                                        isSelected = isSel,
+                                        accentColor = accent,
                                         onJump = {
-                                            if (onJumpToHighlightWithContext != null) {
-                                                onJumpToHighlightWithContext(hl, filteredNotes, true)
+                                            if (isListSelectionMode) {
+                                                selectedListIds = if (isSel) selectedListIds - hl.id else selectedListIds + hl.id
+                                                listAnchorIdx = rowIdx
+                                                if (selectedListIds.isEmpty()) clearAllSelectionModes()
                                             } else {
-                                                onJumpToHighlight(hl)
+                                                if (onJumpToHighlightWithContext != null) {
+                                                    onJumpToHighlightWithContext(hl, filteredNotes, true)
+                                                } else {
+                                                    onJumpToHighlight(hl)
+                                                }
+                                                onDismiss()
                                             }
-                                            onDismiss()
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!isListSelectionMode) {
+                                                isListSelectionMode = true
+                                                selectedListIds = setOf(hl.id)
+                                                listAnchorIdx = rowIdx
+                                            } else {
+                                                val anchor = listAnchorIdx ?: rowIdx
+                                                val lo = minOf(anchor, rowIdx).coerceIn(0, filteredNotes.lastIndex)
+                                                val hi = maxOf(anchor, rowIdx).coerceIn(0, filteredNotes.lastIndex)
+                                                selectedListIds = selectedListIds + (lo..hi).map { filteredNotes[it].id }
+                                                listAnchorIdx = rowIdx
+                                            }
                                         },
                                         onOpenImage = onOpenNoteImageFullScreen,
                                         onCopy = ::copyToClipboard,
@@ -907,7 +1044,7 @@ fun ReaderNavigationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(displayIllus, key = { _, pair -> "${pair.first}_${pair.second.filePath}" }) { _, (origIdx, illus) ->
+                                itemsIndexed(displayIllus, key = { _, pair -> "${pair.first}_${pair.second.filePath}" }) { displayIdx, (origIdx, illus) ->
                                     val isSelected = origIdx in selectedArtIndices
 
                                     val loadState by produceState<Pair<Boolean, String?>>(
@@ -940,6 +1077,7 @@ fun ReaderNavigationScreen(
                                                 onClick = {
                                                     if (isArtSelectionMode) {
                                                         selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
+                                                        artAnchorDisplayIdx = displayIdx
                                                     } else if (onJumpToIllustration != null) {
                                                         onJumpToIllustration(illus)
                                                     } else {
@@ -949,7 +1087,17 @@ fun ReaderNavigationScreen(
                                                 onLongClick = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     if (isArtSelectionMode) {
-                                                        selectedArtIndices = if (isSelected) selectedArtIndices - origIdx else selectedArtIndices + origIdx
+                                                        val anchor = artAnchorDisplayIdx
+                                                        if (anchor == null) {
+                                                            selectedArtIndices = selectedArtIndices + origIdx
+                                                            artAnchorDisplayIdx = displayIdx
+                                                        } else {
+                                                            val lo = minOf(anchor, displayIdx).coerceIn(0, displayIllus.lastIndex)
+                                                            val hi = maxOf(anchor, displayIdx).coerceIn(0, displayIllus.lastIndex)
+                                                            val rangeOrig = (lo..hi).map { displayIllus[it].first }
+                                                            selectedArtIndices = selectedArtIndices + rangeOrig
+                                                            artAnchorDisplayIdx = displayIdx
+                                                        }
                                                     } else {
                                                         onOpenIllustration(origIdx)
                                                     }
@@ -1005,13 +1153,18 @@ fun ReaderNavigationScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HighlightOrNoteRow(
     hl: ReaderHighlightEntity,
     bookTitle: String,
     safeBase: String,
     emphasizeNoteFirst: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    accentColor: Color = com.omnitrack.app.ui.theme.AccentGold,
     onJump: () -> Unit,
+    onLongPress: () -> Unit = {},
     onOpenImage: ((String) -> Unit)? = null,
     onCopy: (String, String) -> Unit,
     onExportTxt: (String, String) -> Unit,
@@ -1022,7 +1175,11 @@ private fun HighlightOrNoteRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clickable { onJump() }
+            .background(if (isSelected) accentColor.copy(alpha = 0.16f) else Color.Transparent)
+            .combinedClickable(
+                onClick = { onJump() },
+                onLongClick = { onLongPress() }
+            )
             .padding(end = 6.dp),
         verticalAlignment = Alignment.Top
     ) {
@@ -1032,6 +1189,21 @@ private fun HighlightOrNoteRow(
                 .fillMaxHeight()
                 .background(Color(hl.colorArgb))
         )
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 12.dp, top = 14.dp)
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isSelected) accentColor else Color.Transparent)
+                    .border(1.5.dp, if (isSelected) accentColor else Color.White.copy(alpha = 0.55f), RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f).padding(vertical = 12.dp)) {
             Row(
@@ -1186,31 +1358,33 @@ private fun HighlightOrNoteRow(
                 }
             }
         }
-        Box(modifier = Modifier.padding(top = 6.dp)) {
-            HoldableCopyIconButton(
-                onQuickCopy = {
-                    val copyText = buildString {
-                        append(hl.selectedText)
-                        if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
+        if (!isSelectionMode) {
+            Box(modifier = Modifier.padding(top = 6.dp)) {
+                HoldableCopyIconButton(
+                    onQuickCopy = {
+                        val copyText = buildString {
+                            append(hl.selectedText)
+                            if (!hl.noteText.isNullOrBlank()) append("\n\nNote: ${hl.noteText}")
+                        }
+                        onCopy("Highlight", copyText)
+                    },
+                    onCopyTxt = {
+                        onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+                    },
+                    onCopyHtml = {
+                        onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
+                    },
+                    onExportTxt = {
+                        onExportTxt("${safeBase}_highlight.txt", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
+                    },
+                    onExportHtml = {
+                        onExportHtml("${safeBase}_highlight.html", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
                     }
-                    onCopy("Highlight", copyText)
-                },
-                onCopyTxt = {
-                    onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
-                },
-                onCopyHtml = {
-                    onCopy("Highlight", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
-                },
-                onExportTxt = {
-                    onExportTxt("${safeBase}_highlight.txt", ReaderAnnotationsExporter.formatHighlightsAsTxt(bookTitle, listOf(hl)))
-                },
-                onExportHtml = {
-                    onExportHtml("${safeBase}_highlight.html", ReaderAnnotationsExporter.formatHighlightsAsHtml(bookTitle, listOf(hl)))
-                }
-            )
-        }
-        IconButton(onClick = onDelete, modifier = Modifier.padding(top = 6.dp)) {
-            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
+                )
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.padding(top = 6.dp)) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(19.dp))
+            }
         }
     }
 }

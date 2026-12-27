@@ -206,8 +206,17 @@ fun ReaderCanvasHost(
     var trailingChapters by remember { mutableStateOf<List<ParsedChapterContent>>(emptyList()) }
     val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
+    val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
+    var prevObservedChapterIdx by remember { mutableStateOf(activeChapter.chapterIndex) }
+    var suppressContinuousPromoUntilMs by remember { mutableStateOf(0L) }
 
     LaunchedEffect(activeSession, activeChapter.chapterIndex, continuousEnabled) {
+        if (activeChapter.chapterIndex < prevObservedChapterIdx) {
+            // Navigating backward (e.g. Ch 1 -> Cover): suppress forward promotion briefly so
+            // short front-matter pages never bounce right back to the chapter you left.
+            suppressContinuousPromoUntilMs = System.currentTimeMillis() + 850L
+        }
+        prevObservedChapterIdx = activeChapter.chapterIndex
         if (!continuousEnabled) {
             trailingChapters = emptyList()
             return@LaunchedEffect
@@ -231,6 +240,7 @@ fun ReaderCanvasHost(
             .distinctUntilChanged()
             .collect { (firstIdx, firstOff, scrolling) ->
                 if (latestSelection != null) return@collect
+                if (System.currentTimeMillis() < suppressContinuousPromoUntilMs) return@collect
                 val promo = ReaderContinuousScrollPlanner.resolvePromotion(
                     firstVisibleItemIndex = firstIdx,
                     firstVisibleItemScrollOffset = firstOff,
@@ -299,10 +309,14 @@ fun ReaderCanvasHost(
                     val grabbedTip = (if (hitStart) startTipLocal else endTipLocal) ?: return@awaitEachGesture
                     down.consume()
                     val grabDelta = ReaderSelectionHandleMath.computeGrabDelta(grabbedTip, down.position)
+                    // Notify synchronously BEFORE any edge auto-scroll frame runs so
+                    // ReaderSideEffectsHost never clears the active selection mid-drag.
+                    latestOnDraggingHandleChange(true)
                     handleDragState.activeHandle = hitStart
                     handleDragState.fixedAnchorBlock = if (hitStart) curSel.endBlockIndex else curSel.blockIndex
                     handleDragState.fixedAnchorOffset = if (hitStart) curSel.endBlockOffset else curSel.startOffset
                     handleDragState.grabDelta = grabDelta
+                    handleDragState.lastFingerRootPos = parentRoot + down.position
                     handleDragState.lastTargetRootPos = parentRoot + ReaderSelectionHandleMath.computeTargetTip(down.position, grabDelta)
                     handleDragState.lastHapticKey = null
                     val startMag = selectionRegistry.resolveMagnifierSourceInRoot(
@@ -321,6 +335,7 @@ fun ReaderCanvasHost(
                             val curParentRoot = latestCanvasRootPos
                             val targetTipLocal = ReaderSelectionHandleMath.computeTargetTip(change.position, grabDelta)
                             val targetRoot = curParentRoot + targetTipLocal
+                            handleDragState.lastFingerRootPos = curParentRoot + change.position
                             handleDragState.lastTargetRootPos = targetRoot
                             val hit = selectionRegistry.resolveCharAtRootPos(
                                 rootPos = targetRoot,
@@ -350,6 +365,7 @@ fun ReaderCanvasHost(
                         }
                     } finally {
                         handleDragState.reset()
+                        latestOnDraggingHandleChange(false)
                     }
                 }
             }

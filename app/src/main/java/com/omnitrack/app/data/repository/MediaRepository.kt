@@ -98,6 +98,77 @@ class MediaRepository(
         }
     }
 
+    private fun tombstoneBookStem(epubUri: String): String {
+        val decoded = runCatching { android.net.Uri.decode(epubUri) }.getOrDefault(epubUri)
+        val rawTail = decoded.removePrefix("pending://")
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+            .substringBeforeLast('.')
+        return rawTail.lowercase().replace(Regex("[^a-z0-9]+"), "")
+    }
+
+    private fun bookmarkTombstoneKeys(bm: ReaderBookmarkEntity): List<String> {
+        val stem = tombstoneBookStem(bm.epubUri)
+        val sn = bm.snippet.trim().lowercase().take(80)
+        if (stem.isBlank() || sn.isBlank()) return emptyList()
+        return buildList {
+            add("bm|$stem|${bm.chapterIndex}|$sn")
+            if (bm.createdAtMs > 0L) add("bmt|$stem|${bm.createdAtMs}|$sn")
+        }
+    }
+
+    private fun highlightTombstoneKeys(hl: ReaderHighlightEntity): List<String> {
+        val stem = tombstoneBookStem(hl.epubUri)
+        val sel = hl.selectedText.trim().lowercase().take(80)
+        if (stem.isBlank() || sel.isBlank()) return emptyList()
+        return buildList {
+            add("hl|$stem|${hl.chapterIndex}|$sel")
+            if (hl.createdAtMs > 0L) add("hlt|$stem|${hl.createdAtMs}|$sel")
+        }
+    }
+
+    suspend fun relinkSingleEpubUri(
+        oldUri: String,
+        newUri: String,
+        mediaId: Long,
+        newFileName: String? = null
+    ) {
+        if (newUri.isBlank()) return
+        if (oldUri.isNotBlank() && oldUri != newUri) {
+            runCatching { claimBookmarksDeduped(oldUri, newUri) }
+            runCatching { claimHighlightsDeduped(oldUri, newUri) }
+            runCatching { claimSessionsDeduped(oldUri, newUri) }
+            val oldRow = localEpubDao?.getByUri(oldUri)
+            val existingNew = localEpubDao?.getByUri(newUri)
+            if (oldRow != null) {
+                val migrated = (existingNew ?: oldRow).copy(
+                    uri = newUri,
+                    mediaId = existingNew?.mediaId ?: oldRow.mediaId ?: mediaId.takeIf { it > 0L },
+                    fileName = newFileName?.takeIf { it.isNotBlank() } ?: existingNew?.fileName ?: oldRow.fileName,
+                    readerChapterIndex = maxOf(existingNew?.readerChapterIndex ?: 0, oldRow.readerChapterIndex),
+                    readerBlockIndex = if ((existingNew?.readerProgressPercent ?: 0f) >= oldRow.readerProgressPercent && existingNew != null) existingNew.readerBlockIndex else oldRow.readerBlockIndex,
+                    readerScrollOffsetPx = if ((existingNew?.readerProgressPercent ?: 0f) >= oldRow.readerProgressPercent && existingNew != null) existingNew.readerScrollOffsetPx else oldRow.readerScrollOffsetPx,
+                    readerProgressPercent = maxOf(existingNew?.readerProgressPercent ?: 0f, oldRow.readerProgressPercent),
+                    readerLastOpenedMs = maxOf(existingNew?.readerLastOpenedMs ?: 0L, oldRow.readerLastOpenedMs),
+                    readerLocatorJson = existingNew?.readerLocatorJson ?: oldRow.readerLocatorJson,
+                    progressMode = existingNew?.progressMode ?: oldRow.progressMode,
+                    chapterOffset = existingNew?.chapterOffset ?: oldRow.chapterOffset,
+                    manualProgressLocked = existingNew?.manualProgressLocked ?: oldRow.manualProgressLocked,
+                    readerEngineOverride = existingNew?.readerEngineOverride ?: oldRow.readerEngineOverride
+                )
+                localEpubDao?.upsert(migrated)
+                localEpubDao?.deleteByUri(oldUri)
+            }
+        }
+        if (mediaId > 0L) {
+            val existingMedia = mediaDao.getMediaByIdOnce(mediaId)
+            if (existingMedia != null && existingMedia.localEpubUri != newUri) {
+                mediaDao.updateMedia(existingMedia.copy(localEpubUri = newUri))
+            }
+            readerBookmarkDao?.assignMediaIdIfMissing(newUri, mediaId)
+        }
+    }
+
     suspend fun bulkInsertImportedReaderData(
         bookmarks: List<ReaderBookmarkEntity>,
         highlights: List<ReaderHighlightEntity>,
@@ -105,6 +176,7 @@ class MediaRepository(
         pendingPositions: List<ReaderPendingPositionEntity>,
         replaceRules: List<ReaderReplaceRuleEntity>
     ) {
+        val tombstones = com.omnitrack.app.data.preferences.PreferenceManager.cachedDeletedReaderAnnotationKeys
         if (bookmarks.isNotEmpty()) {
             val existingBms = readerBookmarkDao?.getAllOnce().orEmpty()
             val existingBmKeys = HashSet<String>(existingBms.size * 2)
@@ -115,6 +187,9 @@ class MediaRepository(
                 if (it.createdAtMs > 0L) existingBmTsKeys.add("${it.epubUri}|${it.createdAtMs}|$sn")
             }
             val uniqueBookmarks = bookmarks.filter { bm ->
+                if (tombstones.isNotEmpty() && bookmarkTombstoneKeys(bm).any { it in tombstones }) {
+                    return@filter false
+                }
                 val sn = bm.snippet.trim().lowercase()
                 val exactKey = "${bm.epubUri}|${bm.chapterIndex}|$sn"
                 val tsKey = if (bm.createdAtMs > 0L) "${bm.epubUri}|${bm.createdAtMs}|$sn" else null
@@ -155,6 +230,9 @@ class MediaRepository(
                 }
             }
             val uniqueHighlights = highlights.filter { hl ->
+                if (tombstones.isNotEmpty() && highlightTombstoneKeys(hl).any { it in tombstones }) {
+                    return@filter false
+                }
                 val sel = hl.selectedText.trim().lowercase()
                 val exactKey = "${hl.epubUri}|${hl.chapterIndex}|$sel"
                 val tsKey = if (hl.createdAtMs > 0L) "${hl.epubUri}|${hl.createdAtMs}|$sel" else null
@@ -1038,14 +1116,26 @@ class MediaRepository(
     suspend fun getAllReaderHighlightsOnce(): List<ReaderHighlightEntity> =
         readerHighlightDao?.getAllOnce().orEmpty()
 
-    suspend fun upsertReaderHighlight(highlight: ReaderHighlightEntity): Long =
-        readerHighlightDao?.upsert(highlight) ?: 0L
+    suspend fun upsertReaderHighlight(highlight: ReaderHighlightEntity): Long {
+        val keys = highlightTombstoneKeys(highlight)
+        if (keys.isNotEmpty() && com.omnitrack.app.data.preferences.PreferenceManager.cachedDeletedReaderAnnotationKeys.any { it in keys }) {
+            runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.removeDeletedReaderAnnotationKeys(keys) }
+        }
+        return readerHighlightDao?.upsert(highlight) ?: 0L
+    }
 
     suspend fun updateReaderHighlightStyleAndNote(id: Long, style: String, colorArgb: Int, noteText: String?) {
         readerHighlightDao?.updateStyleAndNote(id, style, colorArgb, noteText)
     }
 
     suspend fun deleteReaderHighlight(id: Long) {
+        val existing = runCatching { readerHighlightDao?.getByIdOnce(id) }.getOrNull()
+        if (existing != null) {
+            val keys = highlightTombstoneKeys(existing)
+            if (keys.isNotEmpty()) {
+                runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.addDeletedReaderAnnotationKeys(keys) }
+            }
+        }
         readerHighlightDao?.deleteById(id)
     }
 
@@ -1433,10 +1523,22 @@ class MediaRepository(
     suspend fun getReaderBookmarksOnce(epubUri: String): List<ReaderBookmarkEntity> =
         readerBookmarkDao?.getForEpubOnce(epubUri).orEmpty()
 
-    suspend fun insertReaderBookmark(bookmark: ReaderBookmarkEntity): Long =
-        readerBookmarkDao?.insert(bookmark) ?: -1L
+    suspend fun insertReaderBookmark(bookmark: ReaderBookmarkEntity): Long {
+        val keys = bookmarkTombstoneKeys(bookmark)
+        if (keys.isNotEmpty() && com.omnitrack.app.data.preferences.PreferenceManager.cachedDeletedReaderAnnotationKeys.any { it in keys }) {
+            runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.removeDeletedReaderAnnotationKeys(keys) }
+        }
+        return readerBookmarkDao?.insert(bookmark) ?: -1L
+    }
 
     suspend fun deleteReaderBookmarkById(id: Long) {
+        val existing = runCatching { readerBookmarkDao?.getByIdOnce(id) }.getOrNull()
+        if (existing != null) {
+            val keys = bookmarkTombstoneKeys(existing)
+            if (keys.isNotEmpty()) {
+                runCatching { com.omnitrack.app.OmniTrackApplication.instance.preferenceManager.addDeletedReaderAnnotationKeys(keys) }
+            }
+        }
         readerBookmarkDao?.deleteById(id)
     }
     fun getFanficChapters(mediaId: Long): Flow<List<FanficChapterEntity>> =
@@ -2041,6 +2143,9 @@ class MediaRepository(
     suspend fun createLibraryGroup(name: String, parentGroupId: Long? = null): Long? {
         val clean = name.trim()
         if (clean.isBlank()) return null
+        val existingSibling = libraryGroupDao?.getAllGroupsOnce()
+            ?.firstOrNull { it.parentGroupId == parentGroupId && it.name.trim().equals(clean, ignoreCase = true) }
+        if (existingSibling != null) return existingSibling.id
         val now = System.currentTimeMillis()
         return libraryGroupDao?.insertGroup(
             LibraryGroupEntity(
@@ -2054,7 +2159,16 @@ class MediaRepository(
 
     suspend fun renameLibraryGroup(groupId: Long, newName: String) {
         val clean = newName.trim()
-        if (clean.isNotBlank()) libraryGroupDao?.renameGroup(groupId, clean)
+        if (clean.isBlank()) return
+        val current = libraryGroupDao?.getGroupByIdOnce(groupId)
+        val duplicateSibling = libraryGroupDao?.getAllGroupsOnce()?.any {
+            it.id != groupId &&
+                it.parentGroupId == current?.parentGroupId &&
+                it.name.trim().equals(clean, ignoreCase = true)
+        } == true
+        if (!duplicateSibling) {
+            libraryGroupDao?.renameGroup(groupId, clean)
+        }
     }
 
     suspend fun deleteLibraryGroups(

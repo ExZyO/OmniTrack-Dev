@@ -221,6 +221,53 @@ class TrackerSyncEngine(
         if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank() && !PreferenceManager.isTrackerUnbound(item.id, "HARDCOVER")) enqueueCoalesced("HARDCOVER")
     }
 
+    /**
+     * Enqueues a coalesced full sync (status, rating, progress, notes, dates) for specific failed
+     * trackers (or all signed-in bound trackers) so offline/transient errors retry automatically
+     * once connectivity returns.
+     */
+    suspend fun enqueueFullSync(
+        item: MediaItemEntity,
+        specificTrackerKeys: Collection<String>? = null
+    ) = withContext(Dispatchers.IO) {
+        if (item.id <= 0L) return@withContext
+        val tokens = tokenManager.tokens.firstOrNull() ?: return@withContext
+        val filter = specificTrackerKeys?.map { it.trim().uppercase() }?.toSet()
+
+        suspend fun enqueueCoalesced(trackerType: String) {
+            if (filter != null && trackerType !in filter) return
+            if (PreferenceManager.isTrackerUnbound(item.id, trackerType)) return
+            syncQueueDao.deletePendingFor(item.id, trackerType)
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    mediaId = item.id,
+                    trackerType = trackerType,
+                    action = "FULL_SYNC",
+                    progressValue = item.currentProgress
+                )
+            )
+        }
+
+        if (item.anilistId != null && !tokens.anilistToken.isNullOrBlank()) enqueueCoalesced("ANILIST")
+        if (item.malId != null && !tokens.malToken.isNullOrBlank()) enqueueCoalesced("MAL")
+        if (!tokens.traktToken.isNullOrBlank() && (item.traktId != null || (item.tmdbId != null && (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW)))) {
+            enqueueCoalesced("TRAKT")
+        }
+        if (!tokens.simklToken.isNullOrBlank() && (item.simklId != null || item.tmdbId != null || item.malId != null)) {
+            enqueueCoalesced("SIMKL")
+        }
+        if (isMdblistSyncReady(tokens) &&
+            (item.mediaType == MediaType.MOVIE || item.mediaType == MediaType.SHOW || item.mediaType == MediaType.ANIME) &&
+            (!item.imdbId.isNullOrBlank() || item.tmdbId != null)
+        ) {
+            enqueueCoalesced("MDBLIST")
+        }
+        if (item.bangumiId != null && !tokens.bangumiToken.isNullOrBlank()) enqueueCoalesced("BANGUMI")
+        if (!item.vndbId.isNullOrBlank() && !tokens.vndbToken.isNullOrBlank()) enqueueCoalesced("VNDB")
+        if (item.tmdbId != null && !tokens.tmdbToken.isNullOrBlank() && !tokens.tmdbSessionId.isNullOrBlank()) enqueueCoalesced("TMDB")
+        if (!item.hardcoverId.isNullOrBlank() && !tokens.hardcoverToken.isNullOrBlank()) enqueueCoalesced("HARDCOVER")
+    }
+
     suspend fun pushSingleEpisodeWatched(
         item: MediaItemEntity,
         seasonNumber: Int,

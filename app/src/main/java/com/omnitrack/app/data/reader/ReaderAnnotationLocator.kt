@@ -399,16 +399,51 @@ object ReaderAnnotationLocator {
                 if (mapped.second > mapped.first) return mapped.first until mapped.second
             }
             val smartNeedle = normalizeForProbeMatch(cleanNeedle).lowercase()
-            if (smartNeedle.length >= 3) {
-                val smartText = normalizeForProbeMatch(rawText).lowercase()
-                val smartIdx = smartText.indexOf(smartNeedle)
-                if (smartIdx >= 0) {
-                    val mapped = mapNormalizedRangeToRaw(rawText, smartIdx, smartIdx + smartNeedle.length)
-                    if (mapped.second > mapped.first) return mapped.first until mapped.second
-                }
+            if (smartNeedle.length >= 2) {
+                val smartMapped = findSmartNormalizedRangeInRaw(rawText, smartNeedle)
+                if (smartMapped != null) return smartMapped
             }
         }
         return null
+    }
+
+    /**
+     * Maps every kept character of `normalizeForProbeMatch(rawText)` back to its exact index
+     * in `rawText` so curly quotes, zero-width spaces, or NBSPs earlier in the paragraph
+     * never shift highlight offsets 2-3 characters early onto the previous word.
+     */
+    private fun findSmartNormalizedRangeInRaw(rawText: String, smartNeedleLower: String): IntRange? {
+        if (rawText.isEmpty() || smartNeedleLower.isEmpty()) return null
+        val sb = StringBuilder(rawText.length)
+        val rawIdxMap = IntArray(rawText.length)
+        var lastSpace = false
+        for (i in rawText.indices) {
+            val c = rawText[i]
+            val mapped = when (c) {
+                '\u2019', '\u2018', '\u02BC', '\u201B', '\u2032' -> '\''
+                '\u201C', '\u201D', '\u201E', '\u201F', '\u2033' -> '"'
+                '\u00A0', '\u2009', '\u202F', '\u3000', '\uFEFF', '\uFFFC' -> ' '
+                else -> c
+            }
+            if (mapped.isWhitespace()) {
+                if (!lastSpace && sb.isNotEmpty()) {
+                    rawIdxMap[sb.length] = i
+                    sb.append(' ')
+                    lastSpace = true
+                }
+            } else {
+                rawIdxMap[sb.length] = i
+                sb.append(mapped.lowercaseChar())
+                lastSpace = false
+            }
+        }
+        val normStr = sb.toString().trimEnd()
+        val idx = normStr.indexOf(smartNeedleLower)
+        if (idx < 0) return null
+        val endNorm = (idx + smartNeedleLower.length - 1).coerceAtMost(normStr.length - 1)
+        val rawStart = rawIdxMap[idx].coerceIn(0, rawText.length - 1)
+        val rawEnd = (rawIdxMap[endNorm] + 1).coerceIn(rawStart + 1, rawText.length)
+        return rawStart until rawEnd
     }
 
     /**
@@ -437,9 +472,14 @@ object ReaderAnnotationLocator {
                         rawSlice.equals(needle, ignoreCase = true) ||
                         normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
                     )
+                val replacedNeedle = if (needle.isNotEmpty() && compiledReplaceRules.isNotEmpty()) {
+                    ReaderTextReplacer.apply(needle, compiledReplaceRules).trim()
+                } else ""
                 val resolvedRange = when {
                     rawMatches -> sRaw until eRaw
                     needle.isNotEmpty() -> findRangeInBlockText(blockText, needle, sRaw)
+                        ?: replacedNeedle.takeIf { it.isNotEmpty() && !it.equals(needle, ignoreCase = true) }
+                            ?.let { findRangeInBlockText(blockText, it, sRaw) }
                     blockIndex == startBlkHint && eRaw > sRaw -> sRaw until eRaw
                     else -> null
                 } ?: continue

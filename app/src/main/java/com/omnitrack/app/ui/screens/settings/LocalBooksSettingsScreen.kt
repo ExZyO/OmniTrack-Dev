@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,6 +95,40 @@ fun LocalBooksSettingsScreen(
     var localStatusText by remember { mutableStateOf<String?>(null) }
     val statusText = if (scanState.isScanning) scanState.statusText else (localStatusText ?: scanState.statusText)
     var moonShelfCount by remember { mutableStateOf(MoonReaderSyncParser.loadMoonShelfBooks(context).size) }
+    var pendingRelinkCount by remember { mutableStateOf(0) }
+    var unlinkedLibraryBooksCount by remember { mutableStateOf(0) }
+    var relinkingFolderId by remember { mutableStateOf<String?>(null) }
+    var permissionRefreshNonce by remember { mutableStateOf(0) }
+
+    val folderAccessMap = remember(settings.folders, permissionRefreshNonce, scanState.isScanning) {
+        settings.folders.associate { f ->
+            f.id to LocalEpubScanner.hasFolderReadPermission(context, f.treeUri)
+        }
+    }
+    val inaccessibleFolderCount = remember(folderAccessMap) {
+        folderAccessMap.values.count { !it }
+    }
+    val accessibleFolders = remember(settings.folders, folderAccessMap) {
+        settings.folders.filter { folderAccessMap[it.id] == true }
+    }
+
+    LaunchedEffect(settings.folders, scanState.isScanning, permissionRefreshNonce) {
+        val pending = com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(context).size
+        val unlinked = runCatching {
+            val allMedia = repository.getAllMediaOnce()
+            allMedia.count { item ->
+                val isBookType = item.mediaType == com.omnitrack.app.data.model.MediaType.BOOK ||
+                    item.mediaType == com.omnitrack.app.data.model.MediaType.NOVEL ||
+                    item.mediaType == com.omnitrack.app.data.model.MediaType.FANFICTION
+                val isLocalOrigin = item.isCustomEntry ||
+                    item.platform.equals("Local EPUB", ignoreCase = true) ||
+                    item.platform.equals("WEB_NOVEL", ignoreCase = true)
+                isBookType && isLocalOrigin && item.localEpubUri.isNullOrBlank()
+            }
+        }.getOrDefault(0)
+        pendingRelinkCount = pending
+        unlinkedLibraryBooksCount = maxOf(pending, unlinked)
+    }
 
     fun extractFolderLabel(uri: Uri): String {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
@@ -115,21 +150,27 @@ fun LocalBooksSettingsScreen(
     val addFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
+        val replacingId = relinkingFolderId
+        relinkingFolderId = null
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(uri, flags)
         }
+        permissionRefreshNonce++
+        val existingTarget = replacingId?.let { id -> settings.folders.firstOrNull { it.id == id } }
         val newFolder = LocalEpubFolderConfig(
-            id = UUID.randomUUID().toString(),
+            id = existingTarget?.id ?: UUID.randomUUID().toString(),
             treeUri = uri.toString(),
             displayName = extractFolderLabel(uri),
-            combineSeries = true
+            combineSeries = existingTarget?.combineSeries ?: true
         )
         scope.launch {
             var updatedSettings = settings
             prefManager.updateLocalBooksSettings { cur ->
-                val withoutDup = cur.folders.filterNot { it.treeUri == newFolder.treeUri }
+                val withoutDup = cur.folders.filterNot {
+                    it.id == newFolder.id || it.treeUri == newFolder.treeUri
+                }
                 updatedSettings = cur.copy(folders = withoutDup + newFolder)
                 updatedSettings
             }
@@ -273,6 +314,91 @@ fun LocalBooksSettingsScreen(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            }
+
+            if (unlinkedLibraryBooksCount > 0 || inaccessibleFolderCount > 0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF141417))
+                        .border(0.75.dp, AccentGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val headline = when {
+                        unlinkedLibraryBooksCount > 0 && inaccessibleFolderCount > 0 ->
+                            "$unlinkedLibraryBooksCount restored book${if (unlinkedLibraryBooksCount == 1) "" else "s"} need folder access to relink"
+                        unlinkedLibraryBooksCount > 0 ->
+                            "$unlinkedLibraryBooksCount unlinked book${if (unlinkedLibraryBooksCount == 1) "" else "s"} ready to auto-relink"
+                        else ->
+                            "$inaccessibleFolderCount saved folder${if (inaccessibleFolderCount == 1) "" else "s"} need access on this device"
+                    }
+                    Text(
+                        text = headline,
+                        color = TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Pick your Books folder to reconnect EPUBs with your saved progress, bookmarks, and notes. Books not on this device stay safely in your Library untouched.",
+                        color = TextSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (accessibleFolders.isNotEmpty() && pendingRelinkCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(AccentGold)
+                                    .clickable(enabled = !isScanning) {
+                                        localStatusText = null
+                                        LocalEpubScanner.startScanFoldersInBackground(
+                                            context = context,
+                                            folders = accessibleFolders,
+                                            settings = settings,
+                                            repository = repository,
+                                            prefManager = prefManager
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "Auto-Relink Now",
+                                    color = AmoledBlack,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (accessibleFolders.isNotEmpty() && pendingRelinkCount > 0) Color.White.copy(alpha = 0.08f)
+                                    else AccentGold
+                                )
+                                .clickable(enabled = !isScanning) {
+                                    relinkingFolderId = settings.folders.firstOrNull { folderAccessMap[it.id] == false }?.id
+                                    addFolderLauncher.launch(null)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Pick Books Folder",
+                                color = if (accessibleFolders.isNotEmpty() && pendingRelinkCount > 0) TextPrimary else AmoledBlack,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
             }
 
@@ -431,6 +557,7 @@ fun LocalBooksSettingsScreen(
             )
 
             settings.folders.forEach { folder ->
+                val hasFolderAccess = folderAccessMap[folder.id] ?: true
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -451,25 +578,41 @@ fun LocalBooksSettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = buildString {
-                                    append("${folder.epubCount} EPUBs")
-                                    if (folder.lastScannedMs > 0L) {
-                                        val fmt = SimpleDateFormat("MMM d, h:mm a", Locale.US)
-                                        append(" \u00B7 ${fmt.format(Date(folder.lastScannedMs))}")
+                                text = if (!hasFolderAccess) {
+                                    "Access needed (restored from another device or folder moved)"
+                                } else {
+                                    buildString {
+                                        append("${folder.epubCount} EPUBs")
+                                        if (folder.lastScannedMs > 0L) {
+                                            val fmt = SimpleDateFormat("MMM d, h:mm a", Locale.US)
+                                            append(" \u00B7 ${fmt.format(Date(folder.lastScannedMs))}")
+                                        }
                                     }
                                 },
-                                color = TextMuted,
+                                color = if (!hasFolderAccess) AccentGold else TextMuted,
                                 fontSize = 12.sp
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable(enabled = !isScanning) { scanSingleFolder(folder, settings) }
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (!hasFolderAccess) AccentGold else Color.White.copy(alpha = 0.08f))
+                                .clickable(enabled = !isScanning) {
+                                    if (!hasFolderAccess) {
+                                        relinkingFolderId = folder.id
+                                        addFolderLauncher.launch(null)
+                                    } else {
+                                        scanSingleFolder(folder, settings)
+                                    }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text("Sync", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (!hasFolderAccess) "Relink" else "Sync",
+                                color = if (!hasFolderAccess) AmoledBlack else TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                         IconButton(
                             onClick = {

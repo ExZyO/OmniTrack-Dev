@@ -597,21 +597,46 @@ fun OmniReaderOverlaysHost(
         )
     }
 
-    // Dedicated single-image full-screen Note Attachment Viewer (never mixed into book illustrations!)
+    // Full-screen Note Attachment Gallery: swipes through all note photos in exact reading order
     if (viewerNoteImagePath != null) {
+        val notePhotoItems = remember(highlights, viewerNoteImagePath) {
+            val ordered = highlights
+                .asSequence()
+                .filter { !it.imagePath.isNullOrBlank() }
+                .sortedWith(compareBy<ReaderHighlightEntity> { it.chapterIndex }.thenBy { it.blockIndex }.thenBy { it.startOffset })
+                .mapIndexed { idx, hl ->
+                    val path = hl.imagePath!!
+                    EpubIllustration(
+                        index = idx,
+                        chapterIndex = hl.chapterIndex,
+                        chapterTitle = hl.chapterTitle.ifBlank { "Note Attachment" },
+                        blockIndexInBook = hl.blockIndex,
+                        filePath = path,
+                        fileName = File(path).name
+                    )
+                }
+                .distinctBy { it.filePath }
+                .toList()
+            if (ordered.any { it.filePath == viewerNoteImagePath }) {
+                ordered
+            } else {
+                listOf(
+                    EpubIllustration(
+                        index = 0,
+                        chapterIndex = currentChapterIndex,
+                        chapterTitle = "Note Attachment",
+                        blockIndexInBook = 0,
+                        filePath = viewerNoteImagePath,
+                        fileName = File(viewerNoteImagePath).name
+                    )
+                ) + ordered
+            }
+        }
+        val initialNotePhotoIdx = notePhotoItems.indexOfFirst { it.filePath == viewerNoteImagePath }.coerceAtLeast(0)
         ReaderIllustrationViewer(
-            bookTitle = "Note Attachment",
-            illustrations = listOf(
-                EpubIllustration(
-                    index = 0,
-                    chapterIndex = currentChapterIndex,
-                    chapterTitle = "Note Attachment",
-                    blockIndexInBook = 0,
-                    filePath = viewerNoteImagePath,
-                    fileName = File(viewerNoteImagePath).name
-                )
-            ),
-            initialIndex = 0,
+            bookTitle = "${activeSession.title} — Note Photos",
+            illustrations = notePhotoItems,
+            initialIndex = initialNotePhotoIdx,
             onDismiss = { onViewerNoteImagePathChange(null) }
         )
     } else if (viewerIllustrationPath != null) {

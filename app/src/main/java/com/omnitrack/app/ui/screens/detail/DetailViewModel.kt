@@ -4187,7 +4187,16 @@ class DetailViewModel(
         debouncedSyncJob?.cancel()
         debouncedSyncJob = viewModelScope.launch(Dispatchers.IO) {
             delay(1500L)
-            trackerSyncEngine?.pushItemToTrackers(updated, null)
+            val engine = trackerSyncEngine ?: return@launch
+            val outcomes = engine.pushItemToTrackers(updated, null)
+            val retryableFailed = outcomes.filter { o ->
+                !o.success &&
+                    o.trackerKey != "NONE" &&
+                    o.httpCode !in setOf(400, 401, 403, 404, 422)
+            }.map { it.trackerKey }
+            if (retryableFailed.isNotEmpty()) {
+                engine.enqueueFullSync(updated, retryableFailed)
+            }
         }
     }
 
@@ -4231,10 +4240,18 @@ class DetailViewModel(
             }
             updatePreviewEntity { updated }
 
-            // Push to unlocked trackers automatically
+            // Push to unlocked trackers automatically; queue any offline/transient failures for auto-retry
             val engine = trackerSyncEngine
             if (engine != null && updated.id > 0L) {
                 val outcomes = engine.pushItemToTrackers(updated, targetTrackerKey = null)
+                val retryableFailed = outcomes.filter { o ->
+                    !o.success &&
+                        o.trackerKey != "NONE" &&
+                        o.httpCode !in setOf(400, 401, 403, 404, 422)
+                }.map { it.trackerKey }
+                if (retryableFailed.isNotEmpty()) {
+                    engine.enqueueFullSync(updated, retryableFailed)
+                }
                 if (onSyncResult != null) {
                     withContext(Dispatchers.Main) { onSyncResult(outcomes) }
                 }
