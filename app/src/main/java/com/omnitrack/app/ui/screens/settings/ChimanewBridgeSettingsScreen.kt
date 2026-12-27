@@ -84,9 +84,9 @@ fun ChimanewBridgeSettingsScreen(
     val isInstalled = remember(context) { ExternalAppLauncher.findInstalledChimanewPackage(context) != null }
     val globalTasks by GlobalSyncStatusManager.activeTasks.collectAsState()
     val globalResults by GlobalSyncStatusManager.lastResults.collectAsState()
-    val isSyncing = globalTasks.containsKey("chimanew_sync") || globalTasks.containsKey("chimanew_tachibk")
-    val liveStatusMessage = globalTasks["chimanew_sync"]?.detail
-        ?: globalTasks["chimanew_tachibk"]?.detail
+    val activeSyncTask = globalTasks.firstOrNull { it.id == "chimanew_sync" || it.id == "chimanew_tachibk" }
+    val isSyncing = activeSyncTask != null
+    val liveStatusMessage = activeSyncTask?.detail
         ?: globalResults["chimanew_sync"]?.message
         ?: globalResults["chimanew_tachibk"]?.message
     var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
@@ -114,54 +114,68 @@ fun ChimanewBridgeSettingsScreen(
         val appCtx = context.applicationContext
         statusMessage = "Importing .tachibk backup..."
         GlobalSyncStatusManager.launchTask(
-            taskId = "chimanew_tachibk",
+            id = "chimanew_tachibk",
             label = "Chimanew Backup",
             initialDetail = "Importing .tachibk backup...",
-            toastContext = appCtx,
-            block = {
-                val res = ChimanewBridgeManager.importTachibkBackup(appCtx, uri, repository, prefManager)
-                res.fold(
-                    onSuccess = { report ->
-                        val msg = buildString {
-                            append("Synced ${report.syncedManga} manga")
-                            if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                            append(" (${report.updatedChapters} chapters updated)")
-                        }
-                        GlobalSyncStatusManager.TaskOutcome(success = true, message = msg)
-                    },
-                    onFailure = { err ->
-                        GlobalSyncStatusManager.TaskOutcome(success = false, message = err.message ?: "Import failed")
+            toastContext = appCtx
+        ) {
+            val res = ChimanewBridgeManager.importTachibkBackup(appCtx, uri, repository, prefManager)
+            res.fold(
+                onSuccess = { report ->
+                    val msg = buildString {
+                        append("Synced ${report.syncedManga} manga")
+                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                        append(" (${report.updatedChapters} chapters updated)")
                     }
-                )
-            }
-        )
+                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                        taskId = "chimanew_tachibk",
+                        message = msg,
+                        isError = false
+                    )
+                },
+                onFailure = { err ->
+                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                        taskId = "chimanew_tachibk",
+                        message = err.message ?: "Import failed",
+                        isError = true
+                    )
+                }
+            )
+        }
     }
 
     fun triggerBackgroundChimanewSync() {
         val appCtx = context.applicationContext
         statusMessage = "Syncing with Chimanew..."
         GlobalSyncStatusManager.launchTask(
-            taskId = "chimanew_sync",
+            id = "chimanew_sync",
             label = "Chimanew Sync",
             initialDetail = "Syncing with Chimanew...",
-            toastContext = appCtx,
-            block = {
-                val res = ChimanewBridgeManager.syncFromInstalledChimanew(appCtx, repository, prefManager)
-                res.fold(
-                    onSuccess = { report ->
-                        val msg = buildString {
-                            append("Synced ${report.syncedManga} manga")
-                            if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                            append(" (${report.updatedChapters} chapters updated)")
-                        }
-                        GlobalSyncStatusManager.TaskOutcome(success = true, message = msg)
-                    },
-                    onFailure = { err ->
-                        GlobalSyncStatusManager.TaskOutcome(success = false, message = err.message ?: "Could not sync")
+            toastContext = appCtx
+        ) {
+            val res = ChimanewBridgeManager.syncFromInstalledChimanew(appCtx, repository, prefManager)
+            res.fold(
+                onSuccess = { report ->
+                    val msg = buildString {
+                        append("Synced ${report.syncedManga} manga")
+                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                        append(" (${report.updatedChapters} chapters updated)")
                     }
-                )
-            }
-        )
+                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                        taskId = "chimanew_sync",
+                        message = msg,
+                        isError = false
+                    )
+                },
+                onFailure = { err ->
+                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                        taskId = "chimanew_sync",
+                        message = err.message ?: "Could not sync",
+                        isError = true
+                    )
+                }
+            )
+        }
     }
 
     Column(
