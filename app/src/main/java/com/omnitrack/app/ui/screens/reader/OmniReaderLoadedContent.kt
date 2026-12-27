@@ -1366,6 +1366,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
             ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() },
         showControls = showAudiobookControls,
         onShowControlsChange = { showAudiobookControls = it },
-        onReaderNavigateToChapter = { targetCh -> onNavigateToChapter(targetCh, 0, 0, false) }
+        onReaderNavigateToChapter = { targetCh -> onNavigateToChapter(targetCh, 0, 0, false) },
+        ttsActive = ttsState.isActive,
+        onStopTts = { ttsController.stop() }
     )
 }

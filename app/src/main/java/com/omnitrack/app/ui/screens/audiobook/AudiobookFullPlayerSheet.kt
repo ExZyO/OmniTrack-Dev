@@ -25,13 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -115,16 +113,26 @@ fun AudiobookFullPlayerSheet(
     onJumpToBookmark: (AudiobookBookmarkEntity) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
     onAttachAudiobookFile: (() -> Unit)? = null,
+    onRelocateFile: (() -> Unit)? = null,
     onStopAndClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onCollapse() }
-
     val haptic = LocalHapticFeedback.current
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAudioFxSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var chaptersTabInitial by remember { mutableStateOf<Int?>(null) }
+    var dragPreviewFraction by remember { mutableStateOf<Float?>(null) }
+
+    BackHandler {
+        when {
+            showOverflowMenu -> showOverflowMenu = false
+            showAudioFxSheet -> showAudioFxSheet = false
+            showSleepSheet -> showSleepSheet = false
+            chaptersTabInitial != null -> chaptersTabInitial = null
+            else -> onCollapse()
+        }
+    }
 
     val coverModel = state.coverPath?.takeIf { File(it).exists() } ?: fallbackCoverModel
 
@@ -233,6 +241,36 @@ fun AudiobookFullPlayerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                state.errorMessage?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = err,
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        val relocate = onRelocateFile ?: onAttachAudiobookFile
+                        if (relocate != null) {
+                            Text(
+                                text = "Locate File",
+                                color = AccentGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable { relocate() }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = state.currentChapter?.title ?: state.title,
@@ -263,11 +301,21 @@ fun AudiobookFullPlayerSheet(
                     }
                 }
 
-                // Scrubber + Timestamps + Undo Jump
+                // Scrubber + Timestamps + Undo Jump (smooth drag preview, single seek + undo on release)
+                val effectiveFraction = dragPreviewFraction ?: state.chapterProgressFraction
+                val previewPosMs = if (dragPreviewFraction != null) {
+                    (effectiveFraction * state.chapterDurationMs).toLong().coerceIn(0L, state.chapterDurationMs)
+                } else {
+                    state.chapterPositionMs
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TappableSlider(
-                        value = state.chapterProgressFraction,
-                        onValueChange = { frac -> onSeekChapterFraction(frac) },
+                        value = effectiveFraction,
+                        onValueChange = { frac -> dragPreviewFraction = frac },
+                        onValueChangeFinished = { finalFrac ->
+                            dragPreviewFraction = null
+                            onSeekChapterFraction(finalFrac)
+                        },
                         activeTrackColor = AccentGold,
                         inactiveTrackColor = Color.White.copy(alpha = 0.14f),
                         thumbColor = TextPrimary
@@ -278,7 +326,7 @@ fun AudiobookFullPlayerSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = AudiobookTimeMath.formatTimestamp(state.chapterPositionMs),
+                            text = AudiobookTimeMath.formatTimestamp(previewPosMs),
                             color = TextSecondary.copy(alpha = 0.56f),
                             fontSize = 11.5.sp
                         )
@@ -294,7 +342,7 @@ fun AudiobookFullPlayerSheet(
                             )
                         }
                         val chRem = AudiobookTimeMath.formatTimestamp(
-                            (state.chapterDurationMs - state.chapterPositionMs).coerceAtLeast(0L)
+                            (state.chapterDurationMs - previewPosMs).coerceAtLeast(0L)
                         )
                         Text(
                             text = "-$chRem",
@@ -336,11 +384,11 @@ fun AudiobookFullPlayerSheet(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Replay10,
-                            contentDescription = "Rewind ${settings.skipBackSec}s",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(30.dp)
+                        AudiobookSkipIcon(
+                            seconds = settings.skipBackSec,
+                            forward = false,
+                            size = 30.dp,
+                            tint = TextPrimary
                         )
                     }
 
@@ -375,11 +423,11 @@ fun AudiobookFullPlayerSheet(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Forward10,
-                            contentDescription = "Forward ${settings.skipForwardSec}s",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(30.dp)
+                        AudiobookSkipIcon(
+                            seconds = settings.skipForwardSec,
+                            forward = true,
+                            size = 30.dp,
+                            tint = TextPrimary
                         )
                     }
 

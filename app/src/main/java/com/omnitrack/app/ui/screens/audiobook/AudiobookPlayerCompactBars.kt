@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -70,6 +70,7 @@ fun AudiobookCompactDock(
     onCycleSpeed: () -> Unit,
     onOpenSleep: () -> Unit,
     onExpand: () -> Unit,
+    onRelocateFile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -108,11 +109,22 @@ fun AudiobookCompactDock(
                     val chDur = AudiobookTimeMath.formatTimestamp(state.chapterDurationMs)
                     val rem = AudiobookTimeMath.formatDurationShort(state.speedAdjustedBookRemainingMs)
                     Text(
-                        text = "$chPos / $chDur · $rem left",
-                        color = TextSecondary.copy(alpha = 0.65f),
+                        text = state.errorMessage ?: "$chPos / $chDur · $rem left",
+                        color = if (state.errorMessage != null) Color(0xFFFCA5A5) else TextSecondary.copy(alpha = 0.65f),
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (state.errorMessage != null && onRelocateFile != null) {
+                    Text(
+                        text = "Locate",
+                        color = AccentGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { onRelocateFile() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                 }
                 IconButton(onClick = onExpand, modifier = Modifier.size(36.dp)) {
@@ -159,11 +171,11 @@ fun AudiobookCompactDock(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Replay10,
-                            contentDescription = "Rewind ${settings.skipBackSec}s",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
+                        AudiobookSkipIcon(
+                            seconds = settings.skipBackSec,
+                            forward = false,
+                            size = 24.dp,
+                            tint = TextPrimary
                         )
                     }
 
@@ -198,11 +210,11 @@ fun AudiobookCompactDock(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Forward10,
-                            contentDescription = "Forward ${settings.skipForwardSec}s",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
+                        AudiobookSkipIcon(
+                            seconds = settings.skipForwardSec,
+                            forward = true,
+                            size = 24.dp,
+                            tint = TextPrimary
                         )
                     }
                 }
@@ -282,10 +294,10 @@ fun AudiobookMinimalStrip(
             }
 
             IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 20.dp, tint = TextPrimary)
             }
             IconButton(onClick = onSkipForward, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Forward10, contentDescription = "Forward", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                AudiobookSkipIcon(seconds = settings.skipForwardSec, forward = true, size = 20.dp, tint = TextPrimary)
             }
             IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand", tint = TextSecondary, modifier = Modifier.size(18.dp))
@@ -366,7 +378,7 @@ fun AudiobookGlobalMiniBar(
             }
 
             IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                AudiobookSkipIcon(seconds = settings.skipBackSec, forward = false, size = 20.dp, tint = TextPrimary)
             }
 
             Box(
@@ -401,6 +413,33 @@ internal fun AudiobookProgressHairline(progress: Float, modifier: Modifier = Mod
                 .fillMaxWidth(progress.coerceIn(0f, 1f))
                 .height(2.dp)
                 .background(AccentGold)
+        )
+    }
+}
+
+@Composable
+internal fun AudiobookSkipIcon(
+    seconds: Int,
+    forward: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+    tint: Color
+) {
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (forward) Icons.Filled.Refresh else Icons.Filled.Replay,
+            contentDescription = if (forward) "Forward ${seconds}s" else "Rewind ${seconds}s",
+            tint = tint,
+            modifier = Modifier.matchParentSize()
+        )
+        Text(
+            text = seconds.toString(),
+            color = tint,
+            fontSize = (size.value * 0.31f).coerceIn(7f, 10f).sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 1.dp)
         )
     }
 }

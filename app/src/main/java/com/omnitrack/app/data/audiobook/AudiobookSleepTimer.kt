@@ -123,6 +123,22 @@ class AudiobookSleepTimer(
         cancelInternal(resetVolume = true)
     }
 
+    fun onManualPause() {
+        val cur = _state.value
+        if (cur.isActive && cur.isFadingOut) {
+            cancelInternal(resetVolume = true)
+        } else {
+            onSetVolume(1f)
+        }
+    }
+
+    fun ensureFullVolumeIfNotFading() {
+        val cur = _state.value
+        if (!cur.isActive || !cur.isFadingOut) {
+            onSetVolume(1f)
+        }
+    }
+
     private fun cancelInternal(resetVolume: Boolean) {
         timerJob?.cancel()
         timerJob = null

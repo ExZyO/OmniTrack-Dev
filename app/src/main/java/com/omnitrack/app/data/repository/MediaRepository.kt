@@ -1898,6 +1898,17 @@ class MediaRepository(
             }
         }
         syncQueueDao?.deleteForMedia(mediaId)
+        val linkedAudiobooks = localAudiobookDao?.getForMediaOnce(mediaId).orEmpty()
+        for (ab in linkedAudiobooks) {
+            audiobookBookmarkDao?.deleteForAudiobook(ab.uri)
+        }
+        localAudiobookDao?.deleteByMediaId(mediaId)
+        runCatching {
+            val ctrl = com.omnitrack.app.OmniTrackApplication.instance.audiobookController
+            if (ctrl.uiState.value.mediaId == mediaId) {
+                ctrl.stopAndClose()
+            }
+        }
     }
 
     suspend fun deleteMediaById(id: Long) {
@@ -2381,6 +2392,50 @@ class MediaRepository(
 
     suspend fun updateAudiobookLinks(uri: String, mediaId: Long?, epubUri: String?) {
         localAudiobookDao?.updateLinks(uri, mediaId, epubUri)
+    }
+
+    suspend fun updateAudiobookDuration(uri: String, durationMs: Long) {
+        if (durationMs > 0L) localAudiobookDao?.updateDuration(uri, durationMs)
+    }
+
+    suspend fun unlinkOtherAudiobooksForTarget(mediaId: Long?, epubUri: String?, keepUri: String) {
+        if (mediaId != null && mediaId > 0L) {
+            localAudiobookDao?.unlinkMediaIdExcept(mediaId, keepUri)
+        }
+        if (!epubUri.isNullOrBlank()) {
+            localAudiobookDao?.unlinkEpubUriExcept(epubUri, keepUri)
+        }
+    }
+
+    suspend fun relinkAudiobookUri(
+        oldUri: String,
+        newUri: String,
+        newFileName: String? = null
+    ): LocalAudiobookEntity? {
+        if (oldUri.isBlank() || newUri.isBlank()) return null
+        val oldRow = localAudiobookDao?.getByUri(oldUri) ?: return null
+        if (oldUri == newUri) return oldRow
+        val existingNew = localAudiobookDao?.getByUri(newUri)
+        val migrated = (existingNew ?: oldRow).copy(
+            uri = newUri,
+            fileName = newFileName?.takeIf { it.isNotBlank() } ?: existingNew?.fileName ?: oldRow.fileName,
+            mediaId = existingNew?.mediaId ?: oldRow.mediaId,
+            epubUri = existingNew?.epubUri ?: oldRow.epubUri,
+            positionMs = maxOf(existingNew?.positionMs ?: 0L, oldRow.positionMs),
+            chapterIndex = if ((existingNew?.positionMs ?: 0L) >= oldRow.positionMs && existingNew != null) existingNew.chapterIndex else oldRow.chapterIndex,
+            playbackSpeed = oldRow.playbackSpeed,
+            chapterSyncOffset = oldRow.chapterSyncOffset,
+            syncMode = oldRow.syncMode,
+            skipSilence = oldRow.skipSilence,
+            voiceBoostDb = oldRow.voiceBoostDb,
+            nightLeveling = oldRow.nightLeveling,
+            usePerBookProfile = oldRow.usePerBookProfile,
+            lastPlayedMs = maxOf(existingNew?.lastPlayedMs ?: 0L, oldRow.lastPlayedMs)
+        )
+        localAudiobookDao?.upsert(migrated)
+        audiobookBookmarkDao?.reassignAudiobookUri(oldUri, newUri)
+        localAudiobookDao?.deleteByUri(oldUri)
+        return migrated
     }
 
     suspend fun deleteAudiobookByUri(uri: String) {

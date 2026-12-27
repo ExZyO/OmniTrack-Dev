@@ -65,6 +65,11 @@ object LocalAudiobookScanner {
             chaptersJson = json.encodeToString(ListSerializer(AudiobookChapter.serializer()), parsed.chapters),
             durationMs = parsed.durationMs
         )
+        repository.unlinkOtherAudiobooksForTarget(
+            mediaId = entity.mediaId,
+            epubUri = entity.epubUri,
+            keepUri = entity.uri
+        )
         repository.upsertAudiobook(entity)
         entity
     }
@@ -75,6 +80,9 @@ object LocalAudiobookScanner {
         repository: MediaRepository,
         onProgress: (String) -> Unit = {}
     ): AudiobookScanSummary = withContext(Dispatchers.IO) {
+        if (!com.omnitrack.app.data.localbooks.LocalEpubScanner.hasFolderReadPermission(context, folder.treeUri)) {
+            throw SecurityException("Folder access needed (from backup or another device) — pick your Audiobooks folder again")
+        }
         val treeUri = Uri.parse(folder.treeUri)
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: return@withContext AudiobookScanSummary(0, 0, 0)

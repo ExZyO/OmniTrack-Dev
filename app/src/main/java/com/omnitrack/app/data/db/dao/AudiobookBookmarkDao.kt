@@ -24,4 +24,7 @@ interface AudiobookBookmarkDao {
 
     @Query("DELETE FROM audiobook_bookmarks WHERE audiobookUri = :audiobookUri")
     suspend fun deleteForAudiobook(audiobookUri: String)
+
+    @Query("UPDATE audiobook_bookmarks SET audiobookUri = :newUri WHERE audiobookUri = :oldUri")
+    suspend fun reassignAudiobookUri(oldUri: String, newUri: String): Int
 }

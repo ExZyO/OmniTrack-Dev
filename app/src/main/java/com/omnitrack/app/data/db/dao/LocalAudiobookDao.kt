@@ -62,6 +62,15 @@ interface LocalAudiobookDao {
     @Query("UPDATE local_audiobooks SET mediaId = :mediaId, epubUri = :epubUri WHERE uri = :uri")
     suspend fun updateLinks(uri: String, mediaId: Long?, epubUri: String?)
 
+    @Query("UPDATE local_audiobooks SET durationMs = :durationMs WHERE uri = :uri")
+    suspend fun updateDuration(uri: String, durationMs: Long)
+
+    @Query("UPDATE local_audiobooks SET mediaId = NULL WHERE mediaId = :mediaId AND uri != :keepUri")
+    suspend fun unlinkMediaIdExcept(mediaId: Long, keepUri: String)
+
+    @Query("UPDATE local_audiobooks SET epubUri = NULL WHERE epubUri = :epubUri AND uri != :keepUri")
+    suspend fun unlinkEpubUriExcept(epubUri: String, keepUri: String)
+
     @Query("DELETE FROM local_audiobooks WHERE uri = :uri")
     suspend fun deleteByUri(uri: String)
 

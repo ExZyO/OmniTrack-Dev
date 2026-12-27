@@ -240,6 +240,7 @@ class AudiobookPlayerController(
                 }
             }
             lastPausedAtMs = 0L
+            sleepTimer.ensureFullVolumeIfNotFading()
             startForegroundServiceIfNeeded()
             player.play()
         }
@@ -247,6 +248,7 @@ class AudiobookPlayerController(
 
     fun pause() {
         mainScope.launch {
+            sleepTimer.onManualPause()
             exoPlayerOrNull?.pause()
             persistCurrentPosition(forceLibraryUpdate = true)
         }
@@ -269,8 +271,19 @@ class AudiobookPlayerController(
             exoPlayerOrNull?.stop()
             exoPlayerOrNull?.clearMediaItems()
             activeEntity = null
+            _showGlobalFullPlayer.value = false
             _uiState.value = AudiobookPlayerUiState()
             runCatching { context.stopService(Intent(context, AudiobookPlaybackService::class.java)) }
+        }
+    }
+
+    fun relocateActiveAudiobook(newUri: Uri, displayName: String? = null) {
+        val oldUri = _uiState.value.audiobookUri ?: return
+        ioScope.launch {
+            val migrated = repository.relinkAudiobookUri(oldUri, newUri.toString(), displayName)
+            if (migrated != null) {
+                openAndPlay(migrated, autoPlay = true)
+            }
         }
     }
 
@@ -464,16 +477,21 @@ class AudiobookPlayerController(
         val st = _uiState.value
         val prevPos = currentGlobalPositionMs()
         if (recordUndo && kotlin.math.abs(targetGlobalMs - prevPos) >= 4_000L) {
-            val prevCh = st.currentChapter
-            _uiState.update {
-                it.copy(
-                    undoJumpPoint = AudiobookJumpPoint(
-                        positionMs = prevPos,
-                        chapterIndex = st.currentChapterIndex,
-                        chapterTitle = prevCh?.title ?: "Chapter ${st.currentChapterIndex + 1}"
-                    )
+            val now = System.currentTimeMillis()
+            val existingUndo = st.undoJumpPoint
+            val isRapidChain = existingUndo != null && (now - existingUndo.createdAtMs) < 5_000L
+            val nextUndo = if (isRapidChain) {
+                existingUndo!!.copy(createdAtMs = now)
+            } else {
+                val prevCh = st.currentChapter
+                AudiobookJumpPoint(
+                    positionMs = prevPos,
+                    chapterIndex = st.currentChapterIndex,
+                    chapterTitle = prevCh?.title ?: "Chapter ${st.currentChapterIndex + 1}",
+                    createdAtMs = now
                 )
             }
+            _uiState.update { it.copy(undoJumpPoint = nextUndo) }
         }
         val clamped = targetGlobalMs.coerceAtLeast(0L)
         if (trackStartOffsetsMs.size <= 1) {
@@ -516,7 +534,13 @@ class AudiobookPlayerController(
         val playerDur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
         val st = _uiState.value
         val effectiveDur = maxOf(st.durationMs, if (trackStartOffsetsMs.size <= 1) playerDur else st.durationMs)
-        val newChIdx = AudiobookPlayerPersistence.findChapterIndexForPosition(st.chapters, pos)
+        val updatedChapters = if (st.chapters.size == 1 && st.chapters[0].endMs <= 0L && effectiveDur > 0L) {
+            st.audiobookUri?.let { uri -> ioScope.launch { repository.updateAudiobookDuration(uri, effectiveDur) } }
+            listOf(st.chapters[0].copy(endMs = effectiveDur))
+        } else {
+            st.chapters
+        }
+        val newChIdx = AudiobookPlayerPersistence.findChapterIndexForPosition(updatedChapters, pos)
         val crossedChapter = lastReportedChapterIndex >= 0 && newChIdx != lastReportedChapterIndex
         if (crossedChapter) {
             lastReportedChapterIndex = newChIdx
@@ -529,7 +553,14 @@ class AudiobookPlayerController(
                 }
             }
         }
-        _uiState.update { it.copy(positionMs = pos, durationMs = effectiveDur, currentChapterIndex = newChIdx) }
+        _uiState.update {
+            it.copy(
+                positionMs = pos,
+                durationMs = effectiveDur,
+                chapters = updatedChapters,
+                currentChapterIndex = newChIdx
+            )
+        }
     }
 
     private fun applyCurrentAudioEffects() {

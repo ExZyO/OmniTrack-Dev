@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,7 +46,9 @@ fun BoxScope.AudiobookInReaderHost(
     fallbackCoverModel: String?,
     showControls: Boolean,
     onShowControlsChange: (Boolean) -> Unit,
-    onReaderNavigateToChapter: (Int) -> Unit
+    onReaderNavigateToChapter: (Int) -> Unit,
+    ttsActive: Boolean = false,
+    onStopTts: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
@@ -68,6 +71,18 @@ fun BoxScope.AudiobookInReaderHost(
     }.collectAsState(initial = emptyList())
 
     var expandedFullSheet by remember { mutableStateOf(false) }
+    var lastSyncedReaderChapter by remember(epubUri) { mutableIntStateOf(currentReaderChapterIndex) }
+
+    val relocateAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        controller.relocateActiveAudiobook(pickedUri)
+        Toast.makeText(context, "Audiobook file relinked", Toast.LENGTH_SHORT).show()
+    }
 
     val attachAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -94,12 +109,30 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // When user opens Audiobook controls from the reader menu: start linked book or prompt to attach one
+    // Mutual audio exclusion: never let Read Aloud (TTS) and Audiobook talk over each other
+    LaunchedEffect(ttsActive) {
+        if (ttsActive && controller.uiState.value.isPlaying) {
+            controller.pause()
+        }
+    }
+    LaunchedEffect(playerState.isPlaying) {
+        if (playerState.isPlaying && ttsActive) {
+            onStopTts()
+        }
+    }
+
+    // When user opens Audiobook controls from the reader menu: switch to this book's linked audio
+    // if available, resume current audio, or prompt to attach an audiobook file.
     LaunchedEffect(showControls) {
         if (showControls) {
-            if (playerState.hasActiveBook) {
+            if (linkedBook != null && playerState.audiobookUri != linkedBook.uri) {
+                if (ttsActive) onStopTts()
+                controller.openAndPlay(linkedBook, autoPlay = true)
+                if (settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET) expandedFullSheet = true
+            } else if (playerState.hasActiveBook) {
                 if (settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET) expandedFullSheet = true
             } else if (linkedBook != null) {
+                if (ttsActive) onStopTts()
                 controller.openAndPlay(linkedBook, autoPlay = true)
                 if (settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET) expandedFullSheet = true
             } else {
@@ -109,10 +142,14 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    // Reader -> Audio chapter sync
-    LaunchedEffect(currentReaderChapterIndex, playerState.audiobookUri, playerState.syncMode, playerState.chapterSyncOffset) {
-        if (playerState.hasActiveBook &&
-            (playerState.epubUri == epubUri || (mediaId > 0L && playerState.mediaId == mediaId))
+    // Reader -> Audio chapter sync (only on real chapter changes after opening so opening a book
+    // never overwrites an audiobook you listened ahead on!)
+    LaunchedEffect(currentReaderChapterIndex) {
+        if (currentReaderChapterIndex == lastSyncedReaderChapter) return@LaunchedEffect
+        lastSyncedReaderChapter = currentReaderChapterIndex
+        val st = controller.uiState.value
+        if (st.hasActiveBook &&
+            (st.epubUri == epubUri || (mediaId > 0L && st.mediaId == mediaId))
         ) {
             controller.syncFromReaderChapter(currentReaderChapterIndex)
         }
@@ -178,6 +215,7 @@ fun BoxScope.AudiobookInReaderHost(
             onJumpToBookmark = { controller.seekToGlobalPosition(it.positionMs) },
             onDeleteBookmark = { id -> scope.launch { repository.deleteAudiobookBookmarkById(id) } },
             onAttachAudiobookFile = { attachAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
+            onRelocateFile = { relocateAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
             onStopAndClose = {
                 expandedFullSheet = false
                 onShowControlsChange(false)
@@ -215,6 +253,7 @@ fun BoxScope.AudiobookInReaderHost(
                     onCycleSpeed = cycleSpeed,
                     onOpenSleep = { expandedFullSheet = true },
                     onExpand = { expandedFullSheet = true },
+                    onRelocateFile = { relocateAudioLauncher.launch(arrayOf("audio/*", "*/*")) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -248,6 +287,17 @@ fun AudiobookGlobalFullPlayerOverlay(
         if (!activeUri.isNullOrBlank()) repository.observeAudiobookBookmarks(activeUri) else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
+    val relocateGlobalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(pickedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        controller.relocateActiveAudiobook(pickedUri)
+        Toast.makeText(context, "Audiobook file relinked", Toast.LENGTH_SHORT).show()
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AudiobookFullPlayerSheet(
             state = playerState,
@@ -279,6 +329,7 @@ fun AudiobookGlobalFullPlayerOverlay(
             onJumpToBookmark = { controller.seekToGlobalPosition(it.positionMs) },
             onDeleteBookmark = { id -> scope.launch { repository.deleteAudiobookBookmarkById(id) } },
             onAttachAudiobookFile = null,
+            onRelocateFile = { relocateGlobalLauncher.launch(arrayOf("audio/*", "*/*")) },
             onStopAndClose = {
                 onDismiss()
                 controller.stopAndClose()
