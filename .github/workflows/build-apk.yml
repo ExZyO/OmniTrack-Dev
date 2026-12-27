@@ -75,6 +75,7 @@ jobs:
       - name: Build Release & Debug APKs
         run: |
           ./gradlew assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=2 --stacktrace
+          ./gradlew --stop
           ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.2-b${{ github.run_number }} --max-workers=2 --stacktrace
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/release.jks
