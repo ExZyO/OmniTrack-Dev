@@ -56,6 +56,7 @@ import com.omnitrack.app.data.reader.SearchHitTable
 import com.omnitrack.app.data.reader.tts.ReaderTtsController
 import com.omnitrack.app.data.reader.tts.ReaderTtsUiState
 import com.omnitrack.app.data.repository.MediaRepository
+import com.omnitrack.app.ui.screens.audiobook.AudiobookInReaderHost
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1356,7 +1357,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         } else null
     )
 
-    com.omnitrack.app.ui.screens.audiobook.AudiobookInReaderHost(
+    AudiobookInReaderHost(
         epubUri = epubUri,
         mediaId = mediaId,
         currentReaderChapterIndex = currentChapterIndex,
