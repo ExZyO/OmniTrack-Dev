@@ -133,7 +133,7 @@ fun ReaderSettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
             Text(
-                text = "Built-in Reader Settings",
+                text = "Built-in Reader Settings (Beta)",
                 color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,

@@ -159,7 +159,7 @@ fun ExternalAppsSettingsScreen(
 
             ExternalAppRow(
                 icon = Icons.Default.AutoStories,
-                title = "Local Books & Moon+ Reader",
+                title = "Local Books, Reader & Audiobooks (Beta)",
                 subtitle = localBooksSubtitle,
                 dotColor = if (localBooksActive) AccentGold else null,
                 subtitleColor = if (localBooksActive) TextSecondary else TextMuted,
@@ -173,7 +173,7 @@ fun ExternalAppsSettingsScreen(
 
             ExternalAppRow(
                 icon = Icons.Default.SyncAlt,
-                title = "Chimanew Live Bridge",
+                title = "Chimanew Live Bridge (Beta)",
                 subtitle = chimanewSubtitle,
                 dotColor = when {
                     hasChimanewStartupErr -> Color(0xFFF59E0B)
@@ -209,8 +209,8 @@ fun ExternalAppsSettingsScreen(
             )
 
             ExternalTutorialLinkRow(
-                title = "How to link Moon+ Reader Pro",
-                subtitle = "3-step guide for folders, backups & shelves",
+                title = "How to link Moon+ Reader Pro (Alpha)",
+                subtitle = "Optional legacy guide for external folders, backups & shelves",
                 onClick = { showMoonTutorial = true }
             )
             HorizontalDivider(

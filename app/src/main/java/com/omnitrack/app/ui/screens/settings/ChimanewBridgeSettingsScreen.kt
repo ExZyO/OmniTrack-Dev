@@ -141,7 +141,7 @@ fun ChimanewBridgeSettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
             Text(
-                text = "Chimanew Live Bridge",
+                text = "Chimanew Live Bridge (Beta)",
                 color = TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
