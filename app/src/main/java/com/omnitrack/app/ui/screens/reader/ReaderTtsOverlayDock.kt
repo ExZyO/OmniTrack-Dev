@@ -144,9 +144,9 @@ fun ReaderTtsDockHost(
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportH = listState.layoutInfo.viewportSize.height
         if (viewportH <= 0) return@LaunchedEffect
-        val topMargin = with(density) { 44.dp.roundToPx() }
+        val topMargin = with(density) { 52.dp.roundToPx() }
         val bottomMargin = with(density) {
-            (if (showTtsControls && !isScreenLocked) 248.dp else 44.dp).roundToPx()
+            (if (showTtsControls && !isScreenLocked) 256.dp else 78.dp).roundToPx()
         }
         val safeBottom = (viewportH - bottomMargin).coerceAtLeast(topMargin + 120)
         val safeHeight = (safeBottom - topMargin).coerceAtLeast(120)
@@ -158,38 +158,49 @@ fun ReaderTtsDockHost(
         }
         val blockTop = targetInfo.offset
         val blockBottom = targetInfo.offset + targetInfo.size
-        // Right after finger-scrub release, NEVER add extra trailing scroll when the selected block
-        // is already visible anywhere on screen (fixes extra downward jump after stopping a scrub).
-        if (justFinishedScrub && blockBottom > 0 && blockTop < viewportH) {
-            return@LaunchedEffect
-        }
         val smoothSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
         if (targetInfo.size <= safeHeight) {
+            // If the entire paragraph fits on screen, ensure BOTH its top and bottom sit cleanly
+            // inside [topMargin, safeBottom] — both during playback and after swiping up/down.
+            val fullyVisible = blockTop >= topMargin && blockBottom <= safeBottom
+            if (justFinishedScrub && fullyVisible) {
+                return@LaunchedEffect
+            }
             when {
                 blockBottom > safeBottom -> {
-                    // Gently advance ~35% of safe viewport height instead of slamming block to top
-                    val needed = (blockBottom - safeBottom) + (safeHeight * 0.28f).toInt()
+                    val pad = if (justFinishedScrub) (safeHeight * 0.08f).toInt() else (safeHeight * 0.22f).toInt()
+                    val needed = (blockBottom - safeBottom) + pad
                     val maxMove = (blockTop - topMargin).coerceAtLeast(0)
                     val delta = minOf(needed, maxMove).toFloat()
                     if (delta > 6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
                 }
                 blockTop < topMargin -> {
-                    val delta = (blockTop - topMargin - (safeHeight * 0.14f).toInt()).toFloat()
+                    val pad = if (justFinishedScrub) (safeHeight * 0.08f).toInt() else (safeHeight * 0.14f).toInt()
+                    val neededUp = (blockTop - topMargin) - pad
+                    val minMove = (blockBottom - safeBottom).coerceAtMost(0)
+                    val delta = maxOf(neededUp, minMove).toFloat()
                     if (delta < -6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
                 }
             }
         } else {
-            val segApproxRatio = (seg.startOffsetInBlock.toFloat() / (seg.endOffsetInBlock.coerceAtLeast(seg.startOffsetInBlock + 1) + 120).toFloat())
-                .coerceIn(0f, 0.85f)
+            // Paragraph is taller than the screen: keep the active spoken sentence comfortably in view.
+            val segLen = (seg.endOffsetInBlock - seg.startOffsetInBlock).coerceAtLeast(1)
+            val estBlockChars = maxOf(seg.endOffsetInBlock, seg.startOffsetInBlock + segLen + 80)
+            val segApproxRatio = (seg.startOffsetInBlock.toFloat() / estBlockChars.toFloat()).coerceIn(0f, 0.88f)
             val approxSegTop = blockTop + (targetInfo.size * segApproxRatio).toInt()
-            val approxSegBottom = (approxSegTop + with(density) { 96.dp.roundToPx() }).coerceAtMost(blockBottom)
+            val approxSegBottom = (approxSegTop + with(density) { 104.dp.roundToPx() }).coerceAtMost(blockBottom)
+            if (justFinishedScrub && approxSegTop >= topMargin && approxSegBottom <= safeBottom) {
+                return@LaunchedEffect
+            }
             when {
                 approxSegBottom > safeBottom -> {
-                    val delta = ((approxSegBottom - safeBottom) + (safeHeight * 0.25f).toInt()).toFloat()
+                    val pad = if (justFinishedScrub) (safeHeight * 0.08f).toInt() else (safeHeight * 0.20f).toInt()
+                    val delta = ((approxSegBottom - safeBottom) + pad).toFloat()
                     if (delta > 6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
                 }
                 approxSegTop < topMargin -> {
-                    val delta = (approxSegTop - topMargin).toFloat()
+                    val pad = if (justFinishedScrub) (safeHeight * 0.08f).toInt() else (safeHeight * 0.12f).toInt()
+                    val delta = (approxSegTop - topMargin - pad).toFloat()
                     if (delta < -6f) runCatching { listState.animateScrollBy(delta, smoothSpec) }
                 }
             }

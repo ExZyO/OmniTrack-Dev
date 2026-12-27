@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -138,6 +139,7 @@ fun ReaderCanvasHost(
     ttsState: ReaderTtsUiState,
     showTtsControls: Boolean,
     isTtsScreenLocked: Boolean,
+    audiobookDockedHeightDp: androidx.compose.ui.unit.Dp = 0.dp,
     isAutoScrolling: Boolean,
     rollingBlindFraction: Float,
     pinchHudFontSize: Int?,
@@ -204,28 +206,65 @@ fun ReaderCanvasHost(
     val latestAllBlocks by rememberUpdatedState(blocks)
     val trailingSelectionRegistry = remember { ReaderSelectionLayoutRegistry() }
     var trailingChapters by remember { mutableStateOf<List<ParsedChapterContent>>(emptyList()) }
+    var preloadedPrevChapter by remember { mutableStateOf<ParsedChapterContent?>(null) }
     val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
+    val latestActiveChapter by rememberUpdatedState(activeChapter)
+    val latestContinuousEnabled by rememberUpdatedState(continuousEnabled)
     var prevObservedChapterIdx by remember { mutableStateOf(activeChapter.chapterIndex) }
     var suppressContinuousPromoUntilMs by remember { mutableStateOf(0L) }
+    var lastBackwardContinuousMs by remember { mutableStateOf(0L) }
 
     LaunchedEffect(activeSession, activeChapter.chapterIndex, continuousEnabled) {
         if (activeChapter.chapterIndex < prevObservedChapterIdx) {
-            // Navigating backward (e.g. Ch 1 -> Cover): suppress forward promotion briefly so
-            // short front-matter pages never bounce right back to the chapter you left.
-            suppressContinuousPromoUntilMs = System.currentTimeMillis() + 850L
+            // Navigating backward (e.g. Ch 1 -> Cover or seamless backward continuous scroll):
+            // suppress forward promotion briefly so we never bounce back to the chapter you left.
+            suppressContinuousPromoUntilMs = System.currentTimeMillis() + 1_200L
         }
         prevObservedChapterIdx = activeChapter.chapterIndex
         if (!continuousEnabled) {
             trailingChapters = emptyList()
+            preloadedPrevChapter = null
             return@LaunchedEffect
+        }
+        // Preload previous chapter in background so upward scrolling at the top of a chapter
+        // seamlessly transitions backward with zero visual jump.
+        preloadedPrevChapter = if (activeChapter.chapterIndex > 0) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { activeSession.loadChapter(activeChapter.chapterIndex - 1) }.getOrNull()
+            }
+        } else {
+            null
         }
         trailingChapters = ReaderContinuousScrollPlanner.loadTrailingChapters(
             activeChapterIndex = activeChapter.chapterIndex,
             totalChapters = activeSession.chapters.size,
             loadChapter = { idx -> activeSession.loadChapter(idx) }
         )
+    }
+
+    val continuousBackwardNestedScroll = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || !latestContinuousEnabled) return Offset.Zero
+                if (latestSelection != null || latestTtsActive) return Offset.Zero
+                if (available.y <= 0f || listState.canScrollBackward) return Offset.Zero
+                val prevCh = preloadedPrevChapter ?: return Offset.Zero
+                val curCh = latestActiveChapter
+                if (prevCh.chapterIndex != curCh.chapterIndex - 1) return Offset.Zero
+                val now = System.currentTimeMillis()
+                if (now - lastBackwardContinuousMs < 750L) return Offset.Zero
+                lastBackwardContinuousMs = now
+                suppressContinuousPromoUntilMs = now + 1_400L
+                // Seed the current chapter synchronously as the first trailing chapter so the
+                // screen renders the exact same pixels at y=0 while prevCh unrolls smoothly above!
+                trailingChapters = listOf(curCh) + trailingChapters.filter { it.chapterIndex > curCh.chapterIndex }.take(1)
+                preloadedPrevChapter = null
+                latestOnPromoteContinuous(prevCh, prevCh.blocks.size + 1, 0)
+                return Offset.Zero
+            }
+        }
     }
 
     LaunchedEffect(activeChapter.chapterIndex, blocks.size, trailingChapters, continuousEnabled) {
@@ -254,6 +293,8 @@ fun ReaderCanvasHost(
                         totalChapters = activeSession.chapters.size
                     )
                 ) {
+                    // Synchronously keep already-buffered chapters after promo so nothing blinks out
+                    trailingChapters = trailingChapters.drop(promo.trailingPosition + 1)
                     latestOnPromoteContinuous(promo.chapter, promo.blockIndex, promo.scrollOffsetPx)
                 }
             }
@@ -375,6 +416,7 @@ fun ReaderCanvasHost(
                     onGestureStartedAtEdges(!listState.canScrollBackward, !listState.canScrollForward)
                 }
             }
+            .nestedScroll(continuousBackwardNestedScroll)
             .nestedScroll(chapterSwitchNestedScroll)
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
@@ -631,8 +673,8 @@ fun ReaderCanvasHost(
                     .padding(
                         bottom = when {
                             ttsState.isActive && showTtsControls && !isTtsScreenLocked -> 216.dp
-                            activeJumpSession != null -> 86.dp
-                            else -> 34.dp
+                            activeJumpSession != null -> 86.dp + audiobookDockedHeightDp
+                            else -> 34.dp + audiobookDockedHeightDp
                         }
                     ),
                 contentPadding = PaddingValues(

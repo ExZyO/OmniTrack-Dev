@@ -62,6 +62,7 @@ import com.omnitrack.app.data.audiobook.AudiobookSettings
 import com.omnitrack.app.data.audiobook.AudiobookSyncMode
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.ui.components.TappableSlider
 import com.omnitrack.app.ui.screens.reader.ReaderCinematicBackdrop
 import com.omnitrack.app.ui.theme.AccentGold
@@ -86,6 +87,7 @@ fun AudiobookFullPlayerSheet(
     state: AudiobookPlayerUiState,
     settings: AudiobookSettings,
     bookmarks: List<AudiobookBookmarkEntity>,
+    linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
     fallbackCoverModel: String? = null,
     isInsideReader: Boolean = false,
     onCollapse: () -> Unit,
@@ -102,6 +104,7 @@ fun AudiobookFullPlayerSheet(
     onSetNightLeveling: (Boolean) -> Unit,
     onSetUsePerBookProfile: (Boolean) -> Unit,
     onSetChapterSyncOffset: (Int) -> Unit,
+    onMatchCurrentChapter: (() -> Unit)? = null,
     onSetSyncMode: (AudiobookSyncMode) -> Unit,
     onUpdateSettings: ((AudiobookSettings) -> AudiobookSettings) -> Unit,
     onStartSleepMinutes: (Int) -> Unit,
@@ -112,7 +115,10 @@ fun AudiobookFullPlayerSheet(
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (AudiobookBookmarkEntity) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    onAttachAudiobookFile: (() -> Unit)? = null,
+    onSwitchVolume: ((LocalAudiobookEntity) -> Unit)? = null,
+    onAddAudiobookFiles: (() -> Unit)? = null,
+    onReplaceAudiobookFile: (() -> Unit)? = null,
+    onUnlinkActiveVolume: (() -> Unit)? = null,
     onRelocateFile: (() -> Unit)? = null,
     onStopAndClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -192,11 +198,16 @@ fun AudiobookFullPlayerSheet(
                         expanded = showOverflowMenu,
                         state = state,
                         settings = settings,
+                        linkedVolumeCount = linkedVolumes.size,
                         onDismiss = { showOverflowMenu = false },
                         onSetChapterSyncOffset = onSetChapterSyncOffset,
+                        onMatchCurrentChapter = onMatchCurrentChapter,
                         onSetSyncMode = onSetSyncMode,
                         onUpdateSettings = onUpdateSettings,
-                        onAttachAudiobookFile = onAttachAudiobookFile,
+                        onOpenVolumePicker = { chaptersTabInitial = 2 },
+                        onAddAudiobookFiles = onAddAudiobookFiles,
+                        onReplaceAudiobookFile = onReplaceAudiobookFile,
+                        onUnlinkActiveVolume = onUnlinkActiveVolume,
                         onStopAndClose = onStopAndClose
                     )
                 }
@@ -510,6 +521,7 @@ fun AudiobookFullPlayerSheet(
             AudiobookAudioFxSheet(
                 state = state,
                 settings = settings,
+                coverModel = coverModel,
                 onDismiss = { showAudioFxSheet = false },
                 onSetSpeed = onSetSpeed,
                 onSetSkipSilence = onSetSkipSilence,
@@ -524,6 +536,7 @@ fun AudiobookFullPlayerSheet(
             AudiobookSleepTimerSheet(
                 sleepState = state.sleepState,
                 settings = settings,
+                coverModel = coverModel,
                 onDismiss = { showSleepSheet = false },
                 onStartMinutes = onStartSleepMinutes,
                 onStartEndOfChapter = onStartSleepEndOfChapter,
@@ -539,6 +552,10 @@ fun AudiobookFullPlayerSheet(
                 chapters = state.chapters,
                 currentChapterIndex = state.currentChapterIndex,
                 bookmarks = bookmarks,
+                linkedVolumes = linkedVolumes,
+                activeAudiobookUri = state.audiobookUri,
+                useCinematicBackdrop = settings.useCinematicBackdrop,
+                coverModel = coverModel,
                 onDismiss = { chaptersTabInitial = null },
                 onJumpToChapter = { idx ->
                     onJumpToChapter(idx)
@@ -549,7 +566,8 @@ fun AudiobookFullPlayerSheet(
                     onJumpToBookmark(bm)
                     chaptersTabInitial = null
                 },
-                onDeleteBookmark = onDeleteBookmark
+                onDeleteBookmark = onDeleteBookmark,
+                onSwitchVolume = onSwitchVolume
             )
         }
     }

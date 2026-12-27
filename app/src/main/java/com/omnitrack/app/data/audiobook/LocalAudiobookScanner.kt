@@ -46,7 +46,8 @@ object LocalAudiobookScanner {
         uri: Uri,
         repository: MediaRepository,
         mediaId: Long? = null,
-        epubUri: String? = null
+        epubUri: String? = null,
+        replaceExistingLinks: Boolean = false
     ): LocalAudiobookEntity? = withContext(Dispatchers.IO) {
         val fileName = queryDisplayName(context, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "audiobook.m4b"
         val parsed = AudiobookChapterParser.parseSingleAudioFile(context, uri, fileName)
@@ -65,11 +66,13 @@ object LocalAudiobookScanner {
             chaptersJson = json.encodeToString(ListSerializer(AudiobookChapter.serializer()), parsed.chapters),
             durationMs = parsed.durationMs
         )
-        repository.unlinkOtherAudiobooksForTarget(
-            mediaId = entity.mediaId,
-            epubUri = entity.epubUri,
-            keepUri = entity.uri
-        )
+        if (replaceExistingLinks) {
+            repository.unlinkOtherAudiobooksForTarget(
+                mediaId = entity.mediaId,
+                epubUri = entity.epubUri,
+                keepUri = entity.uri
+            )
+        }
         repository.upsertAudiobook(entity)
         entity
     }

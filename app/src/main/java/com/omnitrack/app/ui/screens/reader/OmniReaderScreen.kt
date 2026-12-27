@@ -214,6 +214,7 @@ fun OmniReaderScreen(
         repository = repository,
         liveReaderSettings = liveReaderSettings,
         ttsState = ttsState,
+        showTtsControls = ui.showTtsControls && !ui.isTtsScreenLocked,
         currentChapter = currentChapter,
         currentChapterIndex = currentChapterIndex,
         compiledReplaceRules = compiledReplaceRules
@@ -756,7 +757,11 @@ fun OmniReaderScreen(
                         pendingBlockScrollOffset = 0
                     },
                     onPromoteContinuousChapter = { loaded, blockIdx, scrollOffsetPx ->
-                        val safeBlk = blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                        // Allow blockIdx up to loaded.blocks.size + 1 when promoting backward
+                        // continuously (lands pixel-exact on block 0 of the trailing chapter below
+                        // the divider so the user's upward scroll never jumps!).
+                        val maxTarget = loaded.blocks.size + 1
+                        val safeBlk = blockIdx.coerceIn(0, maxTarget)
                         listState.requestScrollToItem(safeBlk, scrollOffsetPx.coerceAtLeast(0))
                         currentChapterIndex = loaded.chapterIndex
                         currentChapter = loaded

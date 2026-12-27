@@ -821,15 +821,21 @@ class ReadiumReaderController {
     }
 
     /**
-     * Smoothly scrolls the Readium viewport when the currently highlighted TTS
-     * sentence is clipped at the top or bottom edge — or completely off-screen —
-     * so the spoken line stays completely visible on screen.
+     * Smoothly scrolls the Readium viewport when the enclosing paragraph of the spoken TTS
+     * sentence is clipped at the top or bottom edge (or completely off-screen) so the full
+     * paragraph stays visible on screen (or the active sentence if the paragraph exceeds screen
+     * height). Applies equally when advancing forward or swiping up/down to a clipped paragraph.
      */
-    suspend fun ensureTtsDecorationVisible(fallbackProgression: Double = -1.0) {
+    suspend fun ensureTtsDecorationVisible(
+        fallbackProgression: Double = -1.0,
+        ttsControlsVisible: Boolean = false
+    ) {
         if (isTtsFingerScrubbing) return
         val inPostScrubGuard = (System.currentTimeMillis() - lastTtsScrubCommitMs) < 1_500L
-        val topGuardPx = if (inPostScrubGuard) 0 else 52
-        val botGuardPx = if (inPostScrubGuard) 0 else 150
+        val topGuardPx = 56
+        val botGuardPx = if (ttsControlsVisible) 248 else 86
+        val downPadFrac = if (inPostScrubGuard) 0.08 else 0.18
+        val upPadFrac = if (inPostScrubGuard) 0.08 else 0.14
         val retryDelays = longArrayOf(0L, 65L, 140L, 260L, 420L)
         for (waitMs in retryDelays) {
             if (isTtsFingerScrubbing) return
@@ -838,16 +844,39 @@ class ReadiumReaderController {
             val status = evaluateJs(
                 "(function(){var els=document.querySelectorAll('.ot-hl-box[data-ot-dec-id=\"tts-sentence\"]');" +
                 "if(!els||els.length===0)return 'miss';" +
-                "var top=1e9,bot=-1e9;" +
+                "var sTop=1e9,sBot=-1e9,sLeft=1e9,sRight=-1e9;" +
                 "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();" +
-                "if(r.width<=0||r.height<=0)continue;if(r.top<top)top=r.top;if(r.bottom>bot)bot=r.bottom;}" +
-                "if(top>bot)return 'miss';" +
+                "if(r.width<=0||r.height<=0)continue;" +
+                "if(r.top<sTop)sTop=r.top;if(r.bottom>sBot)sBot=r.bottom;" +
+                "if(r.left<sLeft)sLeft=r.left;if(r.right>sRight)sRight=r.right;}" +
+                "if(sTop>sBot)return 'miss';" +
                 "var vh=window.innerHeight||800;" +
-                "if(top<$topGuardPx){" +
-                "var dUp=top-Math.round(vh*0.20);window.scrollBy({top:dUp,behavior:'smooth'});return 'scrolled';}" +
-                "if(bot>vh-$botGuardPx){" +
-                "var dDown=(bot-(vh-165));if(top-dDown<56)dDown=top-64;" +
-                "window.scrollBy({top:dDown,behavior:'smooth'});return 'scrolled';}" +
+                "var safeTop=$topGuardPx,safeBot=Math.max(safeTop+140,vh-$botGuardPx);" +
+                "var safeH=Math.max(140,safeBot-safeTop);" +
+                "var tTop=sTop,tBot=sBot;" +
+                "try{var mx=(sLeft+sRight)/2,my=Math.min(Math.max(sTop+4,1),vh-2);" +
+                "var stack=document.elementsFromPoint?document.elementsFromPoint(mx,my):[];" +
+                "var pTags={P:1,BLOCKQUOTE:1,LI:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,DD:1,DT:1};" +
+                "for(var j=0;j<stack.length;j++){var el=stack[j];" +
+                "if(!el||!el.tagName)continue;" +
+                "if(el.classList&&el.classList.contains('ot-hl-box'))continue;" +
+                "var cur=el;" +
+                "while(cur&&cur!==document.body&&cur!==document.documentElement){" +
+                "if(pTags[cur.tagName]){" +
+                "var pr=cur.getBoundingClientRect();" +
+                "if(pr.height>0&&pr.height<=safeH&&pr.top<=sTop+6&&pr.bottom>=sBot-6){tTop=pr.top;tBot=pr.bottom;}" +
+                "break;}cur=cur.parentElement;}" +
+                "if(tTop!==sTop||tBot!==sBot)break;}}catch(e){}" +
+                "if(tBot>safeBot){" +
+                "var dDown=(tBot-safeBot)+Math.round(safeH*$downPadFrac);" +
+                "var maxDown=Math.max(0,tTop-safeTop);" +
+                "if(tBot-tTop<=safeH)dDown=Math.min(dDown,maxDown);" +
+                "if(dDown>4){window.scrollBy({top:dDown,behavior:'smooth'});return 'scrolled';}}" +
+                "if(tTop<safeTop){" +
+                "var dUp=(tTop-safeTop)-Math.round(safeH*$upPadFrac);" +
+                "var minUp=Math.min(0,tBot-safeBot);" +
+                "if(tBot-tTop<=safeH)dUp=Math.max(dUp,minUp);" +
+                "if(dUp<-4){window.scrollBy({top:dUp,behavior:'smooth'});return 'scrolled';}}" +
                 "return 'visible';})()"
             ).orEmpty()
             if (status.contains("scrolled")) {

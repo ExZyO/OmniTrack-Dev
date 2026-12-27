@@ -635,6 +635,7 @@ internal fun rememberOmniReaderReadiumState(
     repository: MediaRepository,
     liveReaderSettings: ReaderThemeSettings,
     ttsState: ReaderTtsUiState,
+    showTtsControls: Boolean = false,
     currentChapter: ParsedChapterContent?,
     currentChapterIndex: Int,
     compiledReplaceRules: List<CompiledReplaceRule>
@@ -744,7 +745,7 @@ internal fun rememberOmniReaderReadiumState(
     // TTS sentence follow + auto-scroll into view + clear highlight on stop.
     LaunchedEffect(
         readiumEnabled, ttsState.isActive,
-        ttsState.currentSegment?.index, currentChapter
+        ttsState.currentSegment?.index, showTtsControls, currentChapter
     ) {
         if (!readiumEnabled) return@LaunchedEffect
         if (!ttsState.isActive) {
@@ -774,7 +775,10 @@ internal fun rememberOmniReaderReadiumState(
             currentChapterIndex, prog, ctx.before, ctx.highlight, ctx.after,
             liveReaderSettings.ttsHighlightColorArgb
         )
-        state.controller.ensureTtsDecorationVisible(fallbackProgression = prog)
+        state.controller.ensureTtsDecorationVisible(
+            fallbackProgression = prog,
+            ttsControlsVisible = showTtsControls
+        )
     }
 
     // Live spoken word highlight layered cleanly on top of the active TTS sentence in Readium.

@@ -28,6 +28,9 @@ import com.omnitrack.app.data.reader.ParsedChapterContent
  */
 object ReaderContinuousScrollPlanner {
 
+    /** Minimum upcoming chapters buffered ahead so normal chapters never promote mid-fling. */
+    const val MIN_TRAILING_CHAPTERS: Int = 2
+
     /** Maximum number of trailing chapters buffered below the active chapter at once. */
     const val MAX_TRAILING_CHAPTERS: Int = 8
 
@@ -67,7 +70,9 @@ object ReaderContinuousScrollPlanner {
             cumulativeWords += loaded.wordCount.coerceAtLeast(1)
             cumulativeBlocks += loaded.blocks.size.coerceAtLeast(1)
             nextIdx++
-            if (cumulativeWords >= TRAILING_WORD_BUDGET || cumulativeBlocks >= TRAILING_BLOCK_BUDGET) {
+            if (result.size >= MIN_TRAILING_CHAPTERS &&
+                (cumulativeWords >= TRAILING_WORD_BUDGET || cumulativeBlocks >= TRAILING_BLOCK_BUDGET)
+            ) {
                 break
             }
         }
@@ -139,9 +144,10 @@ object ReaderContinuousScrollPlanner {
 
     /**
      * Decides when to execute the silent chapter promotion:
-     * - Immediately once scroll settles (`!isScrollInProgress`), OR
-     * - Proactively mid-scroll once the reader reaches the 2nd trailing chapter (or the last
-     *   buffered chapter when more spine chapters remain) so fast flings never hit a dead end.
+     * - Immediately once scroll settles (`!isScrollInProgress`) so fling momentum is NEVER
+     *   interrupted mid-scroll when crossing into the immediate next chapter, OR
+     * - Proactively mid-scroll ONLY once the reader has already scrolled past the first trailing
+     *   chapter into the 2nd trailing chapter (`trailingPosition >= 1`).
      */
     fun shouldPromoteNow(
         target: PromotedChapterTarget,
@@ -150,8 +156,7 @@ object ReaderContinuousScrollPlanner {
         totalChapters: Int
     ): Boolean {
         if (!isScrollInProgress) return true
-        val hasMoreChaptersAfterBuffer = target.chapter.chapterIndex < totalChapters - 1
-        return target.trailingPosition >= 1 || (hasMoreChaptersAfterBuffer && target.trailingPosition >= trailingCount - 1)
+        return target.trailingPosition >= 1
     }
 }
 

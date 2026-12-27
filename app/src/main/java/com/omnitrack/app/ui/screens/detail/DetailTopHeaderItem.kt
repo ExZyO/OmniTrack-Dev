@@ -337,37 +337,53 @@ internal fun LazyListScope.detailTopHeaderItem(
                 item.mediaType == MediaType.NOVEL ||
                 item.mediaType == MediaType.FANFICTION
             val detailApp = remember(context) { context.applicationContext as com.omnitrack.app.OmniTrackApplication }
-            val linkedAudiobook by remember(item.id, primaryLocalEpubUri) {
-                if (isBookLikeEntry && item.id > 0L) detailApp.repository.observeAudiobookForMedia(item.id)
-                else kotlinx.coroutines.flow.flowOf(null)
-            }.collectAsState(initial = null)
+            val linkedAudiobooks by remember(item.id, primaryLocalEpubUri) {
+                if (isBookLikeEntry && item.id > 0L) detailApp.repository.observeAudiobooksForMedia(item.id)
+                else kotlinx.coroutines.flow.flowOf(emptyList())
+            }.collectAsState(initial = emptyList())
+            val sortedLinkedAudiobooks = remember(linkedAudiobooks) {
+                com.omnitrack.app.data.audiobook.AudiobookOmnibusMatcher.sortVolumes(linkedAudiobooks)
+            }
+            var showDetailAudiobookPicker by remember { mutableStateOf(false) }
             val attachAudioFromDetailLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-            ) { pickedUri ->
-                if (pickedUri == null) return@rememberLauncherForActivityResult
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        pickedUri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
+                contract = androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+            ) { pickedUris ->
+                if (pickedUris.isEmpty()) return@rememberLauncherForActivityResult
                 coroutineScope.launch {
-                    val imported = com.omnitrack.app.data.audiobook.LocalAudiobookScanner.importSingleAudiobookFile(
-                        context = context,
-                        uri = pickedUri,
-                        repository = detailApp.repository,
-                        mediaId = item.id.takeIf { it > 0L },
-                        epubUri = primaryLocalEpubUri
-                    )
-                    if (imported != null) {
-                        detailApp.audiobookController.openAndPlay(imported, autoPlay = true)
+                    var firstImported: com.omnitrack.app.data.db.entity.LocalAudiobookEntity? = null
+                    var addedCount = 0
+                    for (pickedUri in pickedUris) {
+                        runCatching {
+                            context.contentResolver.takePersistableUriPermission(
+                                pickedUri,
+                                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                        val imported = com.omnitrack.app.data.audiobook.LocalAudiobookScanner.importSingleAudiobookFile(
+                            context = context,
+                            uri = pickedUri,
+                            repository = detailApp.repository,
+                            mediaId = item.id.takeIf { it > 0L },
+                            epubUri = primaryLocalEpubUri,
+                            replaceExistingLinks = false
+                        )
+                        if (imported != null) {
+                            if (firstImported == null) firstImported = imported
+                            addedCount++
+                        }
+                    }
+                    if (firstImported != null) {
+                        detailApp.audiobookController.openAndPlay(firstImported, autoPlay = true)
                         detailApp.audiobookController.openGlobalFullPlayer()
+                        if (addedCount > 1) {
+                            Toast.makeText(context, "Added $addedCount audiobooks", Toast.LENGTH_SHORT).show()
+                        }
                     } else {
                         Toast.makeText(context, "Could not open audio file", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
-            if (launchAction != null || linkedAudiobook != null) {
+            if (launchAction != null || sortedLinkedAudiobooks.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -474,45 +490,88 @@ internal fun LazyListScope.detailTopHeaderItem(
                         )
                     }
                     }
-                    if (isBookLikeEntry && (linkedAudiobook != null || primaryLocalEpubUri != null)) {
-                        val bookAudio = linkedAudiobook
-                        Row(
-                            modifier = Modifier
-                                .weight(if (launchAction != null) 0.72f else 1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (bookAudio != null) com.omnitrack.app.ui.theme.AccentGold
-                                    else Color.White.copy(alpha = 0.08f)
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (bookAudio != null) {
-                                            detailApp.audiobookController.openAndPlay(bookAudio, autoPlay = true)
-                                            detailApp.audiobookController.openGlobalFullPlayer()
-                                        } else {
-                                            attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
+                    if (isBookLikeEntry && (sortedLinkedAudiobooks.isNotEmpty() || primaryLocalEpubUri != null)) {
+                        val hasAudio = sortedLinkedAudiobooks.isNotEmpty()
+                        Box(modifier = Modifier.weight(if (launchAction != null) 0.72f else 1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (hasAudio) com.omnitrack.app.ui.theme.AccentGold
+                                        else Color.White.copy(alpha = 0.08f)
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            when {
+                                                sortedLinkedAudiobooks.size == 1 -> {
+                                                    detailApp.audiobookController.openAndPlay(sortedLinkedAudiobooks.first(), autoPlay = true)
+                                                    detailApp.audiobookController.openGlobalFullPlayer()
+                                                }
+                                                sortedLinkedAudiobooks.size > 1 -> showDetailAudiobookPicker = true
+                                                else -> attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (hasAudio) showDetailAudiobookPicker = true
+                                            else attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
                                         }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Headphones,
+                                    contentDescription = null,
+                                    tint = if (hasAudio) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        sortedLinkedAudiobooks.size > 1 -> "Listen (${sortedLinkedAudiobooks.size})"
+                                        hasAudio -> "Listen"
+                                        else -> "Audio"
                                     },
-                                    onLongClick = {
+                                    color = if (hasAudio) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showDetailAudiobookPicker,
+                                onDismissRequest = { showDetailAudiobookPicker = false },
+                                containerColor = com.omnitrack.app.ui.theme.AmoledBlack
+                            ) {
+                                sortedLinkedAudiobooks.forEach { vol ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = vol.displayTitle,
+                                                color = TextPrimary,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        onClick = {
+                                            showDetailAudiobookPicker = false
+                                            detailApp.audiobookController.openAndPlay(vol, autoPlay = true)
+                                            detailApp.audiobookController.openGlobalFullPlayer()
+                                        }
+                                    )
+                                }
+                                androidx.compose.material3.HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Add Audiobook(s)...", color = com.omnitrack.app.ui.theme.AccentGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                                    onClick = {
+                                        showDetailAudiobookPicker = false
                                         attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
                                     }
                                 )
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Headphones,
-                                contentDescription = null,
-                                tint = if (bookAudio != null) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (bookAudio != null) "Listen" else "Audio",
-                                color = if (bookAudio != null) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            }
                         }
                     }
                 }

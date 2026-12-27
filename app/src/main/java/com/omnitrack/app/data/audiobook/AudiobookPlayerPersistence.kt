@@ -84,7 +84,9 @@ internal object AudiobookPlayerPersistence {
         ) {
             runCatching {
                 val item = repository.getMediaByIdOnce(mediaId) ?: return@runCatching
-                val audioChapterNum = (state.currentChapterIndex + 1).toDouble()
+                // Apply chapterSyncOffset sign convention (readerIdx = audioIdx - offset) so
+                // multi-volume omnibus audiobooks report the true omnibus chapter number.
+                val audioChapterNum = (state.currentChapterIndex - state.chapterSyncOffset + 1).coerceAtLeast(1).toDouble()
                 val shouldUpdate = when (trackingMode) {
                     AudiobookLibraryTrackingMode.FOLLOW_AUDIO -> true
                     AudiobookLibraryTrackingMode.FURTHEST -> audioChapterNum > item.currentProgress

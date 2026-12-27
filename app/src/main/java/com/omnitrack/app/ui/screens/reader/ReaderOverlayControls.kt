@@ -74,7 +74,6 @@ fun ReaderTopBarOverlay(
     onBack: () -> Unit,
     onOpenBookInfo: () -> Unit,
     onToggleKeepScreenAwake: () -> Unit,
-    onOpenAudiobook: () -> Unit = {},
     onOpenReaderSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -129,13 +128,6 @@ fun ReaderTopBarOverlay(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Audiobook Player", color = Color.White) },
-                        onClick = {
-                            onToggleOverflowMenu(false)
-                            onOpenAudiobook()
-                        }
-                    )
-                    DropdownMenuItem(
                         text = { Text("Reader Settings", color = Color.White) },
                         onClick = {
                             onToggleOverflowMenu(false)
@@ -164,6 +156,8 @@ fun ReaderBottomControlsOverlay(
     onOpenFont: () -> Unit,
     onOpenSearch: () -> Unit,
     onSpeak: () -> Unit,
+    onSpeakLongClick: (() -> Unit)? = null,
+    speakActive: Boolean = false,
     onCycleTheme: () -> Unit,
     onOpenAutoScroll: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -329,7 +323,14 @@ fun ReaderBottomControlsOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ReaderBottomActionIcon(Icons.AutoMirrored.Filled.VolumeUp, "Speak", onSpeak, Modifier.weight(1f))
+                ReaderBottomActionIcon(
+                    icon = Icons.AutoMirrored.Filled.VolumeUp,
+                    label = "Listen",
+                    onClick = onSpeak,
+                    modifier = Modifier.weight(1f),
+                    active = speakActive,
+                    onLongClick = onSpeakLongClick
+                )
                 ReaderBottomActionIcon(Icons.Filled.Contrast, "Theme", onCycleTheme, Modifier.weight(1f))
                 ReaderBottomActionIcon(Icons.Filled.SwapVert, "Auto-Scroll", onOpenAutoScroll, Modifier.weight(1f))
                 ReaderBottomActionIcon(

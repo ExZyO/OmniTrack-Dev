@@ -484,6 +484,52 @@ internal fun BoxScope.OmniReaderLoadedContent(
         androidx.compose.runtime.mutableStateOf<Float?>(null)
     }
     var showAudiobookControls by remember { mutableStateOf(false) }
+    var showListenChooser by remember { mutableStateOf(false) }
+    var audiobookDockedHeightDp by remember { mutableStateOf(0.dp) }
+    val audiobookApp = remember(context) { context.applicationContext as com.omnitrack.app.OmniTrackApplication }
+    val audiobookActiveNow = audiobookApp.audiobookController.uiState.value.isPlaying
+
+    val startOrFocusReadAloud: () -> Unit = {
+        onShowOverlayChange(false)
+        onIsTtsScreenLockedChange(false)
+        onIsAutoScrollingChange(false)
+        if (ttsState.isActive) {
+            onShowTtsControlsChange(true)
+        } else if (readiumEnabled) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    activeSession.loadChapter(readiumChapterIndex)
+                }
+                onLoadedChapter(readiumChapterIndex, loaded, 0)
+                val startBlock = com.omnitrack.app.data.reader
+                    .ReadiumParityLogic.blockIndexForProgression(
+                        readiumChapterProgression(), loaded.blocks.size)
+                if (liveReaderSettings.ttsConfirmBeforeSpeak) {
+                    onShowTtsConfirmDialogChange(true)
+                } else {
+                    onShowTtsControlsChange(true)
+                    ttsController.startFromBlock(
+                        blocks = loaded.blocks,
+                        startBlockIndex = startBlock,
+                        initialSettings = liveReaderSettings,
+                        replaceRules = compiledReplaceRules,
+                        ttsFilters = compiledTtsFilters
+                    )
+                }
+            }
+        } else if (liveReaderSettings.ttsConfirmBeforeSpeak) {
+            onShowTtsConfirmDialogChange(true)
+        } else {
+            onShowTtsControlsChange(true)
+            ttsController.startFromBlock(
+                blocks = blocks,
+                startBlockIndex = listState.firstVisibleItemIndex,
+                initialSettings = liveReaderSettings,
+                replaceRules = compiledReplaceRules,
+                ttsFilters = compiledTtsFilters
+            )
+        }
+    }
 
     // Readium text-context jump: resolves off-by-one imported chapters (via locateInBlocks +
     // nearby/FTS search + chapter-title match), builds exact locator context, and jumps.
@@ -659,6 +705,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         ttsState = ttsState,
         showTtsControls = showTtsControls,
         isTtsScreenLocked = isTtsScreenLocked,
+        audiobookDockedHeightDp = audiobookDockedHeightDp,
         isAutoScrolling = isAutoScrolling,
         rollingBlindFraction = rollingBlindFraction,
         pinchHudFontSize = pinchHudFontSize,
@@ -754,10 +801,6 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onUpdateLiveSettings(updated)
             scope.launch { prefManager.setReaderThemeSettings(updated) }
         },
-        onOpenAudiobook = {
-            onShowOverlayChange(false)
-            showAudiobookControls = true
-        },
         onOpenReaderSettings = {
             onShowOverlayChange(false)
             onOpenReaderSettings()
@@ -812,45 +855,17 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onOpenSearch = { onShowOverlayChange(false); onSearchInitialQueryChange(""); onShowSearchChange(true) },
         onSpeak = {
             onShowOverlayChange(false)
-            onIsTtsScreenLockedChange(false)
-            onIsAutoScrollingChange(false)
-            if (readiumEnabled) {
-                // Fix stale chapter: load native chapter for the Readium
-                // index, start at progression-mapped block.
-                scope.launch {
-                    val loaded = withContext(Dispatchers.IO) {
-                        activeSession.loadChapter(readiumChapterIndex)
-                    }
-                    onLoadedChapter(readiumChapterIndex, loaded, 0)
-                    val startBlock = com.omnitrack.app.data.reader
-                        .ReadiumParityLogic.blockIndexForProgression(
-                            readiumChapterProgression(), loaded.blocks.size)
-                    if (liveReaderSettings.ttsConfirmBeforeSpeak) {
-                        onShowTtsConfirmDialogChange(true)
-                    } else {
-                        onShowTtsControlsChange(true)
-                        ttsController.startFromBlock(
-                            blocks = loaded.blocks,
-                            startBlockIndex = startBlock,
-                            initialSettings = liveReaderSettings,
-                            replaceRules = compiledReplaceRules,
-                            ttsFilters = compiledTtsFilters
-                        )
-                    }
-                }
-            } else if (liveReaderSettings.ttsConfirmBeforeSpeak) {
-                onShowTtsConfirmDialogChange(true)
-            } else {
-                onShowTtsControlsChange(true)
-                ttsController.startFromBlock(
-                    blocks = blocks,
-                    startBlockIndex = listState.firstVisibleItemIndex,
-                    initialSettings = liveReaderSettings,
-                    replaceRules = compiledReplaceRules,
-                    ttsFilters = compiledTtsFilters
-                )
+            when {
+                ttsState.isActive -> onShowTtsControlsChange(true)
+                audiobookApp.audiobookController.uiState.value.isPlaying -> showAudiobookControls = true
+                else -> showListenChooser = true
             }
         },
+        onSpeakLongClick = {
+            onShowOverlayChange(false)
+            showListenChooser = true
+        },
+        speakActive = ttsState.isActive || audiobookActiveNow,
         onCycleTheme = {
             val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
                 "#000000" -> "#121212"
@@ -1360,14 +1375,19 @@ internal fun BoxScope.OmniReaderLoadedContent(
     AudiobookInReaderHost(
         epubUri = epubUri,
         mediaId = mediaId,
-        currentReaderChapterIndex = currentChapterIndex,
+        currentReaderChapterIndex = if (readiumEnabled) readiumChapterIndex else currentChapterIndex,
         totalReaderChapters = activeSession.chapters.size,
         fallbackCoverModel = activeSession.coverPath?.takeIf { it.isNotBlank() }
             ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
             ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() },
         showControls = showAudiobookControls,
         onShowControlsChange = { showAudiobookControls = it },
+        showListenChooser = showListenChooser,
+        onShowListenChooserChange = { showListenChooser = it },
+        onStartOrFocusTts = startOrFocusReadAloud,
         onReaderNavigateToChapter = { targetCh -> onNavigateToChapter(targetCh, 0, 0, false) },
+        onDockedBarHeightChanged = { audiobookDockedHeightDp = it },
+        bottomFooterVisible = !(ttsState.isActive && showTtsControls) && !isTtsScreenLocked,
         ttsActive = ttsState.isActive,
         onStopTts = { ttsController.stop() }
     )

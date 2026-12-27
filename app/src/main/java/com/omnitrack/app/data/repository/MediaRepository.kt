@@ -2346,11 +2346,20 @@ class MediaRepository(
     suspend fun getAudiobookByUri(uri: String): LocalAudiobookEntity? =
         localAudiobookDao?.getByUri(uri)
 
+    fun observeAudiobooksForMedia(mediaId: Long): Flow<List<LocalAudiobookEntity>> =
+        (localAudiobookDao?.observeAllForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
+
     fun observeAudiobookForMedia(mediaId: Long): Flow<LocalAudiobookEntity?> =
         (localAudiobookDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
 
     suspend fun getAudiobooksForMediaOnce(mediaId: Long): List<LocalAudiobookEntity> =
         localAudiobookDao?.getForMediaOnce(mediaId).orEmpty()
+
+    fun observeAudiobooksForEpub(epubUri: String): Flow<List<LocalAudiobookEntity>> =
+        (localAudiobookDao?.observeAllForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAudiobooksForEpubOnce(epubUri: String): List<LocalAudiobookEntity> =
+        localAudiobookDao?.getAllForEpubOnce(epubUri).orEmpty()
 
     fun observeAudiobookForEpub(epubUri: String): Flow<LocalAudiobookEntity?> =
         (localAudiobookDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()

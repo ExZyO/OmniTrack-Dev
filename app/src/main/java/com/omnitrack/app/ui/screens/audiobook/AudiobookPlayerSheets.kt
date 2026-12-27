@@ -46,16 +46,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnitrack.app.data.audiobook.AudiobookChapter
+import com.omnitrack.app.data.audiobook.AudiobookOmnibusMatcher
 import com.omnitrack.app.data.audiobook.AudiobookPlayerUiState
 import com.omnitrack.app.data.audiobook.AudiobookSettings
 import com.omnitrack.app.data.audiobook.AudiobookSleepUiState
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.ui.components.TappableSlider
+import com.omnitrack.app.ui.screens.reader.ReaderCinematicBackdrop
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
-import com.omnitrack.app.ui.theme.DarkSurface
-import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
@@ -69,6 +70,7 @@ import kotlin.math.roundToInt
 fun AudiobookAudioFxSheet(
     state: AudiobookPlayerUiState,
     settings: AudiobookSettings,
+    coverModel: Any? = null,
     onDismiss: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetSkipSilence: (Boolean) -> Unit,
@@ -77,7 +79,12 @@ fun AudiobookAudioFxSheet(
     onSetUsePerBookProfile: (Boolean) -> Unit,
     onUpdateSettings: ((AudiobookSettings) -> AudiobookSettings) -> Unit
 ) {
-    SheetBackdropContainer(title = "Speed & Audio FX", onDismiss = onDismiss) {
+    SheetBackdropContainer(
+        title = "Speed & Audio FX",
+        useCinematicBackdrop = settings.useCinematicBackdrop,
+        coverModel = coverModel,
+        onDismiss = onDismiss
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -202,6 +209,7 @@ fun AudiobookAudioFxSheet(
 fun AudiobookSleepTimerSheet(
     sleepState: AudiobookSleepUiState,
     settings: AudiobookSettings,
+    coverModel: Any? = null,
     onDismiss: () -> Unit,
     onStartMinutes: (Int) -> Unit,
     onStartEndOfChapter: () -> Unit,
@@ -209,7 +217,12 @@ fun AudiobookSleepTimerSheet(
     onCancel: () -> Unit,
     onUpdateSettings: ((AudiobookSettings) -> AudiobookSettings) -> Unit
 ) {
-    SheetBackdropContainer(title = "Sleep Timer", onDismiss = onDismiss) {
+    SheetBackdropContainer(
+        title = "Sleep Timer",
+        useCinematicBackdrop = settings.useCinematicBackdrop,
+        coverModel = coverModel,
+        onDismiss = onDismiss
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -263,7 +276,7 @@ fun AudiobookSleepTimerSheet(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(DarkSurfaceElevated)
+                            .background(Color.White.copy(alpha = 0.08f))
                             .clickable {
                                 onStartMinutes(min)
                                 onDismiss()
@@ -318,16 +331,27 @@ fun AudiobookChaptersAndClipsSheet(
     chapters: List<AudiobookChapter>,
     currentChapterIndex: Int,
     bookmarks: List<AudiobookBookmarkEntity>,
+    linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
+    activeAudiobookUri: String? = null,
+    useCinematicBackdrop: Boolean = false,
+    coverModel: Any? = null,
     onDismiss: () -> Unit,
     onJumpToChapter: (Int) -> Unit,
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (AudiobookBookmarkEntity) -> Unit,
-    onDeleteBookmark: (Long) -> Unit
+    onDeleteBookmark: (Long) -> Unit,
+    onSwitchVolume: ((LocalAudiobookEntity) -> Unit)? = null
 ) {
+    val sortedVolumes = remember(linkedVolumes) { AudiobookOmnibusMatcher.sortVolumes(linkedVolumes) }
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var clipNote by remember { mutableStateOf("") }
 
-    SheetBackdropContainer(title = "Chapters & Clips", onDismiss = onDismiss) {
+    SheetBackdropContainer(
+        title = if (sortedVolumes.size > 1) "Chapters, Clips & Volumes" else "Chapters & Clips",
+        useCinematicBackdrop = useCinematicBackdrop,
+        coverModel = coverModel,
+        onDismiss = onDismiss
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -341,10 +365,53 @@ fun AudiobookChaptersAndClipsSheet(
             ) {
                 UnderlineTabItem("Chapters (${chapters.size})", activeTab == 0) { activeTab = 0 }
                 UnderlineTabItem("Clips (${bookmarks.size})", activeTab == 1) { activeTab = 1 }
+                if (sortedVolumes.size > 1) {
+                    UnderlineTabItem("Volumes (${sortedVolumes.size})", activeTab == 2) { activeTab = 2 }
+                }
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
-            if (activeTab == 0) {
+            if (activeTab == 2 && sortedVolumes.size > 1) {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(sortedVolumes, key = { it.uri }) { vol ->
+                        val isCurrent = vol.uri == activeAudiobookUri
+                        val pct = if (vol.durationMs > 0L) ((vol.positionMs.toFloat() / vol.durationMs) * 100f).toInt().coerceIn(0, 100) else 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSwitchVolume?.invoke(vol)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = vol.displayTitle,
+                                    color = if (isCurrent) AccentGold else TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${AudiobookOmnibusMatcher.volumeChapterRangeLabel(vol, true)} · $pct%",
+                                    color = TextSecondary.copy(alpha = 0.6f),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Text(
+                                text = AudiobookTimeMath.formatDurationShort(vol.durationMs),
+                                color = if (isCurrent) AccentGold else TextSecondary.copy(alpha = 0.6f),
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+                    }
+                }
+            } else if (activeTab == 0) {
                 LazyColumn(modifier = Modifier.fillMaxWidth()) {
                     items(chapters, key = { "${it.index}_${it.startMs}" }) { ch ->
                         val isCurrent = ch.index == currentChapterIndex
@@ -472,6 +539,8 @@ fun AudiobookChaptersAndClipsSheet(
 @Composable
 private fun SheetBackdropContainer(
     title: String,
+    useCinematicBackdrop: Boolean = false,
+    coverModel: Any? = null,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -482,28 +551,47 @@ private fun SheetBackdropContainer(
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(DarkSurface)
-                .clickable(enabled = false) {}
-                .navigationBarsPadding()
-        ) {
-            Row(
+        val inner: @Composable () -> Unit = {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .clickable(enabled = false) {}
+                    .navigationBarsPadding()
             ) {
-                Text(title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
+                    }
                 }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+                content()
+                Spacer(Modifier.height(10.dp))
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-            content()
-            Spacer(Modifier.height(10.dp))
+        }
+        if (useCinematicBackdrop) {
+            ReaderCinematicBackdrop(
+                coverModel = coverModel,
+                topAlpha = 0.34f,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                inner()
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AmoledBlack)
+            ) {
+                inner()
+            }
         }
     }
 }

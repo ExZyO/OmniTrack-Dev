@@ -19,14 +19,23 @@ interface LocalAudiobookDao {
     @Query("SELECT * FROM local_audiobooks WHERE uri = :uri LIMIT 1")
     suspend fun getByUri(uri: String): LocalAudiobookEntity?
 
+    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    fun observeAllForMedia(mediaId: Long): Flow<List<LocalAudiobookEntity>>
+
     @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY lastPlayedMs DESC LIMIT 1")
     fun observeForMedia(mediaId: Long): Flow<LocalAudiobookEntity?>
 
-    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY lastPlayedMs DESC")
+    @Query("SELECT * FROM local_audiobooks WHERE mediaId = :mediaId ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
     suspend fun getForMediaOnce(mediaId: Long): List<LocalAudiobookEntity>
+
+    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    fun observeAllForEpub(epubUri: String): Flow<List<LocalAudiobookEntity>>
 
     @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY lastPlayedMs DESC LIMIT 1")
     fun observeForEpub(epubUri: String): Flow<LocalAudiobookEntity?>
+
+    @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY chapterSyncOffset ASC, lastPlayedMs DESC, displayTitle ASC")
+    suspend fun getAllForEpubOnce(epubUri: String): List<LocalAudiobookEntity>
 
     @Query("SELECT * FROM local_audiobooks WHERE epubUri = :epubUri ORDER BY lastPlayedMs DESC LIMIT 1")
     suspend fun getForEpubOnce(epubUri: String): LocalAudiobookEntity?

@@ -48,18 +48,19 @@ class ReaderContinuousScrollPlannerTest {
     }
 
     @Test
-    fun loadTrailingChapters_stopsAfterOneFullChapter() = runBlocking {
+    fun loadTrailingChapters_buffersAtLeastTwoFullChapters() = runBlocking {
         val chapters = listOf(
             fakeChapter(0, wordCount = 2200, blockCount = 25),
             fakeChapter(1, wordCount = 2400, blockCount = 25),
-            fakeChapter(2, wordCount = 2100, blockCount = 25)
+            fakeChapter(2, wordCount = 2100, blockCount = 25),
+            fakeChapter(3, wordCount = 2300, blockCount = 25)
         )
         val trailing = ReaderContinuousScrollPlanner.loadTrailingChapters(
             activeChapterIndex = 0,
             totalChapters = chapters.size,
             loadChapter = { chapters[it] }
         )
-        assertEquals(listOf(1), trailing.map { it.chapterIndex })
+        assertEquals(listOf(1, 2), trailing.map { it.chapterIndex })
     }
 
     @Test
@@ -97,11 +98,12 @@ class ReaderContinuousScrollPlannerTest {
             scrollOffsetPx = 0,
             trailingPosition = 0
         )
-        // With 3 trailing chapters buffered, do not interrupt active drag on trailing[0]
-        assertFalse(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = true, trailingCount = 3, totalChapters = 10))
+        // Never interrupt active drag/fling when entering trailing[0]
+        assertFalse(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = true, trailingCount = 2, totalChapters = 10))
         // Immediately promote once scroll settles
-        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = false, trailingCount = 3, totalChapters = 10))
-        // Proactively promote mid-scroll if only 1 chapter is buffered and more remain
-        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = true, trailingCount = 1, totalChapters = 10))
+        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(first, isScrollInProgress = false, trailingCount = 2, totalChapters = 10))
+        // Proactively promote mid-scroll only once the user reaches trailing[1]
+        val second = first.copy(chapter = fakeChapter(2, 50, 2), trailingPosition = 1)
+        assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(second, isScrollInProgress = true, trailingCount = 2, totalChapters = 10))
     }
 }

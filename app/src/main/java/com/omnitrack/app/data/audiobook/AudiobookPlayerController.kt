@@ -123,6 +123,7 @@ class AudiobookPlayerController(
                     syncPositionFromPlayer()
                 } else if (playbackState == Player.STATE_ENDED) {
                     persistCurrentPosition(forceLibraryUpdate = true)
+                    maybeAutoAdvanceToNextOmnibusVolume()
                 }
                 _uiState.update { it.copy(isBuffering = buffering) }
             }
@@ -220,8 +221,8 @@ class AudiobookPlayerController(
             player.skipSilenceEnabled = effSkipSilence
             player.prepare()
             applyCurrentAudioEffects()
-            startForegroundServiceIfNeeded()
             if (autoPlay) {
+                startForegroundServiceIfNeeded()
                 player.play()
             }
         }
@@ -364,14 +365,39 @@ class AudiobookPlayerController(
         }
     }
 
-    fun syncFromReaderChapter(readerChapterIndex: Int) {
+    fun syncFromReaderChapter(
+        readerChapterIndex: Int,
+        linkedVolumes: List<LocalAudiobookEntity> = emptyList()
+    ) {
         val st = _uiState.value
         if (!st.hasActiveBook) return
         if (st.syncMode != AudiobookSyncMode.FOLLOW_READER && st.syncMode != AudiobookSyncMode.TWO_WAY) return
+        // Omnibus auto-switch: if multiple volumes are linked and another volume covers this
+        // EPUB chapter range, switch cleanly to that volume instead of clamping at Book 1's end.
+        if (linkedVolumes.size > 1) {
+            val best = AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(linkedVolumes, readerChapterIndex)
+            if (best != null && best.uri != st.audiobookUri) {
+                val targetIdx = AudiobookTimeMath.readerToAudioChapter(
+                    readerChapterIndex,
+                    best.chapterSyncOffset,
+                    AudiobookOmnibusMatcher.chapterCountOf(best)
+                )
+                val targetChStart = AudiobookPlayerPersistence.decodeChapters(best).getOrNull(targetIdx)?.startMs ?: 0L
+                val wasPlaying = st.isPlaying
+                suppressNextChapterEvent = true
+                openAndPlay(best.copy(positionMs = targetChStart, chapterIndex = targetIdx), autoPlay = wasPlaying)
+                return
+            }
+        }
         val targetAudioIdx = AudiobookTimeMath.readerToAudioChapter(readerChapterIndex, st.chapterSyncOffset, st.chapters.size)
         if (targetAudioIdx != st.currentChapterIndex) {
             jumpToChapter(targetAudioIdx, fromReaderSync = true)
         }
+    }
+
+    fun matchCurrentReaderChapter(readerChapterIndex: Int) {
+        val curAudioIdx = _uiState.value.currentChapterIndex
+        setChapterSyncOffset(AudiobookOmnibusMatcher.computeSyncOffsetForCurrentChapter(readerChapterIndex, curAudioIdx))
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -417,11 +443,28 @@ class AudiobookPlayerController(
 
     fun setChapterSyncOffset(offset: Int) {
         mainScope.launch {
-            val clamped = offset.coerceIn(-50, 50)
+            val clamped = offset.coerceIn(-5000, 5000)
             _uiState.update { it.copy(chapterSyncOffset = clamped) }
             val uri = _uiState.value.audiobookUri ?: return@launch
             val modeName = _uiState.value.syncMode.name
             ioScope.launch { repository.updateAudiobookSyncSettings(uri, clamped, modeName) }
+        }
+    }
+
+    private fun maybeAutoAdvanceToNextOmnibusVolume() {
+        val st = _uiState.value
+        val curUri = st.audiobookUri ?: return
+        val epub = st.epubUri
+        val mId = st.mediaId
+        if (epub.isNullOrBlank() && (mId == null || mId <= 0L)) return
+        ioScope.launch {
+            val byEpub = if (!epub.isNullOrBlank()) repository.getAudiobooksForEpubOnce(epub) else emptyList()
+            val byMedia = if (mId != null && mId > 0L) repository.getAudiobooksForMediaOnce(mId) else emptyList()
+            val all = (byEpub + byMedia).distinctBy { it.uri }
+            val nextVol = AudiobookOmnibusMatcher.findNextVolume(all, curUri) ?: return@launch
+            val nextStart = nextVol.copy(positionMs = 0L, chapterIndex = 0)
+            openAndPlay(nextStart, autoPlay = true)
+            _audioChapterChangedEvents.tryEmit(nextVol.uri to 0)
         }
     }
 

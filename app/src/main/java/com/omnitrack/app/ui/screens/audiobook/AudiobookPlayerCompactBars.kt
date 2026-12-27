@@ -44,11 +44,12 @@ import com.omnitrack.app.data.audiobook.AudiobookPlayerUiState
 import com.omnitrack.app.data.audiobook.AudiobookSettings
 import com.omnitrack.app.data.audiobook.AudiobookTimeMath
 import com.omnitrack.app.ui.theme.AccentGold
-import com.omnitrack.app.ui.theme.DarkSurface
+import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import androidx.compose.ui.unit.Dp
 import java.io.File
 import java.util.Locale
 
@@ -71,16 +72,18 @@ fun AudiobookCompactDock(
     onOpenSleep: () -> Unit,
     onExpand: () -> Unit,
     onRelocateFile: (() -> Unit)? = null,
+    bottomFooterClearanceDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.84f) else DarkSurface
+    val surfaceBg = if (settings.useCinematicBackdrop) AmoledBlack.copy(alpha = 0.88f) else AmoledBlack
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(surfaceBg)
             .navigationBarsPadding()
+            .padding(bottom = bottomFooterClearanceDp)
+            .background(surfaceBg)
     ) {
         AudiobookProgressHairline(progress = state.chapterProgressFraction)
         Column(
@@ -240,15 +243,17 @@ fun AudiobookMinimalStrip(
     onSkipBack: () -> Unit,
     onSkipForward: () -> Unit,
     onExpand: () -> Unit,
+    bottomFooterClearanceDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.82f) else DarkSurface
+    val surfaceBg = if (settings.useCinematicBackdrop) AmoledBlack.copy(alpha = 0.86f) else AmoledBlack
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(surfaceBg)
             .navigationBarsPadding()
+            .padding(bottom = bottomFooterClearanceDp)
+            .background(surfaceBg)
     ) {
         AudiobookProgressHairline(progress = state.chapterProgressFraction)
         Row(
@@ -316,7 +321,7 @@ fun AudiobookGlobalMiniBar(
     modifier: Modifier = Modifier
 ) {
     if (!state.hasActiveBook) return
-    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.90f) else DarkSurface
+    val surfaceBg = if (settings.useCinematicBackdrop) AmoledBlack.copy(alpha = 0.92f) else AmoledBlack
 
     Column(
         modifier = modifier

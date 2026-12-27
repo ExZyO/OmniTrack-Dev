@@ -5,7 +5,11 @@ import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -73,5 +77,37 @@ class AudiobookChapterParserTest {
         assertEquals("14:22", AudiobookTimeMath.formatTimestamp((14 * 60 + 22) * 1000L))
         assertEquals("1:05:09", AudiobookTimeMath.formatTimestamp((3600 + 5 * 60 + 9) * 1000L))
         assertTrue(AudiobookTimeMath.formatDurationShort(2 * 3600_000L + 15 * 60_000L) == "2h 15m")
+    }
+
+    @Test
+    fun omnibusMatcher_resolvesVolumesByChapterSpanAndAutoAdvances() {
+        val json = Json { ignoreUnknownKeys = true }
+        fun makeChapters(count: Int): String = json.encodeToString(
+            ListSerializer(AudiobookChapter.serializer()),
+            List(count) { i -> AudiobookChapter(i, "Ch ${i + 1}", i * 60_000L, (i + 1) * 60_000L, 0) }
+        )
+        // Omnibus: Book 1 covers EPUB Ch 0..39 (offset 0), Book 2 covers EPUB Ch 40..84 (offset -40), Book 3 covers Ch 85..119 (offset -85)
+        val b1 = LocalAudiobookEntity(uri = "ab://b1", fileName = "Book 1.m4b", displayTitle = "Series Book 1", chapterSyncOffset = 0, chaptersJson = makeChapters(40))
+        val b2 = LocalAudiobookEntity(uri = "ab://b2", fileName = "Book 2.m4b", displayTitle = "Series Book 2", chapterSyncOffset = -40, chaptersJson = makeChapters(45))
+        val b3 = LocalAudiobookEntity(uri = "ab://b3", fileName = "Book 3.m4b", displayTitle = "Series Book 3", chapterSyncOffset = -85, chaptersJson = makeChapters(35))
+        val unsorted = listOf(b3, b1, b2)
+
+        val sorted = AudiobookOmnibusMatcher.sortVolumes(unsorted)
+        assertEquals(listOf("ab://b1", "ab://b2", "ab://b3"), sorted.map { it.uri })
+
+        assertEquals("ab://b1", AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(unsorted, 12)?.uri)
+        assertEquals("ab://b2", AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(unsorted, 40)?.uri)
+        assertEquals("ab://b2", AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(unsorted, 70)?.uri)
+        assertEquals("ab://b3", AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(unsorted, 90)?.uri)
+
+        assertEquals("ab://b2", AudiobookOmnibusMatcher.findNextVolume(unsorted, "ab://b1")?.uri)
+        assertEquals("ab://b3", AudiobookOmnibusMatcher.findNextVolume(unsorted, "ab://b2")?.uri)
+        assertNull(AudiobookOmnibusMatcher.findNextVolume(unsorted, "ab://b3"))
+
+        // One-tap Match Current Chapter: reader at Ch 40, audio at Ch 0 -> offset -40
+        val offset = AudiobookOmnibusMatcher.computeSyncOffsetForCurrentChapter(readerChapterIndex = 40, audioChapterIndex = 0)
+        assertEquals(-40, offset)
+        assertEquals(0, AudiobookTimeMath.readerToAudioChapter(40, offset, 45))
+        assertEquals(40, AudiobookTimeMath.audioToReaderChapter(0, offset, 200))
     }
 }
