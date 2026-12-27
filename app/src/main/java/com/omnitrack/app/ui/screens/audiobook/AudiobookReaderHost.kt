@@ -92,6 +92,18 @@ fun BoxScope.AudiobookInReaderHost(
     var expandedFullSheet by remember { mutableStateOf(false) }
     var showCompactSleepSheet by remember { mutableStateOf(false) }
     var lastSyncedReaderChapter by remember(epubUri) { mutableIntStateOf(currentReaderChapterIndex) }
+    var appliedPlayerStyle by remember { mutableStateOf(settings.playerStyle) }
+
+    // Live style switching: changing Player Style (Full Cover Sheet / Compact Dock / Minimal Strip)
+    // immediately updates the active player presentation on screen instead of staying stuck on the old view.
+    LaunchedEffect(settings.playerStyle) {
+        if (settings.playerStyle != appliedPlayerStyle) {
+            appliedPlayerStyle = settings.playerStyle
+            if (playerState.hasActiveBook) {
+                expandedFullSheet = settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET
+            }
+        }
+    }
 
     val relocateAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()

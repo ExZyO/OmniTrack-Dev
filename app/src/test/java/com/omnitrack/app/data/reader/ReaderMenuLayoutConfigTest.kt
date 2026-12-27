@@ -40,4 +40,21 @@ class ReaderMenuLayoutConfigTest {
         assertEquals(custom.normalized(), decoded)
         assertTrue(ReaderMenuAction.HISTORY.key in decoded.overflowActions)
     }
+
+    @Test
+    fun reorderOverflow_preservesExactDraggedOrder() {
+        val cfg = ReaderMenuLayoutConfig.STANDARD
+        val reordered = cfg.reorderOverflow(0, 2)
+        assertEquals(
+            listOf(
+                ReaderMenuAction.BOOK_INFO.key,
+                ReaderMenuAction.HISTORY.key,
+                ReaderMenuAction.KEEP_AWAKE.key,
+                ReaderMenuAction.SETTINGS.key
+            ),
+            reordered.overflowActions
+        )
+        val decoded = ReaderMenuLayoutConfig.decode(reordered.encode())
+        assertEquals(reordered.overflowActions, decoded.overflowActions)
+    }
 }

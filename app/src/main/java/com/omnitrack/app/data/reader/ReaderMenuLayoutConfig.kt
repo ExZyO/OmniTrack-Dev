@@ -216,6 +216,20 @@ data class ReaderMenuLayoutConfig(
         return norm.copy(overflowActions = updated)
     }
 
+    fun reorderOverflow(fromIdx: Int, toIdx: Int): ReaderMenuLayoutConfig {
+        val norm = normalized()
+        val list = norm.overflowActions.toMutableList()
+        if (fromIdx !in list.indices || toIdx !in list.indices || fromIdx == toIdx) return norm
+        val moved = list.removeAt(fromIdx)
+        list.add(toIdx, moved)
+        return norm.copy(overflowActions = list)
+    }
+
+    fun setOverflowOrder(orderedKeys: List<String>): ReaderMenuLayoutConfig {
+        val validKeys = ReaderMenuAction.entries.map { it.key }.toSet()
+        return normalized().copy(overflowActions = orderedKeys.filter { it in validKeys }.distinct())
+    }
+
     fun toggleThirdRow(): ReaderMenuLayoutConfig {
         val norm = normalized()
         return if (norm.bottomGridSlots.size <= MIN_SLOTS) {

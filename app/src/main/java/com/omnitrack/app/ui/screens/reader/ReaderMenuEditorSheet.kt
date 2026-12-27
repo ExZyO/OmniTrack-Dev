@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.reader
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,10 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,9 +19,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -46,7 +49,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.omnitrack.app.data.reader.ReaderMenuAction
 import com.omnitrack.app.data.reader.ReaderMenuLayoutConfig
 import com.omnitrack.app.ui.theme.AccentGold
@@ -69,6 +75,8 @@ import com.omnitrack.app.ui.theme.AmoledBlack
 import com.omnitrack.app.ui.theme.OnAccentColor
 import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 internal fun iconForReaderMenuAction(action: ReaderMenuAction): ImageVector = when (action) {
     ReaderMenuAction.READIUM -> Icons.Filled.MenuBook
@@ -89,11 +97,9 @@ internal fun iconForReaderMenuAction(action: ReaderMenuAction): ImageVector = wh
 }
 
 /**
- * Interactive Free-Snap Grid Editor for the Reader Top Bar, 5-column Bottom Bar, and 3-Dot Menu.
- * - Tap any active tile (or hidden button) to pick it up, then tap ANY grid slot (empty or
- *   occupied) to snap/swap it into that exact column & row position.
- * - Supports empty spacer slots so buttons can sit on opposite sides of a row or on Row 2 alone.
- * - Borderless, OLED-black / Cinematic-backed, camera-cutout safe, zero pills, zero emojis.
+ * Fullscreen Interactive Free-Snap Grid Editor for the Reader Top Bar, 5-column Bottom Bar,
+ * and Drag-to-Reorder 3-Dot Menu (matching Artwork Priority & Omnibus Volumes drag style).
+ * Borderless, OLED-black / Cinematic-backed, camera-cutout safe, zero pills, zero emojis.
  */
 @Composable
 fun ReaderMenuEditorSheet(
@@ -106,83 +112,101 @@ fun ReaderMenuEditorSheet(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var draft by remember(currentConfig) { mutableStateOf(currentConfig.normalized()) }
-    // Either a picked bottom slot index, or a picked hidden action key ready to snap into any slot
     var pickedBottomSlot by remember { mutableStateOf<Int?>(null) }
     var pickedActionKey by remember { mutableStateOf<String?>(null) }
+
+    val overflowDragList = remember { mutableStateListOf<String>() }
+    LaunchedEffect(draft.overflowActions) {
+        if (overflowDragList.toList() != draft.overflowActions) {
+            overflowDragList.clear()
+            overflowDragList.addAll(draft.overflowActions)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        val fromKey = from.key as? String ?: return@rememberReorderableLazyListState
+        val toKey = to.key as? String ?: return@rememberReorderableLazyListState
+        if (!fromKey.startsWith("overflow_") || !toKey.startsWith("overflow_")) return@rememberReorderableLazyListState
+        val fromAction = fromKey.removePrefix("overflow_")
+        val toAction = toKey.removePrefix("overflow_")
+        val fromIdx = overflowDragList.indexOf(fromAction)
+        val toIdx = overflowDragList.indexOf(toAction)
+        if (fromIdx in overflowDragList.indices && toIdx in overflowDragList.indices && fromIdx != toIdx) {
+            val moved = overflowDragList.removeAt(fromIdx)
+            overflowDragList.add(toIdx, moved)
+            draft = draft.setOverflowOrder(overflowDragList.toList())
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     BackHandler { onDismiss() }
 
     val placedInBars = remember(draft) {
         (draft.topBarActions + draft.bottomGridSlots.filter { it.isNotBlank() }).toSet()
     }
-    val availableActions = remember(placedInBars) {
+    val availableBarActions = remember(placedInBars) {
         ReaderMenuAction.entries.filter { it.key !in placedInBars }
     }
+    val availableOverflowActions = remember(draft.overflowActions) {
+        ReaderMenuAction.entries.filter { it.key !in draft.overflowActions }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.68f))
-            .clickable(onClick = onDismiss)
-            .statusBarsPadding()
-            .displayCutoutPadding(),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        val inner: @Composable () -> Unit = {
-            Column(
+    val inner: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight()
-                    .clickable(enabled = false) {}
-                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Edit Reader Menu", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = when {
-                                pickedBottomSlot != null || pickedActionKey != null -> "Tap any grid cell to snap into place"
-                                else -> "Tap a button, then tap any empty or filled slot to snap"
-                            },
-                            color = if (pickedBottomSlot != null || pickedActionKey != null) AccentGold else TextSecondary.copy(alpha = 0.6f),
-                            fontSize = 11.5.sp
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Edit Reader Menu", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Reset",
-                        color = AccentGold,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clickable {
-                                draft = ReaderMenuLayoutConfig.STANDARD
-                                pickedBottomSlot = null
-                                pickedActionKey = null
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                        text = when {
+                            pickedBottomSlot != null || pickedActionKey != null -> "Tap any grid cell to snap into place"
+                            else -> "Tap a button, then tap any empty or filled slot to snap"
+                        },
+                        color = if (pickedBottomSlot != null || pickedActionKey != null) AccentGold else TextSecondary.copy(alpha = 0.6f),
+                        fontSize = 11.5.sp
                     )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
-                    }
                 }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-
-                Column(
+                Text(
+                    text = "Reset",
+                    color = AccentGold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Presets Row
+                        .clickable {
+                            draft = ReaderMenuLayoutConfig.STANDARD
+                            pickedBottomSlot = null
+                            pickedActionKey = null
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Presets Row
+                item(key = "section_presets") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -209,8 +233,10 @@ fun ReaderMenuEditorSheet(
                             )
                         }
                     }
+                }
 
-                    // Top Bar Quick Icons (up to 3)
+                // Top Bar Quick Icons (up to 3)
+                item(key = "section_top_bar") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "TOP BAR QUICK ICONS (${draft.topBarActions.size}/${ReaderMenuLayoutConfig.MAX_TOP_BAR_ACTIONS})",
@@ -229,10 +255,10 @@ fun ReaderMenuEditorSheet(
                                     val key = pickedActionKey ?: pickedBottomSlot?.let { draft.bottomGridSlots.getOrNull(it) }
                                     if (!key.isNullOrBlank()) {
                                         if (draft.topBarActions.size >= ReaderMenuLayoutConfig.MAX_TOP_BAR_ACTIONS && key !in draft.topBarActions) {
-                                            android.widget.Toast.makeText(
+                                            Toast.makeText(
                                                 context,
                                                 "Top Bar holds up to 3 quick icons — tap one to remove it first",
-                                                android.widget.Toast.LENGTH_SHORT
+                                                Toast.LENGTH_SHORT
                                             ).show()
                                         } else {
                                             draft = draft.addToTopBar(key)
@@ -270,8 +296,10 @@ fun ReaderMenuEditorSheet(
                             Icon(Icons.Filled.MoreVert, null, tint = TextSecondary.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
                         }
                     }
+                }
 
-                    // Bottom Bar Free-Snap 5-Column Grid
+                // Bottom Bar Free-Snap 5-Column Grid
+                item(key = "section_bottom_grid") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -411,18 +439,20 @@ fun ReaderMenuEditorSheet(
                             }
                         }
                     }
+                }
 
-                    // Available / Hidden Buttons to Add
-                    if (availableActions.isNotEmpty()) {
+                // Available Buttons to Add to Top/Bottom Bars
+                if (availableBarActions.isNotEmpty()) {
+                    item(key = "section_available_bar") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "AVAILABLE BUTTONS (TAP TO PICK & SNAP, OR ADD TO TOP / BOTTOM)",
+                                text = "AVAILABLE BUTTONS (TAP TO PICK & SNAP, OR + TO ADD)",
                                 color = TextSecondary.copy(alpha = 0.55f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.7.sp
                             )
-                            availableActions.chunked(2).forEach { pair ->
+                            availableBarActions.chunked(2).forEach { pair ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -469,79 +499,186 @@ fun ReaderMenuEditorSheet(
                             }
                         }
                     }
+                }
 
-                    // 3-Dot Overflow Menu Actions
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Draggable 3-Dot Overflow Menu Header
+                item(key = "section_overflow_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "TOP-RIGHT 3-DOT MENU ITEMS",
+                            text = "TOP-RIGHT 3-DOT MENU (DRAG RIGHT HANDLE TO REORDER)",
                             color = TextSecondary.copy(alpha = 0.55f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.7.sp
                         )
                         Text(
-                            text = "Tap any item to include or remove it from the 3-dot menu (Edit Reader Menu always stays available).",
+                            text = "Drag the handle on the right to reorder, or tap × on the left to remove.",
                             color = TextSecondary.copy(alpha = 0.55f),
                             fontSize = 11.5.sp
                         )
-                        ReaderMenuAction.entries.chunked(3).forEach { triple ->
+                    }
+                }
+
+                // Reorderable Active 3-Dot Menu Rows (matching Artwork Priority & Omnibus Volumes)
+                itemsIndexed(overflowDragList, key = { _, key -> "overflow_$key" }) { _, key ->
+                    val act = ReaderMenuAction.fromKey(key) ?: return@itemsIndexed
+                    ReorderableItem(reorderState, key = "overflow_$key") { isDragging ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .background(
+                                    if (isDragging) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.03f),
+                                    RoundedCornerShape(7.dp)
+                                )
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                triple.forEach { act ->
-                                    val enabled = act.key in draft.overflowActions
-                                    Text(
-                                        text = act.label,
-                                        color = if (enabled) OnAccentColor else TextSecondary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (enabled) AccentGold else Color.White.copy(alpha = 0.05f))
-                                            .clickable { draft = draft.toggleInOverflow(act.key) }
-                                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                                IconButton(
+                                    onClick = {
+                                        draft = draft.toggleInOverflow(key)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove from 3-dot menu",
+                                        tint = TextSecondary.copy(alpha = 0.75f),
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                repeat(3 - triple.size) { Spacer(Modifier.weight(1f)) }
+                                Icon(
+                                    imageVector = iconForReaderMenuAction(act),
+                                    contentDescription = null,
+                                    tint = AccentGold,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = act.label,
+                                    color = TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .draggableHandle(
+                                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DragHandle,
+                                        contentDescription = "Drag to reorder",
+                                        tint = if (isDragging) AccentGold else TextSecondary.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Text(
-                        text = "Save Layout",
-                        color = OnAccentColor,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                // Pinned Non-Removable Footer Item inside 3-Dot Menu
+                item(key = "section_overflow_pinned") {
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AccentGold)
-                            .clickable {
-                                onSave(draft.normalized())
-                                onDismiss()
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = 0.02f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Edit Reader Menu", color = AccentGold.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Pinned at bottom", color = TextSecondary.copy(alpha = 0.5f), fontSize = 11.sp)
+                    }
+                }
+
+                // Add Additional Items to 3-Dot Menu
+                if (availableOverflowActions.isNotEmpty()) {
+                    item(key = "section_overflow_add") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "ADD TO 3-DOT MENU",
+                                color = TextSecondary.copy(alpha = 0.5f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp
+                            )
+                            availableOverflowActions.chunked(3).forEach { triple ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    triple.forEach { act ->
+                                        Text(
+                                            text = "+ ${act.label}",
+                                            color = TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.05f))
+                                                .clickable {
+                                                    draft = draft.toggleInOverflow(act.key)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                    repeat(3 - triple.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
-                    )
+                        }
+                    }
                 }
             }
-        }
 
-        val sheetMod = Modifier.fillMaxWidth().fillMaxHeight(0.94f)
-        if (useCinematicBackdrop) {
-            ReaderCinematicBackdrop(coverModel = coverModel, topAlpha = 0.32f, fillMaxSize = true, modifier = sheetMod) { inner() }
-        } else {
-            Box(modifier = sheetMod.background(AmoledBlack)) { inner() }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "Save Layout",
+                    color = OnAccentColor,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AccentGold)
+                        .clickable {
+                            onSave(draft.normalized())
+                            onDismiss()
+                        }
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
         }
+    }
+
+    if (useCinematicBackdrop) {
+        ReaderCinematicBackdrop(
+            coverModel = coverModel,
+            topAlpha = 0.32f,
+            fillMaxSize = true,
+            modifier = Modifier.fillMaxSize()
+        ) { inner() }
+    } else {
+        Box(modifier = Modifier.fillMaxSize().background(AmoledBlack)) { inner() }
     }
 }

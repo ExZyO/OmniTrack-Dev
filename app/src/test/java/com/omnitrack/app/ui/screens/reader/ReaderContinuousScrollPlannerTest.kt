@@ -127,4 +127,23 @@ class ReaderContinuousScrollPlannerTest {
         // Promotes cleanly once scroll settles
         assertTrue(ReaderContinuousScrollPlanner.shouldPromoteNow(upHit, isScrollInProgress = false, trailingCount = 1, totalChapters = 10))
     }
+
+    @Test
+    fun growingWindow_mapsSpansAndVisibleChapterWithoutShiftingItems() {
+        val window = listOf(
+            fakeChapter(2, wordCount = 300, blockCount = 3), // items 0..2
+            fakeChapter(3, wordCount = 400, blockCount = 4), // divider @ 3, items 4..7
+            fakeChapter(4, wordCount = 500, blockCount = 2)  // divider @ 8, items 9..10
+        )
+        assertEquals(0, ReaderContinuousScrollPlanner.chapterStartItemIndex(window, 2))
+        assertEquals(4, ReaderContinuousScrollPlanner.chapterStartItemIndex(window, 3))
+        assertEquals(9, ReaderContinuousScrollPlanner.chapterStartItemIndex(window, 4))
+        assertEquals(4, ReaderContinuousScrollPlanner.frontChapterItemDelta(window[0]))
+
+        assertEquals(2, ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(2, window)?.chapter?.chapterIndex)
+        assertEquals(3, ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(3, window)?.chapter?.chapterIndex)
+        assertEquals(3, ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(7, window)?.chapter?.chapterIndex)
+        assertEquals(4, ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(8, window)?.chapter?.chapterIndex)
+        assertEquals(4, ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(10, window)?.chapter?.chapterIndex)
+    }
 }

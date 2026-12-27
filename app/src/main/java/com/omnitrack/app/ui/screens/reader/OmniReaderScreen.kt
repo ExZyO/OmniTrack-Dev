@@ -158,6 +158,7 @@ fun OmniReaderScreen(
 
     var currentChapterIndex by remember { mutableIntStateOf(0) }
     var continuousLeadingOffset by remember { mutableIntStateOf(0) }
+    var continuousResetNonce by remember { mutableIntStateOf(0) }
     var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
     var pendingBlockScrollOffset by remember { mutableIntStateOf(0) }
     var pendingScrollToBottom by remember { mutableStateOf(false) }
@@ -298,6 +299,8 @@ fun OmniReaderScreen(
             targetBlockIdx = targetBlockIdx,
             onClearSelection = { ui.activeSelection = null },
             onApplyLoaded = { safeIdx, loaded, safeBlk ->
+                continuousResetNonce++
+                continuousLeadingOffset = 0
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
                 pendingScrollToBottom = false
@@ -329,6 +332,8 @@ fun OmniReaderScreen(
             onSetChapterIndex = { currentChapterIndex = it },
             onSetChapter = { currentChapter = it },
             onApplyNativeLoaded = { safeIdx, loaded, destBlk, toBottom ->
+                continuousResetNonce++
+                continuousLeadingOffset = 0
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
                 sessionWordsVisited += loaded.wordCount
@@ -356,6 +361,8 @@ fun OmniReaderScreen(
             onSetChapterIndex = { currentChapterIndex = it },
             onSetChapter = { currentChapter = it },
             onApplyNativeTocLoaded = { safeIdx, loaded ->
+                continuousResetNonce++
+                continuousLeadingOffset = 0
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
                 sessionWordsVisited += loaded.wordCount
@@ -756,6 +763,8 @@ fun OmniReaderScreen(
                     onLastChapterSwitchMsChange = { lastChapterSwitchMs = it },
                     onLoadedChapter = { chIdx, loaded, destBlk ->
                         val safeDest = destBlk.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
+                        continuousResetNonce++
+                        continuousLeadingOffset = 0
                         listState.requestScrollToItem(safeDest, 0)
                         currentChapterIndex = chIdx
                         currentChapter = loaded
@@ -764,9 +773,11 @@ fun OmniReaderScreen(
                         pendingBlockScrollOffset = 0
                     },
                     onPromoteContinuousChapter = { loaded, rawItemIdx, scrollOffsetPx ->
-                        // rawItemIdx already accounts for any synchronously preserved leadingChapter
-                        // items so the LazyColumn lands on the exact same visual pixel with zero jump.
-                        listState.requestScrollToItem(rawItemIdx.coerceAtLeast(0), scrollOffsetPx.coerceAtLeast(0))
+                        // rawItemIdx < 0 means silent in-window chapter update during continuous scroll
+                        // — NEVER call requestScrollToItem so 120Hz fling velocity continues uninterrupted!
+                        if (rawItemIdx >= 0) {
+                            listState.requestScrollToItem(rawItemIdx.coerceAtLeast(0), scrollOffsetPx.coerceAtLeast(0))
+                        }
                         currentChapterIndex = loaded.chapterIndex
                         currentChapter = loaded
                         sessionWordsVisited += loaded.wordCount
@@ -776,7 +787,10 @@ fun OmniReaderScreen(
                     },
                     continuousLeadingOffset = continuousLeadingOffset,
                     onContinuousLeadingOffsetChange = { continuousLeadingOffset = it },
+                    continuousResetNonce = continuousResetNonce,
                     onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
+                        continuousResetNonce++
+                        continuousLeadingOffset = 0
                         currentChapterIndex = targetCh
                         currentChapter = loaded
                         pendingScrollToBottom = false

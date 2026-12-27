@@ -36,6 +36,15 @@ object ReaderContinuousScrollPlanner {
     /** Minimum upcoming chapters buffered ahead so normal chapters never promote mid-fling. */
     const val MIN_TRAILING_CHAPTERS: Int = 2
 
+    /** Chapters continuously appended ahead of the visible chapter (zero fling interruption). */
+    const val FORWARD_LOOKAHEAD_CHAPTERS: Int = 3
+
+    /** Chapters pre-buffered above the visible chapter once stationary for effortless upward flings. */
+    const val BACKWARD_BUFFER_CHAPTERS: Int = 2
+
+    /** Maximum chapters retained behind the visible chapter before idle trimming frees memory. */
+    const val MAX_BEHIND_CHAPTERS_IDLE: Int = 4
+
     /** Maximum number of trailing chapters buffered below the active chapter at once. */
     const val MAX_TRAILING_CHAPTERS: Int = 8
 
@@ -44,6 +53,55 @@ object ReaderContinuousScrollPlanner {
 
     /** Maximum cumulative trailing blocks to keep LazyColumn composition light. */
     const val TRAILING_BLOCK_BUDGET: Int = 160
+
+    data class WindowChapterSpan(
+        val chapter: ParsedChapterContent,
+        val startItemIndex: Int,
+        val endItemIndexExclusive: Int
+    )
+
+    /**
+     * Computes exact LazyColumn item index spans for an ordered continuous [windowChapters] list.
+     * The first chapter in the window has no divider above it; each subsequent chapter has 1
+     * divider item immediately before its blocks.
+     */
+    fun computeWindowSpans(windowChapters: List<ParsedChapterContent>): List<WindowChapterSpan> {
+        if (windowChapters.isEmpty()) return emptyList()
+        var cursor = 0
+        return windowChapters.mapIndexed { idx, ch ->
+            if (idx > 0) cursor += 1
+            val start = cursor
+            cursor += ch.blocks.size
+            WindowChapterSpan(ch, start, cursor)
+        }
+    }
+
+    /**
+     * Maps [firstVisibleItemIndex] inside a multi-chapter continuous LazyColumn to the chapter
+     * currently at the top of the viewport, without shifting items or interrupting flings.
+     */
+    fun resolveVisibleWindowChapter(
+        firstVisibleItemIndex: Int,
+        windowChapters: List<ParsedChapterContent>
+    ): WindowChapterSpan? {
+        if (windowChapters.isEmpty()) return null
+        val spans = computeWindowSpans(windowChapters)
+        for (i in spans.indices) {
+            val sp = spans[i]
+            val lower = if (i == 0) 0 else sp.startItemIndex - 1
+            if (firstVisibleItemIndex in lower until sp.endItemIndexExclusive) {
+                return sp
+            }
+        }
+        return spans.last()
+    }
+
+    /** Returns the starting LazyColumn item index of [chapterIndex] inside [windowChapters]. */
+    fun chapterStartItemIndex(windowChapters: List<ParsedChapterContent>, chapterIndex: Int): Int =
+        computeWindowSpans(windowChapters).firstOrNull { it.chapter.chapterIndex == chapterIndex }?.startItemIndex ?: 0
+
+    /** Number of LazyColumn items occupied by prepending or trimming one chapter at the front. */
+    fun frontChapterItemDelta(chapter: ParsedChapterContent): Int = chapter.blocks.size + 1
 
     data class PromotedChapterTarget(
         val chapter: ParsedChapterContent,

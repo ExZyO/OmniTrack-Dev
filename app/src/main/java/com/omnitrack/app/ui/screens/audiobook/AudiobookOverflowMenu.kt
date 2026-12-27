@@ -120,14 +120,40 @@ internal fun AudiobookOverflowMenu(
                 onSetSyncMode(next)
             }
         )
-        DropdownMenuItem(
-            text = { Text("Player Style: ${settings.playerStyle.label}", color = TextPrimary, fontSize = 13.sp) },
-            onClick = {
-                val all = AudiobookPlayerStyle.entries
-                val next = all[(all.indexOf(settings.playerStyle) + 1) % all.size]
-                onUpdateSettings { it.copy(playerStyle = next) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Player Style", color = TextSecondary.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AudiobookPlayerStyle.entries.forEach { style ->
+                    val active = settings.playerStyle == style
+                    val shortLabel = when (style) {
+                        AudiobookPlayerStyle.COMPACT_DOCK -> "Compact"
+                        AudiobookPlayerStyle.FULL_SHEET -> "Full Cover"
+                        AudiobookPlayerStyle.MINIMAL_STRIP -> "Minimal"
+                    }
+                    Text(
+                        text = shortLabel,
+                        color = if (active) AccentGold else TextPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable {
+                                onUpdateSettings { it.copy(playerStyle = style) }
+                                onDismiss()
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                }
             }
-        )
+        }
         DropdownMenuItem(
             text = {
                 Text(

@@ -851,19 +851,18 @@ private fun SheetBackdropContainer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(onClick = onDismiss)
-            .statusBarsPadding()
-            .displayCutoutPadding()
+            .background(if (fullHeight) AmoledBlack else Color.Black.copy(alpha = 0.65f))
+            .clickable(enabled = !fullHeight, onClick = onDismiss)
+            .then(if (!fullHeight) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
             .imePadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
-        val sheetHeightMod = if (fullHeight) Modifier.fillMaxWidth().fillMaxHeight(0.94f) else Modifier.fillMaxWidth()
+        val sheetHeightMod = if (fullHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
         val inner: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (fullHeight) Modifier.fillMaxHeight() else Modifier)
+                    .then(if (fullHeight) Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding() else Modifier)
                     .clickable(enabled = false) {}
                     .navigationBarsPadding()
             ) {

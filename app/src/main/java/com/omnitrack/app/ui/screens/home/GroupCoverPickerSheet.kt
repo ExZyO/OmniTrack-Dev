@@ -121,8 +121,7 @@ internal fun GroupCoverPickerSheet(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
+                .fillMaxSize()
                 .background(AmoledBlack)
                 .navigationBarsPadding()
         ) {
