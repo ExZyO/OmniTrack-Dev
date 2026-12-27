@@ -232,7 +232,7 @@ internal fun DrawScope.drawWavyUnderline(
 }
 
 /**
- * Computes pixel-exact horizontal bounds `(minX, maxX)` for a single-line range `[segStart..segEndInclusive]`
+ * Computes pixel-exact horizontal bounds `(minX, maxX)` for a single-line range `segStart..segEndInclusive`
  * using Android's native `StaticLayout.getSelectionPath` via `TextLayoutResult.getPathForRange`, eliminating
  * the 2-3 character drift that `getBoundingBox` can exhibit on justified, indented, or mixed-style lines.
  */

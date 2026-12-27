@@ -213,8 +213,8 @@ class MediaRepository(
             uniqueBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
         }
         if (highlights.isNotEmpty()) {
-            val existingHlExactKeys = HashSet<String>()
-            val existingHlTsKeys = HashSet<String>()
+            val existingHlByExactKey = HashMap<String, ReaderHighlightEntity>()
+            val existingHlByTsKey = HashMap<String, ReaderHighlightEntity>()
             val hlDao = readerHighlightDao
             if (hlDao != null) {
                 var afterId = Long.MIN_VALUE
@@ -226,9 +226,9 @@ class MediaRepository(
                         val sel = it.selectedText.trim().lowercase()
                         // Match by (epubUri, chapterIndex, selectedText) OR (epubUri, createdAtMs, selectedText)
                         // so editing a note, healing a note photo, or repairing chapter index never duplicates on re-import.
-                        existingHlExactKeys.add("${it.epubUri}|${it.chapterIndex}|$sel")
+                        existingHlByExactKey.putIfAbsent("${it.epubUri}|${it.chapterIndex}|$sel", it)
                         if (it.createdAtMs > 0L) {
-                            existingHlTsKeys.add("${it.epubUri}|${it.createdAtMs}|$sel")
+                            existingHlByTsKey.putIfAbsent("${it.epubUri}|${it.createdAtMs}|$sel", it)
                         }
                     }
                     val lastId = page.last().id
@@ -236,6 +236,8 @@ class MediaRepository(
                     afterId = lastId
                 }
             }
+            val backfilledHighlights = ArrayList<ReaderHighlightEntity>()
+            val backfilledIds = HashSet<Long>()
             val uniqueHighlights = highlights.filter { hl ->
                 if (tombstones.isNotEmpty() && highlightTombstoneKeys(hl).any { it in tombstones }) {
                     return@filter false
@@ -243,14 +245,26 @@ class MediaRepository(
                 val sel = hl.selectedText.trim().lowercase()
                 val exactKey = "${hl.epubUri}|${hl.chapterIndex}|$sel"
                 val tsKey = if (hl.createdAtMs > 0L) "${hl.epubUri}|${hl.createdAtMs}|$sel" else null
-                val dup = exactKey in existingHlExactKeys || (tsKey != null && tsKey in existingHlTsKeys)
-                if (dup) {
+                val existing = (if (tsKey != null) existingHlByTsKey[tsKey] else null) ?: existingHlByExactKey[exactKey]
+                if (existing != null) {
+                    // Safely backfill newly supported position anchors (e.g. moonPos) onto already-imported
+                    // highlights on re-import without creating duplicates or overwriting user edits.
+                    if (existing.id > 0L &&
+                        existing.locatorJson.isNullOrBlank() &&
+                        !hl.locatorJson.isNullOrBlank() &&
+                        backfilledIds.add(existing.id)
+                    ) {
+                        backfilledHighlights.add(existing.copy(locatorJson = hl.locatorJson))
+                    }
                     false
                 } else {
-                    existingHlExactKeys.add(exactKey)
-                    if (tsKey != null) existingHlTsKeys.add(tsKey)
+                    existingHlByExactKey[exactKey] = hl
+                    if (tsKey != null) existingHlByTsKey[tsKey] = hl
                     true
                 }
+            }
+            if (backfilledHighlights.isNotEmpty()) {
+                backfilledHighlights.chunked(250).forEach { hlDao?.upsertAll(it) }
             }
             uniqueHighlights.chunked(250).forEach { hlDao?.upsertAll(it) }
         }
