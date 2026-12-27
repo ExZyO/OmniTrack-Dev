@@ -34,10 +34,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +51,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.omnitrack.app.data.sync.TrackerImportResult
+import com.omnitrack.app.data.sync.GlobalSyncStatusManager
 import com.omnitrack.app.data.sync.TrackerTokens
 import com.omnitrack.app.data.sync.VerificationState
 import com.omnitrack.app.ui.theme.AccentGold
@@ -78,19 +78,23 @@ internal fun TrackerAccountDetailView(
     onMdblistOAuthSignIn: () -> Unit = {},
     onSaveManualToken: (String) -> Unit,
     onSaveSteam: (String, String) -> Unit,
-    onImportLibrary: suspend () -> TrackerImportResult?,
-    onSyncNow: suspend () -> String,
+    onImportLibrary: () -> Unit,
+    onSyncNow: () -> Unit,
     onDisconnect: () -> Unit,
     onTmdbSignIn: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val connected = isServiceConnected(service, tokens, mdblistApiKey, mdblistTrackerEnabled)
 
-    var isImporting by remember(service) { mutableStateOf(false) }
-    var lastImportResult by remember(service) { mutableStateOf<TrackerImportResult?>(null) }
-    var isSyncingNow by remember(service) { mutableStateOf(false) }
-    var lastSyncMessage by remember(service) { mutableStateOf<String?>(null) }
+    val activeTasks by GlobalSyncStatusManager.activeTasks.collectAsState()
+    val lastResults by GlobalSyncStatusManager.lastResults.collectAsState()
+    val importTaskId = "tracker_import_${service.name}"
+    val syncTaskId = "tracker_push_${service.name}"
+    val activeImportTask = activeTasks.firstOrNull { it.id == importTaskId }
+    val isImporting = activeImportTask != null
+    val lastImportResult = lastResults[importTaskId]
+    val isSyncingNow = activeTasks.any { it.id == syncTaskId }
+    val lastSyncResult = lastResults[syncTaskId]
 
     var manualTokenInput by remember(service, mdblistApiKey) {
         mutableStateOf(if (service == TrackerServiceId.MDBLIST) mdblistApiKey else "")
@@ -231,24 +235,7 @@ internal fun TrackerAccountDetailView(
                 Button(
                     onClick = {
                         if (!isImporting) {
-                            scope.launch {
-                                isImporting = true
-                                try {
-                                    val result = onImportLibrary()
-                                    lastImportResult = result
-                                    result?.error?.let { error ->
-                                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    val result = TrackerImportResult(0, 0, 0, e.message ?: "Import failed")
-                                    lastImportResult = result
-                                    Toast.makeText(context, result.error ?: "Import failed", Toast.LENGTH_LONG).show()
-                                } finally {
-                                    isImporting = false
-                                }
-                            }
+                            onImportLibrary()
                         }
                     },
                     enabled = !isImporting,
@@ -266,7 +253,13 @@ internal fun TrackerAccountDetailView(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Importing ${service.title} Library...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = activeImportTask?.detail?.takeIf { it.isNotBlank() }
+                                ?: "Importing ${service.title} in background...",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     } else {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -275,15 +268,21 @@ internal fun TrackerAccountDetailView(
                 }
             }
 
-            lastImportResult?.let { res ->
-                val summaryMsg = res.error
-                    ?: "Imported ${res.imported} new · Updated ${res.updated} · Up to date ${res.skipped}"
+            if (isImporting) {
                 Text(
-                    text = summaryMsg,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (res.error != null) Color(0xFFFCA5A5) else AccentGold
+                    text = "Running in background — you can close this or start another tracker import.",
+                    fontSize = 11.5.sp,
+                    color = TextSecondary
                 )
+            } else {
+                lastImportResult?.let { res ->
+                    Text(
+                        text = res.message,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (res.isError) Color(0xFFFCA5A5) else AccentGold
+                    )
+                }
             }
 
             if (verificationState is VerificationState.Failed &&
@@ -309,15 +308,12 @@ internal fun TrackerAccountDetailView(
                 }
             }
 
-            lastSyncMessage?.let { msg ->
-                val isError = msg.contains("failed", ignoreCase = true) ||
-                    msg.contains("error", ignoreCase = true) ||
-                    msg.contains("expired", ignoreCase = true)
+            lastSyncResult?.let { res ->
                 Text(
-                    text = msg,
+                    text = res.message,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (isError) Color(0xFFFCA5A5) else AccentGold
+                    color = if (res.isError) Color(0xFFFCA5A5) else AccentGold
                 )
             }
 
@@ -328,14 +324,7 @@ internal fun TrackerAccountDetailView(
                 OutlinedButton(
                     onClick = {
                         if (!isSyncingNow) {
-                            scope.launch {
-                                isSyncingNow = true
-                                try {
-                                    lastSyncMessage = onSyncNow()
-                                } finally {
-                                    isSyncingNow = false
-                                }
-                            }
+                            onSyncNow()
                         }
                     },
                     enabled = !isSyncingNow,

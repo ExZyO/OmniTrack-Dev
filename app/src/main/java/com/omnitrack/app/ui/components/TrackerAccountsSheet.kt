@@ -121,8 +121,13 @@ fun TrackerAccountsSheet(
     val customMdblistClientId by app.preferenceManager.customMdblistClientId.collectAsState(initial = "")
 
     var selectedService by remember { mutableStateOf<TrackerServiceId?>(null) }
-    var isSyncingAll by remember { mutableStateOf(false) }
-    var syncStatusNote by remember { mutableStateOf<String?>(null) }
+    val activeGlobalTasks by com.omnitrack.app.data.sync.GlobalSyncStatusManager.activeTasks.collectAsState()
+    val lastGlobalResults by com.omnitrack.app.data.sync.GlobalSyncStatusManager.lastResults.collectAsState()
+    val isSyncingAll = activeGlobalTasks.any { it.id == "tracker_sync_all" }
+    val syncAllActiveTask = activeGlobalTasks.firstOrNull { it.id == "tracker_sync_all" }
+    val syncStatusNote = syncAllActiveTask?.detail
+        ?: syncAllActiveTask?.label
+        ?: lastGlobalResults["tracker_sync_all"]?.message
     var showApiKeyConfigSheet by remember { mutableStateOf(false) }
     var showBackupRestoreSheet by remember { mutableStateOf(false) }
 
@@ -172,68 +177,82 @@ fun TrackerAccountsSheet(
         }
     }
 
-    // Local Importers (CSV + XML)
-    var isImportingLocal by remember { mutableStateOf(false) }
+    // Local Importers (CSV + XML) — run in app-scoped background so closing the sheet never cancels them
+    val isImportingGoodreads = activeGlobalTasks.any { it.id == "local_import_goodreads_csv" }
+    val isImportingLetterboxd = activeGlobalTasks.any { it.id == "local_import_letterboxd_csv" }
+    val isImportingMalXml = activeGlobalTasks.any { it.id == "local_import_mal_xml" }
 
     val goodreadsCsvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !isImportingLocal) {
-            scope.launch {
-                isImportingLocal = true
-                val summary = withContext(Dispatchers.IO) {
-                    try {
-                        val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
-                        BookCsvImporter.importCsv(text, app.repository)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BookImportSummary(0, 0, e.message ?: "CSV read failed")
-                    }
+        if (uri != null) {
+            val appCtx = context.applicationContext
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                id = "local_import_goodreads_csv",
+                label = "Importing Books CSV",
+                toastContext = appCtx
+            ) {
+                val summary = try {
+                    val text = appCtx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+                    BookCsvImporter.importCsv(text, app.repository)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BookImportSummary(0, 0, e.message ?: "CSV read failed")
                 }
-                isImportingLocal = false
-                val msg = summary.error ?: "Books CSV: ${summary.imported} added, ${summary.updated} updated"
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                com.omnitrack.app.data.sync.GlobalSyncResult(
+                    taskId = "local_import_goodreads_csv",
+                    message = summary.error ?: "Books CSV: ${summary.imported} added, ${summary.updated} updated",
+                    isError = summary.error != null
+                )
             }
         }
     }
 
     val letterboxdCsvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !isImportingLocal) {
-            scope.launch {
-                isImportingLocal = true
-                val summary = withContext(Dispatchers.IO) {
-                    try {
-                        val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
-                        BookCsvImporter.importLetterboxdCsv(text, app.repository)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BookImportSummary(0, 0, e.message ?: "Letterboxd CSV failed")
-                    }
+        if (uri != null) {
+            val appCtx = context.applicationContext
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                id = "local_import_letterboxd_csv",
+                label = "Importing Letterboxd CSV",
+                toastContext = appCtx
+            ) {
+                val summary = try {
+                    val text = appCtx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+                    BookCsvImporter.importLetterboxdCsv(text, app.repository)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BookImportSummary(0, 0, e.message ?: "Letterboxd CSV failed")
                 }
-                isImportingLocal = false
-                val msg = summary.error ?: "Letterboxd: ${summary.imported} added, ${summary.updated} updated"
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                com.omnitrack.app.data.sync.GlobalSyncResult(
+                    taskId = "local_import_letterboxd_csv",
+                    message = summary.error ?: "Letterboxd: ${summary.imported} added, ${summary.updated} updated",
+                    isError = summary.error != null
+                )
             }
         }
     }
 
     val malXmlPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !isImportingLocal) {
-            scope.launch {
-                isImportingLocal = true
-                val summary = withContext(Dispatchers.IO) {
-                    try {
-                        val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
-                        BookCsvImporter.importMalXml(text, app.repository)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BookImportSummary(0, 0, e.message ?: "MAL XML read failed")
-                    }
+        if (uri != null) {
+            val appCtx = context.applicationContext
+            com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                id = "local_import_mal_xml",
+                label = "Importing MAL XML",
+                toastContext = appCtx
+            ) {
+                val summary = try {
+                    val text = appCtx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }.orEmpty()
+                    BookCsvImporter.importMalXml(text, app.repository)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BookImportSummary(0, 0, e.message ?: "MAL XML read failed")
                 }
-                isImportingLocal = false
-                val msg = summary.error ?: "MAL XML: ${summary.imported} added, ${summary.updated} updated"
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                com.omnitrack.app.data.sync.GlobalSyncResult(
+                    taskId = "local_import_mal_xml",
+                    message = summary.error ?: "MAL XML: ${summary.imported} added, ${summary.updated} updated",
+                    isError = summary.error != null
+                )
             }
         }
     }
@@ -321,32 +340,28 @@ fun TrackerAccountsSheet(
 
                         Button(
                             onClick = {
-                                if (!isSyncingAll) {
-                                    isSyncingAll = true
-                                    syncStatusNote = "Syncing connected accounts..."
-                                    scope.launch {
-                                        try {
-                                            val drain = syncEngine.drainQueueDetailed()
-                                            val count = syncEngine.pullRemoteLibraries { status ->
-                                                syncStatusNote = status
-                                            }
-                                            val summaryText = buildString {
-                                                append("Sync complete")
-                                                if (drain.pushed > 0) append(" · pushed ${drain.pushed}")
-                                                if (drain.failed > 0) append(" · ${drain.failed} push failed")
-                                                append(" · $count pulled/updated")
-                                            }
-                                            syncStatusNote = summaryText
-                                            Toast.makeText(context, summaryText, Toast.LENGTH_LONG).show()
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            syncStatusNote = "Sync error: ${e.message}"
-                                            Toast.makeText(context, "Sync error: ${e.message}", Toast.LENGTH_SHORT).show()
-                                        } finally {
-                                            isSyncingAll = false
-                                        }
+                                val appCtx = context.applicationContext
+                                com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                    id = "tracker_sync_all",
+                                    label = "Syncing All Trackers",
+                                    initialDetail = "Syncing connected accounts...",
+                                    toastContext = appCtx
+                                ) { onProgress ->
+                                    val drain = syncEngine.drainQueueDetailed()
+                                    val count = syncEngine.pullRemoteLibraries { status ->
+                                        onProgress(status, null)
                                     }
+                                    val summaryText = buildString {
+                                        append("Sync complete")
+                                        if (drain.pushed > 0) append(" · pushed ${drain.pushed}")
+                                        if (drain.failed > 0) append(" · ${drain.failed} push failed")
+                                        append(" · $count pulled/updated")
+                                    }
+                                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                                        taskId = "tracker_sync_all",
+                                        message = summaryText,
+                                        isError = false
+                                    )
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -405,7 +420,11 @@ fun TrackerAccountsSheet(
                             services.forEachIndexed { index, svc ->
                                 val connected = isServiceConnected(svc, tokens, mdblistApiKey, mdblistTrackerEnabled)
                                 val verState = verifiedNames[svc]
+                                val bgImport = activeGlobalTasks.firstOrNull { it.id == "tracker_import_${svc.name}" }
+                                val bgPush = activeGlobalTasks.firstOrNull { it.id == "tracker_push_${svc.name}" }
                                 val statusSubtitle = when {
+                                    bgImport != null -> bgImport.detail?.takeIf { it.isNotBlank() } ?: "Importing in background..."
+                                    bgPush != null -> bgPush.detail?.takeIf { it.isNotBlank() } ?: "Syncing in background..."
                                     !connected -> "Not connected"
                                     verState is VerificationState.Verified -> "Connected · ${verState.username}"
                                     verState is VerificationState.Checking -> "Verifying account..."
@@ -446,7 +465,7 @@ fun TrackerAccountsSheet(
                         TrackerGroupedRow(
                             code = "CSV",
                             title = "Goodreads & StoryGraph CSV",
-                            subtitle = if (isImportingLocal) "Importing..." else "Import books, shelves, ratings & pages",
+                            subtitle = if (isImportingGoodreads) "Importing in background..." else "Import books, shelves, ratings & pages",
                             isConnected = false,
                             onClick = { goodreadsCsvPicker.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*")) }
                         )
@@ -454,7 +473,7 @@ fun TrackerAccountsSheet(
                         TrackerGroupedRow(
                             code = "LBX",
                             title = "Letterboxd CSV",
-                            subtitle = "Import movies & ratings from Letterboxd export",
+                            subtitle = if (isImportingLetterboxd) "Importing in background..." else "Import movies & ratings from Letterboxd export",
                             isConnected = false,
                             onClick = { letterboxdCsvPicker.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*")) }
                         )
@@ -462,7 +481,7 @@ fun TrackerAccountsSheet(
                         TrackerGroupedRow(
                             code = "XML",
                             title = "MyAnimeList XML Export",
-                            subtitle = "Import exported MAL anime or manga list",
+                            subtitle = if (isImportingMalXml) "Importing in background..." else "Import exported MAL anime or manga list",
                             isConnected = false,
                             onClick = { malXmlPicker.launch(arrayOf("text/xml", "application/xml", "text/*", "*/*")) }
                         )
@@ -667,21 +686,17 @@ fun TrackerAccountsSheet(
                         }
                     },
                     onImportLibrary = {
-                        com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary start: ${activeService.name}")
-                        val syncTaskId = "tracker_import_${activeService.name}"
-                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+                        val svc = activeService
+                        val syncTaskId = "tracker_import_${svc.name}"
+                        val appCtx = context.applicationContext
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
                             id = syncTaskId,
-                            label = "Syncing ${activeService.title}"
-                        )
-                        try {
-                            val onStatusUpdate: (String) -> Unit = { msg ->
-                                com.omnitrack.app.data.sync.GlobalSyncStatusManager.update(
-                                    id = syncTaskId,
-                                    label = "Syncing ${activeService.title}",
-                                    detail = msg
-                                )
-                            }
-                            val res = when (activeService) {
+                            label = "Importing ${svc.title}",
+                            toastContext = appCtx
+                        ) { onProgress ->
+                            com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary start: ${svc.name}")
+                            val onStatusUpdate: (String) -> Unit = { msg -> onProgress(msg, null) }
+                            val res = when (svc) {
                                 TrackerServiceId.ANILIST -> syncEngine.importAniListLibrary(onStatusUpdate)
                                 TrackerServiceId.MAL -> syncEngine.importMalLibrary(onStatusUpdate)
                                 TrackerServiceId.TRAKT -> syncEngine.importTraktLibrary(onStatusUpdate)
@@ -693,69 +708,76 @@ fun TrackerAccountsSheet(
                                 TrackerServiceId.MDBLIST -> syncEngine.importMdblistLibrary(onStatusUpdate)
                                 TrackerServiceId.COMICK, TrackerServiceId.TMDB -> null
                             }
-                            com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary finish: ${activeService.name} result=$res")
-                            res
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            com.omnitrack.app.util.AppLogger.e("TrackerSync", "ImportLibrary error: ${activeService.name}: ${e.message}", e)
-                            throw e
-                        } finally {
-                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish(syncTaskId)
+                            com.omnitrack.app.util.AppLogger.i("TrackerSync", "ImportLibrary finish: ${svc.name} result=$res")
+                            val msg = when {
+                                res == null -> "${svc.title}: nothing to import"
+                                res.error != null -> "${svc.title}: ${res.error}"
+                                else -> "${svc.title}: Imported ${res.imported} new · Updated ${res.updated} · Up to date ${res.skipped}"
+                            }
+                            com.omnitrack.app.data.sync.GlobalSyncResult(
+                                taskId = syncTaskId,
+                                message = msg,
+                                isError = res?.error != null
+                            )
                         }
                     },
                     onSyncNow = {
-                        val syncTaskId = "tracker_push_${activeService.name}"
-                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.start(
+                        val svc = activeService
+                        val syncTaskId = "tracker_push_${svc.name}"
+                        val appCtx = context.applicationContext
+                        val traktCustomIdSnapshot = customTraktClientId
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
                             id = syncTaskId,
-                            label = "Syncing ${activeService.title}"
-                        )
-                        try {
+                            label = "Syncing ${svc.title}",
+                            toastContext = appCtx
+                        ) {
                             val verify = TrackerAccountVerifier.verifyWithAutoRefresh(
-                                serviceKey = activeService.name,
+                                serviceKey = svc.name,
                                 tokenManager = tokenManager,
-                                customTraktClientId = customTraktClientId
+                                customTraktClientId = traktCustomIdSnapshot
                             )
-                            verifiedNames = verifiedNames + (activeService to verify)
+                            withContext(Dispatchers.Main) {
+                                verifiedNames = verifiedNames + (svc to verify)
+                            }
                             if (verify is VerificationState.Failed) {
-                                val errMsg = "${activeService.title}: ${verify.message}"
-                                com.omnitrack.app.util.AppLogger.w("TrackerSync", "Verify failed for ${activeService.name}: ${verify.message}")
-                                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
-                                errMsg
+                                val errMsg = "${svc.title}: ${verify.message}"
+                                com.omnitrack.app.util.AppLogger.w("TrackerSync", "Verify failed for ${svc.name}: ${verify.message}")
+                                com.omnitrack.app.data.sync.GlobalSyncResult(
+                                    taskId = syncTaskId,
+                                    message = errMsg,
+                                    isError = true
+                                )
                             } else {
-                                val summary = syncEngine.drainQueueDetailed(activeService.name)
+                                val summary = syncEngine.drainQueueDetailed(svc.name)
                                 val handle = (verify as? VerificationState.Verified)?.username
                                 val msg = when {
-                                    summary.expiredAuth -> "${activeService.title} session expired — tap Reconnect"
-                                    summary.failed > 0 -> "${activeService.title}: pushed ${summary.pushed}, ${summary.failed} failed (${summary.lastError ?: "network error"})"
-                                    summary.pushed > 0 -> "${activeService.title}${handle?.let { " ($it)" }.orEmpty()} · pushed ${summary.pushed} queued change(s)"
-                                    else -> "${activeService.title} verified${handle?.let { " ($it)" }.orEmpty()} · 0 queued pushes"
+                                    summary.expiredAuth -> "${svc.title} session expired — tap Reconnect"
+                                    summary.failed > 0 -> "${svc.title}: pushed ${summary.pushed}, ${summary.failed} failed (${summary.lastError ?: "network error"})"
+                                    summary.pushed > 0 -> "${svc.title}${handle?.let { " ($it)" }.orEmpty()} · pushed ${summary.pushed} queued change(s)"
+                                    else -> "${svc.title} verified${handle?.let { " ($it)" }.orEmpty()} · 0 queued pushes"
                                 }
-                                com.omnitrack.app.util.AppLogger.i("TrackerSync", "SyncNow ${activeService.name}: $msg")
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                msg
+                                com.omnitrack.app.util.AppLogger.i("TrackerSync", "SyncNow ${svc.name}: $msg")
+                                com.omnitrack.app.data.sync.GlobalSyncResult(
+                                    taskId = syncTaskId,
+                                    message = msg,
+                                    isError = summary.expiredAuth || summary.failed > 0
+                                )
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            val err = "Sync error: ${e.message}"
-                            com.omnitrack.app.util.AppLogger.e("TrackerSync", "SyncNow ${activeService.name} error: ${e.message}", e)
-                            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
-                            err
-                        } finally {
-                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.finish(syncTaskId)
                         }
                     },
                     onDisconnect = {
+                        val svc = activeService
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_import_${svc.name}")
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.cancelTask("tracker_push_${svc.name}")
                         scope.launch {
-                            if (activeService == TrackerServiceId.MDBLIST) {
+                            if (svc == TrackerServiceId.MDBLIST) {
                                 tokenManager.saveMdblistTokens(null, null)
                                 app.preferenceManager.setMdblistTrackerEnabled(false)
                             } else {
-                                tokenManager.clearTrackerToken(activeService.name)
+                                tokenManager.clearTrackerToken(svc.name)
                             }
-                            runCatching { app.repository.deleteAllSyncTasksForTracker(activeService.name) }
-                            Toast.makeText(context, "${activeService.title} disconnected", Toast.LENGTH_SHORT).show()
+                            runCatching { app.repository.deleteAllSyncTasksForTracker(svc.name) }
+                            Toast.makeText(context, "${svc.title} disconnected", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onTmdbSignIn = {

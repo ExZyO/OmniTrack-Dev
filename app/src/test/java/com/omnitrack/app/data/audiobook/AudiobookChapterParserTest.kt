@@ -210,9 +210,9 @@ class AudiobookChapterParserTest {
     @Test
     fun pickBestEpubForAudiobook_matchesVolumeNumberAndTokens() {
         val epubs = listOf(
-            LocalEpubFileEntity(uri = "epub://v1", fileName = "ReZero Vol 1.epub", displayTitle = "Re:Zero Volume 1", mediaId = 7L, volumeNumber = 1),
-            LocalEpubFileEntity(uri = "epub://v2", fileName = "ReZero Vol 2.epub", displayTitle = "Re:Zero Volume 2", mediaId = 7L, volumeNumber = 2),
-            LocalEpubFileEntity(uri = "epub://v3", fileName = "ReZero Vol 3.epub", displayTitle = "Re:Zero Volume 3", mediaId = 7L, volumeNumber = 3)
+            LocalEpubFileEntity(uri = "epub://v1", folderId = "f1", fileName = "ReZero Vol 1.epub", displayTitle = "Re:Zero Volume 1", seriesTitle = "Re:Zero", mediaId = 7L, volumeNumber = 1),
+            LocalEpubFileEntity(uri = "epub://v2", folderId = "f1", fileName = "ReZero Vol 2.epub", displayTitle = "Re:Zero Volume 2", seriesTitle = "Re:Zero", mediaId = 7L, volumeNumber = 2),
+            LocalEpubFileEntity(uri = "epub://v3", folderId = "f1", fileName = "ReZero Vol 3.epub", displayTitle = "Re:Zero Volume 3", seriesTitle = "Re:Zero", mediaId = 7L, volumeNumber = 3)
         )
         assertEquals("epub://v3", AudiobookOmnibusMatcher.pickBestEpubForAudiobook(epubs, "Re Zero Book 3 Audiobook")?.uri)
         assertEquals("epub://v2", AudiobookOmnibusMatcher.pickBestEpubForAudiobook(epubs, "Volume 2")?.uri)

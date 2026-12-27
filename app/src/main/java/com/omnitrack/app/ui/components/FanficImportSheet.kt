@@ -126,13 +126,21 @@ fun FanficImportSheet(
     // Interactive WebView sub-dialog state
     var webViewTarget by remember { mutableStateOf<Triple<FanficSite, String, String?>?>(null) }
 
-    // Tab 1 state (accounts & bulk import)
+    // Tab 1 state (accounts & bulk import — backed by GlobalSyncStatusManager so closing never cancels)
     val connectedSites by app.trackerTokenManager.fanficConnectedSites.collectAsState(initial = emptySet())
+    val activeSyncTasks by com.omnitrack.app.data.sync.GlobalSyncStatusManager.activeTasks.collectAsState()
+    val lastSyncResults by com.omnitrack.app.data.sync.GlobalSyncStatusManager.lastResults.collectAsState()
+    val activeFanficTasks = activeSyncTasks.filter { it.id.startsWith("fanfic_") }
+    val latestFanficResult = lastSyncResults.values
+        .filter { it.taskId.startsWith("fanfic_") }
+        .maxByOrNull { it.finishedAtMs }
     var ao3Username by remember { mutableStateOf("") }
     var wattpadUsername by remember { mutableStateOf("") }
     var affUsername by remember { mutableStateOf("") }
-    var bulkImportStatus by remember { mutableStateOf<String?>(null) }
-    var isBulkImporting by remember { mutableStateOf(false) }
+    val isBulkImporting = activeFanficTasks.isNotEmpty()
+    val bulkImportStatus = activeFanficTasks.lastOrNull()?.let { t ->
+        t.detail?.takeIf { it.isNotBlank() } ?: t.label
+    } ?: latestFanficResult?.message
 
     fun defaultCategoryForWork(@Suppress("UNUSED_PARAMETER") work: FanficParsedWork): MediaType {
         return MediaType.FANFICTION
@@ -746,39 +754,55 @@ fun FanficImportSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf("bookmarks" to "Import Bookmarks", "subscriptions" to "Import Subscriptions").forEach { (mode, label) ->
+                                    val taskId = "fanfic_ao3_$mode"
+                                    val taskRunning = activeSyncTasks.any { it.id == taskId }
                                     Button(
-                                        enabled = !isBulkImporting && FanficSite.AO3.code in connectedSites && ao3Username.isNotBlank(),
+                                        enabled = !taskRunning && FanficSite.AO3.code in connectedSites && ao3Username.isNotBlank(),
                                         onClick = {
-                                            scope.launch {
-                                                isBulkImporting = true
-                                                bulkImportStatus = "Fetching AO3 $mode for $ao3Username..."
-                                                app.trackerTokenManager.saveAo3Username(ao3Username)
+                                            val userSnap = ao3Username.trim()
+                                            val appCtx = context.applicationContext
+                                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                                id = taskId,
+                                                label = "Importing AO3 $mode",
+                                                initialDetail = "Fetching AO3 $mode for $userSnap...",
+                                                toastContext = appCtx
+                                            ) {
+                                                app.trackerTokenManager.saveAo3Username(userSnap)
                                                 val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.AO3).orEmpty()
-                                                val res = FanficSiteEngine.fetchAo3AccountWorks(ao3Username, mode, cookie, maxPages = 3)
-                                                res.onSuccess { works ->
-                                                    var added = 0
-                                                    var updated = 0
-                                                    works.forEach { w ->
-                                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                            work = w,
-                                                            initialStatus = TrackingStatus.PLAN_TO_TRACK,
-                                                            targetMediaType = MediaType.FANFICTION,
-                                                            forceTargetMediaType = true
+                                                val res = FanficSiteEngine.fetchAo3AccountWorks(userSnap, mode, cookie, maxPages = 3)
+                                                res.fold(
+                                                    onSuccess = { works ->
+                                                        var added = 0
+                                                        var updated = 0
+                                                        works.forEach { w ->
+                                                            val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                                work = w,
+                                                                initialStatus = TrackingStatus.PLAN_TO_TRACK,
+                                                                targetMediaType = MediaType.FANFICTION,
+                                                                forceTargetMediaType = true
+                                                            )
+                                                            if (created) added++ else updated++
+                                                        }
+                                                        com.omnitrack.app.data.sync.GlobalSyncResult(
+                                                            taskId = taskId,
+                                                            message = "AO3 $mode: imported $added new, updated $updated existing works."
                                                         )
-                                                        if (created) added++ else updated++
+                                                    },
+                                                    onFailure = { err ->
+                                                        com.omnitrack.app.data.sync.GlobalSyncResult(
+                                                            taskId = taskId,
+                                                            message = err.message ?: "Failed to fetch AO3 $mode",
+                                                            isError = true
+                                                        )
                                                     }
-                                                    bulkImportStatus = "AO3 $mode: imported $added new, updated $updated existing works."
-                                                }.onFailure { err ->
-                                                    bulkImportStatus = err.message ?: "Failed to fetch AO3 $mode"
-                                                }
-                                                isBulkImporting = false
+                                                )
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
                                     ) {
-                                        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (taskRunning) "Running..." else label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -818,106 +842,118 @@ fun FanficImportSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val wpPublicRunning = activeSyncTasks.any { it.id == "fanfic_wattpad_public" }
+                                val wpPrivateRunning = activeSyncTasks.any { it.id == "fanfic_wattpad_private" }
                                 Button(
-                                    enabled = !isBulkImporting && wattpadUsername.isNotBlank(),
+                                    enabled = !wpPublicRunning && wattpadUsername.isNotBlank(),
                                     onClick = {
-                                        scope.launch {
-                                            isBulkImporting = true
-                                            val cleanU = wattpadUsername.trim().removePrefix("@")
-                                            bulkImportStatus = "Fetching public Wattpad reading lists for @$cleanU..."
+                                        val cleanU = wattpadUsername.trim().removePrefix("@")
+                                        val appCtx = context.applicationContext
+                                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                            id = "fanfic_wattpad_public",
+                                            label = "Importing Wattpad Lists",
+                                            initialDetail = "Fetching public Wattpad reading lists for @$cleanU...",
+                                            toastContext = appCtx
+                                        ) { onProgress ->
                                             app.trackerTokenManager.saveWattpadUsername(cleanU)
                                             val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.WATTPAD)
                                             val res = FanficSiteEngine.fetchWattpadUserReadingLists(
                                                 username = cleanU,
                                                 cookie = cookie,
-                                                onProgress = { status ->
-                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                                        bulkImportStatus = status
+                                                onProgress = { status -> onProgress(status, null) }
+                                            )
+                                            res.fold(
+                                                onSuccess = { works ->
+                                                    var added = 0
+                                                    var updated = 0
+                                                    works.forEachIndexed { idx, w ->
+                                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                            work = w,
+                                                            initialStatus = TrackingStatus.PLAN_TO_TRACK,
+                                                            targetMediaType = MediaType.FANFICTION,
+                                                            forceTargetMediaType = true
+                                                        )
+                                                        if (created) added++ else updated++
+                                                        if ((idx + 1) % 10 == 0 || idx == 0 || idx + 1 == works.size) {
+                                                            onProgress(
+                                                                "Saving Wattpad Reading Lists (${idx + 1}/${works.size})...",
+                                                                (idx + 1).toFloat() / works.size.coerceAtLeast(1)
+                                                            )
+                                                        }
                                                     }
+                                                    val summary = "Wattpad Reading Lists: ${works.size} fetched ($added new, $updated updated)."
+                                                    com.omnitrack.app.util.AppLogger.i("FanficImport", summary)
+                                                    com.omnitrack.app.data.sync.GlobalSyncResult("fanfic_wattpad_public", summary)
+                                                },
+                                                onFailure = { err ->
+                                                    val errMsg = err.message ?: "Failed to fetch Wattpad reading lists"
+                                                    com.omnitrack.app.util.AppLogger.w("FanficImport", errMsg)
+                                                    com.omnitrack.app.data.sync.GlobalSyncResult("fanfic_wattpad_public", errMsg, isError = true)
                                                 }
                                             )
-                                            res.onSuccess { works ->
-                                                var added = 0
-                                                var updated = 0
-                                                works.forEachIndexed { idx, w ->
-                                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                        work = w,
-                                                        initialStatus = TrackingStatus.PLAN_TO_TRACK,
-                                                        targetMediaType = MediaType.FANFICTION,
-                                                        forceTargetMediaType = true
-                                                    )
-                                                    if (created) added++ else updated++
-                                                    if ((idx + 1) % 10 == 0 || idx == 0 || idx + 1 == works.size) {
-                                                        bulkImportStatus = "Saving Wattpad Reading Lists (${idx + 1}/${works.size})..."
-                                                    }
-                                                }
-                                                val summary = "Wattpad Reading Lists: ${works.size} fetched ($added new, $updated updated -> Fanfiction)."
-                                                bulkImportStatus = summary
-                                                com.omnitrack.app.util.AppLogger.i("FanficImport", summary)
-                                            }.onFailure { err ->
-                                                val errMsg = err.message ?: "Failed to fetch Wattpad reading lists"
-                                                bulkImportStatus = errMsg
-                                                com.omnitrack.app.util.AppLogger.w("FanficImport", errMsg)
-                                            }
-                                            isBulkImporting = false
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
                                 ) {
-                                    Text("Public Lists", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (wpPublicRunning) "Running..." else "Public Lists", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
                                 Button(
-                                    enabled = !isBulkImporting && FanficSite.WATTPAD.code in connectedSites,
+                                    enabled = !wpPrivateRunning && FanficSite.WATTPAD.code in connectedSites,
                                     onClick = {
-                                        scope.launch {
-                                            isBulkImporting = true
-                                            val cleanU = wattpadUsername.trim().removePrefix("@")
+                                        val cleanU = wattpadUsername.trim().removePrefix("@")
+                                        val appCtx = context.applicationContext
+                                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                            id = "fanfic_wattpad_private",
+                                            label = "Importing Wattpad Library",
+                                            initialDetail = "Fetching Wattpad Private Library...",
+                                            toastContext = appCtx
+                                        ) { onProgress ->
                                             if (cleanU.isNotBlank()) app.trackerTokenManager.saveWattpadUsername(cleanU)
-                                            bulkImportStatus = "Fetching Wattpad Private Library..."
                                             val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.WATTPAD).orEmpty()
                                             val res = FanficSiteEngine.fetchWattpadPrivateLibrary(
                                                 username = cleanU,
                                                 cookie = cookie,
-                                                onProgress = { status ->
-                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                                        bulkImportStatus = status
+                                                onProgress = { status -> onProgress(status, null) }
+                                            )
+                                            res.fold(
+                                                onSuccess = { works ->
+                                                    var added = 0
+                                                    var updated = 0
+                                                    works.forEachIndexed { idx, w ->
+                                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                            work = w,
+                                                            initialStatus = TrackingStatus.IN_PROGRESS,
+                                                            targetMediaType = MediaType.FANFICTION,
+                                                            forceTargetMediaType = true
+                                                        )
+                                                        if (created) added++ else updated++
+                                                        if ((idx + 1) % 10 == 0 || idx == 0 || idx + 1 == works.size) {
+                                                            onProgress(
+                                                                "Saving Wattpad Private Library (${idx + 1}/${works.size})...",
+                                                                (idx + 1).toFloat() / works.size.coerceAtLeast(1)
+                                                            )
+                                                        }
                                                     }
+                                                    val summary = "Wattpad Private Library: ${works.size} fetched ($added new, $updated updated)."
+                                                    com.omnitrack.app.util.AppLogger.i("FanficImport", summary)
+                                                    com.omnitrack.app.data.sync.GlobalSyncResult("fanfic_wattpad_private", summary)
+                                                },
+                                                onFailure = { err ->
+                                                    val errMsg = err.message ?: "Failed to fetch Wattpad Private Library"
+                                                    com.omnitrack.app.util.AppLogger.w("FanficImport", errMsg)
+                                                    com.omnitrack.app.data.sync.GlobalSyncResult("fanfic_wattpad_private", errMsg, isError = true)
                                                 }
                                             )
-                                            res.onSuccess { works ->
-                                                var added = 0
-                                                var updated = 0
-                                                works.forEachIndexed { idx, w ->
-                                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                        work = w,
-                                                        initialStatus = TrackingStatus.IN_PROGRESS,
-                                                        targetMediaType = MediaType.FANFICTION,
-                                                        forceTargetMediaType = true
-                                                    )
-                                                    if (created) added++ else updated++
-                                                    if ((idx + 1) % 10 == 0 || idx == 0 || idx + 1 == works.size) {
-                                                        bulkImportStatus = "Saving Wattpad Private Library (${idx + 1}/${works.size})..."
-                                                    }
-                                                }
-                                                val summary = "Wattpad Private Library: ${works.size} fetched ($added new, $updated updated -> Fanfiction)."
-                                                bulkImportStatus = summary
-                                                com.omnitrack.app.util.AppLogger.i("FanficImport", summary)
-                                            }.onFailure { err ->
-                                                val errMsg = err.message ?: "Failed to fetch Wattpad Private Library"
-                                                bulkImportStatus = errMsg
-                                                com.omnitrack.app.util.AppLogger.w("FanficImport", errMsg)
-                                            }
-                                            isBulkImporting = false
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(FanficSite.WATTPAD.accentHex), contentColor = Color.White)
                                 ) {
-                                    Text("Private Library", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (wpPrivateRunning) "Running..." else "Private Library", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -926,11 +962,9 @@ fun FanficImportSheet(
                             affUsername = affUsername,
                             onAffUsernameChange = { affUsername = it },
                             connectedSites = connectedSites,
-                            isBulkImporting = isBulkImporting,
-                            onSetBulkImporting = { isBulkImporting = it },
-                            onStatusChange = { bulkImportStatus = it },
+                            activeSyncTasks = activeSyncTasks,
                             app = app,
-                            scope = scope
+                            appContext = context.applicationContext
                         )
 
                         if (!bulkImportStatus.isNullOrBlank()) {
@@ -984,11 +1018,9 @@ private fun FanficAffAndForumsImportCards(
     affUsername: String,
     onAffUsernameChange: (String) -> Unit,
     connectedSites: Set<String>,
-    isBulkImporting: Boolean,
-    onSetBulkImporting: (Boolean) -> Unit,
-    onStatusChange: (String?) -> Unit,
+    activeSyncTasks: List<com.omnitrack.app.data.sync.GlobalSyncTask>,
     app: com.omnitrack.app.OmniTrackApplication,
-    scope: kotlinx.coroutines.CoroutineScope
+    appContext: Context
 ) {
     Column(
         modifier = Modifier
@@ -1024,47 +1056,57 @@ private fun FanficAffAndForumsImportCards(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("bookmarks" to "Bookmarks", "subscriptions" to "Subscriptions", "favorites" to "Favorites").forEach { (mode, label) ->
-                val canRun = !isBulkImporting && (
+                val taskId = "fanfic_aff_$mode"
+                val taskRunning = activeSyncTasks.any { it.id == taskId }
+                val canRun = !taskRunning && (
                     FanficSite.ASIANFANFICS.code in connectedSites ||
                         (mode == "favorites" && affUsername.isNotBlank())
                     )
                 Button(
                     enabled = canRun,
                     onClick = {
-                        scope.launch {
-                            onSetBulkImporting(true)
-                            val cleanU = affUsername.trim().removePrefix("@")
+                        val cleanU = affUsername.trim().removePrefix("@")
+                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                            id = taskId,
+                            label = "Importing Asianfanfics $mode",
+                            initialDetail = "Fetching Asianfanfics $mode...",
+                            toastContext = appContext
+                        ) { onProgress ->
                             if (cleanU.isNotBlank()) app.trackerTokenManager.saveAffUsername(cleanU)
-                            onStatusChange("Fetching Asianfanfics $mode...")
                             val cookie = app.trackerTokenManager.getFanficCookie(FanficSite.ASIANFANFICS)
                             val res = FanficSiteEngine.fetchAsianfanficsAccountWorks(
                                 username = cleanU,
                                 mode = mode,
                                 cookie = cookie,
                                 maxPages = 3,
-                                onProgress = { status ->
-                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                        onStatusChange(status)
+                                onProgress = { status -> onProgress(status, null) }
+                            )
+                            res.fold(
+                                onSuccess = { works ->
+                                    var added = 0
+                                    var updated = 0
+                                    works.forEach { w ->
+                                        val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                            work = w,
+                                            initialStatus = if (mode == "subscriptions") TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
+                                            targetMediaType = MediaType.FANFICTION,
+                                            forceTargetMediaType = true
+                                        )
+                                        if (created) added++ else updated++
                                     }
+                                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                                        taskId = taskId,
+                                        message = "Asianfanfics $mode: imported $added new, updated $updated existing stories."
+                                    )
+                                },
+                                onFailure = { err ->
+                                    com.omnitrack.app.data.sync.GlobalSyncResult(
+                                        taskId = taskId,
+                                        message = err.message ?: "Failed to fetch Asianfanfics $mode",
+                                        isError = true
+                                    )
                                 }
                             )
-                            res.onSuccess { works ->
-                                var added = 0
-                                var updated = 0
-                                works.forEach { w ->
-                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                        work = w,
-                                        initialStatus = if (mode == "subscriptions") TrackingStatus.IN_PROGRESS else TrackingStatus.PLAN_TO_TRACK,
-                                        targetMediaType = MediaType.FANFICTION,
-                                        forceTargetMediaType = true
-                                    )
-                                    if (created) added++ else updated++
-                                }
-                                onStatusChange("Asianfanfics $mode: imported $added new, updated $updated existing stories.")
-                            }.onFailure { err ->
-                                onStatusChange(err.message ?: "Failed to fetch Asianfanfics $mode")
-                            }
-                            onSetBulkImporting(false)
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -1072,7 +1114,7 @@ private fun FanficAffAndForumsImportCards(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated, contentColor = AccentGold)
                 ) {
-                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (taskRunning) "..." else label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1096,38 +1138,56 @@ private fun FanficAffAndForumsImportCards(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 connectedForums.forEach { forum ->
+                    val forumTaskId = "fanfic_forum_${forum.code}"
+                    val forumRunning = activeSyncTasks.any { it.id == forumTaskId }
                     Button(
-                        enabled = !isBulkImporting,
+                        enabled = !forumRunning,
                         onClick = {
-                            scope.launch {
-                                onSetBulkImporting(true)
-                                onStatusChange("Scanning ${forum.displayName} watched threads...")
+                            com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                id = forumTaskId,
+                                label = "Importing ${forum.shortBadge} Threads",
+                                initialDetail = "Scanning ${forum.displayName} watched threads...",
+                                toastContext = appContext
+                            ) { onProgress ->
                                 val cookie = app.trackerTokenManager.getFanficCookie(forum).orEmpty()
                                 val listRes = FanficSiteEngine.fetchXenForoWatchedThreads(forum, cookie)
-                                listRes.onSuccess { links ->
-                                    var added = 0
-                                    var updated = 0
-                                    var skipped = 0
-                                    for ((idx, pair) in links.take(30).withIndex()) {
-                                        onStatusChange("Importing ${forum.shortBadge} (${idx + 1}/${links.take(30).size}): ${pair.second}")
-                                        when (val fetched = FanficSiteEngine.fetchFromUrl(pair.first) { app.trackerTokenManager.getFanficCookie(it) }) {
-                                            is FanficFetchResult.Success -> {
-                                                val (_, created) = app.repository.saveOrUpdateFanficWork(
-                                                    work = fetched.work,
-                                                    initialStatus = TrackingStatus.IN_PROGRESS,
-                                                    targetMediaType = MediaType.FANFICTION,
-                                                    forceTargetMediaType = true
-                                                )
-                                                if (created) added++ else updated++
+                                listRes.fold(
+                                    onSuccess = { links ->
+                                        var added = 0
+                                        var updated = 0
+                                        var skipped = 0
+                                        val batch = links.take(30)
+                                        for ((idx, pair) in batch.withIndex()) {
+                                            onProgress(
+                                                "Importing ${forum.shortBadge} (${idx + 1}/${batch.size}): ${pair.second}",
+                                                (idx + 1).toFloat() / batch.size.coerceAtLeast(1)
+                                            )
+                                            when (val fetched = FanficSiteEngine.fetchFromUrl(pair.first) { app.trackerTokenManager.getFanficCookie(it) }) {
+                                                is FanficFetchResult.Success -> {
+                                                    val (_, created) = app.repository.saveOrUpdateFanficWork(
+                                                        work = fetched.work,
+                                                        initialStatus = TrackingStatus.IN_PROGRESS,
+                                                        targetMediaType = MediaType.FANFICTION,
+                                                        forceTargetMediaType = true
+                                                    )
+                                                    if (created) added++ else updated++
+                                                }
+                                                else -> skipped++
                                             }
-                                            else -> skipped++
                                         }
+                                        com.omnitrack.app.data.sync.GlobalSyncResult(
+                                            taskId = forumTaskId,
+                                            message = "${forum.shortBadge}: imported $added new, updated $updated, skipped $skipped."
+                                        )
+                                    },
+                                    onFailure = { err ->
+                                        com.omnitrack.app.data.sync.GlobalSyncResult(
+                                            taskId = forumTaskId,
+                                            message = err.message ?: "Failed to fetch watched threads",
+                                            isError = true
+                                        )
                                     }
-                                    onStatusChange("${forum.shortBadge}: imported $added new, updated $updated, skipped $skipped.")
-                                }.onFailure { err ->
-                                    onStatusChange(err.message ?: "Failed to fetch watched threads")
-                                }
-                                onSetBulkImporting(false)
+                                )
                             }
                         },
                         shape = RoundedCornerShape(8.dp),
@@ -1136,7 +1196,7 @@ private fun FanficAffAndForumsImportCards(
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Import ${forum.shortBadge} Watched Threads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (forumRunning) "Importing ${forum.shortBadge} in background..." else "Import ${forum.shortBadge} Watched Threads", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

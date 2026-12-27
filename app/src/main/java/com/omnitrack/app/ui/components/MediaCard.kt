@@ -644,6 +644,7 @@ fun MediaCard(
                         .crossfade(slotPlaceholderKey == null && !perf.disableCardAnimations)
                         .build()
                 }
+                if (cardRequest != null || activeModel != null) {
                 AsyncImage(
                     model = cardRequest ?: activeModel,
                     contentDescription = item.title,
@@ -653,7 +654,9 @@ fun MediaCard(
                     contentScale = ContentScale.Crop,
                     onError = {
                         if (activeModel is String && activeModel.startsWith("http", ignoreCase = true)) {
-                            coverCache?.deleteCover(activeModel)
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                coverCache?.deleteCover(activeModel)
+                            }
                         }
                         if (customPosterUrl != null && !customPosterFailed) {
                             customPosterFailed = true
@@ -708,6 +711,7 @@ fun MediaCard(
                         }
                     }
                 )
+                }
               }
                 if (isFanficBlurred) {
                     Box(

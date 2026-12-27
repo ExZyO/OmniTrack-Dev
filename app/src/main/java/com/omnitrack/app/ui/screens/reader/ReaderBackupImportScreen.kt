@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,16 +93,14 @@ fun ReaderBackupImportScreen(
 
     var options by remember { mutableStateOf(BackupImportOptions()) }
 
-    var isImporting by remember { mutableStateOf(false) }
-    var importStageText by remember { mutableStateOf("") }
-    var importProgress by remember { mutableFloatStateOf(0f) }
+    val activeGlobalTasks by com.omnitrack.app.data.sync.GlobalSyncStatusManager.activeTasks.collectAsState()
+    val activeReaderBackupTask = activeGlobalTasks.firstOrNull { it.id == "reader_backup_import" }
+    val isImporting = activeReaderBackupTask != null
+    val importStageText = activeReaderBackupTask?.detail ?: activeReaderBackupTask?.label ?: ""
+    val importProgress = activeReaderBackupTask?.progress ?: 0f
     var importResult by remember { mutableStateOf<BackupImportResult?>(null) }
     var pendingAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var notePhotosFolderStatus by remember { mutableStateOf<String?>(null) }
-
-    BackHandler(enabled = isImporting) {
-        Toast.makeText(context, "Import in progress — please wait…", Toast.LENGTH_SHORT).show()
-    }
 
     val pickNotePhotosFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -187,11 +186,11 @@ fun ReaderBackupImportScreen(
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, enabled = !isImporting) {
+                IconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = if (isImporting) Color.White.copy(alpha = 0.35f) else Color.White
+                        tint = Color.White
                     )
                 }
                 Text(
@@ -455,39 +454,33 @@ fun ReaderBackupImportScreen(
                             .clickable {
                                 val targetUri = selectedUri
                                 if (targetUri != null && importResult == null && !isImporting) {
-                                    // Vault bookmarks/highlights/positions/sessions first in an app-scoped coroutine
-                                    // so Room writes finish cleanly even if the screen leaves composition.
+                                    // Vault bookmarks/highlights/positions/sessions in an app-scoped background task
+                                    // so you can leave the screen or pick EPUBs without cancelling the import.
                                     runWithNoteImagePermissionIfNeeded {
-                                        isImporting = true
                                         val appCtx = context.applicationContext
                                         val chosenOptions = options
-                                        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                                            val result = runCatching {
-                                                ReaderBackupImporter.executeImport(
-                                                    context = appCtx,
-                                                    uri = targetUri,
-                                                    options = chosenOptions,
-                                                    repository = repository,
-                                                    onProgress = { msg, frac ->
-                                                        scope.launch {
-                                                            importStageText = msg
-                                                            importProgress = frac
-                                                        }
-                                                    }
-                                                )
-                                            }
+                                        com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                            id = "reader_backup_import",
+                                            label = "Importing Reader Backup",
+                                            initialDetail = "Reading backup...",
+                                            toastContext = appCtx
+                                        ) { onProgress ->
+                                            val res = ReaderBackupImporter.executeImport(
+                                                context = appCtx,
+                                                uri = targetUri,
+                                                options = chosenOptions,
+                                                repository = repository,
+                                                onProgress = { msg, frac -> onProgress(msg, frac) }
+                                            )
                                             withContext(Dispatchers.Main) {
-                                                result.onSuccess { res ->
-                                                    importResult = res
-                                                    isImporting = false
-                                                    onImportMatchingEpubs()
-                                                }.onFailure { err ->
-                                                    scanError = err.message ?: "Import failed"
-                                                    isImporting = false
-                                                    onImportMatchingEpubs()
-                                                }
+                                                importResult = res
                                             }
+                                            com.omnitrack.app.data.sync.GlobalSyncResult(
+                                                taskId = "reader_backup_import",
+                                                message = "Reader backup imported (${res.bookmarksImported} bookmarks, ${res.highlightsImported} highlights)"
+                                            )
                                         }
+                                        onImportMatchingEpubs()
                                     }
                                 } else {
                                     onImportMatchingEpubs()
@@ -511,35 +504,29 @@ fun ReaderBackupImportScreen(
                             .clickable {
                                 val targetUri = selectedUri ?: return@clickable
                                 runWithNoteImagePermissionIfNeeded {
-                                    isImporting = true
                                     importResult = null
                                     val appCtx = context.applicationContext
                                     val chosenOptions = options
-                                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                                        val result = runCatching {
-                                            ReaderBackupImporter.executeImport(
-                                                context = appCtx,
-                                                uri = targetUri,
-                                                options = chosenOptions,
-                                                repository = repository,
-                                                onProgress = { msg, frac ->
-                                                    scope.launch {
-                                                        importStageText = msg
-                                                        importProgress = frac
-                                                    }
-                                                }
-                                            )
-                                        }
+                                    com.omnitrack.app.data.sync.GlobalSyncStatusManager.launchTask(
+                                        id = "reader_backup_import",
+                                        label = "Importing Reader Backup",
+                                        initialDetail = "Reading backup...",
+                                        toastContext = appCtx
+                                    ) { onProgress ->
+                                        val res = ReaderBackupImporter.executeImport(
+                                            context = appCtx,
+                                            uri = targetUri,
+                                            options = chosenOptions,
+                                            repository = repository,
+                                            onProgress = { msg, frac -> onProgress(msg, frac) }
+                                        )
                                         withContext(Dispatchers.Main) {
-                                            result.onSuccess { res ->
-                                                importResult = res
-                                                isImporting = false
-                                                Toast.makeText(appCtx, "Reader data imported", Toast.LENGTH_SHORT).show()
-                                            }.onFailure { err ->
-                                                scanError = err.message ?: "Import failed"
-                                                isImporting = false
-                                            }
+                                            importResult = res
                                         }
+                                        com.omnitrack.app.data.sync.GlobalSyncResult(
+                                            taskId = "reader_backup_import",
+                                            message = "Reader data imported (${res.bookmarksImported} bookmarks, ${res.highlightsImported} highlights)"
+                                        )
                                     }
                                 }
                             },
