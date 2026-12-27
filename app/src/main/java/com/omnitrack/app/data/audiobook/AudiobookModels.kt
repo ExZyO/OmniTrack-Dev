@@ -206,7 +206,8 @@ object AudiobookTimeMath {
         mediaId: Long,
         readerChapterCount: Int,
         savedReaderChapterIndex: Int,
-        savedReaderChapterFraction: Float? = null
+        savedReaderChapterFraction: Float? = null,
+        epubChapters: List<com.omnitrack.app.data.reader.EpubChapterMeta> = emptyList()
     ): AudiobookReaderJumpTarget? {
         if (!state.hasActiveBook || readerChapterCount <= 0) return null
         val rawStateUri = state.epubUri?.trim().orEmpty()
@@ -228,7 +229,16 @@ object AudiobookTimeMath {
         val targetCh: Int
         val targetFrac: Float
         if (state.chapters.size > 1) {
-            targetCh = audioToReaderChapter(state.currentChapterIndex, state.chapterSyncOffset, readerChapterCount)
+            targetCh = if (epubChapters.isNotEmpty()) {
+                AudiobookChapterSyncMapper.resolveReaderChapterForAudio(
+                    audioChapterIndex = state.currentChapterIndex,
+                    epubChapters = epubChapters,
+                    audioChapters = state.chapters,
+                    chapterSyncOffset = state.chapterSyncOffset
+                )
+            } else {
+                audioToReaderChapter(state.currentChapterIndex, state.chapterSyncOffset, readerChapterCount)
+            }
             targetFrac = state.chapterProgressFraction.coerceIn(0f, 0.98f)
         } else {
             if (state.durationMs <= 0L || state.positionMs <= 0L) return null

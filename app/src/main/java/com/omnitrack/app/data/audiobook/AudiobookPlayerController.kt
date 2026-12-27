@@ -376,7 +376,8 @@ class AudiobookPlayerController(
 
     fun syncFromReaderChapter(
         readerChapterIndex: Int,
-        linkedVolumes: List<LocalAudiobookEntity> = emptyList()
+        linkedVolumes: List<LocalAudiobookEntity> = emptyList(),
+        epubChapters: List<com.omnitrack.app.data.reader.EpubChapterMeta> = emptyList()
     ) {
         val st = _uiState.value
         if (!st.hasActiveBook) return
@@ -386,27 +387,43 @@ class AudiobookPlayerController(
         if (linkedVolumes.size > 1) {
             val best = AudiobookOmnibusMatcher.findBestVolumeForReaderChapter(linkedVolumes, readerChapterIndex)
             if (best != null && best.uri != st.audiobookUri) {
-                val targetIdx = AudiobookTimeMath.readerToAudioChapter(
-                    readerChapterIndex,
-                    best.chapterSyncOffset,
-                    AudiobookOmnibusMatcher.chapterCountOf(best)
-                )
-                val targetChStart = AudiobookPlayerPersistence.decodeChapters(best).getOrNull(targetIdx)?.startMs ?: 0L
+                val bestChapters = AudiobookPlayerPersistence.decodeChapters(best)
+                val targetIdx = AudiobookChapterSyncMapper.resolveAudioChapterForReader(
+                    readerChapterIndex = readerChapterIndex,
+                    epubChapters = epubChapters,
+                    audioChapters = bestChapters,
+                    chapterSyncOffset = best.chapterSyncOffset
+                ) ?: return
+                val targetChStart = bestChapters.getOrNull(targetIdx)?.startMs ?: 0L
                 val wasPlaying = st.isPlaying
                 suppressAudioChapterEventsUntilMs = System.currentTimeMillis() + 1_500L
                 openAndPlay(best.copy(positionMs = targetChStart, chapterIndex = targetIdx), autoPlay = wasPlaying)
                 return
             }
         }
-        val targetAudioIdx = AudiobookTimeMath.readerToAudioChapter(readerChapterIndex, st.chapterSyncOffset, st.chapters.size)
+        val targetAudioIdx = AudiobookChapterSyncMapper.resolveAudioChapterForReader(
+            readerChapterIndex = readerChapterIndex,
+            epubChapters = epubChapters,
+            audioChapters = st.chapters,
+            chapterSyncOffset = st.chapterSyncOffset
+        ) ?: return
         if (targetAudioIdx != st.currentChapterIndex) {
             jumpToChapter(targetAudioIdx, fromReaderSync = true)
         }
     }
 
-    fun matchCurrentReaderChapter(readerChapterIndex: Int) {
+    fun matchCurrentReaderChapter(
+        readerChapterIndex: Int,
+        epubChapters: List<com.omnitrack.app.data.reader.EpubChapterMeta> = emptyList()
+    ) {
         val curAudioIdx = _uiState.value.currentChapterIndex
-        setChapterSyncOffset(AudiobookOmnibusMatcher.computeSyncOffsetForCurrentChapter(readerChapterIndex, curAudioIdx))
+        setChapterSyncOffset(
+            AudiobookChapterSyncMapper.computeAlignedOffset(
+                readerChapterIndex = readerChapterIndex,
+                audioChapterIndex = curAudioIdx,
+                epubChapters = epubChapters
+            )
+        )
     }
 
     fun updateLinkedBook(mediaId: Long?, epubUri: String?) {
@@ -423,14 +440,16 @@ class AudiobookPlayerController(
         mediaId: Long,
         readerChapterCount: Int,
         savedReaderChapterIndex: Int,
-        savedReaderChapterFraction: Float? = null
+        savedReaderChapterFraction: Float? = null,
+        epubChapters: List<com.omnitrack.app.data.reader.EpubChapterMeta> = emptyList()
     ): AudiobookReaderJumpTarget? = AudiobookTimeMath.computeSyncedReaderTarget(
         state = _uiState.value,
         epubUri = epubUri,
         mediaId = mediaId,
         readerChapterCount = readerChapterCount,
         savedReaderChapterIndex = savedReaderChapterIndex,
-        savedReaderChapterFraction = savedReaderChapterFraction
+        savedReaderChapterFraction = savedReaderChapterFraction,
+        epubChapters = epubChapters
     )
 
     fun setPlaybackSpeed(speed: Float) {

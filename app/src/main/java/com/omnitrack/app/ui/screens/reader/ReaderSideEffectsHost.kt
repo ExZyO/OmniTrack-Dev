@@ -206,7 +206,8 @@ fun ReaderSideEffectsHost(
                 mediaId = mediaId,
                 readerChapterCount = opened.chapters.size,
                 savedReaderChapterIndex = savedChapter,
-                savedReaderChapterFraction = null
+                savedReaderChapterFraction = null,
+                epubChapters = opened.chapters
             )
             if (activeAudioSnapshot?.hasActiveBook == true) {
                 AppLogger.i(
@@ -229,7 +230,8 @@ fun ReaderSideEffectsHost(
                     mediaId = mediaId,
                     readerChapterCount = opened.chapters.size,
                     savedReaderChapterIndex = savedChapter,
-                    savedReaderChapterFraction = sameChapterSavedFrac
+                    savedReaderChapterFraction = sameChapterSavedFrac,
+                    epubChapters = opened.chapters
                 )
                 if (confirmedTarget != null) {
                     resolvedChapterIdx = confirmedTarget.chapterIndex

@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -313,11 +315,11 @@ class Wave1AudiobookAndAppUiVisualTest {
 
         // Filter bar appears when >= 4 entries and narrows list live
         rule.onNodeWithText("Filter by title, source, or category...").performTextInput("Berserk")
-        rule.onNodeWithText("Berserk").assertIsDisplayed()
+        rule.onAllNodesWithText("Berserk").onLast().assertIsDisplayed()
         rule.onNodeWithText("Vagabond").assertDoesNotExist()
 
         // Tapping an entry switches to Link One; Back must return to Browse All (not dismiss whole sheet!)
-        rule.onNodeWithText("Berserk").performClick()
+        rule.onAllNodesWithText("Berserk").onLast().performClick()
         rule.onNodeWithText("Browse All").assertIsDisplayed()
         rule.pressSystemBack()
         rule.onNodeWithText("Link One").assertIsDisplayed()

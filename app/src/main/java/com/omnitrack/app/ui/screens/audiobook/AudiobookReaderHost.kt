@@ -249,11 +249,11 @@ fun BoxScope.AudiobookInReaderHost(
         if (st.hasActiveBook &&
             (st.epubUri == epubUri || (mediaId > 0L && st.mediaId == mediaId))
         ) {
-            controller.syncFromReaderChapter(currentReaderChapterIndex, linkedVolumes)
+            controller.syncFromReaderChapter(currentReaderChapterIndex, linkedVolumes, epubChapters)
         }
     }
 
-    LaunchedEffect(controller, epubUri, mediaId, totalReaderChapters) {
+    LaunchedEffect(controller, epubUri, mediaId, totalReaderChapters, epubChapters) {
         controller.audioChapterChangedEvents.collect { (uri, audioChIdx) ->
             val st = controller.uiState.value
             val matchesThisBook = st.audiobookUri == uri &&
@@ -261,11 +261,20 @@ fun BoxScope.AudiobookInReaderHost(
             if (matchesThisBook &&
                 (st.syncMode == AudiobookSyncMode.FOLLOW_AUDIO || st.syncMode == AudiobookSyncMode.TWO_WAY)
             ) {
-                val targetReaderCh = AudiobookTimeMath.audioToReaderChapter(
-                    audioChapterIndex = audioChIdx,
-                    offset = st.chapterSyncOffset,
-                    readerChapterCount = totalReaderChapters
-                )
+                val targetReaderCh = if (epubChapters.isNotEmpty()) {
+                    AudiobookChapterSyncMapper.resolveReaderChapterForAudio(
+                        audioChapterIndex = audioChIdx,
+                        epubChapters = epubChapters,
+                        audioChapters = st.chapters,
+                        chapterSyncOffset = st.chapterSyncOffset
+                    )
+                } else {
+                    AudiobookTimeMath.audioToReaderChapter(
+                        audioChapterIndex = audioChIdx,
+                        offset = st.chapterSyncOffset,
+                        readerChapterCount = totalReaderChapters
+                    )
+                }
                 if (targetReaderCh != currentReaderChapterIndex) {
                     lastSyncedReaderChapter = targetReaderCh
                     onReaderNavigateToChapter(targetReaderCh)
@@ -375,8 +384,10 @@ fun BoxScope.AudiobookInReaderHost(
             onSetUsePerBookProfile = { controller.setUsePerBookProfile(it) },
             onSetChapterSyncOffset = { controller.setChapterSyncOffset(it) },
             onMatchCurrentChapter = {
-                controller.matchCurrentReaderChapter(currentReaderChapterIndex)
-                Toast.makeText(context, "Synced audio chapter to book Ch. ${currentReaderChapterIndex + 1}", Toast.LENGTH_SHORT).show()
+                controller.matchCurrentReaderChapter(currentReaderChapterIndex, epubChapters)
+                val chTitle = epubChapters.getOrNull(currentReaderChapterIndex)?.title?.takeIf { it.isNotBlank() }
+                    ?: "Ch. ${currentReaderChapterIndex + 1}"
+                Toast.makeText(context, "Synced audio chapter to $chTitle", Toast.LENGTH_SHORT).show()
             },
             onSetSyncMode = { controller.setSyncMode(it) },
             onUpdateSettings = { transform -> scope.launch { prefManager.updateAudiobookSettings(transform) } },
