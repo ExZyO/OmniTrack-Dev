@@ -975,18 +975,19 @@ fun ReaderCanvasHost(
         }
 
         // Compact 2-tier OLED bottom status footer (reflects live chapter even mid-continuous-scroll)
-        val liveWindowTarget = if (continuousEnabled) {
-            ReaderContinuousScrollPlanner.resolveWindowTarget(
+        val liveSpan = if (continuousEnabled) {
+            ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(
                 firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                leadingChapter = effectiveLeading,
-                activeBlocksCount = blocks.size,
-                trailingChapters = trailingChapters
+                windowChapters = effectiveWindowChapters
             )
         } else null
-        val displayChapter = liveWindowTarget?.chapter ?: activeChapter
-        val displayBlkIdx = liveWindowTarget?.blockIndex
-            ?: (listState.firstVisibleItemIndex - leadingItemCount).coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+        val displayChapter = liveSpan?.chapter ?: activeChapter
+        val displayBlkIdx = if (liveSpan != null) {
+            (listState.firstVisibleItemIndex - liveSpan.startItemIndex)
+                .coerceIn(0, (displayChapter.blocks.size - 1).coerceAtLeast(0))
+        } else {
+            listState.firstVisibleItemIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+        }
         val totalWords = bookIndex?.totalWords ?: max(1, displayChapter.wordCount * activeSession.chapters.size)
         val totalPages = max(1, (totalWords / 250.0).roundToInt())
         val currentPage = (totalPages * overallProgressFraction).roundToInt().coerceIn(1, totalPages)
