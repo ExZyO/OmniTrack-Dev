@@ -413,72 +413,68 @@ fun LocalBooksSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenReaderSettings)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Built-in Reader Settings (Beta)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Fonts, sizing, spacing, OLED/Cinematic canvas, swipe & pull gestures, and auto-scroll",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Built-in Reader Settings (Beta)",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenAudiobookSettings)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Audiobook Player Settings (Beta)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "M4B folders, player style, Cinematic backdrop, chapter sync, Audio FX, sleep timer, and earbuds",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Audiobook Player Settings (Beta)",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenLocalBookPicker)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Add Local Books (Folder Browser)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Browse A-Z storage tree, multi-select ebooks, and auto-group subfolders",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Add Local Books (Folder Browser)",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenBackupImport)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Import Reader Data (.mrpro)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Import bookmarks, highlights, notes, daily history, positions, and rules",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Import Reader Data (.mrpro)",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Text("Import", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
             Row(
@@ -492,7 +488,7 @@ fun LocalBooksSettingsScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Global Name Replacement", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Manage live text replacement rules across all books in OmniTrack",
+                        text = "Swap names or terms live across all books",
                         color = TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -509,14 +505,13 @@ fun LocalBooksSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Combine Books, Light Novels & Web Novels", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Show Books, Light Novels, and Web Novels together under Books with subcategory filters",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Combine Books, Light Novels & Web Novels",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Switch(
                     checked = combineBooksAndNovels,
                     onCheckedChange = { enabled ->
@@ -535,14 +530,13 @@ fun LocalBooksSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Use Built-in OLED Reader by Default", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Open linked EPUBs directly inside OmniTrack's native reader",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Text(
+                    text = "Use Built-in OLED Reader by Default",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
                 Switch(
                     checked = readerThemeSettings.useBuiltInReaderByDefault,
                     onCheckedChange = { enabled ->
@@ -709,10 +703,13 @@ fun LocalBooksSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Add EPUB Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Files appear in your normal Library", color = TextMuted, fontSize = 12.sp)
-                }
+                Text(
+                    text = "Add EPUB Folder",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -846,7 +843,7 @@ private fun LocalBooksMetadataMaintenanceSection(
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Auto-fetch missing covers online; when off, generates a local book cover instead",
+                text = "Fetch missing covers online; off generates a local cover",
                 color = TextMuted,
                 fontSize = 11.5.sp
             )
@@ -887,7 +884,7 @@ private fun LocalBooksMetadataMaintenanceSection(
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Reset local EPUBs back to embedded titles & covers (keeps files and progress)",
+                text = "Restores embedded titles & covers (keeps files & progress)",
                 color = TextMuted,
                 fontSize = 11.5.sp
             )
@@ -978,15 +975,13 @@ private fun LocalBooksMoonSyncSection(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp
             )
-            Text(
-                text = if (!settings.moonSyncFolderName.isNullOrBlank()) {
-                    "Linked: ${settings.moonSyncFolderName}"
-                } else {
-                    "Optional legacy folder sync for external Moon+ Reader Pro"
-                },
-                color = TextSecondary,
-                fontSize = 11.5.sp
-            )
+            if (!settings.moonSyncFolderName.isNullOrBlank()) {
+                Text(
+                    text = "Linked: ${settings.moonSyncFolderName}",
+                    color = TextSecondary,
+                    fontSize = 11.5.sp
+                )
+            }
         }
         Icon(
             imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -1111,7 +1106,7 @@ private fun LocalBooksMoonSyncSection(
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Syncs Moon+ custom shelves as Library Categories and Moon+ book groups as Library Groups",
+                text = "Maps Moon+ shelves to Categories and groups to Groups",
                 color = TextMuted,
                 fontSize = 11.5.sp
             )
@@ -1138,19 +1133,13 @@ private fun LocalBooksMoonSyncSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = "Auto-Sync on Startup & Return",
-                color = TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = "Quietly updates progress and shelves in the background",
-                color = TextMuted,
-                fontSize = 11.5.sp
-            )
-        }
+        Text(
+            text = "Auto-Sync on Startup & Return",
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
         Switch(
             checked = settings.autoSyncOnReturn,
             onCheckedChange = { on -> onUpdateSettings { it.copy(autoSyncOnReturn = on) } },

@@ -262,7 +262,8 @@ fun TrackerAccountsSheet(
         modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DarkSurface,
+        containerColor = AmoledBlack,
+        contentColor = TextPrimary,
         dragHandle = null,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false)
     ) {
@@ -327,7 +328,7 @@ fun TrackerAccountsSheet(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(DarkSurfaceElevated)
+                                .background(DarkSurface)
                                 .border(1.dp, GlassBorder, RoundedCornerShape(10.dp))
                         ) {
                             Icon(
@@ -414,7 +415,7 @@ fun TrackerAccountsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(DarkSurfaceElevated)
+                                .background(DarkSurface)
                                 .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                         ) {
                             services.forEachIndexed { index, svc ->
@@ -459,7 +460,7 @@ fun TrackerAccountsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(DarkSurfaceElevated)
+                            .background(DarkSurface)
                             .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                     ) {
                         TrackerGroupedRow(

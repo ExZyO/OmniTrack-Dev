@@ -447,7 +447,8 @@ fun BackupRestoreSheet(
         modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DarkSurface,
+        containerColor = AmoledBlack,
+        contentColor = TextPrimary,
         dragHandle = null
     ) {
         Column(

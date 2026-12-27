@@ -210,7 +210,6 @@ fun ExternalAppsSettingsScreen(
 
             ExternalTutorialLinkRow(
                 title = "How to link Moon+ Reader Pro (Alpha)",
-                subtitle = "Optional legacy guide for external folders, backups & shelves",
                 onClick = { showMoonTutorial = true }
             )
             HorizontalDivider(
@@ -221,7 +220,6 @@ fun ExternalAppsSettingsScreen(
 
             ExternalTutorialLinkRow(
                 title = "How to link Chimanew",
-                subtitle = "Live bridge, backup import & switching sources",
                 onClick = { showChimanewTutorial = true }
             )
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
@@ -309,7 +307,7 @@ private fun ExternalAppRow(
 @Composable
 private fun ExternalTutorialLinkRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -327,12 +325,14 @@ private fun ExternalTutorialLinkRow(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = TextMuted,
-                fontSize = 12.sp
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+            }
         }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

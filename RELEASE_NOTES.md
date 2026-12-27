@@ -4,6 +4,10 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Cleaner External Apps & Performance Settings + True OLED Black API & Tracker Pages + Instant Cover Auto-Heal on Retry Failed:**
+  - **Less Clutter Across External Apps, Reader, Audiobook & Performance Settings:** Removed obvious, repetitive descriptions under buttons and switches across **External Apps**, **Local Books & Reader**, **Built-in Reader**, **Audiobook Player**, **Chimanew Live Bridge**, and **Performance & Smoothness** — keeping short explanations only for non-obvious or advanced options and live status lines.
+  - **True OLED / Theme-Matched API Keys, Tracker Accounts & Backup Sheets:** Switched the **AI & Artwork Boosters (API Keys)**, **Tracker Accounts**, **Backup & Restore**, and Tracker dialog sheets from gray to OmniTrack's active theme background (pure OLED black in OLED mode) with deeper matching cards.
+  - **Instant Auto-Heal & Cache for Dead/Reset Cover Hosts on Retry Failed:** Tapping **Retry Failed** now heals dead domains, SSL errors, and host connection resets right away and caches the fresh replacement covers in the same pass (clearing the last stubborn dead-host manga/comic covers down to 0 failed).
 - **Artwork Storage Breakdown, Malazan Chapter-Skip Fix, Sync Banner Polish, Clearable Book Stars, Favorites Filtering, Folder-Preserving `.txt` Imports & Automated Visual/Layout Tests:**
   - **Artwork Storage Breakdown in Settings:** Inside **Settings → Performance & Smoothness**, see exact storage used by **Covers**, **Banners**, **Title Art (Logos)**, **Image Cache & Other**, and **Total** (tap the total anytime to refresh).
   - **Fixed `<` / `>` Chapter Skip Getting Stuck Between Cover & Title Page:** Continuous Scroll no longer silently flips back to Cover on tiny 1-page front-matter chapters (like *Malazan*) after tapping `<` or `>` — chapter promotion now waits until you actually scroll with your finger.
@@ -278,6 +282,11 @@
 
 ## Technical Details
 
+- **Settings Copy De-Clutter, OLED Theme Matching, Synchronous Cover Auto-Heal & Test Fixes (`ExternalAppsSettingsScreen`, `LocalBooksSettingsScreen`, `ReaderSettingsScreen`, `ReaderSettingsTtsAndToolsSection`, `AudiobookSettingsScreen`, `AudiobookPlayerSheets`, `ChimanewBridgeSettingsScreen`, `PerformanceSettingsSheet`, `ApiKeyConfigSheet`, `TrackerAccountsSheet`, `TrackerAccountControls`, `BackupRestoreSheet`, `MultiTrackerSheet`, `CoverAutoHealManager`, `LibraryCoverPreCacheManager`, `AudiobookModels`, `UiTestHarness`):**
+  - Made row subtitles optional across External Apps, Reader, Audiobook, Chimanew, and Performance settings screens and removed redundant self-explanatory descriptions while preserving explanations for complex toggles and live status lines.
+  - Switched `ApiKeyConfigSheet`, `TrackerAccountsSheet`, `BackupRestoreSheet`, `PinAuthorizeDialog`, and Tracker dialogs from `DarkSurface`/`DarkSurfaceElevated` to dynamic `AmoledBlack` canvas with `DarkSurface` inner containers.
+  - Added `CoverAutoHealManager.healLibraryCoverNow(..., forceRetry)` so `LibraryCoverPreCacheManager` heals dead-host / SSL / HTTP2 stream-reset covers synchronously during `Retry Failed` and caches the replacement URL in the same pass.
+  - Fixed pure-JVM URL decoding in `AudiobookModels.computeSyncedReaderTarget` (`URLDecoder.decode` instead of stubbed `Uri.decode`) and updated `UiTestHarness` viewport bounds & multi-root screenshot capture so popups/sheets pass cleanly in `Wave1ReaderUiVisualTest` and `Wave1AudiobookAndAppUiVisualTest`.
 - **b514 UX/Reliability Fixes & Artwork Storage Breakdown (`ReaderCanvasHost`, `LibraryCoverPreCacheManager`, `GlobalSyncBanner`, `CoverCacheStorageStats`, `ArtworkStorageBreakdownSection`, `PerformanceSettingsSheet`, `ReaderBookInfoScreen`, `LocalBooksSettingsScreen`, `HomeLibraryPagerPage`, `LocalBookTreeScanner`, `AudiobookModels`, `AudiobookPlayerController`, `HomeScreen`, `ReaderSideEffectsHost`):**
   - Guarded `ReaderCanvasHost` silent continuous-scroll chapter promotion with `hasUserScrolledSinceReset` so `<`/`>` chapter jumps on tiny 1-block front-matter chapters never bounce back to Cover on Release builds.
   - Updated `LibraryCoverPreCacheManager` to call `GlobalSyncStatusManager.finish(SYNC_TASK_ID)` while paused for reading (restarting cleanly on resume) and expanded `CoverAutoHealManager` triggers on `Retry Failed` to cover `403`, `404`, `410`, SSL, host, and invalid-image failures.

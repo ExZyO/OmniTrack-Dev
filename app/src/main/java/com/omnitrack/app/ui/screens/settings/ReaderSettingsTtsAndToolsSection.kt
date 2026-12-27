@@ -196,7 +196,6 @@ internal fun ReaderSettingsTtsAndToolsSection(
 
     ReaderSettingsToggleRow(
         title = "Confirm before speaking",
-        subtitle = "Ask before starting Read Aloud",
         checked = live.ttsConfirmBeforeSpeak,
         onToggle = { onCommit(live.copy(ttsConfirmBeforeSpeak = it)) }
     )
@@ -224,7 +223,7 @@ internal fun ReaderSettingsTtsAndToolsSection(
         Column(modifier = Modifier.weight(1f)) {
             Text("TTS Character Filters", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                text = if (ttsFilterRuleCount == 0) "No active rules (applies to both engines)" else "$ttsFilterRuleCount active rules (applies to both engines)",
+                text = if (ttsFilterRuleCount == 0) "No active rules" else "$ttsFilterRuleCount active rules",
                 color = TextSecondary,
                 fontSize = 11.5.sp
             )
@@ -239,10 +238,13 @@ internal fun ReaderSettingsTtsAndToolsSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Android System TTS settings", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text("Configure Google or installed device voice packs", color = TextSecondary, fontSize = 11.5.sp)
-        }
+        Text(
+            text = "Android System TTS settings",
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
         Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
     }
 
@@ -258,10 +260,13 @@ internal fun ReaderSettingsTtsAndToolsSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Global Name Replacement", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text("Edit global text replacement rules across all books", color = TextSecondary, fontSize = 11.5.sp)
-        }
+        Text(
+            text = "Global Name Replacement",
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
         Text("Open", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
     }
     Row(
@@ -272,10 +277,13 @@ internal fun ReaderSettingsTtsAndToolsSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Import Reader Backup (.mrpro)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text("Import bookmarks, highlights, reading history, and positions", color = TextSecondary, fontSize = 11.5.sp)
-        }
+        Text(
+            text = "Import Reader Backup (.mrpro)",
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
         Text("Import", color = AccentGold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
     }
 

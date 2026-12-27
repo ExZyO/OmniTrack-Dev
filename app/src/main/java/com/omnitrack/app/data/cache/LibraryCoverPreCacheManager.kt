@@ -310,12 +310,40 @@ object LibraryCoverPreCacheManager {
                         _state.update { it.copy(pausedReason = null) }
                     }
 
-                    val outcome = downloadIntoCoverCache(
+                    var outcome = downloadIntoCoverCache(
                         client = client,
                         coverCache = coverCache,
                         target = target,
                         rateLimitedHosts = rateLimitedHosts
                     )
+                    if (outcome != null &&
+                        retryFailedOnly &&
+                        target.mediaId > 0L &&
+                        !outcome.startsWith("Rate limited") &&
+                        !outcome.startsWith("Timed out")
+                    ) {
+                        val healedUrl = CoverAutoHealManager.healLibraryCoverNow(
+                            context = app,
+                            mediaId = target.mediaId,
+                            failedUrl = target.primaryUrl,
+                            forceRetry = true
+                        )
+                        if (!healedUrl.isNullOrBlank()) {
+                            val healedGrid = LosslessCoverMapper.toGridThumbnailUrl(healedUrl)
+                            val healedTarget = CoverPreCacheTarget(
+                                mediaId = target.mediaId,
+                                title = target.title,
+                                primaryUrl = healedGrid,
+                                fallbackUrl = healedUrl.takeIf { it != healedGrid }
+                            )
+                            outcome = downloadIntoCoverCache(
+                                client = client,
+                                coverCache = coverCache,
+                                target = healedTarget,
+                                rateLimitedHosts = rateLimitedHosts
+                            )
+                        }
+                    }
                     if (outcome == null) {
                         newlyCachedAtomic.incrementAndGet()
                     } else {
@@ -327,17 +355,6 @@ object LibraryCoverPreCacheManager {
                                 reason = outcome
                             )
                         )
-                        if (retryFailedOnly && target.mediaId > 0L && (
-                                outcome.contains("403") ||
-                                    outcome.contains("404") ||
-                                    outcome.contains("410") ||
-                                    outcome.contains("SSL", ignoreCase = true) ||
-                                    outcome.contains("Host", ignoreCase = true) ||
-                                    outcome.contains("Invalid", ignoreCase = true)
-                                )
-                        ) {
-                            CoverAutoHealManager.requestHealLibraryCover(app, target.mediaId, target.primaryUrl)
-                        }
                     }
 
                     val nowDone = processedAtomic.incrementAndGet()
@@ -469,9 +486,11 @@ object LibraryCoverPreCacheManager {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            when (e) {
-                is java.net.SocketTimeoutException -> "Timed out"
-                is java.net.UnknownHostException -> "Host unreachable"
+            when {
+                e is java.net.SocketTimeoutException -> "Timed out"
+                e is java.net.UnknownHostException -> "Host unreachable"
+                e is javax.net.ssl.SSLException -> "Host SSL error"
+                e.javaClass.simpleName.contains("StreamReset", ignoreCase = true) -> "Host reset connection"
                 else -> e.message?.take(42)?.ifBlank { "Network error" } ?: "Network error"
             }
         }

@@ -186,7 +186,8 @@ fun ApiKeyConfigSheet(
         modifier = Modifier.safeSheetInsets(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DarkSurface,
+        containerColor = AmoledBlack,
+        contentColor = TextPrimary,
         dragHandle = null
     ) {
         Column(
@@ -267,7 +268,7 @@ fun ApiKeyConfigSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(DarkSurfaceElevated)
+                    .background(DarkSurface)
                     .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -681,7 +682,7 @@ private fun ApiKeyField(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(DarkSurfaceElevated)
+                .background(DarkSurface)
                 .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -758,7 +759,7 @@ fun GeminiModelSelectorSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(DarkSurfaceElevated)
+                    .background(DarkSurface)
                     .border(
                         width = 1.dp,
                         color = if (expanded) AccentGold.copy(alpha = 0.7f) else GlassBorder,
@@ -801,7 +802,7 @@ fun GeminiModelSelectorSection(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
                 modifier = Modifier
-                    .background(DarkSurfaceElevated)
+                    .background(DarkSurface)
                     .border(1.dp, GlassBorder, RoundedCornerShape(8.dp))
             ) {
                 DEFAULT_GEMINI_MODELS.forEach { option ->
@@ -903,8 +904,8 @@ fun GeminiModelSelectorSection(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AccentGold,
                         unfocusedBorderColor = GlassBorder,
-                        focusedContainerColor = DarkSurfaceElevated,
-                        unfocusedContainerColor = DarkSurfaceElevated,
+                        focusedContainerColor = DarkSurface,
+                        unfocusedContainerColor = DarkSurface,
                         cursorColor = AccentGold
                     ),
                     shape = RoundedCornerShape(10.dp),

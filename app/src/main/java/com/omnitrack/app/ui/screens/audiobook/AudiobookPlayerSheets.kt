@@ -913,7 +913,7 @@ private fun SheetBackdropContainer(
 @Composable
 internal fun AudiobookToggleRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -927,7 +927,9 @@ internal fun AudiobookToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = TextSecondary.copy(alpha = 0.62f), fontSize = 11.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = TextSecondary.copy(alpha = 0.62f), fontSize = 11.5.sp)
+            }
         }
         Switch(
             checked = checked,

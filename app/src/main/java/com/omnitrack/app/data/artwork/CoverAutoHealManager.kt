@@ -409,111 +409,130 @@ object CoverAutoHealManager {
         failedUrl: String?
     ) {
         if (mediaId <= 0L) return
-        val normalizedFailed = failedUrl?.trim().orEmpty()
-        val dedupKey = "lib:$mediaId:$normalizedFailed"
-        if (attemptedKeys.putIfAbsent(dedupKey, true) != null) return
-
         val appContext = context.applicationContext
         scope.launch {
-            healSemaphore.withPermit {
-                try {
-                    val app = appContext as? OmniTrackApplication ?: return@withPermit
-                    if (normalizedFailed.startsWith("http://", ignoreCase = true) ||
-                        normalizedFailed.startsWith("https://", ignoreCase = true)
-                    ) {
-                        app.coverCache.deleteCover(normalizedFailed)
-                        app.coverCache.deleteCover(LosslessCoverMapper.toLosslessUrl(normalizedFailed))
-                        app.coverCache.deleteCover(LosslessCoverMapper.toGridThumbnailUrl(normalizedFailed))
-                    }
+            healLibraryCoverNow(appContext, mediaId, failedUrl, forceRetry = false)
+        }
+    }
 
-                    val entity = app.repository.getMediaByIdOnce(mediaId) ?: return@withPermit
-                    if (entity.mediaType == MediaType.FANFICTION) return@withPermit
-                    val localBooksSettings = runCatching { app.preferenceManager.localBooksSettings.first() }
-                        .getOrDefault(PreferenceManager.cachedLocalBooksSettings)
-                    val isLocalEpub = !entity.localEpubUri.isNullOrBlank() ||
-                        !entity.localEpubFolderId.isNullOrBlank() ||
-                        entity.platform.equals("Local EPUB", ignoreCase = true)
-                    if (isLocalEpub && !localBooksSettings.useArtworkPriorityForLocalBooks) {
-                        return@withPermit
-                    }
-                    val hasAnyExternalId = entity.anilistId != null ||
-                        entity.malId != null ||
-                        entity.tmdbId != null ||
-                        !entity.vndbId.isNullOrBlank() ||
-                        entity.steamAppId != null ||
-                        !entity.openLibraryId.isNullOrBlank() ||
-                        entity.comicVineId != null ||
-                        !entity.hardcoverId.isNullOrBlank()
-                    if (entity.isCustomEntry && !hasAnyExternalId) {
-                        return@withPermit
-                    }
-                    val excludedSet = parseExcludedSources(entity.excludedArtSources)
-                    if ("ALL" in excludedSet) return@withPermit
+    /**
+     * Synchronously searches for a working replacement cover for [mediaId] when [failedUrl] is dead,
+     * publishes & persists the healed URL to the library entry, and returns the working replacement URL
+     * (or `null` if none was needed or found).
+     */
+    suspend fun healLibraryCoverNow(
+        context: Context,
+        mediaId: Long,
+        failedUrl: String?,
+        forceRetry: Boolean = false
+    ): String? {
+        if (mediaId <= 0L) return null
+        val normalizedFailed = failedUrl?.trim().orEmpty()
+        val dedupKey = "lib:$mediaId:$normalizedFailed"
+        if (!forceRetry && attemptedKeys.putIfAbsent(dedupKey, true) != null) return null
+        if (forceRetry) attemptedKeys[dedupKey] = true
 
-                    val httpClient = NetworkClient.getClient(appContext)
-                    val isFailedDead = when {
-                        normalizedFailed.isBlank() -> true
-                        normalizedFailed.startsWith("http://", ignoreCase = true) ||
-                            normalizedFailed.startsWith("https://", ignoreCase = true) ->
-                            !isImageUrlReachable(httpClient, normalizedFailed)
-                        else -> !ArtworkModelResolver.isUsableArtworkPath(normalizedFailed)
-                    }
-                    if (!isFailedDead) return@withPermit
-
-                    val deadVariants = buildDeadVariants(normalizedFailed)
-
-                    val artRepo = ArtworkWaterfallRepository(preferenceManager = app.preferenceManager)
-                    val candidates = artRepo.searchArtworkCandidates(
-                        title = entity.title,
-                        mediaType = entity.mediaType,
-                        anilistId = entity.anilistId,
-                        malId = entity.malId,
-                        mangadexId = entity.mangadexId,
-                        nativeTitle = entity.nativeTitle,
-                        originCountry = entity.originCountry,
-                        defaultCoverUrl = null,
-                        forceRefresh = true,
-                        vndbId = entity.vndbId,
-                        steamAppId = entity.steamAppId,
-                        openLibraryId = entity.openLibraryId,
-                        bookAuthor = entity.bookAuthor,
-                        comicVineId = entity.comicVineId
-                    )
-
-                    val replacement = candidates
-                        .asSequence()
-                        .filter { !it.isBanner && it.url.isNotBlank() }
-                        .filter { !isCandidateExcluded(it.sourceName, excludedSet) }
-                        .filter { cand ->
-                            cand.url !in deadVariants &&
-                                LosslessCoverMapper.toLosslessUrl(cand.url) !in deadVariants
-                        }
-                        .take(12)
-                        .firstOrNull { cand -> isImageUrlReachable(httpClient, cand.url) }
-                        ?: return@withPermit
-
-                    val latest = app.repository.getMediaByIdOnce(mediaId) ?: return@withPermit
-                    val healedUrl = replacement.url
-                    publishHealedUrl(
-                        healedUrl = healedUrl,
-                        deadVariants = deadVariants,
-                        itemKey = itemKeyForEntity(latest)
-                    )
-                    scheduleDebouncedDbPersist(
-                        app = app,
-                        entry = PendingDbHeal(
-                            mediaId = mediaId,
-                            healedUrl = healedUrl,
-                            normalizedFailed = normalizedFailed
-                        )
-                    )
-                    AppLogger.i("CoverAutoHeal", "Healed cover for '${latest.title}' (id=$mediaId) -> ${replacement.sourceName}")
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    AppLogger.w("CoverAutoHeal", "Failed auto-healing cover for mediaId=$mediaId: ${e.message}")
-                } finally {
-                    delay(250L)
+        val appContext = context.applicationContext
+        return healSemaphore.withPermit {
+            try {
+                val app = appContext as? OmniTrackApplication ?: return@withPermit null
+                if (normalizedFailed.startsWith("http://", ignoreCase = true) ||
+                    normalizedFailed.startsWith("https://", ignoreCase = true)
+                ) {
+                    app.coverCache.deleteCover(normalizedFailed)
+                    app.coverCache.deleteCover(LosslessCoverMapper.toLosslessUrl(normalizedFailed))
+                    app.coverCache.deleteCover(LosslessCoverMapper.toGridThumbnailUrl(normalizedFailed))
                 }
+
+                val entity = app.repository.getMediaByIdOnce(mediaId) ?: return@withPermit null
+                if (entity.mediaType == MediaType.FANFICTION) return@withPermit null
+                val localBooksSettings = runCatching { app.preferenceManager.localBooksSettings.first() }
+                    .getOrDefault(PreferenceManager.cachedLocalBooksSettings)
+                val isLocalEpub = !entity.localEpubUri.isNullOrBlank() ||
+                    !entity.localEpubFolderId.isNullOrBlank() ||
+                    entity.platform.equals("Local EPUB", ignoreCase = true)
+                if (isLocalEpub && !localBooksSettings.useArtworkPriorityForLocalBooks) {
+                    return@withPermit null
+                }
+                val hasAnyExternalId = entity.anilistId != null ||
+                    entity.malId != null ||
+                    entity.tmdbId != null ||
+                    !entity.vndbId.isNullOrBlank() ||
+                    entity.steamAppId != null ||
+                    !entity.openLibraryId.isNullOrBlank() ||
+                    entity.comicVineId != null ||
+                    !entity.hardcoverId.isNullOrBlank()
+                if (entity.isCustomEntry && !hasAnyExternalId) {
+                    return@withPermit null
+                }
+                val excludedSet = parseExcludedSources(entity.excludedArtSources)
+                if ("ALL" in excludedSet) return@withPermit null
+
+                val httpClient = NetworkClient.getClient(appContext)
+                val isFailedDead = when {
+                    normalizedFailed.isBlank() -> true
+                    normalizedFailed.startsWith("http://", ignoreCase = true) ||
+                        normalizedFailed.startsWith("https://", ignoreCase = true) ->
+                        !isImageUrlReachable(httpClient, normalizedFailed)
+                    else -> !ArtworkModelResolver.isUsableArtworkPath(normalizedFailed)
+                }
+                if (!isFailedDead) return@withPermit null
+
+                val deadVariants = buildDeadVariants(normalizedFailed)
+
+                val artRepo = ArtworkWaterfallRepository(preferenceManager = app.preferenceManager)
+                val candidates = artRepo.searchArtworkCandidates(
+                    title = entity.title,
+                    mediaType = entity.mediaType,
+                    anilistId = entity.anilistId,
+                    malId = entity.malId,
+                    mangadexId = entity.mangadexId,
+                    nativeTitle = entity.nativeTitle,
+                    originCountry = entity.originCountry,
+                    defaultCoverUrl = null,
+                    forceRefresh = true,
+                    vndbId = entity.vndbId,
+                    steamAppId = entity.steamAppId,
+                    openLibraryId = entity.openLibraryId,
+                    bookAuthor = entity.bookAuthor,
+                    comicVineId = entity.comicVineId
+                )
+
+                val replacement = candidates
+                    .asSequence()
+                    .filter { !it.isBanner && it.url.isNotBlank() }
+                    .filter { !isCandidateExcluded(it.sourceName, excludedSet) }
+                    .filter { cand ->
+                        cand.url !in deadVariants &&
+                            LosslessCoverMapper.toLosslessUrl(cand.url) !in deadVariants
+                    }
+                    .take(12)
+                    .firstOrNull { cand -> isImageUrlReachable(httpClient, cand.url) }
+                    ?: return@withPermit null
+
+                val latest = app.repository.getMediaByIdOnce(mediaId) ?: return@withPermit null
+                val healedUrl = replacement.url
+                publishHealedUrl(
+                    healedUrl = healedUrl,
+                    deadVariants = deadVariants,
+                    itemKey = itemKeyForEntity(latest)
+                )
+                scheduleDebouncedDbPersist(
+                    app = app,
+                    entry = PendingDbHeal(
+                        mediaId = mediaId,
+                        healedUrl = healedUrl,
+                        normalizedFailed = normalizedFailed
+                    )
+                )
+                AppLogger.i("CoverAutoHeal", "Healed cover for '${latest.title}' (id=$mediaId) -> ${replacement.sourceName}")
+                healedUrl
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                AppLogger.w("CoverAutoHeal", "Failed auto-healing cover for mediaId=$mediaId: ${e.message}")
+                null
+            } finally {
+                delay(250L)
             }
         }
     }

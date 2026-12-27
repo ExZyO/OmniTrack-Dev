@@ -4,8 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -38,7 +40,16 @@ internal object UiTestHarness {
         )
     )
 
-    fun OmniComposeRule.rootBounds(): DpRect = onRoot(useUnmergedTree = false).getUnclippedBoundsInRoot()
+    fun OmniComposeRule.rootBounds(): DpRect {
+        val dm = activity.resources.displayMetrics
+        val density = dm.density.coerceAtLeast(1f)
+        return DpRect(
+            left = 0.dp,
+            top = 0.dp,
+            right = (dm.widthPixels / density).dp,
+            bottom = (dm.heightPixels / density).dp
+        )
+    }
 
     /**
      * Asserts that [node] is displayed AND strictly inside the visible viewport without clipping
@@ -117,7 +128,9 @@ internal object UiTestHarness {
      */
     fun OmniComposeRule.captureOmniScreen(name: String) {
         waitForIdle()
-        onRoot().captureRoboImage(
+        val roots = onAllNodes(isRoot())
+        val target = if (roots.fetchSemanticsNodes().size > 1) roots.onLast() else roots.onFirst()
+        target.captureRoboImage(
             filePath = "src/test/screenshots/$name.png",
             roborazziOptions = defaultRoborazziOptions
         )

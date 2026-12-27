@@ -54,6 +54,7 @@ import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.sync.TrackerTokens
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AmoledBlack
+import com.omnitrack.app.ui.theme.DarkSurface
 import com.omnitrack.app.ui.theme.DarkSurfaceElevated
 import com.omnitrack.app.ui.theme.GlassBorder
 import com.omnitrack.app.ui.theme.TextPrimary
@@ -158,7 +159,7 @@ internal fun PinAuthorizeDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(DarkSurfaceElevated)
+                .background(AmoledBlack)
                 .border(1.dp, GlassBorder, RoundedCornerShape(20.dp))
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -254,7 +255,7 @@ internal fun TrackerAutomationControlsSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(DarkSurfaceElevated)
+                .background(DarkSurface)
                 .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
@@ -320,7 +321,7 @@ internal fun TrackerAutomationControlsSection(
     if (showUnbindAllDialog) {
         AlertDialog(
             onDismissRequest = { showUnbindAllDialog = false },
-            containerColor = DarkSurfaceElevated,
+            containerColor = AmoledBlack,
             title = {
                 Text(
                     text = "Unbind All Library Trackers?",

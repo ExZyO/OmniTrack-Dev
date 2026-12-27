@@ -270,31 +270,27 @@ fun ReaderSettingsScreen(
 
             ReaderSettingsToggleRow(
                 title = "Cinematic Cover Backdrop While Reading",
-                subtitle = "Apply the blurred cover backdrop to the reading page instead of solid black",
                 checked = live.useCinematicReaderBackground,
                 onToggle = { commit(live.copy(useCinematicReaderBackground = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Justify Body Text",
-                subtitle = "Align both left and right edges of body paragraphs",
                 checked = live.textJustified,
                 onToggle = { commit(live.copy(textJustified = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Hyphenate Split Words",
-                subtitle = "Split long words with a hyphen across lines (off moves whole word to the next line)",
+                subtitle = "Off moves whole words to the next line",
                 checked = live.hyphenateWords,
                 onToggle = { commit(live.copy(hyphenateWords = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "First-Line Paragraph Indent",
-                subtitle = "Indent the opening line of each body paragraph",
                 checked = live.paragraphIndent,
                 onToggle = { commit(live.copy(paragraphIndent = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Italic Body Text",
-                subtitle = "Render body paragraphs in italics by default",
                 checked = live.italicBody,
                 onToggle = { commit(live.copy(italicBody = it)) }
             )
@@ -311,37 +307,34 @@ fun ReaderSettingsScreen(
 
             ReaderSettingsToggleRow(
                 title = "Swipe Left / Right to Switch Chapters",
-                subtitle = "Horizontal swipe anywhere on the page moves to the next or previous chapter",
                 checked = live.chapterSwipeToSwitch,
                 onToggle = { commit(live.copy(chapterSwipeToSwitch = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Pull Past Chapter End to Switch",
-                subtitle = "Require a firm vertical pull at the top or bottom of a chapter (turn off for continuous flow)",
+                subtitle = "Off lets you flow past chapter ends without pulling",
                 checked = live.chapterPullToSwitch,
                 onToggle = { commit(live.copy(chapterPullToSwitch = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Continuous Chapter Scroll",
-                subtitle = "Flow straight across short front-matter pages and consecutive chapters without stopping at chapter breaks",
+                subtitle = "Scroll smoothly across chapters without stopping at breaks",
                 checked = live.continuousChapterScroll,
                 onToggle = { commit(live.copy(continuousChapterScroll = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Keep Screen Awake",
-                subtitle = "Prevent the display from sleeping while reading",
                 checked = live.keepScreenAwake,
                 onToggle = { commit(live.copy(keepScreenAwake = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Use Built-in Reader by Default",
-                subtitle = "Open local EPUBs in OmniTrack's reader when tapping Read",
                 checked = live.useBuiltInReaderByDefault,
                 onToggle = { commit(live.copy(useBuiltInReaderByDefault = it)) }
             )
             ReaderSettingsToggleRow(
                 title = "Reader Engine: Readium (Beta)",
-                subtitle = "Off = Native reader (default). On = Readium engine with publisher formatting, highlights, notes, bookmarks, search jumps, replace rules, and Read Aloud",
+                subtitle = "Uses publisher EPUB formatting instead of the default Native reader",
                 checked = readiumEnabledOverride ?: live.useReadiumBetaEngine,
                 onToggle = { enabled ->
                     if (onToggleReadiumEngine != null) {
@@ -529,7 +522,7 @@ internal fun ReaderSettingsSliderRow(
 @Composable
 internal fun ReaderSettingsToggleRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
@@ -543,7 +536,9 @@ internal fun ReaderSettingsToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = TextSecondary, fontSize = 11.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = TextSecondary, fontSize = 11.5.sp)
+            }
         }
         Switch(
             checked = checked,

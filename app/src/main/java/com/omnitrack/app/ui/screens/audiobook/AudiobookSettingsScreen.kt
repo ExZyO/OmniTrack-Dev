@@ -257,7 +257,7 @@ fun AudiobookSettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Add Audiobook Folder", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Auto-matches .m4b, .mp3, .m4a, .opus folders to your Library", color = TextMuted, fontSize = 11.5.sp)
+                    Text(".m4b, .mp3, .m4a, .opus", color = TextMuted, fontSize = 11.5.sp)
                 }
                 Text("Add", color = AccentGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
@@ -269,10 +269,13 @@ fun AudiobookSettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Play Standalone Audiobook File", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("Open any .m4b or audio file directly without linking an EPUB", color = TextMuted, fontSize = 11.5.sp)
-                }
+                Text(
+                    text = "Play Standalone Audiobook File",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
                 Text("Browse", color = AccentGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
@@ -301,13 +304,11 @@ fun AudiobookSettingsScreen(
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AudiobookToggleRow(
                     title = "Cinematic Cover Backdrop",
-                    subtitle = "Blend the player over the book's blurred cover artwork",
                     checked = settings.useCinematicBackdrop,
                     onCheckedChange = { on -> update { it.copy(useCinematicBackdrop = on) } }
                 )
                 AudiobookToggleRow(
                     title = "Show Headphones Badge on Covers",
-                    subtitle = "Display a subtle corner audio mark on linked books in Library",
                     checked = settings.showCoverAudioBadge,
                     onCheckedChange = { on -> update { it.copy(showCoverAudioBadge = on) } }
                 )
@@ -328,7 +329,6 @@ fun AudiobookSettingsScreen(
             CycleChoiceRow(
                 title = "Library Progress Tracking",
                 valueLabel = settings.libraryProgressMode.label,
-                subtitle = "How listening chapters update your Library entry progress",
                 onClick = {
                     val all = AudiobookLibraryTrackingMode.entries
                     update { it.copy(libraryProgressMode = all[(all.indexOf(it.libraryProgressMode) + 1) % all.size]) }
@@ -337,7 +337,6 @@ fun AudiobookSettingsScreen(
             CycleChoiceRow(
                 title = "When Leaving the Reader",
                 valueLabel = settings.backgroundBehavior.label,
-                subtitle = "Keep listening via the docked mini-bar or pause automatically",
                 onClick = {
                     val all = AudiobookBackgroundMode.entries
                     update { it.copy(backgroundBehavior = all[(all.indexOf(it.backgroundBehavior) + 1) % all.size]) }
@@ -350,7 +349,6 @@ fun AudiobookSettingsScreen(
             CycleChoiceRow(
                 title = "Double-Tap / Next Button",
                 valueLabel = settings.earbudDoubleTapAction.label,
-                subtitle = "Action triggered by Bluetooth next or earbud double-tap",
                 onClick = {
                     val all = AudiobookEarbudAction.entries
                     update { it.copy(earbudDoubleTapAction = all[(all.indexOf(it.earbudDoubleTapAction) + 1) % all.size]) }
@@ -359,7 +357,6 @@ fun AudiobookSettingsScreen(
             CycleChoiceRow(
                 title = "Triple-Tap / Previous Button",
                 valueLabel = settings.earbudTripleTapAction.label,
-                subtitle = "Action triggered by Bluetooth previous or earbud triple-tap",
                 onClick = {
                     val all = AudiobookEarbudAction.entries
                     update { it.copy(earbudTripleTapAction = all[(all.indexOf(it.earbudTripleTapAction) + 1) % all.size]) }
@@ -385,7 +382,7 @@ private fun SettingsSectionEyebrow(text: String) {
 private fun CycleChoiceRow(
     title: String,
     valueLabel: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -398,7 +395,9 @@ private fun CycleChoiceRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = TextMuted, fontSize = 11.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = TextMuted, fontSize = 11.5.sp)
+            }
         }
         Text(
             text = valueLabel,

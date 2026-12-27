@@ -107,19 +107,13 @@ fun PerformanceSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Performance & Smoothness",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "Every switch ON = faster & lighter GPU/RAM usage",
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                }
+                Text(
+                    text = "Performance & Smoothness",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
                 }
@@ -163,7 +157,7 @@ fun PerformanceSettingsContent(
     Column(modifier = Modifier.fillMaxWidth()) {
         PerfSwitchRow(
             title = "Performance Mode",
-            subtitle = "Turns ON all 3 visual trade-offs below for maximum FPS on slower phones",
+            subtitle = "Turns on all 3 visual trade-offs below for higher FPS",
             checked = settings.performanceModeEnabled,
             onCheckedChange = { enabled ->
                 scope.launch { preferenceManager.setPerformanceModeEnabled(enabled) }
@@ -187,7 +181,7 @@ fun PerformanceSettingsContent(
                     color = AccentGold
                 )
                 Text(
-                    text = "All switches ON = faster \u00B7 $activeCount / 3 active",
+                    text = "$activeCount / 3 active",
                     fontSize = 11.5.sp,
                     color = TextSecondary
                 )
@@ -205,32 +199,24 @@ fun PerformanceSettingsContent(
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
                 PerfSwitchRow(
                     title = "Disable Floating Bar Glass Blur",
-                    subtitle = "Replaces live backdrop blur with a fast translucent bar (biggest FPS boost)",
+                    subtitle = "Biggest FPS boost — uses a translucent bar instead of live blur",
                     checked = reduceLiveBlur,
                     onCheckedChange = { reduce -> scope.launch { preferenceManager.setPerformanceOption("LIVE_BLUR", !reduce) } }
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
                 PerfSwitchRow(
                     title = "Skip Card Depth & Sheen",
-                    subtitle = "Removes specular glass borders & top reflections from poster cards",
+                    subtitle = "Removes glass borders & reflections on poster cards",
                     checked = settings.disableCardDepthEffects,
                     onCheckedChange = { scope.launch { preferenceManager.setPerformanceOption("DISABLE_CARD_DEPTH", it) } }
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
                 PerfSwitchRow(
                     title = "Reduce Animations",
-                    subtitle = "Skips hero scroll/swipe parallax, cover fade-ins, tap bounce & tab zoom",
                     checked = settings.disableCardAnimations,
                     onCheckedChange = { scope.launch { preferenceManager.setPerformanceOption("DISABLE_ANIMS", it) } }
                 )
                 HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.6.dp)
-                Text(
-                    text = "GPU hardware bitmaps, smart grid cover sizing, offscreen tab limits & scroll-paused blur stay permanently active with no visual downsides.",
-                    fontSize = 11.sp,
-                    color = TextMuted,
-                    lineHeight = 15.sp,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
-                )
 
                 Text(
                     text = "Reset to Balanced Defaults",
@@ -250,7 +236,7 @@ fun PerformanceSettingsContent(
         )
         PerfSwitchRow(
             title = "Hide Sync Progress Banner",
-            subtitle = "Hides the top OmniTrack sync status bar while background syncs run (errors still appear)",
+            subtitle = "Errors still appear",
             checked = localBooksSettings.hideSyncLoadingBanner,
             onCheckedChange = { hide ->
                 scope.launch {
@@ -307,7 +293,7 @@ fun PerformanceSettingsContent(
                 )
             }
             Text(
-                text = "Limits how much storage covers and banners can use (100 MB – 5.00 GB, default 350 MB). Applies after restarting the app.",
+                text = "100 MB – 5.00 GB · applies after restarting the app",
                 fontSize = 11.5.sp,
                 color = TextMuted,
                 lineHeight = 15.sp
@@ -356,7 +342,7 @@ private fun LibraryCoverPreCacheSection(
     ) {
         PerfSwitchRow(
             title = "Auto-Cache Library Covers",
-            subtitle = "Quietly caches missing covers in the background after imports & launch so large libraries scroll without re-downloading (pauses while reading or offline)",
+            subtitle = "Caches missing covers in the background (pauses while reading or offline)",
             checked = settings.autoPreCacheLibraryCovers,
             onCheckedChange = { enabled ->
                 scope.launch { preferenceManager.setPerformanceOption("AUTO_PRECACHE_COVERS", enabled) }
@@ -535,7 +521,7 @@ private fun LibraryCoverPreCacheSection(
 @Composable
 private fun PerfSwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -554,12 +540,14 @@ private fun PerfSwitchRow(
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
-            Text(
-                text = subtitle,
-                fontSize = 11.5.sp,
-                color = TextMuted,
-                lineHeight = 15.sp
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = TextMuted,
+                    lineHeight = 15.sp
+                )
+            }
         }
         Switch(
             checked = checked,

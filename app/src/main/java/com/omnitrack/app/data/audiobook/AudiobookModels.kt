@@ -209,11 +209,16 @@ object AudiobookTimeMath {
         savedReaderChapterFraction: Float? = null
     ): AudiobookReaderJumpTarget? {
         if (!state.hasActiveBook || readerChapterCount <= 0) return null
-        val normStateUri = state.epubUri?.trim()?.takeIf { it.isNotBlank() }?.let {
-            runCatching { android.net.Uri.decode(it) }.getOrDefault(it)
-        }
-        val normBookUri = epubUri.trim().let { runCatching { android.net.Uri.decode(it) }.getOrDefault(it) }
-        val matchesBook = (!state.epubUri.isNullOrBlank() && (state.epubUri == epubUri || normStateUri == normBookUri)) ||
+        val rawStateUri = state.epubUri?.trim().orEmpty()
+        val rawBookUri = epubUri.trim()
+        val normStateUri = rawStateUri.takeIf { it.isNotBlank() }?.let {
+            runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+        }.orEmpty()
+        val normBookUri = rawBookUri.takeIf { it.isNotBlank() }?.let {
+            runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+        }.orEmpty()
+        val matchesBook = (rawStateUri.isNotBlank() && rawBookUri.isNotBlank() &&
+            (rawStateUri == rawBookUri || (normStateUri.isNotBlank() && normStateUri == normBookUri))) ||
             (mediaId > 0L && state.mediaId == mediaId)
         if (!matchesBook) return null
         if (state.syncMode != AudiobookSyncMode.FOLLOW_AUDIO &&

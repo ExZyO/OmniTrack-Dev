@@ -393,41 +393,13 @@ fun ChimanewBridgeSettingsScreen(
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        val next = !settings.autoImportNewChimanewTitles
-                        scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoImportNewChimanewTitles = next) } }
-                    }
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Auto-Add New Chimanew Titles",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Automatically import new manga added in Chimanew with chapters, status, and categories",
-                        color = TextMuted,
-                        fontSize = 11.5.sp
-                    )
+            BridgeToggleRow(
+                title = "Auto-Add New Chimanew Titles",
+                checked = settings.autoImportNewChimanewTitles,
+                onCheckedChange = { on ->
+                    scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoImportNewChimanewTitles = on) } }
                 }
-                Switch(
-                    checked = settings.autoImportNewChimanewTitles,
-                    onCheckedChange = { on ->
-                        scope.launch { prefManager.updateChimanewBridgeSettings { it.copy(autoImportNewChimanewTitles = on) } }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AmoledBlack,
-                        checkedTrackColor = AccentGold
-                    )
-                )
-            }
+            )
             HorizontalDivider(
                 color = Color.White.copy(alpha = 0.08f),
                 thickness = 0.5.dp,
@@ -524,19 +496,13 @@ fun ChimanewBridgeSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Import Chimanew Backup (.tachibk)",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Pick from device or Google Drive",
-                        color = TextMuted,
-                        fontSize = 12.sp
-                    )
-                }
+                Text(
+                    text = "Import Chimanew Backup (.tachibk)",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))

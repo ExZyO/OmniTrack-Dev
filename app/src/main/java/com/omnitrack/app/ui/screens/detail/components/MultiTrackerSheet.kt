@@ -1082,7 +1082,7 @@ fun MultiTrackerSheet(
     deleteDialogTracker?.let { trk ->
         AlertDialog(
             onDismissRequest = { deleteDialogTracker = null },
-            containerColor = DarkSurface,
+            containerColor = AmoledBlack,
             title = {
                 Text("Delete from ${trk.name}?", color = TextPrimary, fontWeight = FontWeight.Bold)
             },
