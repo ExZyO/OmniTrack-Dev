@@ -303,6 +303,19 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+
+            // Quietly pre-cache any missing library covers 6 seconds after cold start (instant <3ms
+            // no-op when already cached; respects user's Auto-Cache Library Covers toggle).
+            kotlinx.coroutines.delay(6_000L)
+            val perfPrefs = runCatching { app.preferenceManager.performanceSettings.firstOrNull() }.getOrNull()
+                ?: PreferenceManager.cachedPerformanceSettings
+            if (perfPrefs.autoPreCacheLibraryCovers) {
+                com.omnitrack.app.data.cache.LibraryCoverPreCacheManager.startPreCache(
+                    app = app,
+                    retryFailedOnly = false,
+                    showCompletionToast = false
+                )
+            }
         }
     }
 

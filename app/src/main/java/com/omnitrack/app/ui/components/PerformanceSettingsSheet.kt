@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -46,9 +48,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.OmniTrackApplication
+import com.omnitrack.app.data.cache.LibraryCoverPreCacheManager
 import com.omnitrack.app.data.preferences.PerformanceSettings
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.ui.theme.AccentGold
@@ -321,6 +327,202 @@ fun PerformanceSettingsContent(
                     inactiveTrackColor = Color.White.copy(alpha = 0.16f)
                 )
             )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+        LibraryCoverPreCacheSection(
+            preferenceManager = preferenceManager,
+            settings = settings
+        )
+    }
+}
+
+@Composable
+private fun LibraryCoverPreCacheSection(
+    preferenceManager: PreferenceManager,
+    settings: PerformanceSettings
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as OmniTrackApplication }
+    val scope = rememberCoroutineScope()
+    val preCacheState by LibraryCoverPreCacheManager.state.collectAsState()
+    var showFailedList by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PerfSwitchRow(
+            title = "Auto-Cache Library Covers",
+            subtitle = "Quietly caches missing covers in the background after imports & launch so large libraries scroll without re-downloading (pauses while reading or offline)",
+            checked = settings.autoPreCacheLibraryCovers,
+            onCheckedChange = { enabled ->
+                scope.launch { preferenceManager.setPerformanceOption("AUTO_PRECACHE_COVERS", enabled) }
+                if (!enabled) {
+                    LibraryCoverPreCacheManager.stop()
+                } else {
+                    LibraryCoverPreCacheManager.startPreCache(app, retryFailedOnly = false, showCompletionToast = false)
+                }
+            }
+        )
+
+        val statusSummary = when {
+            preCacheState.pausedReason != null -> preCacheState.pausedReason.orEmpty()
+            preCacheState.isRunning -> buildString {
+                append("Caching covers · ${preCacheState.cachedTotal} / ${preCacheState.totalLibraryCovers}")
+                if (preCacheState.failedCount > 0) append(" · ${preCacheState.failedCount} failed")
+            }
+            preCacheState.totalLibraryCovers > 0 -> buildString {
+                append("${preCacheState.cachedTotal} / ${preCacheState.totalLibraryCovers} cached offline")
+                if (preCacheState.failedCount > 0) append(" · ${preCacheState.failedCount} failed")
+            }
+            else -> "Tap below to scan & cache any uncached covers in your library"
+        }
+
+        Text(
+            text = statusSummary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (preCacheState.failedCount > 0 && !preCacheState.isRunning) AccentGold else TextSecondary
+        )
+
+        if (preCacheState.isRunning && preCacheState.totalLibraryCovers > 0) {
+            LinearProgressIndicator(
+                progress = { preCacheState.progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = AccentGold,
+                trackColor = Color.White.copy(alpha = 0.14f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (preCacheState.isRunning) Color.White.copy(alpha = 0.08f) else AccentGold)
+                    .clickable {
+                        if (preCacheState.isRunning) {
+                            LibraryCoverPreCacheManager.stop()
+                        } else {
+                            LibraryCoverPreCacheManager.startPreCache(
+                                app = app,
+                                retryFailedOnly = false,
+                                showCompletionToast = true
+                            )
+                        }
+                    }
+                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (preCacheState.isRunning) "Stop Caching" else "Cache Missing Covers",
+                    color = if (preCacheState.isRunning) TextPrimary else OnAccentColor,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (preCacheState.failedCount > 0 && !preCacheState.isRunning) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable {
+                            LibraryCoverPreCacheManager.startPreCache(
+                                app = app,
+                                retryFailedOnly = true,
+                                showCompletionToast = true
+                            )
+                        }
+                        .padding(vertical = 10.dp, horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Retry Failed (${preCacheState.failedCount})",
+                        color = AccentGold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (preCacheState.failedCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showFailedList = !showFailedList }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showFailedList) "Hide failed covers" else "View ${preCacheState.failedCount} failed cover(s)",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Icon(
+                    imageVector = if (showFailedList) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = showFailedList) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    preCacheState.failedEntries.take(25).forEach { failed ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = failed.title,
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Text(
+                                text = failed.reason,
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (preCacheState.failedEntries.size > 25) {
+                        Text(
+                            text = "+${preCacheState.failedEntries.size - 25} more",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -779,7 +779,8 @@ data class PerformanceSettings(
     val disableCardDepthEffects: Boolean = false,
     val disableCardAnimations: Boolean = false,
     val prefetchAdjacentTabs: Boolean = false,
-    val hardwareBitmaps: Boolean = true
+    val hardwareBitmaps: Boolean = true,
+    val autoPreCacheLibraryCovers: Boolean = true
 )
 
 enum class MediaTabKey(
@@ -1108,6 +1109,7 @@ class PreferenceManager(private val context: Context) {
         val PERF_DISABLE_CARD_DEPTH = booleanPreferencesKey("perf_disable_card_depth")
         val PERF_DISABLE_CARD_ANIMS = booleanPreferencesKey("perf_disable_card_anims")
         val PERF_PREFETCH_ADJACENT_TABS = booleanPreferencesKey("perf_prefetch_adjacent_tabs")
+        val PERF_AUTO_PRECACHE_LIBRARY_COVERS = booleanPreferencesKey("perf_auto_precache_library_covers")
         val PERF_HARDWARE_BITMAPS = booleanPreferencesKey("perf_hardware_bitmaps")
 
         fun priorityKey(mediaType: MediaType) = stringPreferencesKey("priority_${mediaType.name.lowercase()}")
@@ -3186,7 +3188,8 @@ class PreferenceManager(private val context: Context) {
                 disableCardDepthEffects = if (perfMode) true else (prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] ?: false),
                 disableCardAnimations = if (perfMode) true else (prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] ?: false),
                 prefetchAdjacentTabs = false,
-                hardwareBitmaps = true
+                hardwareBitmaps = true,
+                autoPreCacheLibraryCovers = prefs[PreferencesKeys.PERF_AUTO_PRECACHE_LIBRARY_COVERS] ?: true
             )
             cachedPerformanceSettings = resolved
             resolved
@@ -3214,6 +3217,7 @@ class PreferenceManager(private val context: Context) {
                 "LIVE_BLUR" -> prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] = enabled
                 "DISABLE_CARD_DEPTH" -> prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] = enabled
                 "DISABLE_ANIMS" -> prefs[PreferencesKeys.PERF_DISABLE_CARD_ANIMS] = enabled
+                "AUTO_PRECACHE_COVERS" -> prefs[PreferencesKeys.PERF_AUTO_PRECACHE_LIBRARY_COVERS] = enabled
             }
             val liveBlur = prefs[PreferencesKeys.PERF_LIVE_NAV_BLUR] ?: true
             val noDepth = prefs[PreferencesKeys.PERF_DISABLE_CARD_DEPTH] ?: false
@@ -3232,6 +3236,7 @@ class PreferenceManager(private val context: Context) {
             prefs.remove(PreferencesKeys.PERF_DISABLE_CARD_ANIMS)
             prefs.remove(PreferencesKeys.PERF_PREFETCH_ADJACENT_TABS)
             prefs.remove(PreferencesKeys.PERF_HARDWARE_BITMAPS)
+            prefs.remove(PreferencesKeys.PERF_AUTO_PRECACHE_LIBRARY_COVERS)
         }
     }
 

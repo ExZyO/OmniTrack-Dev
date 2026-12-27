@@ -41,6 +41,9 @@ object GlobalSyncStatusManager {
     private val _lastResults = MutableStateFlow<Map<String, GlobalSyncResult>>(emptyMap())
     val lastResults: StateFlow<Map<String, GlobalSyncResult>> = _lastResults.asStateFlow()
 
+    @Volatile
+    var onImportCompletedCallback: ((taskId: String) -> Unit)? = null
+
     fun isRunning(id: String): Boolean = synchronized(jobsLock) {
         runningJobs[id]?.isActive == true
     }
@@ -83,6 +86,14 @@ object GlobalSyncStatusManager {
                     finish(id)
                 }
                 _lastResults.update { it + (id to result) }
+                if (!result.isError &&
+                    (id.startsWith("tracker_import_") ||
+                        id == "tracker_sync_all" ||
+                        id.startsWith("local_import_") ||
+                        id.startsWith("fanfic_"))
+                ) {
+                    runCatching { onImportCompletedCallback?.invoke(id) }
+                }
                 if (appCtx != null && result.message.isNotBlank()) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(

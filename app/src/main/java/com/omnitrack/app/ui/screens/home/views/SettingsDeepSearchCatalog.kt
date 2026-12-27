@@ -78,6 +78,13 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.Speed,
+        title = "Auto-Cache Library Covers & Retry Failed",
+        sectionBreadcrumb = "Performance & Smoothness",
+        keywords = "cache covers precache background cover download failed retry offline artwork",
+        onClick = onOpenPerformanceSheet
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.Speed,
         title = "Performance Mode & Smoothness",
         sectionBreadcrumb = "Performance & Smoothness",
         keywords = "performance mode lag fps stutter blur glass animations hardware bitmaps downsample prefetch",
