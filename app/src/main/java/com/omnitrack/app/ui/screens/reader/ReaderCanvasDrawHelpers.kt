@@ -145,10 +145,9 @@ internal fun DrawScope.drawPerLineRoundedHighlight(
         val segStart = if (line == sLine) s else lineStart
         val segEnd = if (line == eLine) e else lineEnd
         if (segEnd < segStart) continue
-        val sBox = layout.getBoundingBox(segStart)
-        val eBox = layout.getBoundingBox(segEnd)
-        val minX = minOf(sBox.left, eBox.left) - padHPx
-        val maxX = maxOf(sBox.right, eBox.right) + padHPx
+        val (segLeft, segRight) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, len) ?: continue
+        val minX = segLeft - padHPx
+        val maxX = segRight + padHPx
         if (maxX <= minX) continue
         val top = layout.getLineTop(line) + padVPx
         val bottom = layout.getLineBottom(line) - padVPx
@@ -182,10 +181,7 @@ internal fun DrawScope.drawPerLineUnderlineOrStrike(
         val segStart = if (line == sLine) s else lineStart
         val segEnd = if (line == eLine) e else lineEnd
         if (segEnd < segStart) continue
-        val sBox = layout.getBoundingBox(segStart)
-        val eBox = layout.getBoundingBox(segEnd)
-        val minX = minOf(sBox.left, eBox.left)
-        val maxX = maxOf(sBox.right, eBox.right)
+        val (minX, maxX) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, len) ?: continue
         if (maxX <= minX) continue
         val lineTop = layout.getLineTop(line)
         val lineBottom = layout.getLineBottom(line)
@@ -216,10 +212,7 @@ internal fun DrawScope.drawWavyUnderline(
     for (line in sLine..eLine) {
         val lineStartOff = maxOf(startOffset, layout.getLineStart(line)).coerceIn(0, maxOff)
         val lineEndOff = minOf(endOffset - 1, layout.getLineEnd(line, visibleEnd = true) - 1).coerceIn(lineStartOff, maxOff)
-        val sBox = runCatching { layout.getBoundingBox(lineStartOff) }.getOrNull() ?: continue
-        val eBox = runCatching { layout.getBoundingBox(lineEndOff) }.getOrNull() ?: continue
-        val startX = sBox.left
-        val endX = eBox.right
+        val (startX, endX) = measureLineSegmentHorizontalBounds(layout, lineStartOff, lineEndOff, layout.layoutInput.text.length) ?: continue
         if (endX <= startX) continue
         val baseY = layout.getLineBottom(line) - waveAmp - 1f
         val path = Path()
@@ -236,6 +229,31 @@ internal fun DrawScope.drawWavyUnderline(
         }
         drawPath(path = path, color = color, style = stroke)
     }
+}
+
+/**
+ * Computes pixel-exact horizontal bounds `(minX, maxX)` for a single-line range `[segStart..segEndInclusive]`
+ * using Android's native `StaticLayout.getSelectionPath` via `TextLayoutResult.getPathForRange`, eliminating
+ * the 2-3 character drift that `getBoundingBox` can exhibit on justified, indented, or mixed-style lines.
+ */
+internal fun measureLineSegmentHorizontalBounds(
+    layout: TextLayoutResult,
+    segStart: Int,
+    segEndInclusive: Int,
+    textLength: Int
+): Pair<Float, Float>? {
+    if (textLength <= 0 || segStart < 0 || segEndInclusive < segStart) return null
+    val s = segStart.coerceIn(0, textLength - 1)
+    val eExcl = (segEndInclusive + 1).coerceIn(s + 1, textLength)
+    val pathBounds = runCatching { layout.getPathForRange(s, eExcl).getBounds() }.getOrNull()
+    if (pathBounds != null && !pathBounds.isEmpty && pathBounds.right > pathBounds.left + 0.5f) {
+        return pathBounds.left to pathBounds.right
+    }
+    val sBox = runCatching { layout.getBoundingBox(s) }.getOrNull() ?: return null
+    val eBox = runCatching { layout.getBoundingBox(eExcl - 1) }.getOrNull() ?: return null
+    val left = minOf(sBox.left, eBox.left)
+    val right = maxOf(sBox.right, eBox.right)
+    return if (right > left) left to right else null
 }
 
 internal fun distanceToRect(point: Offset, rect: Rect): Float {

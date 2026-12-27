@@ -628,9 +628,17 @@ class ReadiumReaderController {
                     }
                 }
 
-                val locator = hl.locatorJson?.takeIf { it.isNotBlank() }
+                val parsedLocator = hl.locatorJson?.takeIf { it.isNotBlank() && it.contains("\"href\"") }
                     ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
-                    ?: synthesizedLocator(hl, roHrefs) ?: return@forEachIndexed
+                val locator = parsedLocator
+                    ?: synthesizedContextLocator(
+                        hl = hl,
+                        currentChapterIndex = currentChapterIndex,
+                        currentBaseLocator = currentBaseLocator,
+                        currentChapterPlainText = currentChapterPlainText,
+                        precomputedRoHrefs = roHrefs
+                    )
+                    ?: return@forEachIndexed
                 result.add(
                     Decoration(
                         id = "hl-${hl.id}-s$normStyle-c${hl.colorArgb}-n${if (hasNote) 1 else 0}",
@@ -1058,6 +1066,68 @@ class ReadiumReaderController {
         val txt = obj.optString("t").trim().takeIf { it.isNotEmpty() } ?: return null
         val off = obj.optInt("o", 0).coerceAtLeast(0)
         return txt to off
+    }
+
+    private fun synthesizedContextLocator(
+        hl: ReaderHighlightEntity,
+        currentChapterIndex: Int,
+        currentBaseLocator: Locator?,
+        currentChapterPlainText: String,
+        precomputedRoHrefs: List<String>? = null
+    ): Locator? {
+        val needle = hl.selectedText.trim()
+        if (needle.isNotBlank() &&
+            hl.chapterIndex == currentChapterIndex &&
+            currentBaseLocator != null &&
+            currentChapterPlainText.isNotEmpty()
+        ) {
+            val probe = needle.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: needle
+            val starts = ReadiumParityLogic.findAllOccurrenceIndices(
+                chapterText = currentChapterPlainText,
+                query = probe,
+                caseSensitive = false,
+                wholeWord = false,
+                maxCount = 80
+            )
+            if (starts.isNotEmpty()) {
+                val moonPos = com.omnitrack.app.data.reader.ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson)
+                fun isWhole(idx: Int): Boolean {
+                    val end = (idx + probe.length).coerceAtMost(currentChapterPlainText.length)
+                    if (end <= idx) return false
+                    val lOk = !probe.first().isLetterOrDigit() || idx == 0 || !currentChapterPlainText[idx - 1].isLetterOrDigit()
+                    val rOk = !probe.last().isLetterOrDigit() || end >= currentChapterPlainText.length || !currentChapterPlainText[end].isLetterOrDigit()
+                    return lOk && rOk
+                }
+                val bestStart = if (moonPos != null) {
+                    starts.minWithOrNull(
+                        compareBy<Int> { if (isWhole(it)) 0 else 1 }
+                            .thenBy { kotlin.math.abs(it - moonPos) }
+                    ) ?: starts.first()
+                } else {
+                    starts.firstOrNull { isWhole(it) } ?: starts.first()
+                }
+                val ctx = ReadiumParityLogic.textContext(
+                    chapterText = currentChapterPlainText,
+                    matchText = needle.take(500),
+                    startIndex = bestStart
+                )
+                val prog = ReadiumParityLogic.progressionForChar(bestStart, currentChapterPlainText.length.coerceAtLeast(1))
+                val loc = runCatching {
+                    val obj = currentBaseLocator.toJSON()
+                        .put("locations", JSONObject().put("progression", prog))
+                        .put(
+                            "text",
+                            JSONObject()
+                                .put("before", ctx.before)
+                                .put("highlight", ctx.highlight.ifBlank { needle.take(500) })
+                                .put("after", ctx.after)
+                        )
+                    Locator.fromJSON(obj)
+                }.getOrNull()
+                if (loc != null) return loc
+            }
+        }
+        return synthesizedLocator(hl, precomputedRoHrefs)
     }
 
     private fun synthesizedLocator(

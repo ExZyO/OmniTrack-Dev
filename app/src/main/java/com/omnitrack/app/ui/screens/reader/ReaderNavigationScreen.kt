@@ -272,11 +272,14 @@ fun ReaderNavigationScreen(
         seen.values.toList()
     }
 
-    val filteredHighlights = remember(uniqueHighlights, highlightSearch, isReversed) {
+    val plainHighlights = remember(uniqueHighlights) {
+        uniqueHighlights.filter { it.noteText.isNullOrBlank() && it.imagePath.isNullOrBlank() }
+    }
+
+    val filteredHighlights = remember(plainHighlights, highlightSearch, isReversed) {
         val q = highlightSearch.trim()
-        val list = if (q.isEmpty()) uniqueHighlights else uniqueHighlights.filter { hl ->
+        val list = if (q.isEmpty()) plainHighlights else plainHighlights.filter { hl ->
             hl.selectedText.contains(q, ignoreCase = true) ||
-                hl.noteText?.contains(q, ignoreCase = true) == true ||
                 hl.chapterTitle.contains(q, ignoreCase = true)
         }
         if (isReversed) list.reversed() else list
@@ -886,7 +889,7 @@ fun ReaderNavigationScreen(
                     )
                     if (filteredHighlights.isEmpty()) {
                         EmptyNavMessage(
-                            if (highlights.isEmpty()) "No highlights yet. Long-press any word while reading to highlight or add a note."
+                            if (plainHighlights.isEmpty()) "No highlights yet. Long-press any word while reading to highlight text."
                             else "No highlights match \"$highlightSearch\"."
                         )
                     } else {

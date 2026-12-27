@@ -1301,7 +1301,8 @@ object ReaderBackupImporter {
                                         noteText = effectiveNoteText.takeIf { it.isNotBlank() },
                                         imagePath = resolvedNoteImagePath,
                                         chapterTitle = "Chapter ${chIdx + 1}",
-                                        createdAtMs = timeMs
+                                        createdAtMs = timeMs,
+                                        locatorJson = if (posOffset > 0) "{\"moonPos\":$posOffset}" else null
                                     )
                                 )
                             }

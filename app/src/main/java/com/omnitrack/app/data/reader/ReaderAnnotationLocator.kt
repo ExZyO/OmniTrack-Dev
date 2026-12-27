@@ -376,6 +376,39 @@ object ReaderAnnotationLocator {
         else -> null
     }
 
+    private val MOON_POS_REGEX = Regex("""\"moonPos\"\s*:\s*(\d+)""")
+
+    fun extractMoonPosHint(locatorJson: String?): Int? {
+        val raw = locatorJson?.takeIf { it.isNotBlank() } ?: return null
+        return MOON_POS_REGEX.find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun isWholeWordAt(text: String, start: Int, endExclusive: Int): Boolean {
+        if (start < 0 || endExclusive > text.length || endExclusive <= start) return false
+        val firstChar = text[start]
+        val lastChar = text[endExclusive - 1]
+        val leftOk = !firstChar.isLetterOrDigit() || start == 0 || !text[start - 1].isLetterOrDigit()
+        val rightOk = !lastChar.isLetterOrDigit() || endExclusive >= text.length || !text[endExclusive].isLetterOrDigit()
+        return leftOk && rightOk
+    }
+
+    private fun findAllRangesInBlockText(rawText: String, needle: String): List<IntRange> {
+        val cleanNeedle = needle.trim()
+        if (cleanNeedle.isEmpty() || rawText.isEmpty()) return emptyList()
+        val hits = ArrayList<IntRange>(4)
+        var from = 0
+        while (from <= rawText.length - cleanNeedle.length) {
+            val idx = rawText.indexOf(cleanNeedle, startIndex = from, ignoreCase = true)
+            if (idx < 0) break
+            val endExcl = (idx + cleanNeedle.length).coerceAtMost(rawText.length)
+            if (endExcl > idx) hits.add(idx until endExcl)
+            from = idx + 1
+        }
+        if (hits.isNotEmpty()) return hits
+        findRangeInBlockText(rawText, cleanNeedle, 0)?.let { hits.add(it) }
+        return hits
+    }
+
     private fun findRangeInBlockText(rawText: String, needle: String, startHint: Int = 0): IntRange? {
         val cleanNeedle = needle.trim()
         if (cleanNeedle.isEmpty() || rawText.isEmpty()) return null
@@ -383,13 +416,23 @@ object ReaderAnnotationLocator {
         if (safeHint > 0) {
             val fromHint = rawText.indexOf(cleanNeedle, startIndex = safeHint, ignoreCase = true)
             if (fromHint >= 0) {
-                return fromHint until (fromHint + cleanNeedle.length).coerceAtMost(rawText.length)
+                val endExcl = (fromHint + cleanNeedle.length).coerceAtMost(rawText.length)
+                return fromHint until endExcl
             }
         }
-        val direct = rawText.indexOf(cleanNeedle, ignoreCase = true)
-        if (direct >= 0) {
-            return direct until (direct + cleanNeedle.length).coerceAtMost(rawText.length)
+        // Prefer exact whole-word match before substring match (prevents "Jester" matching inside "Jesters")
+        var from = 0
+        var firstSubstring: IntRange? = null
+        while (from <= rawText.length - cleanNeedle.length) {
+            val idx = rawText.indexOf(cleanNeedle, startIndex = from, ignoreCase = true)
+            if (idx < 0) break
+            val endExcl = (idx + cleanNeedle.length).coerceAtMost(rawText.length)
+            val range = idx until endExcl
+            if (isWholeWordAt(rawText, idx, endExcl)) return range
+            if (firstSubstring == null) firstSubstring = range
+            from = idx + 1
         }
+        if (firstSubstring != null) return firstSubstring
         val normNeedle = normalizeWhitespace(cleanNeedle).lowercase()
         val normText = normalizeWhitespace(rawText)
         if (normNeedle.length >= 2) {
@@ -460,23 +503,94 @@ object ReaderAnnotationLocator {
         val startBlkHint = highlight.blockIndex.coerceIn(0, blocks.lastIndex)
         if (!highlight.selectedText.contains('\n')) {
             val needle = highlight.selectedText.trim()
+            val replacedNeedle = if (needle.isNotEmpty() && compiledReplaceRules.isNotEmpty()) {
+                ReaderTextReplacer.apply(needle, compiledReplaceRules).trim()
+            } else ""
+            val moonPosHint = extractMoonPosHint(highlight.locatorJson)
+
+            // Fast exact match at saved block/offsets when already anchored in OmniTrack
+            val hintText = blockPlainText(blocks[startBlkHint], compiledReplaceRules)
+            if (!hintText.isNullOrEmpty()) {
+                val sRaw = highlight.startOffset.coerceIn(0, hintText.length)
+                val eRaw = highlight.endOffset.coerceIn(sRaw, hintText.length)
+                val rawSlice = if (eRaw > sRaw) hintText.substring(sRaw, eRaw) else ""
+                val rawMatches = eRaw > sRaw && (
+                    needle.isEmpty() ||
+                        rawSlice.equals(needle, ignoreCase = true) ||
+                        (replacedNeedle.isNotEmpty() && rawSlice.equals(replacedNeedle, ignoreCase = true)) ||
+                        normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
+                    )
+                if (rawMatches) {
+                    return ResolvedHighlightSpan(
+                        highlight = highlight,
+                        startBlockIndex = startBlkHint,
+                        startOffset = sRaw,
+                        endBlockIndex = startBlkHint,
+                        endOffset = eRaw,
+                        fullText = hintText.substring(sRaw, eRaw),
+                        perBlockRanges = mapOf(startBlkHint to (sRaw until eRaw))
+                    )
+                }
+            }
+
+            // Imported highlight with Moon+ chapter offset hint: pick the whole-word match closest to moonPosHint!
+            if (moonPosHint != null && needle.isNotEmpty()) {
+                var bestBlk = -1
+                var bestRange: IntRange? = null
+                var bestWholeWord = false
+                var bestDist = Int.MAX_VALUE
+                var cumChars = 0
+                for (blockIndex in blocks.indices) {
+                    val blockText = blockPlainText(blocks[blockIndex], compiledReplaceRules)
+                    if (blockText.isNullOrEmpty()) continue
+                    val ranges = findAllRangesInBlockText(blockText, needle).ifEmpty {
+                        if (replacedNeedle.isNotEmpty() && !replacedNeedle.equals(needle, ignoreCase = true)) {
+                            findAllRangesInBlockText(blockText, replacedNeedle)
+                        } else emptyList()
+                    }
+                    for (r in ranges) {
+                        val s = r.first.coerceIn(0, blockText.length)
+                        val e = (r.last + 1).coerceIn(s, blockText.length)
+                        if (e <= s) continue
+                        val whole = isWholeWordAt(blockText, s, e)
+                        val dist = kotlin.math.abs((cumChars + s) - moonPosHint)
+                        val better = bestRange == null ||
+                            (whole && !bestWholeWord) ||
+                            (whole == bestWholeWord && dist < bestDist)
+                        if (better) {
+                            bestBlk = blockIndex
+                            bestRange = s until e
+                            bestWholeWord = whole
+                            bestDist = dist
+                        }
+                    }
+                    cumChars += blockText.length + 1
+                }
+                if (bestBlk >= 0 && bestRange != null) {
+                    val blockText = blockPlainText(blocks[bestBlk], compiledReplaceRules).orEmpty()
+                    val s = bestRange.first.coerceIn(0, blockText.length)
+                    val e = (bestRange.last + 1).coerceIn(s, blockText.length)
+                    if (e > s) {
+                        return ResolvedHighlightSpan(
+                            highlight = highlight,
+                            startBlockIndex = bestBlk,
+                            startOffset = s,
+                            endBlockIndex = bestBlk,
+                            endOffset = e,
+                            fullText = blockText.substring(s, e),
+                            perBlockRanges = mapOf(bestBlk to (s until e))
+                        )
+                    }
+                }
+            }
+
             val blockOrder = sequenceOf(startBlkHint) + (blocks.indices.asSequence().filter { it != startBlkHint })
             for (blockIndex in blockOrder) {
                 val blockText = blockPlainText(blocks[blockIndex], compiledReplaceRules) ?: continue
                 if (blockText.isEmpty()) continue
                 val sRaw = if (blockIndex == startBlkHint) highlight.startOffset.coerceIn(0, blockText.length) else 0
                 val eRaw = if (blockIndex == startBlkHint) highlight.endOffset.coerceIn(sRaw, blockText.length) else 0
-                val rawSlice = if (eRaw > sRaw) blockText.substring(sRaw, eRaw) else ""
-                val rawMatches = blockIndex == startBlkHint && eRaw > sRaw && (
-                    needle.isEmpty() ||
-                        rawSlice.equals(needle, ignoreCase = true) ||
-                        normalizeForProbeMatch(rawSlice).equals(normalizeForProbeMatch(needle), ignoreCase = true)
-                    )
-                val replacedNeedle = if (needle.isNotEmpty() && compiledReplaceRules.isNotEmpty()) {
-                    ReaderTextReplacer.apply(needle, compiledReplaceRules).trim()
-                } else ""
                 val resolvedRange = when {
-                    rawMatches -> sRaw until eRaw
                     needle.isNotEmpty() -> findRangeInBlockText(blockText, needle, sRaw)
                         ?: replacedNeedle.takeIf { it.isNotEmpty() && !it.equals(needle, ignoreCase = true) }
                             ?.let { findRangeInBlockText(blockText, it, sRaw) }
@@ -515,10 +629,15 @@ object ReaderAnnotationLocator {
                 continue
             }
             val seg = segments[matchedSegs]
+            val replacedSeg = if (compiledReplaceRules.isNotEmpty()) {
+                ReaderTextReplacer.apply(seg, compiledReplaceRules).trim()
+            } else ""
             val range = when (matchedSegs) {
                 0 -> {
                     val clampedStart = highlight.startOffset.coerceIn(0, blockText.length)
                     val foundRange = findRangeInBlockText(blockText, seg, clampedStart)
+                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
+                            ?.let { findRangeInBlockText(blockText, it, clampedStart) }
                     if (foundRange == null) {
                         cursorBlk++
                         continue
@@ -527,6 +646,8 @@ object ReaderAnnotationLocator {
                 }
                 segments.lastIndex -> {
                     findRangeInBlockText(blockText, seg, 0)
+                        ?: replacedSeg.takeIf { it.isNotEmpty() && !it.equals(seg, ignoreCase = true) }
+                            ?.let { findRangeInBlockText(blockText, it, 0) }
                         ?: (0 until seg.length.coerceIn(1, blockText.length))
                 }
                 else -> 0 until blockText.length

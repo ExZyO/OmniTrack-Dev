@@ -431,10 +431,9 @@ internal fun findHighlightHitAt(
         val lineEnd = (layout.getLineEnd(tappedLine, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
         val segStart = if (tappedLine == sLine) s else lineStart
         val segEnd = if (tappedLine == eLine) e else lineEnd
-        val sBox = runCatching { layout.getBoundingBox(segStart) }.getOrNull() ?: continue
-        val eBox = runCatching { layout.getBoundingBox(segEnd) }.getOrNull() ?: continue
-        val minX = minOf(sBox.left, eBox.left) - pillPadHPx
-        val maxX = maxOf(sBox.right, eBox.right) + pillPadHPx
+        val (segLeft, segRight) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, annotatedLength) ?: continue
+        val minX = segLeft - pillPadHPx
+        val maxX = segRight + pillPadHPx
         if (maxX > minX) {
             lineRects.add(HighlightPillRect(hl, minX, lineTop, maxX, lineBottom))
         }
