@@ -208,7 +208,7 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
                         reconnectDrainJob = appScope.launch {
                             delay(2_500L)
                             runCatching {
-                                if (database.syncQueueDao().getPendingTasks().isNotEmpty()) {
+                                if (database.syncQueueDao().getPendingTasksSnapshot().isNotEmpty()) {
                                     trackerSyncEngine.drainQueue()
                                 }
                             }
