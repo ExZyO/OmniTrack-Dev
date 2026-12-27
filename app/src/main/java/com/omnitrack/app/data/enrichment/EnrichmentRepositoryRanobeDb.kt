@@ -101,7 +101,7 @@ internal suspend fun EnrichmentRepository.resolveWikidataNativeTitlesImpl(title:
     }
 }
 
-private fun scoreRanobeSearchCandidate(
+private fun EnrichmentRepository.scoreRanobeSearchCandidate(
     query: String,
     baseQuery: String?,
     nativeTitle: String?,
