@@ -44,6 +44,7 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
 const val DISCORD_INVITE_URL = "https://discord.gg/B6TZhyatE5"
+const val GITHUB_REPO_URL = "https://github.com/ExZyO/OmniTrack"
 
 fun openDiscordInvite(context: Context) {
     runCatching {
@@ -52,6 +53,58 @@ fun openDiscordInvite(context: Context) {
         }
         context.startActivity(intent)
     }
+}
+
+fun openGitHubRepo(context: Context) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}
+
+val GitHubMarkIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "GitHubMark",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.White),
+            pathFillType = PathFillType.EvenOdd
+        ) {
+            moveTo(12f, 2f)
+            curveTo(6.477f, 2f, 2f, 6.484f, 2f, 12.017f)
+            curveTo(2f, 16.442f, 4.865f, 20.197f, 8.839f, 21.522f)
+            curveTo(9.339f, 21.615f, 9.521f, 21.305f, 9.521f, 21.039f)
+            curveTo(9.521f, 20.802f, 9.512f, 20.015f, 9.508f, 19.181f)
+            curveTo(6.726f, 19.786f, 6.139f, 17.997f, 6.139f, 17.997f)
+            curveTo(5.684f, 16.84f, 5.029f, 16.532f, 5.029f, 16.532f)
+            curveTo(4.121f, 15.91f, 5.098f, 15.922f, 5.098f, 15.922f)
+            curveTo(6.101f, 15.993f, 6.629f, 16.954f, 6.629f, 16.954f)
+            curveTo(7.521f, 18.485f, 8.97f, 18.043f, 9.541f, 17.786f)
+            curveTo(9.631f, 17.139f, 9.889f, 16.697f, 10.175f, 16.447f)
+            curveTo(7.954f, 16.194f, 5.62f, 15.335f, 5.62f, 11.498f)
+            curveTo(5.62f, 10.405f, 6.01f, 9.511f, 6.649f, 8.81f)
+            curveTo(6.546f, 8.557f, 6.203f, 7.539f, 6.747f, 6.162f)
+            curveTo(6.747f, 6.162f, 7.587f, 5.892f, 9.497f, 7.188f)
+            curveTo(10.295f, 6.966f, 11.15f, 6.855f, 12f, 6.851f)
+            curveTo(12.85f, 6.855f, 13.705f, 6.966f, 14.505f, 7.188f)
+            curveTo(16.413f, 5.892f, 17.251f, 6.162f, 17.251f, 6.162f)
+            curveTo(17.797f, 7.539f, 17.454f, 8.557f, 17.351f, 8.81f)
+            curveTo(17.991f, 9.511f, 18.38f, 10.405f, 18.38f, 11.498f)
+            curveTo(18.38f, 15.345f, 16.042f, 16.191f, 13.816f, 16.439f)
+            curveTo(14.175f, 16.749f, 14.495f, 17.36f, 14.495f, 18.296f)
+            curveTo(14.495f, 19.637f, 14.483f, 20.719f, 14.483f, 21.039f)
+            curveTo(14.483f, 21.307f, 14.663f, 21.62f, 15.171f, 21.521f)
+            curveTo(19.141f, 20.194f, 22f, 16.441f, 22f, 12.017f)
+            curveTo(22f, 6.484f, 17.523f, 2f, 12f, 2f)
+            close()
+        }
+    }.build()
 }
 
 val DiscordClydeIcon: ImageVector by lazy {

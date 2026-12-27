@@ -489,11 +489,12 @@ fun SettingsView(
                 )
             }
             if (q.isEmpty()) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 18.dp, bottom = 12.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
@@ -508,6 +509,23 @@ fun SettingsView(
                         Icon(
                             imageVector = com.omnitrack.app.ui.components.DiscordClydeIcon,
                             contentDescription = "Join Discord",
+                            tint = AccentGold,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                com.omnitrack.app.ui.components.openGitHubRepo(context)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = com.omnitrack.app.ui.components.GitHubMarkIcon,
+                            contentDescription = "Open GitHub",
                             tint = AccentGold,
                             modifier = Modifier.size(22.dp)
                         )
