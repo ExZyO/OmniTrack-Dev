@@ -1084,11 +1084,12 @@ internal fun recordNativePositionInHistory(
     currentChapter: ParsedChapterContent?,
     currentChapterIndex: Int,
     listState: LazyListState,
-    bookIndex: EpubBookIndex?
+    bookIndex: EpubBookIndex?,
+    continuousLeadingOffset: Int = 0
 ): List<ReaderPositionJumpPoint> {
     val s = session ?: return currentHistory
     val ch = currentChapter ?: return currentHistory
-    val curBlk = listState.firstVisibleItemIndex.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
+    val curBlk = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
     val curOff = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
     val top = currentHistory.firstOrNull()
     if (top != null && top.chapterIndex == currentChapterIndex && top.blockIndex == curBlk) {
@@ -1134,10 +1135,11 @@ internal fun toggleNativeBookmarkAtCurrentPosition(
     currentChapterIndex: Int,
     listState: LazyListState,
     overallProgressFraction: Float,
-    bookmarks: List<ReaderBookmarkEntity>
+    bookmarks: List<ReaderBookmarkEntity>,
+    continuousLeadingOffset: Int = 0
 ) {
     val ch = currentChapter ?: return
-    val curBlockIdx = listState.firstVisibleItemIndex
+    val curBlockIdx = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
     val curOffset = listState.firstVisibleItemScrollOffset
     val existing = bookmarks.firstOrNull {
         it.chapterIndex == currentChapterIndex &&

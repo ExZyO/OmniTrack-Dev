@@ -406,6 +406,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
     onLastChapterSwitchMsChange: (Long) -> Unit,
     onLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
     onPromoteContinuousChapter: (loaded: ParsedChapterContent, blockIdx: Int, scrollOffsetPx: Int) -> Unit = { _, _, _ -> },
+    continuousLeadingOffset: Int = 0,
+    onContinuousLeadingOffsetChange: (Int) -> Unit = {},
     onScrubTargetChapterLoaded: (targetCh: Int, targetBlk: Int, loaded: ParsedChapterContent) -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: (EpubTocNode) -> Unit,
@@ -529,7 +531,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             onShowTtsControlsChange(true)
             ttsController.startFromBlock(
                 blocks = blocks,
-                startBlockIndex = listState.firstVisibleItemIndex,
+                startBlockIndex = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (blocks.size - 1).coerceAtLeast(0)),
                 initialSettings = liveReaderSettings,
                 replaceRules = compiledReplaceRules,
                 ttsFilters = compiledTtsFilters
@@ -713,6 +715,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         isTtsScreenLocked = isTtsScreenLocked,
         audiobookDockedHeightDp = audiobookDockedHeightDp,
         onFooterHeightChanged = { readerFooterHeightDp = it },
+        onLeadingItemCountChanged = onContinuousLeadingOffsetChange,
         isAutoScrolling = isAutoScrolling,
         rollingBlindFraction = rollingBlindFraction,
         pinchHudFontSize = pinchHudFontSize,
@@ -899,7 +902,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             } else if (blocks.isNotEmpty()) {
                 val targetBlk = (innerFrac * blocks.size).toInt().coerceIn(0, blocks.lastIndex)
-                scope.launch { listState.scrollToItem(targetBlk) }
+                scope.launch { listState.scrollToItem(continuousLeadingOffset + targetBlk) }
             }
             }
         },

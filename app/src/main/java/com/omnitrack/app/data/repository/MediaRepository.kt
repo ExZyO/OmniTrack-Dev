@@ -2216,6 +2216,12 @@ class MediaRepository(
             }
         }
         if (toDelete.isEmpty()) return
+        toDelete.forEach { gid ->
+            val oldCover = dao.getGroupByIdOnce(gid)?.customCoverPath
+            if (!oldCover.isNullOrBlank() && oldCover.contains("group_covers")) {
+                runCatching { java.io.File(oldCover).delete() }
+            }
+        }
         val containedMediaIds = if (deleteContainedMedia) {
             val ids = LinkedHashSet<Long>()
             toDelete.forEach { gid ->

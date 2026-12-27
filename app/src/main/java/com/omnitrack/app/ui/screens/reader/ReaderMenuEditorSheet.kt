@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +103,7 @@ fun ReaderMenuEditorSheet(
     onSave: (ReaderMenuLayoutConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var draft by remember(currentConfig) { mutableStateOf(currentConfig.normalized()) }
     // Either a picked bottom slot index, or a picked hidden action key ready to snap into any slot
@@ -226,10 +228,18 @@ fun ReaderMenuEditorSheet(
                                 .clickable(enabled = pickedActionKey != null || pickedBottomSlot != null) {
                                     val key = pickedActionKey ?: pickedBottomSlot?.let { draft.bottomGridSlots.getOrNull(it) }
                                     if (!key.isNullOrBlank()) {
-                                        draft = draft.addToTopBar(key)
-                                        pickedActionKey = null
-                                        pickedBottomSlot = null
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (draft.topBarActions.size >= ReaderMenuLayoutConfig.MAX_TOP_BAR_ACTIONS && key !in draft.topBarActions) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Top Bar holds up to 3 quick icons — tap one to remove it first",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            draft = draft.addToTopBar(key)
+                                            pickedActionKey = null
+                                            pickedBottomSlot = null
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 10.dp),

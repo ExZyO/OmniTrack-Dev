@@ -873,7 +873,8 @@ fun LibraryGroupDetailScreen(
     }
 
     if (showCoverPickerSheet && group != null) {
-        val allGroupEntries = remember(memberItems, childGroups, allMemberships, summaryById) {
+        val allGroupEntries = remember(memberItems, childGroups, allMemberships, homeUiState.allMediaSummaries) {
+            val summaryMap = homeUiState.allMediaSummaries.associateBy { it.id }
             val ids = LinkedHashSet<Long>()
             memberItems.forEach { ids.add(it.id) }
             val byParent = allGroups.groupBy { it.parentGroupId }
@@ -887,7 +888,7 @@ fun LibraryGroupDetailScreen(
                 byGid[cid].orEmpty().forEach { ids.add(it.mediaId) }
                 byParent[cid].orEmpty().forEach { q.add(it.id) }
             }
-            ids.mapNotNull { summaryById[it] }
+            ids.mapNotNull { summaryMap[it] }
         }
         GroupCoverPickerSheet(
             groupId = group.id,

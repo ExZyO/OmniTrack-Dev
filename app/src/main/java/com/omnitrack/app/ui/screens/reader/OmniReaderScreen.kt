@@ -157,6 +157,7 @@ fun OmniReaderScreen(
     }.collectAsState()
 
     var currentChapterIndex by remember { mutableIntStateOf(0) }
+    var continuousLeadingOffset by remember { mutableIntStateOf(0) }
     var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
     var pendingBlockScrollOffset by remember { mutableIntStateOf(0) }
     var pendingScrollToBottom by remember { mutableStateOf(false) }
@@ -279,7 +280,8 @@ fun OmniReaderScreen(
         } else {
             recordNativePositionInHistory(
                 positionHistory, session, currentChapter,
-                currentChapterIndex, listState, bookIndex
+                currentChapterIndex, listState, bookIndex,
+                continuousLeadingOffset = continuousLeadingOffset
             )
         }
     }
@@ -484,6 +486,7 @@ fun OmniReaderScreen(
         currentChapter?.blocks?.size,
         listState.firstVisibleItemIndex,
         listState.firstVisibleItemScrollOffset,
+        continuousLeadingOffset,
         readiumEnabled,
         readiumState.locatorJson,
         readiumState.liveChapterProgression
@@ -495,11 +498,12 @@ fun OmniReaderScreen(
                     currentChapterBlockCount = currentChapter?.blocks?.size ?: 0
                 )
             } else {
+                val activeBlk = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceAtLeast(0)
                 bookmarks.any {
                     it.chapterIndex == currentChapterIndex && (
-                        (it.blockIndex == listState.firstVisibleItemIndex &&
+                        (it.blockIndex == activeBlk &&
                             abs(it.scrollOffsetPx - listState.firstVisibleItemScrollOffset) <= 60) ||
-                            (!it.locatorJson.isNullOrBlank() && abs(it.blockIndex - listState.firstVisibleItemIndex) <= 1)
+                            (!it.locatorJson.isNullOrBlank() && abs(it.blockIndex - activeBlk) <= 1)
                         )
                 }
             }
@@ -511,6 +515,7 @@ fun OmniReaderScreen(
         currentChapter,
         currentChapterIndex,
         listState.firstVisibleItemIndex,
+        continuousLeadingOffset,
         readiumEnabled,
         readiumState.progression
     ) {
@@ -520,7 +525,8 @@ fun OmniReaderScreen(
             } else {
                 val totalCh = session?.chapters?.size?.coerceAtLeast(1) ?: 1
                 val blocksCount = currentChapter?.blocks?.size?.coerceAtLeast(1) ?: 1
-                val chFrac = listState.firstVisibleItemIndex.toFloat() / blocksCount.toFloat()
+                val activeBlk = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceIn(0, (blocksCount - 1).coerceAtLeast(0))
+                val chFrac = activeBlk.toFloat() / blocksCount.toFloat()
                 ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
             }
         }
@@ -589,7 +595,8 @@ fun OmniReaderScreen(
         rollingBlindFractionProvider = { ui.rollingBlindFraction },
         onRollingBlindFractionChange = { ui.rollingBlindFraction = it },
         onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) },
-        readiumEnabled = readiumEnabled
+        readiumEnabled = readiumEnabled,
+        continuousLeadingOffsetProvider = { continuousLeadingOffset }
     )
 
     val chapterSwitchNestedScroll = rememberChapterSwitchNestedScroll(
@@ -767,6 +774,8 @@ fun OmniReaderScreen(
                         pendingBlockScrollIndex = -1
                         pendingBlockScrollOffset = 0
                     },
+                    continuousLeadingOffset = continuousLeadingOffset,
+                    onContinuousLeadingOffsetChange = { continuousLeadingOffset = it },
                     onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
                         currentChapterIndex = targetCh
                         currentChapter = loaded
@@ -802,7 +811,8 @@ fun OmniReaderScreen(
                             toggleNativeBookmarkAtCurrentPosition(
                                 context, scope, repository, activeEpubUri, mediaId,
                                 currentChapter, currentChapterIndex, listState,
-                                overallProgressFraction, bookmarks
+                                overallProgressFraction, bookmarks,
+                                continuousLeadingOffset = continuousLeadingOffset
                             )
                         }
                     },
@@ -854,7 +864,7 @@ fun OmniReaderScreen(
                             currentChapter = currentChapter,
                             compiledReplaceRules = compiledReplaceRules,
                             nativeChapter = currentChapterIndex,
-                            nativeBlock = listState.firstVisibleItemIndex,
+                            nativeBlock = (listState.firstVisibleItemIndex - continuousLeadingOffset).coerceAtLeast(0),
                             nativeOffset = listState.firstVisibleItemScrollOffset,
                             nativeProgress = overallProgressFraction,
                             onClearSelection = { ui.activeSelection = null },

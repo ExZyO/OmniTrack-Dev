@@ -362,11 +362,12 @@ fun BoxScope.AudiobookInReaderHost(
             },
             onAutoAlignVolumes = { ordered ->
                 scope.launch {
-                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = 0)
+                    val baseStart = ordered.firstOrNull()?.let { AudiobookOmnibusMatcher.startReaderChapterOf(it).coerceAtLeast(0) } ?: 0
+                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = baseStart)
                     map.forEach { (uri, offset) ->
                         controller.updateVolumeStartChapterOffset(uri, -offset)
                     }
-                    Toast.makeText(context, "Auto-aligned ${map.size} volumes", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Auto-aligned ${map.size} volumes from Ch. ${baseStart + 1}", Toast.LENGTH_SHORT).show()
                 }
             },
             onAddAudiobookFiles = { addAudiobooksLauncher.launch(arrayOf("audio/*", "*/*")) },
@@ -558,11 +559,12 @@ fun AudiobookGlobalFullPlayerOverlay(
             onReorderVolumes = { orderedUris -> scope.launch { repository.reorderAudiobooks(orderedUris) } },
             onAutoAlignVolumes = { ordered ->
                 scope.launch {
-                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = 0)
+                    val baseStart = ordered.firstOrNull()?.let { AudiobookOmnibusMatcher.startReaderChapterOf(it).coerceAtLeast(0) } ?: 0
+                    val map = AudiobookOmnibusMatcher.computeAutoAlignedOffsets(ordered, firstStartReaderChapter = baseStart)
                     map.forEach { (uri, offset) ->
                         controller.updateVolumeStartChapterOffset(uri, -offset)
                     }
-                    Toast.makeText(context, "Auto-aligned ${map.size} volumes", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Auto-aligned ${map.size} volumes from Ch. ${baseStart + 1}", Toast.LENGTH_SHORT).show()
                 }
             },
             onAddAudiobookFiles = if (activeMediaId != null || !activeEpubUri.isNullOrBlank()) {

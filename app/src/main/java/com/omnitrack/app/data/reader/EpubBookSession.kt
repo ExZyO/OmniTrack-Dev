@@ -265,6 +265,11 @@ class EpubBookSession internal constructor(
         return synchronized(imageCacheLock) { discoveredIllustrations.toList() }
     }
 
+    fun getCachedChapter(chapterIndex: Int): ParsedChapterContent? {
+        if (chapterIndex !in chapters.indices) return null
+        return synchronized(chapterCacheLock) { chapterCache[chapterIndex] }
+    }
+
     suspend fun loadChapter(chapterIndex: Int): ParsedChapterContent = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) {
             return@withContext ParsedChapterContent(0, title, emptyList(), 0, 0, emptyMap(), emptyMap())

@@ -130,12 +130,11 @@ fun GifPickerSheet(
 
     ModalBottomSheet(
 
-        modifier = Modifier.safeSheetInsets(),
+        modifier = Modifier.safeSheetInsets().navigationBarsPadding(),
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.Black,
-        dragHandle = null,
-        modifier = Modifier.navigationBarsPadding()
+        dragHandle = null
     ) {
         Column(
             modifier = Modifier

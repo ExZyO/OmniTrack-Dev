@@ -93,6 +93,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -141,6 +142,7 @@ fun ReaderCanvasHost(
     isTtsScreenLocked: Boolean,
     audiobookDockedHeightDp: androidx.compose.ui.unit.Dp = 0.dp,
     onFooterHeightChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
+    onLeadingItemCountChanged: (Int) -> Unit = {},
     isAutoScrolling: Boolean,
     rollingBlindFraction: Float,
     pinchHudFontSize: Int?,
@@ -206,10 +208,17 @@ fun ReaderCanvasHost(
     val handleDragState = remember { SelectionHandleDragState() }
     val latestAllBlocks by rememberUpdatedState(blocks)
     val trailingSelectionRegistry = remember { ReaderSelectionLayoutRegistry() }
-    var leadingChapter by remember { mutableStateOf<ParsedChapterContent?>(null) }
+    val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
+    var leadingChapter by remember(activeSession, continuousEnabled) {
+        mutableStateOf(
+            if (continuousEnabled && activeChapter.chapterIndex > 0) {
+                activeSession.getCachedChapter(activeChapter.chapterIndex - 1)
+            } else null
+        )
+    }
     var trailingChapters by remember { mutableStateOf<List<ParsedChapterContent>>(emptyList()) }
     var lastAppliedLeadingCount by remember { mutableStateOf(0) }
-    val continuousEnabled = liveReaderSettings.continuousChapterScroll && !ttsState.isActive
+    var lastAppliedChapterIndex by remember { mutableStateOf(-1) }
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
     val latestActiveChapter by rememberUpdatedState(activeChapter)
@@ -219,9 +228,20 @@ fun ReaderCanvasHost(
     val leadingItemCount = ReaderContinuousScrollPlanner.leadingItemCount(effectiveLeading)
 
     // Keep exact visual pixel position locked whenever the leading chapter attaches or detaches
-    // so the screen NEVER shifts or jumps by even 1 pixel.
+    // so the screen NEVER shifts or jumps by even 1 pixel, and report offset to parent state.
     androidx.compose.runtime.SideEffect {
-        if (leadingItemCount != lastAppliedLeadingCount) {
+        onLeadingItemCountChanged(leadingItemCount)
+        if (activeChapter.chapterIndex != lastAppliedChapterIndex) {
+            // External chapter jump (TOC / Search / Bookmark / cold open): listState is already
+            // positioned relative to activeChapter block 0, so only shift forward if a leading
+            // chapter is already attached — NEVER subtract the previous chapter's leading count.
+            lastAppliedChapterIndex = activeChapter.chapterIndex
+            lastAppliedLeadingCount = leadingItemCount
+            if (leadingItemCount > 0) {
+                val adjustedIdx = (listState.firstVisibleItemIndex + leadingItemCount).coerceAtLeast(0)
+                listState.requestScrollToItem(adjustedIdx, listState.firstVisibleItemScrollOffset)
+            }
+        } else if (leadingItemCount != lastAppliedLeadingCount) {
             val delta = leadingItemCount - lastAppliedLeadingCount
             lastAppliedLeadingCount = leadingItemCount
             val adjustedIdx = (listState.firstVisibleItemIndex + delta).coerceAtLeast(0)
@@ -235,16 +255,22 @@ fun ReaderCanvasHost(
             trailingChapters = emptyList()
             return@LaunchedEffect
         }
-        // Load previous chapter above active chapter so scrolling UP glides continuously into
-        // the bottom of the previous chapter at 120Hz with zero snap or pull wall.
         val prevIdx = activeChapter.chapterIndex - 1
-        val loadedPrev = if (prevIdx >= 0) {
-            if (leadingChapter?.chapterIndex == prevIdx) leadingChapter
-            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { activeSession.loadChapter(prevIdx) }.getOrNull()
+        if (prevIdx >= 0) {
+            if (leadingChapter?.chapterIndex != prevIdx) {
+                val cached = activeSession.getCachedChapter(prevIdx)
+                val loadedPrev = cached ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { activeSession.loadChapter(prevIdx) }.getOrNull()
+                }
+                // Never interrupt an active finger fling when attaching an async-loaded leading chapter!
+                if (loadedPrev != null && listState.isScrollInProgress) {
+                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                }
+                leadingChapter = loadedPrev
             }
-        } else null
-        leadingChapter = loadedPrev
+        } else {
+            leadingChapter = null
+        }
 
         trailingChapters = ReaderContinuousScrollPlanner.loadTrailingChapters(
             activeChapterIndex = activeChapter.chapterIndex,
@@ -287,6 +313,7 @@ fun ReaderCanvasHost(
                         // as first trailing chapter, and reset leadingChapter to null while N-2 loads.
                         trailingChapters = listOf(curCh) + trailingChapters.filter { it.chapterIndex > curCh.chapterIndex }.take(1)
                         leadingChapter = null
+                        lastAppliedChapterIndex = promo.chapter.chapterIndex
                         lastAppliedLeadingCount = 0
                         latestOnPromoteContinuous(promo.chapter, promo.blockIndex, promo.scrollOffsetPx)
                     } else {
@@ -295,6 +322,7 @@ fun ReaderCanvasHost(
                         val newLead = if (promo.trailingPosition == 0) curCh else trailingChapters.getOrNull(promo.trailingPosition - 1)
                         val newLeadCount = ReaderContinuousScrollPlanner.leadingItemCount(newLead)
                         leadingChapter = newLead
+                        lastAppliedChapterIndex = promo.chapter.chapterIndex
                         lastAppliedLeadingCount = newLeadCount
                         trailingChapters = trailingChapters.drop(promo.trailingPosition + 1)
                         latestOnPromoteContinuous(promo.chapter, newLeadCount + promo.blockIndex, promo.scrollOffsetPx)
@@ -689,6 +717,14 @@ fun ReaderCanvasHost(
             ) {
                 if (effectiveLeading != null) {
                     val leadBlocks = effectiveLeading.blocks
+                    val leadHlIndex = remember(effectiveLeading.chapterIndex, highlights, compiledReplaceRules) {
+                        val chHls = highlights.filter { it.chapterIndex == effectiveLeading.chapterIndex }
+                        com.omnitrack.app.data.reader.ReaderAnnotationLocator.indexChapterHighlights(
+                            chapterBlocks = leadBlocks,
+                            highlights = chHls,
+                            replaceRules = compiledReplaceRules
+                        )
+                    }
                     itemsIndexed(
                         leadBlocks,
                         key = { lIdx, _ -> "ch_${effectiveLeading.chapterIndex}_$lIdx" }
@@ -714,8 +750,8 @@ fun ReaderCanvasHost(
                                 textAlign = textAlign,
                                 indentPrefix = indentPrefix,
                                 compiledReplaceRules = compiledReplaceRules,
-                                blockHighlights = emptyList(),
-                                projectedBlockHighlights = null,
+                                blockHighlights = leadHlIndex.blockHighlightsByBlock[lIdx].orEmpty(),
+                                projectedBlockHighlights = leadHlIndex.projectedByBlock[lIdx],
                                 bookWideHighlights = bookWideHighlights,
                                 activeSelection = null,
                                 selectionProvider = { null },
@@ -841,6 +877,14 @@ fun ReaderCanvasHost(
                 if (continuousEnabled && trailingChapters.isNotEmpty()) {
                     trailingChapters.forEach { trailCh ->
                         val trailBlocks = trailCh.blocks
+                        val trailHlIndex = remember(trailCh.chapterIndex, highlights, compiledReplaceRules) {
+                            val chHls = highlights.filter { it.chapterIndex == trailCh.chapterIndex }
+                            com.omnitrack.app.data.reader.ReaderAnnotationLocator.indexChapterHighlights(
+                                chapterBlocks = trailBlocks,
+                                highlights = chHls,
+                                replaceRules = compiledReplaceRules
+                            )
+                        }
                         item(key = "continuous_divider_${trailCh.chapterIndex}") {
                             ReaderContinuousChapterDivider(
                                 chapterTitle = trailCh.title,
@@ -872,8 +916,8 @@ fun ReaderCanvasHost(
                                     textAlign = textAlign,
                                     indentPrefix = indentPrefix,
                                     compiledReplaceRules = compiledReplaceRules,
-                                    blockHighlights = emptyList(),
-                                    projectedBlockHighlights = null,
+                                    blockHighlights = trailHlIndex.blockHighlightsByBlock[tIdx].orEmpty(),
+                                    projectedBlockHighlights = trailHlIndex.projectedByBlock[tIdx],
                                     bookWideHighlights = bookWideHighlights,
                                     activeSelection = null,
                                     selectionProvider = { null },

@@ -91,7 +91,10 @@ private fun GroupPreviewCoverTile(
     mini: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val rawCover = item?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackUrl?.takeIf { it.isNotBlank() }
+    val primaryCover = item?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackUrl?.takeIf { it.isNotBlank() }
+    val secondaryFallback = fallbackUrl?.takeIf { it.isNotBlank() && it != primaryCover }
+    var primaryFailed by remember(primaryCover) { mutableStateOf(false) }
+    val rawCover = if (!primaryFailed) primaryCover else secondaryFallback
     val coilModel = remember(rawCover) {
         ArtworkModelResolver.toCoilModel(rawCover, preferGridThumbnail = true)
     }
@@ -110,7 +113,10 @@ private fun GroupPreviewCoverTile(
             model = thumbRequest,
             contentDescription = item?.title,
             contentScale = ContentScale.Crop,
-            onError = { loadFailed = true },
+            onError = {
+                if (!primaryFailed && secondaryFallback != null) primaryFailed = true
+                else loadFailed = true
+            },
             modifier = modifier.fillMaxSize()
         )
     } else if (item != null) {

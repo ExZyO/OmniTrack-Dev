@@ -111,7 +111,8 @@ fun ReaderSideEffectsHost(
     // In Readium mode the canvas persist in OmniReaderScreen owns position
     // writes; the native persist below must not race/clobber it with the
     // stale native listState block + chapter-fraction progress.
-    readiumEnabled: Boolean = false
+    readiumEnabled: Boolean = false,
+    continuousLeadingOffsetProvider: () -> Int = { 0 }
 ) {
     val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
     val latestTtsScrubEdgePos by rememberUpdatedState(ttsScrubEdgeRootPos)
@@ -279,7 +280,8 @@ fun ReaderSideEffectsHost(
         val totalChapters = activeSession?.chapters?.size?.coerceAtLeast(1) ?: 1
         val ch = latestChapter
         val chIdx = latestChapterIndex
-        val blkIdx = listState.firstVisibleItemIndex.coerceAtLeast(0)
+        val leadOff = continuousLeadingOffsetProvider().coerceAtLeast(0)
+        val blkIdx = (listState.firstVisibleItemIndex - leadOff).coerceIn(0, ((ch?.blocks?.size ?: 1) - 1).coerceAtLeast(0))
         val offPx = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
         val chFrac = if (ch != null && ch.blocks.isNotEmpty()) blkIdx.toFloat() / ch.blocks.size.toFloat() else 0.5f
         val endPct = ((chIdx + chFrac) / totalChapters.toFloat()).coerceIn(0f, 1f)
@@ -338,11 +340,13 @@ fun ReaderSideEffectsHost(
     LaunchedEffect(currentChapter, pendingBlockScrollIndex, scrollTriggerNonce) {
         val ch = currentChapter ?: return@LaunchedEffect
         if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
-            val target = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
+            val lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
+            val target = lead + pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
             listState.scrollToItem(target, pendingBlockScrollOffset.coerceAtLeast(0))
             if (pendingScrollToBottom) {
                 withFrameNanos {}
-                listState.scrollToItem(ch.blocks.lastIndex, 100_000)
+                val leadAfter = continuousLeadingOffsetProvider().coerceAtLeast(0)
+                listState.scrollToItem(leadAfter + ch.blocks.lastIndex, 100_000)
             }
             onClearPendingScroll()
         }
