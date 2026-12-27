@@ -1,11 +1,17 @@
 package com.omnitrack.app.ui.screens.audiobook
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -14,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -152,16 +160,34 @@ internal fun AudiobookOverflowMenu(
                 onSetSyncMode(next)
             }
         )
+        val haptic = LocalHapticFeedback.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Player Style", color = TextSecondary.copy(alpha = 0.65f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Player Style",
+                    color = TextSecondary.copy(alpha = 0.65f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = settings.playerStyle.label,
+                    color = AccentGold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AudiobookPlayerStyle.entries.forEach { style ->
@@ -171,18 +197,34 @@ internal fun AudiobookOverflowMenu(
                         AudiobookPlayerStyle.FULL_SHEET -> "Full Cover"
                         AudiobookPlayerStyle.MINIMAL_STRIP -> "Minimal"
                     }
-                    Text(
-                        text = shortLabel,
-                        color = if (active) AccentGold else TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    Column(
                         modifier = Modifier
+                            .width(IntrinsicSize.Max)
                             .clickable {
-                                onUpdateSettings { it.copy(playerStyle = style) }
-                                onDismiss()
+                                if (!active) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateSettings { it.copy(playerStyle = style) }
+                                }
                             }
-                            .padding(vertical = 4.dp)
-                    )
+                            .padding(top = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = shortLabel,
+                            color = if (active) AccentGold else TextSecondary.copy(alpha = 0.45f),
+                            fontSize = 12.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (active) AccentGold else Color.Transparent)
+                        )
+                    }
                 }
             }
         }

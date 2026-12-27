@@ -96,14 +96,12 @@ fun BoxScope.AudiobookInReaderHost(
     var readerToAudioSyncArmed by remember(epubUri) { mutableStateOf(false) }
     var appliedPlayerStyle by remember { mutableStateOf(settings.playerStyle) }
 
-    // Live style switching: changing Player Style (Full Cover Sheet / Compact Dock / Minimal Strip)
-    // immediately updates the active player presentation on screen instead of staying stuck on the old view.
+    // Keep the Full Cover player open when the user changes Player Style inside its 3-dot menu
+    // (don't kick them back to the reader); their new Compact/Minimal dock applies as soon as they
+    // collapse or minimize the full player.
     LaunchedEffect(settings.playerStyle) {
         if (settings.playerStyle != appliedPlayerStyle) {
             appliedPlayerStyle = settings.playerStyle
-            if (playerState.hasActiveBook) {
-                expandedFullSheet = settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET
-            }
         }
     }
 
