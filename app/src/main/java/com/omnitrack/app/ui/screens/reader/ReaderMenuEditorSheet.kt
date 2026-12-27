@@ -27,18 +27,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -89,10 +99,20 @@ internal fun iconForReaderMenuAction(action: ReaderMenuAction): ImageVector = wh
     ReaderMenuAction.AUTO_SCROLL -> Icons.Filled.SwapVert
     ReaderMenuAction.BOOKMARKS -> Icons.Filled.Bookmark
     ReaderMenuAction.CONTENTS -> Icons.AutoMirrored.Filled.List
+    ReaderMenuAction.HIGHLIGHTS -> Icons.Filled.BorderColor
+    ReaderMenuAction.NOTES -> Icons.Filled.EditNote
+    ReaderMenuAction.READ_ALOUD -> Icons.Filled.RecordVoiceOver
+    ReaderMenuAction.AUDIOBOOK -> Icons.Filled.Headphones
+    ReaderMenuAction.CINEMATIC -> Icons.Filled.AutoAwesome
+    ReaderMenuAction.CONTINUOUS -> Icons.Filled.AllInclusive
+    ReaderMenuAction.RSVP -> Icons.Filled.Bolt
     ReaderMenuAction.BOOK_INFO -> Icons.Filled.Info
+    ReaderMenuAction.DETAILS -> Icons.Filled.OpenInNew
     ReaderMenuAction.KEEP_AWAKE -> Icons.Filled.LightMode
     ReaderMenuAction.QUICK_BOOKMARK -> Icons.Filled.BookmarkAdd
     ReaderMenuAction.HISTORY -> Icons.Filled.History
+    ReaderMenuAction.PREV_CHAPTER -> Icons.Filled.ChevronLeft
+    ReaderMenuAction.NEXT_CHAPTER -> Icons.Filled.ChevronRight
     ReaderMenuAction.SETTINGS -> Icons.Filled.Settings
 }
 

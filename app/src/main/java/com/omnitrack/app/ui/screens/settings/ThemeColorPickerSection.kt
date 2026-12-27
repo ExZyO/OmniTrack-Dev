@@ -79,6 +79,8 @@ fun ThemeColorPickerSection(
     onToggleAmoledBlack: (Boolean) -> Unit,
     onCustomFirstColorChange: (String) -> Unit,
     onCustomSecondColorChange: (String) -> Unit,
+    onSplashAccentHexChange: (String) -> Unit = {},
+    onPreviewSplash: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val firstColor = remember(themeSettings.customFirstHex) {
@@ -205,6 +207,107 @@ fun ThemeColorPickerSection(
                     uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
                 )
             )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // Separate Startup Splash Accent Color + Instant Live Replay Preview
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                    text = "STARTUP SPLASH COLOR",
+                    color = TextSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp
+                )
+                Text(
+                    text = "Pick an independent color for the launch animation or match your app theme",
+                    color = TextSecondary.copy(alpha = 0.72f),
+                    fontSize = 11.5.sp
+                )
+            }
+            if (onPreviewSplash != null) {
+                Text(
+                    text = "Preview",
+                    color = AccentGold,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { onPreviewSplash() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        val splashPresets = remember {
+            listOf(
+                "" to "Match",
+                "#00E5FF" to "Cyan",
+                "#E8C26A" to "Gold",
+                "#E5484D" to "Crimson",
+                "#22C55E" to "Emerald",
+                "#A855F7" to "Violet",
+                "#3B82F6" to "Ocean",
+                "#E8A598" to "Rose",
+                "#FFFFFF" to "White"
+            )
+        }
+        val currentSplashHex = themeSettings.splashAccentHex.trim().uppercase()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            splashPresets.forEach { (hex, label) ->
+                val isSelected = currentSplashHex == hex
+                val swatchColor = if (hex.isEmpty()) AccentGold else (hex.toThemeColorOrNull() ?: AccentGold)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.03f))
+                        .border(
+                            width = if (isSelected) 1.2.dp else 0.5.dp,
+                            color = if (isSelected) swatchColor else Color.White.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onSplashAccentHexChange(hex) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = if (swatchColor.luminance() > 0.5f) Color.Black else Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        color = if (isSelected) TextPrimary else TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

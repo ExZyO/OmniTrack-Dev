@@ -895,6 +895,7 @@ class PreferenceManager(private val context: Context) {
         val APP_AMOLED_BLACK = booleanPreferencesKey("app_amoled_black")
         val APP_CUSTOM_FIRST_HEX = stringPreferencesKey("app_custom_first_hex")
         val APP_CUSTOM_SECOND_HEX = stringPreferencesKey("app_custom_second_hex")
+        val APP_SPLASH_ACCENT_HEX = stringPreferencesKey("app_splash_accent_hex")
         val DETAILS_PAGE_PRESENTATION = stringPreferencesKey("details_page_presentation")
         val AUTO_CENTER_COVER_WHEN_NO_BANNER = booleanPreferencesKey("auto_center_cover_when_no_banner")
         val BANNER_SIZING = stringPreferencesKey("banner_sizing")
@@ -1159,7 +1160,8 @@ class PreferenceManager(private val context: Context) {
                 theme = resolvedTheme,
                 amoledBlack = prefs[PreferencesKeys.APP_AMOLED_BLACK] ?: true,
                 customFirstHex = prefs[PreferencesKeys.APP_CUSTOM_FIRST_HEX] ?: "#E8C26A",
-                customSecondHex = prefs[PreferencesKeys.APP_CUSTOM_SECOND_HEX] ?: "#35D6E8"
+                customSecondHex = prefs[PreferencesKeys.APP_CUSTOM_SECOND_HEX] ?: "#35D6E8",
+                splashAccentHex = prefs[PreferencesKeys.APP_SPLASH_ACCENT_HEX] ?: ""
             )
             cachedThemeSettings = resolved
             resolved
@@ -1195,6 +1197,10 @@ class PreferenceManager(private val context: Context) {
 
     suspend fun updateCustomThemeSecondHex(hex: String) {
         context.dataStore.edit { it[PreferencesKeys.APP_CUSTOM_SECOND_HEX] = hex.trim().uppercase() }
+    }
+
+    suspend fun updateSplashAccentHex(hex: String) {
+        context.dataStore.edit { it[PreferencesKeys.APP_SPLASH_ACCENT_HEX] = hex.trim().uppercase() }
     }
 
     val discoverLayoutStyle: Flow<DiscoverLayoutStyle> = context.dataStore.data

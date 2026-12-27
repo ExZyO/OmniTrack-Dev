@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -816,19 +817,73 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             }
             com.omnitrack.app.data.reader.ReaderMenuAction.THEME -> {
-                val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
-                    "#000000" -> "#121212"
-                    "#121212" -> "#1A1612"
-                    else -> "#000000"
+                val (updated, label) = if (liveReaderSettings.useCinematicReaderBackground) {
+                    liveReaderSettings.copy(
+                        useCinematicReaderBackground = false,
+                        bgColorHex = "#000000",
+                        textColorHex = "#EAEAEA"
+                    ) to "OLED Black (Cinematic Off)"
+                } else {
+                    when (liveReaderSettings.bgColorHex.uppercase()) {
+                        "#000000" -> liveReaderSettings.copy(bgColorHex = "#121212", textColorHex = "#E4E4E7") to "Dark"
+                        "#121212" -> liveReaderSettings.copy(bgColorHex = "#1A1612", textColorHex = "#E8DFD1") to "Warm Dark"
+                        "#1A1612" -> liveReaderSettings.copy(bgColorHex = "#F4ECD8", textColorHex = "#2B2118") to "Sepia"
+                        "#F4ECD8" -> liveReaderSettings.copy(bgColorHex = "#FAFAFA", textColorHex = "#18181B") to "Paper"
+                        else -> liveReaderSettings.copy(
+                            useCinematicReaderBackground = true,
+                            bgColorHex = "#000000",
+                            textColorHex = "#FFFFFF"
+                        ) to "Cinematic"
+                    }
                 }
-                val updated = liveReaderSettings.copy(bgColorHex = nextBg)
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
+                Toast.makeText(context, "Theme: $label", Toast.LENGTH_SHORT).show()
             }
             com.omnitrack.app.data.reader.ReaderMenuAction.AUTO_SCROLL -> { onShowOverlayChange(false); onShowAutoScrollSheetChange(true) }
             com.omnitrack.app.data.reader.ReaderMenuAction.BOOKMARKS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) }
             com.omnitrack.app.data.reader.ReaderMenuAction.CONTENTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) }
+            com.omnitrack.app.data.reader.ReaderMenuAction.HIGHLIGHTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(2) }
+            com.omnitrack.app.data.reader.ReaderMenuAction.NOTES -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(3) }
+            com.omnitrack.app.data.reader.ReaderMenuAction.READ_ALOUD -> {
+                onShowOverlayChange(false)
+                if (ttsState.isActive) onShowTtsControlsChange(true) else onShowTtsConfirmDialogChange(true)
+            }
+            com.omnitrack.app.data.reader.ReaderMenuAction.AUDIOBOOK -> {
+                onShowOverlayChange(false)
+                showAudiobookControls = true
+            }
+            com.omnitrack.app.data.reader.ReaderMenuAction.CINEMATIC -> {
+                val nextCin = !liveReaderSettings.useCinematicReaderBackground
+                val updated = liveReaderSettings.copy(
+                    useCinematicReaderBackground = nextCin,
+                    textColorHex = if (nextCin) "#FFFFFF" else liveReaderSettings.textColorHex
+                )
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+                Toast.makeText(context, if (nextCin) "Cinematic Backdrop: ON" else "Cinematic Backdrop: OFF", Toast.LENGTH_SHORT).show()
+            }
+            com.omnitrack.app.data.reader.ReaderMenuAction.CONTINUOUS -> {
+                val nextCont = !liveReaderSettings.continuousChapterScroll
+                val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
+                onUpdateLiveSettings(updated)
+                scope.launch { prefManager.setReaderThemeSettings(updated) }
+                val note = if (nextCont && readiumEnabled) " (applies in Normal mode)" else ""
+                Toast.makeText(context, "Continuous Scroll: ${if (nextCont) "ON" else "OFF"}$note", Toast.LENGTH_SHORT).show()
+            }
+            com.omnitrack.app.data.reader.ReaderMenuAction.RSVP -> {
+                onShowOverlayChange(false)
+                onShowRsvpOverlayChange(true)
+            }
             com.omnitrack.app.data.reader.ReaderMenuAction.BOOK_INFO -> { onShowOverlayChange(false); onShowBookInfoChange(true) }
+            com.omnitrack.app.data.reader.ReaderMenuAction.DETAILS -> {
+                onShowOverlayChange(false)
+                if (mediaId > 0L && onOpenDetails != null) {
+                    onOpenDetails(mediaId)
+                } else {
+                    Toast.makeText(context, "Link this book to a Library entry to view Details", Toast.LENGTH_SHORT).show()
+                }
+            }
             com.omnitrack.app.data.reader.ReaderMenuAction.KEEP_AWAKE -> {
                 val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
                 onUpdateLiveSettings(updated)
@@ -836,6 +891,20 @@ internal fun BoxScope.OmniReaderLoadedContent(
             }
             com.omnitrack.app.data.reader.ReaderMenuAction.QUICK_BOOKMARK -> onToggleBookmark()
             com.omnitrack.app.data.reader.ReaderMenuAction.HISTORY -> { onShowOverlayChange(false); onShowPositionHistoryPopupChange(true) }
+            com.omnitrack.app.data.reader.ReaderMenuAction.PREV_CHAPTER -> {
+                if (currentChapterIndex > 0) {
+                    onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+                } else {
+                    Toast.makeText(context, "Already on first chapter", Toast.LENGTH_SHORT).show()
+                }
+            }
+            com.omnitrack.app.data.reader.ReaderMenuAction.NEXT_CHAPTER -> {
+                if (currentChapterIndex < activeSession.chapters.lastIndex) {
+                    onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+                } else {
+                    Toast.makeText(context, "Already on last chapter", Toast.LENGTH_SHORT).show()
+                }
+            }
             com.omnitrack.app.data.reader.ReaderMenuAction.SETTINGS -> { onShowOverlayChange(false); onOpenReaderSettings() }
         }
     }
@@ -865,6 +934,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         readiumEnabled = readiumEnabled,
         showReadiumSwitch = showReadiumSwitch,
+        cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll,
         modifier = Modifier.align(Alignment.TopCenter)
     )
 
@@ -927,14 +998,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         speakActive = ttsState.isActive || audiobookActiveNow,
         onCycleTheme = {
-            val nextBg = when (liveReaderSettings.bgColorHex.uppercase()) {
-                "#000000" -> "#121212"
-                "#121212" -> "#1A1612"
-                else -> "#000000"
-            }
-            val updated = liveReaderSettings.copy(bgColorHex = nextBg)
-            onUpdateLiveSettings(updated)
-            scope.launch { prefManager.setReaderThemeSettings(updated) }
+            dispatchReaderMenuAction(com.omnitrack.app.data.reader.ReaderMenuAction.THEME)
         },
         onOpenAutoScroll = {
             onShowOverlayChange(false); onShowAutoScrollSheetChange(true)
@@ -943,6 +1007,11 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onOpenContents = { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) },
         showReadiumSwitch = showReadiumSwitch,
         readiumEnabled = readiumEnabled,
+        cinematicEnabled = liveReaderSettings.useCinematicReaderBackground,
+        continuousEnabled = liveReaderSettings.continuousChapterScroll,
+        keepAwakeEnabled = liveReaderSettings.keepScreenAwake,
+        ttsActive = ttsState.isActive,
+        audiobookActive = audiobookActiveNow,
         onToggleReadium = onToggleReadiumEngine,
         menuLayout = menuLayout,
         onDispatchAction = dispatchReaderMenuAction,

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.TextPrimary
+import com.omnitrack.app.ui.theme.toThemeColorOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -63,13 +64,18 @@ private var hasPlayedColdStartSplash = false
 @Composable
 fun OmniStartupSplashOverlay(
     homeReady: Boolean,
+    splashAccentHex: String = "",
+    previewMode: Boolean = false,
+    onPreviewFinished: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var visible by remember { mutableStateOf(!hasPlayedColdStartSplash) }
+    var visible by remember(previewMode) { mutableStateOf(previewMode || !hasPlayedColdStartSplash) }
     if (!visible) return
 
     val density = LocalDensity.current
-    val accent = AccentGold
+    val accent = remember(splashAccentHex, AccentGold) {
+        splashAccentHex.toThemeColorOrNull() ?: AccentGold
+    }
     val letters = remember { "OMNITRACK".toList() }
 
     // Symbol transforms (60/120Hz 1200ms motion curve)
@@ -90,7 +96,7 @@ fun OmniStartupSplashOverlay(
     val snappyOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
 
     LaunchedEffect(Unit) {
-        hasPlayedColdStartSplash = true
+        if (!previewMode) hasPlayedColdStartSplash = true
         // Wait 1 frame so first frame presents immediately without jumping keyframes
         withFrameNanos { }
 
@@ -168,6 +174,7 @@ fun OmniStartupSplashOverlay(
         delay(1180L)
         overlayAlpha.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
         visible = false
+        onPreviewFinished?.invoke()
     }
 
     val centerOffsetPx = with(density) { 88.dp.toPx() }

@@ -102,7 +102,7 @@ fun AudiobookAudioFxSheet(
         title = "Speed & Audio FX",
         useCinematicBackdrop = settings.useCinematicBackdrop,
         coverModel = coverModel,
-        fullHeight = false,
+        fullHeight = true,
         onDismiss = onDismiss
     ) {
         Column(
@@ -880,7 +880,10 @@ private fun SheetBackdropContainer(
                     }
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
-                Box(modifier = if (fullHeight) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = if (fullHeight) Modifier.fillMaxWidth().weight(1f)
+                    else Modifier.fillMaxWidth().weight(1f, fill = false)
+                ) {
                     content()
                 }
                 Spacer(Modifier.height(10.dp))

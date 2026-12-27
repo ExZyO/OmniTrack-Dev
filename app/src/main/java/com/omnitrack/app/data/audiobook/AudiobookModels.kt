@@ -24,9 +24,9 @@ data class AudiobookFolderConfig(
 
 @Serializable
 enum class AudiobookPlayerStyle(val label: String, val subtitle: String) {
-    COMPACT_DOCK("Compact Dock", "Flat docked bottom bar with full transport controls"),
-    FULL_SHEET("Full Cover Sheet", "Poster art focus, scrubber, and quick audio utilities"),
-    MINIMAL_STRIP("Minimal Strip", "Ultra-thin single-row bar for maximum reading space")
+    COMPACT_DOCK("Compact Dock", "2-row dock stays visible at bottom while reading (tap ^ to expand)"),
+    FULL_SHEET("Full Cover Sheet", "Opens fullscreen cover player; hides bottom dock completely when minimized to read"),
+    MINIMAL_STRIP("Minimal Strip", "Ultra-thin single-row bar stays visible at bottom while reading")
 }
 
 @Serializable

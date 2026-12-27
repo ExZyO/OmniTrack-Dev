@@ -14,10 +14,20 @@ enum class ReaderMenuAction(val key: String, val label: String) {
     AUTO_SCROLL("AUTO_SCROLL", "Auto-Scroll"),
     BOOKMARKS("BOOKMARKS", "Bookmarks"),
     CONTENTS("CONTENTS", "Contents"),
+    HIGHLIGHTS("HIGHLIGHTS", "Highlights"),
+    NOTES("NOTES", "Notes"),
+    READ_ALOUD("READ_ALOUD", "Read Aloud"),
+    AUDIOBOOK("AUDIOBOOK", "Audiobook"),
+    CINEMATIC("CINEMATIC", "Cinematic"),
+    CONTINUOUS("CONTINUOUS", "Continuous"),
+    RSVP("RSVP", "Speed Read"),
     BOOK_INFO("BOOK_INFO", "Book Info"),
+    DETAILS("DETAILS", "Details"),
     KEEP_AWAKE("KEEP_AWAKE", "Keep Awake"),
     QUICK_BOOKMARK("QUICK_BOOKMARK", "Mark Spot"),
     HISTORY("HISTORY", "History"),
+    PREV_CHAPTER("PREV_CHAPTER", "Prev Ch"),
+    NEXT_CHAPTER("NEXT_CHAPTER", "Next Ch"),
     SETTINGS("SETTINGS", "Settings");
 
     companion object {

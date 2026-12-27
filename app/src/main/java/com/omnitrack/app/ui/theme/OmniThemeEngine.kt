@@ -59,7 +59,8 @@ data class OmniThemeSettings(
     val theme: OmniAppTheme = OmniAppTheme.GOLD,
     val amoledBlack: Boolean = true,
     val customFirstHex: String = "#E8C26A",
-    val customSecondHex: String = "#35D6E8"
+    val customSecondHex: String = "#35D6E8",
+    val splashAccentHex: String = ""
 )
 
 data class HsvColor(

@@ -56,6 +56,13 @@ internal fun buildDeepSettingsSearchCatalog(
 ): List<DeepSettingSearchItem> = listOf(
     // Performance & Smoothness
     DeepSettingSearchItem(
+        icon = Icons.Default.Palette,
+        title = "Startup Splash Color & Preview",
+        sectionBreadcrumb = "Visual Presentation & Colors",
+        keywords = "startup splash screen color accent launch animation preview logo theme",
+        onClick = onNavigateToVisualPresentation
+    ),
+    DeepSettingSearchItem(
         icon = Icons.Default.Speed,
         title = "Hide Sync Progress Banner",
         sectionBreadcrumb = "Performance & Smoothness",

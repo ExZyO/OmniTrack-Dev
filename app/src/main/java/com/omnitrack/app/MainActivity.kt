@@ -201,7 +201,8 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                         com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
-                            homeReady = startDest != null
+                            homeReady = startDest != null,
+                            splashAccentHex = themeSettings.splashAccentHex
                         )
                     }
                 }

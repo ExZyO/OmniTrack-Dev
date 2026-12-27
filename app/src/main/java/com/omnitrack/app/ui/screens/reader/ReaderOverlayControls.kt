@@ -86,6 +86,8 @@ fun ReaderTopBarOverlay(
     onOpenEditMenu: () -> Unit = {},
     readiumEnabled: Boolean = false,
     showReadiumSwitch: Boolean = false,
+    cinematicEnabled: Boolean = false,
+    continuousEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -122,10 +124,14 @@ fun ReaderTopBarOverlay(
                 val act = ReaderMenuAction.fromKey(key) ?: return@forEach
                 if (act == ReaderMenuAction.READIUM && !showReadiumSwitch) return@forEach
                 IconButton(onClick = { onDispatchAction(act) }) {
+                    val isTopActive = (act == ReaderMenuAction.READIUM && readiumEnabled) ||
+                        (act == ReaderMenuAction.CINEMATIC && cinematicEnabled) ||
+                        (act == ReaderMenuAction.CONTINUOUS && continuousEnabled) ||
+                        (act == ReaderMenuAction.KEEP_AWAKE && keepScreenAwake)
                     Icon(
                         imageVector = iconForReaderMenuAction(act),
                         contentDescription = act.label,
-                        tint = if (act == ReaderMenuAction.READIUM && readiumEnabled) com.omnitrack.app.ui.theme.AccentGold else Color.White,
+                        tint = if (isTopActive) com.omnitrack.app.ui.theme.AccentGold else Color.White,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -145,6 +151,8 @@ fun ReaderTopBarOverlay(
                         val itemLabel = when (act) {
                             ReaderMenuAction.KEEP_AWAKE -> if (keepScreenAwake) "Keep Screen Awake: ON" else "Keep Screen Awake: OFF"
                             ReaderMenuAction.READIUM -> if (readiumEnabled) "Readium Engine: ON" else "Readium Engine: OFF"
+                            ReaderMenuAction.CINEMATIC -> if (cinematicEnabled) "Cinematic Backdrop: ON" else "Cinematic Backdrop: OFF"
+                            ReaderMenuAction.CONTINUOUS -> if (continuousEnabled) "Continuous Scroll: ON" else "Continuous Scroll: OFF"
                             ReaderMenuAction.SETTINGS -> "Reader Settings"
                             else -> act.label
                         }
@@ -200,6 +208,11 @@ fun ReaderBottomControlsOverlay(
     // Per-book Readium quick switch; hidden for non-EPUB books.
     showReadiumSwitch: Boolean = false,
     readiumEnabled: Boolean = false,
+    cinematicEnabled: Boolean = false,
+    continuousEnabled: Boolean = false,
+    keepAwakeEnabled: Boolean = false,
+    ttsActive: Boolean = false,
+    audiobookActive: Boolean = false,
     onToggleReadium: (Boolean) -> Unit = {},
     menuLayout: ReaderMenuLayoutConfig = ReaderMenuLayoutConfig.STANDARD,
     onDispatchAction: (ReaderMenuAction) -> Unit = {},
@@ -361,6 +374,12 @@ fun ReaderBottomControlsOverlay(
                             val isActive = when (action) {
                                 ReaderMenuAction.READIUM -> readiumEnabled
                                 ReaderMenuAction.LISTEN -> speakActive
+                                ReaderMenuAction.READ_ALOUD -> ttsActive
+                                ReaderMenuAction.AUDIOBOOK -> audiobookActive
+                                ReaderMenuAction.CINEMATIC -> cinematicEnabled
+                                ReaderMenuAction.CONTINUOUS -> continuousEnabled
+                                ReaderMenuAction.KEEP_AWAKE -> keepAwakeEnabled
+                                ReaderMenuAction.QUICK_BOOKMARK -> isCurrentPositionBookmarked
                                 else -> false
                             }
                             val onLong = when (action) {

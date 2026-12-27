@@ -299,9 +299,11 @@ fun VisualPresentationScreen(
     val discoverLayoutStyle by prefManager.discoverLayoutStyle.collectAsState(initial = DiscoverLayoutStyle.EDITORIAL_SPOTLIGHT)
     val themeSettings by prefManager.themeSettings.collectAsState(initial = OmniThemeSettings())
     val showHeroTitleLogos by prefManager.showHeroTitleLogos.collectAsState(initial = PreferenceManager.cachedShowHeroTitleLogos)
+    var showSplashPreview by remember { mutableStateOf(false) }
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(AmoledBlack)
             .statusBarsPadding()
@@ -365,7 +367,9 @@ fun VisualPresentationScreen(
                 onSelectTheme = { theme -> scope.launch { prefManager.updateAppTheme(theme) } },
                 onToggleAmoledBlack = { enabled -> scope.launch { prefManager.updateAmoledBlack(enabled) } },
                 onCustomFirstColorChange = { hex -> scope.launch { prefManager.updateCustomThemeFirstHex(hex) } },
-                onCustomSecondColorChange = { hex -> scope.launch { prefManager.updateCustomThemeSecondHex(hex) } }
+                onCustomSecondColorChange = { hex -> scope.launch { prefManager.updateCustomThemeSecondHex(hex) } },
+                onSplashAccentHexChange = { hex -> scope.launch { prefManager.updateSplashAccentHex(hex) } },
+                onPreviewSplash = { showSplashPreview = true }
             )
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
@@ -799,6 +803,15 @@ fun VisualPresentationScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+    if (showSplashPreview) {
+        com.omnitrack.app.ui.components.OmniStartupSplashOverlay(
+            homeReady = true,
+            splashAccentHex = themeSettings.splashAccentHex,
+            previewMode = true,
+            onPreviewFinished = { showSplashPreview = false }
+        )
+    }
     }
 }
 

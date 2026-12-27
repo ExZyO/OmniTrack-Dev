@@ -196,7 +196,12 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    val dockedVisible = playerState.hasActiveBook && !expandedFullSheet && (showControls || playerState.isPlaying)
+    // Full Cover Sheet hides the bottom dock completely when minimized so reading stays 100% clean;
+    // tapping Listen reopens Full Cover immediately. Compact Dock & Minimal Strip stay docked.
+    val dockedVisible = playerState.hasActiveBook &&
+        !expandedFullSheet &&
+        settings.playerStyle != AudiobookPlayerStyle.FULL_SHEET &&
+        (showControls || playerState.isPlaying)
     val dockedHeightDp = when {
         !dockedVisible -> 0.dp
         settings.playerStyle == AudiobookPlayerStyle.MINIMAL_STRIP -> 58.dp
@@ -338,7 +343,12 @@ fun BoxScope.AudiobookInReaderHost(
             currentReaderChapterIndex = currentReaderChapterIndex,
             fallbackCoverModel = fallbackCoverModel,
             isInsideReader = true,
-            onCollapse = { expandedFullSheet = false },
+            onCollapse = {
+                expandedFullSheet = false
+                if (settings.playerStyle == AudiobookPlayerStyle.FULL_SHEET) {
+                    onShowControlsChange(false)
+                }
+            },
             onTogglePlayPause = { controller.togglePlayPause() },
             onSkipBack = { controller.skipBack() },
             onSkipForward = { controller.skipForward() },

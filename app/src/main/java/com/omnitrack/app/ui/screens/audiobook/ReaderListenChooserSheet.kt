@@ -135,7 +135,7 @@ fun ReaderListenChooserSheet(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 320.dp)
+                                    .weight(1f, fill = false)
                             ) {
                                 items(unlinkedScanned, key = { it.uri }) { ab ->
                                     Row(
@@ -227,7 +227,7 @@ fun ReaderListenChooserSheet(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 420.dp)
+                                    .weight(1f, fill = false)
                             ) {
                                 items(sortedVolumes, key = { it.uri }) { vol ->
                                     val isActive = vol.uri == activeAudiobookUri
