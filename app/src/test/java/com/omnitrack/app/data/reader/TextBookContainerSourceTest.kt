@@ -75,7 +75,7 @@ class TextBookContainerSourceTest {
         val src = TextBookContainerSource.parseBytes(md.toByteArray(), TextBookFormat.MD, "Fallback")
         assertEquals("Chronicles of Dawn", src.title)
         assertTrue(src.readingOrderHrefs.size >= 2)
-        val combined = src.readingOrderHrefs.joinToString("\n") { src.readText(it).orEmpty() }
+        val combined = src.readingOrderHrefs.map { src.readText(it).orEmpty() }.joinToString("\n")
         assertTrue(combined.contains("<strong>bold</strong>"))
         assertTrue(combined.contains("<em>italic</em>"))
         assertTrue(combined.contains("<s>old</s>"))

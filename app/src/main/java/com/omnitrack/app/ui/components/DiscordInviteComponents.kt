@@ -44,7 +44,8 @@ import com.omnitrack.app.ui.theme.TextPrimary
 import com.omnitrack.app.ui.theme.TextSecondary
 
 const val DISCORD_INVITE_URL = "https://discord.gg/B6TZhyatE5"
-const val GITHUB_REPO_URL = "https://github.com/ExZyO/OmniTrack"
+val GITHUB_REPO_URL: String
+    get() = "https://github.com/${com.omnitrack.app.BuildConfig.GITHUB_REPO}"
 
 fun openDiscordInvite(context: Context) {
     runCatching {
