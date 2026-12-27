@@ -1,15 +1,35 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
-import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.omnitrack.app.OmniTrackApplication
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.preferences.PreferenceManager
@@ -98,6 +118,20 @@ internal fun BoxScope.OmniReaderChromeHost(
     val audiobookApp = remember(context) { context.applicationContext as OmniTrackApplication }
     val audiobookActiveNow = audiobookApp.audiobookController.uiState.value.isPlaying
 
+    // Instant zero-queue HUD notice (replaces slow stacked Android Toasts on rapid Theme/toggle taps)
+    var quickNoticeText by remember { mutableStateOf<String?>(null) }
+    var quickNoticeNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(quickNoticeNonce) {
+        if (quickNoticeText != null) {
+            delay(1150L)
+            quickNoticeText = null
+        }
+    }
+    fun showInstantNotice(msg: String) {
+        quickNoticeText = msg
+        quickNoticeNonce++
+    }
+
     val dispatchReaderMenuAction: (ReaderMenuAction) -> Unit = { action ->
         when (action) {
             ReaderMenuAction.READIUM -> onToggleReadiumEngine(!readiumEnabled)
@@ -119,7 +153,7 @@ internal fun BoxScope.OmniReaderChromeHost(
                         useCinematicReaderBackground = false,
                         bgColorHex = "#000000",
                         textColorHex = "#EAEAEA"
-                    ) to "OLED Black (Cinematic Off)"
+                    ) to "OLED Black"
                 } else {
                     when (liveReaderSettings.bgColorHex.uppercase()) {
                         "#000000" -> liveReaderSettings.copy(bgColorHex = "#121212", textColorHex = "#E4E4E7") to "Dark"
@@ -135,17 +169,14 @@ internal fun BoxScope.OmniReaderChromeHost(
                 }
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
-                Toast.makeText(context, "Theme: $label", Toast.LENGTH_SHORT).show()
+                showInstantNotice("Theme · $label")
             }
             ReaderMenuAction.AUTO_SCROLL -> { onShowOverlayChange(false); onShowAutoScrollSheetChange(true) }
             ReaderMenuAction.BOOKMARKS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(1) }
             ReaderMenuAction.CONTENTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(0) }
             ReaderMenuAction.HIGHLIGHTS -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(2) }
             ReaderMenuAction.NOTES -> { onShowOverlayChange(false); onNavOverlayInitialTabChange(3) }
-            ReaderMenuAction.READ_ALOUD -> {
-                onShowOverlayChange(false)
-                if (ttsState.isActive) onShowTtsControlsChange(true) else onShowTtsConfirmDialogChange(true)
-            }
+            ReaderMenuAction.READ_ALOUD -> onStartOrFocusReadAloud()
             ReaderMenuAction.AUDIOBOOK -> {
                 onShowOverlayChange(false)
                 onShowAudiobookControlsChange(true)
@@ -158,30 +189,35 @@ internal fun BoxScope.OmniReaderChromeHost(
                 )
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
-                Toast.makeText(context, if (nextCin) "Cinematic Backdrop: ON" else "Cinematic Backdrop: OFF", Toast.LENGTH_SHORT).show()
+                showInstantNotice(if (nextCin) "Cinematic · ON" else "Cinematic · OFF")
             }
             ReaderMenuAction.CONTINUOUS -> {
                 val nextCont = !liveReaderSettings.continuousChapterScroll
                 val updated = liveReaderSettings.copy(continuousChapterScroll = nextCont)
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
-                val note = if (nextCont && readiumEnabled) " (applies in Normal mode)" else ""
-                Toast.makeText(context, "Continuous Scroll: ${if (nextCont) "ON" else "OFF"}$note", Toast.LENGTH_SHORT).show()
+                val note = if (nextCont && readiumEnabled) " (Normal mode)" else ""
+                showInstantNotice("Continuous Scroll · ${if (nextCont) "ON" else "OFF"}$note")
             }
-            ReaderMenuAction.RSVP -> { onShowOverlayChange(false); onShowRsvpOverlayChange(true) }
+            ReaderMenuAction.RSVP -> {
+                onShowOverlayChange(false)
+                onShowRsvpOverlayChange(true)
+            }
             ReaderMenuAction.BOOK_INFO -> { onShowOverlayChange(false); onShowBookInfoChange(true) }
             ReaderMenuAction.DETAILS -> {
                 onShowOverlayChange(false)
                 if (mediaId > 0L && onOpenDetails != null) {
                     onOpenDetails(mediaId)
                 } else {
-                    Toast.makeText(context, "Link this book to a Library entry to view Details", Toast.LENGTH_SHORT).show()
+                    showInstantNotice("Link this book to a Library entry to view Details")
                 }
             }
             ReaderMenuAction.KEEP_AWAKE -> {
-                val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
+                val nextAwake = !liveReaderSettings.keepScreenAwake
+                val updated = liveReaderSettings.copy(keepScreenAwake = nextAwake)
                 onUpdateLiveSettings(updated)
                 scope.launch { prefManager.setReaderThemeSettings(updated) }
+                showInstantNotice(if (nextAwake) "Keep Screen Awake · ON" else "Keep Screen Awake · OFF")
             }
             ReaderMenuAction.QUICK_BOOKMARK -> onToggleBookmark()
             ReaderMenuAction.HISTORY -> { onShowOverlayChange(false); onShowPositionHistoryPopupChange(true) }
@@ -189,14 +225,14 @@ internal fun BoxScope.OmniReaderChromeHost(
                 if (currentChapterIndex > 0) {
                     onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
                 } else {
-                    Toast.makeText(context, "Already on first chapter", Toast.LENGTH_SHORT).show()
+                    showInstantNotice("Already on first chapter")
                 }
             }
             ReaderMenuAction.NEXT_CHAPTER -> {
                 if (currentChapterIndex < activeSession.chapters.lastIndex) {
                     onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
                 } else {
-                    Toast.makeText(context, "Already on last chapter", Toast.LENGTH_SHORT).show()
+                    showInstantNotice("Already on last chapter")
                 }
             }
             ReaderMenuAction.SETTINGS -> { onShowOverlayChange(false); onOpenReaderSettings() }
@@ -346,5 +382,32 @@ internal fun BoxScope.OmniReaderChromeHost(
             },
             onDismiss = { onShowMenuEditorChange(false) }
         )
+    }
+
+    // Instant live floating HUD notice (replaces slow Android Toast queueing)
+    AnimatedVisibility(
+        visible = quickNoticeText != null,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .padding(top = 64.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xEE0B0B0D))
+                .border(0.75.dp, com.omnitrack.app.ui.theme.AccentGold.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = quickNoticeText.orEmpty(),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -143,7 +144,8 @@ fun ReaderTopBarOverlay(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { onToggleOverflowMenu(false) },
-                    containerColor = com.omnitrack.app.ui.theme.AmoledBlack
+                    containerColor = com.omnitrack.app.ui.theme.AmoledBlack,
+                    modifier = Modifier.heightIn(max = 420.dp)
                 ) {
                     menuLayout.overflowActions.forEach { key ->
                         val act = ReaderMenuAction.fromKey(key) ?: return@forEach

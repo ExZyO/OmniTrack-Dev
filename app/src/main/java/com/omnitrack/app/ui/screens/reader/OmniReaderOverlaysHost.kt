@@ -383,8 +383,8 @@ fun OmniReaderOverlaysHost(
         )
     }
 
-    // Reading Position Jump History Modal
-    if (showPositionHistoryPopup && positionHistory.isNotEmpty()) {
+    // Reading Position Jump History Modal (opens even when empty to explain jump history cleanly)
+    if (showPositionHistoryPopup) {
         ReaderPositionHistoryPopup(
             history = positionHistory,
             onSelectPosition = { entry ->

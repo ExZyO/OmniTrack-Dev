@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.reader
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +60,7 @@ fun ReaderPositionHistoryPopup(
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    BackHandler { onDismiss() }
 
     Box(
         modifier = modifier
@@ -93,6 +95,15 @@ fun ReaderPositionHistoryPopup(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 6.dp)
             ) {
+                if (history.isEmpty()) {
+                    Text(
+                        text = "No jump history yet. Jumping via Contents, Search, Bookmarks, Footnotes, or the progress bar saves your previous spot here so you can jump back anytime.",
+                        color = Color(0xFF9E9EA4),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                    )
+                }
                 history.forEach { entry ->
                     val timeLabel = remember(entry.timestampMs) {
                         timeFormatter.format(Date(entry.timestampMs))
@@ -132,19 +143,37 @@ fun ReaderPositionHistoryPopup(
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onExitReader() }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                contentAlignment = Alignment.CenterStart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Exit",
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Box(
+                    modifier = Modifier
+                        .clickable { onExitReader() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = "Exit Book",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = "Close",
+                        color = com.omnitrack.app.ui.theme.AccentGold,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

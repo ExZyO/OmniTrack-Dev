@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.audiobook
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -848,6 +849,7 @@ private fun SheetBackdropContainer(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    BackHandler { onDismiss() }
     Box(
         modifier = Modifier
             .fillMaxSize()

@@ -1,5 +1,6 @@
 package com.omnitrack.app.ui.screens.audiobook
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,25 +83,36 @@ fun ReaderListenChooserSheet(
     val unlinkedScanned = remember(allScannedAudiobooks, linkedUris) {
         allScannedAudiobooks.filter { it.uri !in linkedUris }
     }
+    val expandToFullScreen = (showScannedPicker && unlinkedScanned.size >= 6) ||
+        (!showScannedPicker && sortedVolumes.size >= 6)
+
+    BackHandler {
+        if (showScannedPicker) showScannedPicker = false else onDismiss()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(onClick = onDismiss)
-            .statusBarsPadding()
-            .displayCutoutPadding(),
+            .background(if (expandToFullScreen) AmoledBlack else Color.Black.copy(alpha = 0.65f))
+            .clickable(enabled = !expandToFullScreen, onClick = onDismiss)
+            .then(if (!expandToFullScreen) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier),
         contentAlignment = Alignment.BottomCenter
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (expandToFullScreen) Modifier.fillMaxSize() else Modifier)
                 .clickable(enabled = false) {}
         ) {
             val innerContent: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (expandToFullScreen) {
+                                Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding()
+                            } else Modifier
+                        )
                         .navigationBarsPadding()
                 ) {
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
@@ -342,13 +354,16 @@ fun ReaderListenChooserSheet(
                 ReaderCinematicBackdrop(
                     coverModel = coverModel,
                     topAlpha = 0.32f,
-                    fillMaxSize = false,
-                    modifier = Modifier.fillMaxWidth()
+                    fillMaxSize = expandToFullScreen,
+                    modifier = if (expandToFullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
                 ) {
                     innerContent()
                 }
             } else {
-                Box(modifier = Modifier.fillMaxWidth().background(AmoledBlack)) {
+                Box(
+                    modifier = (if (expandToFullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                        .background(AmoledBlack)
+                ) {
                     innerContent()
                 }
             }
