@@ -39,6 +39,7 @@ internal fun performReadiumTextJump(
     caseSensitive: Boolean = false,
     wholeWord: Boolean = false,
     expectedChapterTitle: String = "",
+    moonPosHint: Int? = null,
     onRecordCurrentPositionInHistory: () -> Unit,
     onLoadedChapter: (Int, ParsedChapterContent, Int) -> Unit,
     onResolvedChapter: (suspend (resolvedCh: Int, resolvedBlk: Int, title: String) -> Unit)? = null
@@ -56,7 +57,12 @@ internal fun performReadiumTextJump(
         if (occurrenceInChapter < 0) {
             val (bestCh, bestLoaded, bestLoc) = withContext(Dispatchers.Default) {
                 val directLoc = if (probe.length >= 3) {
-                    ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
+                    ReaderAnnotationLocator.locateInBlocks(
+                        blocks = loaded.blocks,
+                        targetText = probe,
+                        moonPosHint = moonPosHint,
+                        compiledReplaceRules = compiledReplaceRules
+                    )
                 } else null
                 if (directLoc != null) {
                     return@withContext Triple(resolvedCh, loaded, directLoc)
@@ -88,7 +94,12 @@ internal fun performReadiumTextJump(
                 if (probe.length >= 3) {
                     for (cand in candidates) {
                         val candLoaded = activeSession.loadChapter(cand)
-                        val candLoc = ReaderAnnotationLocator.locateInBlocks(candLoaded.blocks, probe)
+                        val candLoc = ReaderAnnotationLocator.locateInBlocks(
+                            blocks = candLoaded.blocks,
+                            targetText = probe,
+                            moonPosHint = moonPosHint,
+                            compiledReplaceRules = compiledReplaceRules
+                        )
                         if (candLoc != null) {
                             return@withContext Triple(cand, candLoaded, candLoc)
                         }

@@ -186,13 +186,15 @@ class MediaRepository(
         val tombstones = com.omnitrack.app.data.preferences.PreferenceManager.cachedDeletedReaderAnnotationKeys
         if (bookmarks.isNotEmpty()) {
             val existingBms = readerBookmarkDao?.getAllOnce().orEmpty()
-            val existingBmKeys = HashSet<String>(existingBms.size * 2)
-            val existingBmTsKeys = HashSet<String>(existingBms.size)
+            val existingBmByExact = HashMap<String, ReaderBookmarkEntity>(existingBms.size * 2)
+            val existingBmByTs = HashMap<String, ReaderBookmarkEntity>(existingBms.size)
             for (it in existingBms) {
                 val sn = it.snippet.trim().lowercase()
-                existingBmKeys.add("${it.epubUri}|${it.chapterIndex}|$sn")
-                if (it.createdAtMs > 0L) existingBmTsKeys.add("${it.epubUri}|${it.createdAtMs}|$sn")
+                existingBmByExact.putIfAbsent("${it.epubUri}|${it.chapterIndex}|$sn", it)
+                if (it.createdAtMs > 0L) existingBmByTs.putIfAbsent("${it.epubUri}|${it.createdAtMs}|$sn", it)
             }
+            val backfilledBookmarks = ArrayList<ReaderBookmarkEntity>()
+            val backfilledBmIds = HashSet<Long>()
             val uniqueBookmarks = bookmarks.filter { bm ->
                 if (tombstones.isNotEmpty() && bookmarkTombstoneKeys(bm).any { it in tombstones }) {
                     return@filter false
@@ -200,15 +202,31 @@ class MediaRepository(
                 val sn = bm.snippet.trim().lowercase()
                 val exactKey = "${bm.epubUri}|${bm.chapterIndex}|$sn"
                 val tsKey = if (bm.createdAtMs > 0L) "${bm.epubUri}|${bm.createdAtMs}|$sn" else null
-                val alreadyByTs = tsKey != null && tsKey in existingBmTsKeys
-                val alreadyByExact = exactKey in existingBmKeys
-                if (alreadyByTs || alreadyByExact) {
+                val existing = (if (tsKey != null) existingBmByTs[tsKey] else null) ?: existingBmByExact[exactKey]
+                if (existing != null) {
+                    // Backfill moonPos locator & clear stale char-offset scrollOffsetPx without duplicating.
+                    if (existing.id > 0L &&
+                        existing.locatorJson.isNullOrBlank() &&
+                        !bm.locatorJson.isNullOrBlank() &&
+                        backfilledBmIds.add(existing.id)
+                    ) {
+                        val cleanedScroll = if (existing.scrollOffsetPx > 120) 0 else existing.scrollOffsetPx
+                        backfilledBookmarks.add(
+                            existing.copy(
+                                scrollOffsetPx = cleanedScroll,
+                                locatorJson = bm.locatorJson
+                            )
+                        )
+                    }
                     false
                 } else {
-                    existingBmKeys.add(exactKey)
-                    if (tsKey != null) existingBmTsKeys.add(tsKey)
+                    existingBmByExact[exactKey] = bm
+                    if (tsKey != null) existingBmByTs[tsKey] = bm
                     true
                 }
+            }
+            if (backfilledBookmarks.isNotEmpty()) {
+                backfilledBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
             }
             uniqueBookmarks.chunked(250).forEach { readerBookmarkDao?.upsertAll(it) }
         }
@@ -247,14 +265,17 @@ class MediaRepository(
                 val tsKey = if (hl.createdAtMs > 0L) "${hl.epubUri}|${hl.createdAtMs}|$sel" else null
                 val existing = (if (tsKey != null) existingHlByTsKey[tsKey] else null) ?: existingHlByExactKey[exactKey]
                 if (existing != null) {
-                    // Safely backfill newly supported position anchors (e.g. moonPos) onto already-imported
-                    // highlights on re-import without creating duplicates or overwriting user edits.
-                    if (existing.id > 0L &&
-                        existing.locatorJson.isNullOrBlank() &&
-                        !hl.locatorJson.isNullOrBlank() &&
-                        backfilledIds.add(existing.id)
-                    ) {
-                        backfilledHighlights.add(existing.copy(locatorJson = hl.locatorJson))
+                    // Safely backfill newly supported position anchors (e.g. moonPos) and book-wide flags
+                    // onto already-imported highlights on re-import without duplicates or losing user edits.
+                    val needsLocator = existing.locatorJson.isNullOrBlank() && !hl.locatorJson.isNullOrBlank()
+                    val needsBookWide = !existing.applyToEntireBook && hl.applyToEntireBook
+                    if (existing.id > 0L && (needsLocator || needsBookWide) && backfilledIds.add(existing.id)) {
+                        backfilledHighlights.add(
+                            existing.copy(
+                                locatorJson = if (needsLocator) hl.locatorJson else existing.locatorJson,
+                                applyToEntireBook = existing.applyToEntireBook || hl.applyToEntireBook
+                            )
+                        )
                     }
                     false
                 } else {

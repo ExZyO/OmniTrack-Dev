@@ -403,7 +403,7 @@ fun ReaderSideEffectsHost(
         if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
             val lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
             val target = lead + pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
-            listState.scrollToItem(target, pendingBlockScrollOffset.coerceAtLeast(0))
+            listState.scrollToItem(target, pendingBlockScrollOffset)
             if (pendingScrollToBottom) {
                 withFrameNanos {}
                 val leadAfter = continuousLeadingOffsetProvider().coerceAtLeast(0)

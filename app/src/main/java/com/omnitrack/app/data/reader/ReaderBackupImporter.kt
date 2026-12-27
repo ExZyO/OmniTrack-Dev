@@ -715,6 +715,7 @@ object ReaderBackupImporter {
                         "mrbooks.db not found in .mrpro (namesList=${namesEntry != null} mappedPaths=${pathToZipEntryName.size}); books/notes/statistics will be empty"
                     )
                 }
+                val hashToBookKey = HashMap<Int, String>()
                 if (dbEntry != null) {
                     val dbFile = File(tempDir, "mrbooks.db")
                     zip.getInputStream(dbEntry).use { inp ->
@@ -740,11 +741,20 @@ object ReaderBackupImporter {
                         distinctBooks = distinctBooks,
                         primaryBooks = primaryBooks,
                         bookTitleByKey = bookTitlesByKey,
+                        hashToBookKey = hashToBookKey,
                         bookmarks = bookmarks,
                         highlights = highlights,
                         sessions = sessions
                     )
                 }
+
+                // 1b. Moon+ per-book "Highlight Everywhere" XMLs (shared_prefs/<pathHash>_highlight.xml)
+                applyMoonBookWideHighlightXmls(
+                    zip = zip,
+                    pathToZipEntryName = pathToZipEntryName,
+                    hashToBookKey = hashToBookKey,
+                    highlights = highlights
+                )
 
                 // 2. positions10.xml
                 val posEntry = findEntryBySuffix("shared_prefs/positions10.xml")
@@ -1114,6 +1124,7 @@ object ReaderBackupImporter {
         distinctBooks: MutableSet<String>,
         primaryBooks: MutableSet<String>,
         bookTitleByKey: MutableMap<String, String>,
+        hashToBookKey: MutableMap<Int, String>,
         bookmarks: MutableList<Pair<String, ReaderBookmarkEntity>>,
         highlights: MutableList<Pair<String, ReaderHighlightEntity>>,
         sessions: MutableList<Pair<String, ReaderSessionEntity>>
@@ -1160,6 +1171,8 @@ object ReaderBackupImporter {
                         val title = if (bookIdx >= 0) c.getString(bookIdx).orEmpty().trim() else ""
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { lfn })
                         if (key.isNotBlank()) {
+                            if (fn.isNotBlank()) hashToBookKey.putIfAbsent(fn.hashCode(), key)
+                            if (lfn.isNotBlank()) hashToBookKey.putIfAbsent(lfn.hashCode(), key)
                             distinctBooks.add(key)
                             primaryBooks.add(key)
                             if (title.isNotBlank()) {
@@ -1206,6 +1219,8 @@ object ReaderBackupImporter {
                         }
                         val key = ReaderBackupLineParsers.normalizeFileNameKey(fn.ifBlank { resolvedBookTitle })
                         if (key.isBlank()) continue
+                        if (fn.isNotBlank()) hashToBookKey.putIfAbsent(fn.hashCode(), key)
+                        if (lowerFnCol.isNotBlank()) hashToBookKey.putIfAbsent(lowerFnCol.hashCode(), key)
                         distinctBooks.add(key)
                         primaryBooks.add(key)
                         if (resolvedBookTitle.isNotBlank()) {
@@ -1271,10 +1286,11 @@ object ReaderBackupImporter {
                                         epubUri = "pending://$key",
                                         chapterIndex = chIdx,
                                         blockIndex = 0,
-                                        scrollOffsetPx = posOffset,
+                                        scrollOffsetPx = 0,
                                         chapterTitle = "Chapter ${chIdx + 1}",
                                         snippet = bmText,
-                                        createdAtMs = timeMs
+                                        createdAtMs = timeMs,
+                                        locatorJson = if (posOffset > 0) "{\"moonPos\":$posOffset}" else null
                                     )
                                 )
                             }
@@ -1363,6 +1379,112 @@ object ReaderBackupImporter {
             noteImageFailureSamples.forEach { AppLogger.w("ReaderBackupImporter", "note image lookup failed: $it") }
         }
         return noteImageRefsCount
+    }
+
+    internal data class ParsedMoonBookWideEntry(
+        val term: String,
+        val style: String,
+        val colorArgb: Int
+    )
+
+    private val HIGHLIGHT_XML_HASH_REGEX = Regex("""(-?\d+)_highlight\.xml$""", RegexOption.IGNORE_CASE)
+
+    internal fun parseMoonBookWideHighlightXml(xml: String): List<ParsedMoonBookWideEntry> {
+        if (xml.isBlank()) return emptyList()
+        val doc = runCatching { Jsoup.parse(xml, "", Parser.xmlParser()) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<ParsedMoonBookWideEntry>()
+        val seen = HashSet<String>()
+        doc.select("string[name]").forEach { el ->
+            val term = el.attr("name").trim()
+            val rawVal = el.text().trim()
+            if (term.length < 2 || rawVal.isBlank() || !rawVal.contains('|')) return@forEach
+            val parts = rawVal.split('|', limit = 2)
+            val styleCode = parts[0].trim().toIntOrNull() ?: 0
+            val rawColor = parts[1].trim().toLongOrNull()?.toInt() ?: 0x6100FFFF
+            val colorArgb = if ((rawColor ushr 24) == 0) (rawColor or 0xFF000000.toInt()) else rawColor
+            val style = when (styleCode) {
+                1 -> "UNDERLINE"
+                2 -> "WAVY"
+                3 -> "STRIKE"
+                else -> "HIGHLIGHT"
+            }
+            if (seen.add(term.lowercase())) {
+                out.add(ParsedMoonBookWideEntry(term = term, style = style, colorArgb = colorArgb))
+            }
+        }
+        return out
+    }
+
+    private fun applyMoonBookWideHighlightXmls(
+        zip: ZipFile,
+        pathToZipEntryName: Map<String, String>,
+        hashToBookKey: Map<Int, String>,
+        highlights: MutableList<Pair<String, ReaderHighlightEntity>>
+    ) {
+        if (pathToZipEntryName.isEmpty()) return
+        var promotedCount = 0
+        var addedStandaloneCount = 0
+
+        pathToZipEntryName.forEach { (origPath, tagName) ->
+            val hashMatch = HIGHLIGHT_XML_HASH_REGEX.find(origPath) ?: return@forEach
+            val hash = hashMatch.groupValues[1].toIntOrNull() ?: return@forEach
+            val entry = zip.getEntry(tagName) ?: return@forEach
+            val xml = runCatching {
+                zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrNull() ?: return@forEach
+            val parsedEntries = parseMoonBookWideHighlightXml(xml)
+            if (parsedEntries.isEmpty()) return@forEach
+
+            val termMap = parsedEntries.associateBy { it.term.lowercase() }
+            val resolvedBookKey = hashToBookKey[hash] ?: run {
+                val counts = HashMap<String, Int>()
+                for ((bk, hl) in highlights) {
+                    val keyLower = hl.selectedText.trim().lowercase()
+                    if (keyLower in termMap) {
+                        counts[bk] = (counts[bk] ?: 0) + 1
+                    }
+                }
+                counts.entries.maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key
+            } ?: return@forEach
+
+            val matchedTerms = HashSet<String>()
+            for (i in highlights.indices) {
+                val (bk, hl) = highlights[i]
+                if (bk != resolvedBookKey) continue
+                val keyLower = hl.selectedText.trim().lowercase()
+                if (keyLower in termMap) {
+                    matchedTerms.add(keyLower)
+                    if (!hl.applyToEntireBook) {
+                        highlights[i] = bk to hl.copy(applyToEntireBook = true)
+                        promotedCount++
+                    }
+                }
+            }
+            for (item in parsedEntries) {
+                if (item.term.lowercase() in matchedTerms) continue
+                highlights.add(
+                    resolvedBookKey to ReaderHighlightEntity(
+                        epubUri = "pending://$resolvedBookKey",
+                        chapterIndex = 0,
+                        blockIndex = 0,
+                        startOffset = 0,
+                        endOffset = item.term.length.coerceAtLeast(1),
+                        selectedText = item.term,
+                        style = item.style,
+                        colorArgb = item.colorArgb,
+                        applyToEntireBook = true,
+                        chapterTitle = "Book-wide"
+                    )
+                )
+                addedStandaloneCount++
+            }
+        }
+        if (promotedCount > 0 || addedStandaloneCount > 0) {
+            AppLogger.i(
+                "ReaderBackupImporter",
+                "Applied Moon+ Highlight-Everywhere XMLs: promotedNotes=$promotedCount addedTerms=$addedStandaloneCount"
+            )
+        }
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {

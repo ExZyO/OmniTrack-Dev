@@ -165,6 +165,7 @@ fun ReaderCanvasHost(
         blkIdx: Int,
         matchText: String,
         offPx: Int,
+        locatorJson: String?,
         onRepair: suspend (Int, Int, Int, Int, String) -> Unit
     ) -> Unit,
     onReturnToList: (ReaderJumpSession) -> Unit,
@@ -1004,6 +1005,14 @@ fun ReaderCanvasHost(
                 highlights = highlights,
                 onFlashJumpBlock = onFlashJumpBlock,
                 onJumpToAnnotationAndRepair = onJumpToAnnotationAndRepair,
+                continuousLeadingOffsetProvider = {
+                    if (continuousEnabled) {
+                        ReaderContinuousScrollPlanner.chapterStartItemIndex(
+                            effectiveWindowChapters,
+                            activeChapter.chapterIndex
+                        )
+                    } else 0
+                },
                 onReturnToList = onReturnToList,
                 onReturnToOrigin = { ses ->
                     onNavigateToChapter(ses.originChapterIndex, ses.originBlockIndex, ses.originScrollOffsetPx, false)

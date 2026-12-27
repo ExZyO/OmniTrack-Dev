@@ -243,8 +243,10 @@ fun ReaderJumpBarHost(
         blockIdx: Int,
         matchText: String,
         scrollOffsetPx: Int,
+        locatorJson: String?,
         onRepair: suspend (Int, Int, Int, Int, String) -> Unit
     ) -> Unit,
+    continuousLeadingOffsetProvider: () -> Int = { 0 },
     onReturnToList: (ReaderJumpSession) -> Unit,
     onReturnToOrigin: (ReaderJumpSession) -> Unit,
     modifier: Modifier = Modifier
@@ -346,11 +348,14 @@ fun ReaderJumpBarHost(
                 )
                 onActiveJumpJobChange(
                     scope.launch {
-                        val dist = kotlin.math.abs(destBlk - listState.firstVisibleItemIndex)
+                        val lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
+                        val targetItem = lead + destBlk
+                        val centerOff = centeredScrollOffsetForList(listState)
+                        val dist = kotlin.math.abs(targetItem - listState.firstVisibleItemIndex)
                         if (dist <= 24) {
-                            listState.animateScrollToItem(destBlk, 0)
+                            listState.animateScrollToItem(targetItem, centerOff)
                         } else {
-                            listState.scrollToItem(destBlk, 0)
+                            listState.scrollToItem(targetItem, centerOff)
                         }
                     }
                 )
@@ -403,16 +408,22 @@ fun ReaderJumpBarHost(
             }
             val normProbe = ReaderAnnotationLocator.normalizeForProbeMatch(target.matchText).take(16)
             val normBlk = ReaderAnnotationLocator.normalizeForProbeMatch(blockText)
-            if (normProbe.length < 3 || normBlk.contains(normProbe, ignoreCase = true)) {
+            val needsUnanchoredLocate = target.blockIndex == 0 &&
+                (target.scrollOffsetPx > 120 || ReaderAnnotationLocator.extractMoonPosHint(target.locatorJson) != null) &&
+                target.matchText.trim().length >= 3
+            if (!needsUnanchoredLocate && (normProbe.length < 3 || normBlk.contains(normProbe, ignoreCase = true))) {
                 activeJumpJob()?.cancel()
                 onFlashJumpBlock(null)
                 onActiveJumpJobChange(
                     scope.launch {
-                        val dist = kotlin.math.abs(safeBlk - listState.firstVisibleItemIndex)
+                        val lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
+                        val targetItem = lead + safeBlk
+                        val centerOff = centeredScrollOffsetForList(listState)
+                        val dist = kotlin.math.abs(targetItem - listState.firstVisibleItemIndex)
                         if (dist <= 24) {
-                            listState.animateScrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                            listState.animateScrollToItem(targetItem, centerOff)
                         } else {
-                            listState.scrollToItem(safeBlk, target.scrollOffsetPx.coerceAtLeast(0))
+                            listState.scrollToItem(targetItem, centerOff)
                         }
                         onFlashJumpBlock(target.chapterIndex to safeBlk)
                     }
@@ -425,7 +436,8 @@ fun ReaderJumpBarHost(
             target.chapterIndex,
             target.blockIndex,
             target.matchText,
-            target.scrollOffsetPx
+            target.scrollOffsetPx,
+            target.locatorJson
         ) { rCh, rBlk, sOff, eOff, rTitle ->
             val cur = activeJumpSession() ?: return@onJumpToAnnotationAndRepair
             if (cur.mode == curSes.mode && nextIdx in cur.targets.indices) {
@@ -433,6 +445,7 @@ fun ReaderJumpBarHost(
                 updatedTargets[nextIdx] = updatedTargets[nextIdx].copy(
                     chapterIndex = rCh,
                     blockIndex = rBlk,
+                    scrollOffsetPx = 0,
                     startOffset = sOff,
                     endOffset = eOff
                 )
@@ -456,6 +469,7 @@ fun ReaderJumpBarHost(
                         orig.copy(
                             chapterIndex = rCh,
                             blockIndex = rBlk,
+                            scrollOffsetPx = 0,
                             chapterTitle = rTitle
                         )
                     )

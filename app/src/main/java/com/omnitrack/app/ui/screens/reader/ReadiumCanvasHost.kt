@@ -379,52 +379,77 @@ class ReadiumReaderController {
             val sameChapter = targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()
             prepareChapterSwitch(link.href.toString(), bottom = null)
             nav.go(locator, animated = false)
-            if (highlight.isNotBlank() && progression > 0.005) {
-                val qTarget = JSONObject.quote(highlight.trim().take(120))
-                val qBefore = JSONObject.quote(before.trim().takeLast(24))
-                val qAfter = JSONObject.quote(after.trim().take(24))
-                nav.lifecycleScope.launch {
-                    if (!sameChapter) {
-                        val deadline = System.currentTimeMillis() + 2600L
-                        while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
-                            delay(45L)
-                        }
-                    }
-                    val waits = longArrayOf(80L, 180L, 320L)
-                    for (w in waits) {
-                        delay(w)
-                        lastProgrammaticScrollMs = System.currentTimeMillis()
-                        val res = evaluateJs(
-                            "(function(){try{" +
-                            "var target=$qTarget,bef=$qBefore,aft=$qAfter;" +
-                            "if(!target)return 'none';" +
-                            "var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
-                            "var nodes=[],acc='',n;" +
-                            "while((n=walker.nextNode())){var v=n.nodeValue||'';nodes.push({n:n,s:acc.length,e:acc.length+v.length});acc+=v;}" +
-                            "if(!acc)return 'none';" +
-                            "var idx=-1,pos=0,best=-1;" +
-                            "while((pos=acc.indexOf(target,pos))!==-1){" +
-                            "var sc=0;" +
-                            "if(bef&&acc.slice(Math.max(0,pos-bef.length-16),pos).indexOf(bef.slice(-10))!==-1)sc+=2;" +
-                            "if(aft&&acc.slice(pos+target.length,pos+target.length+aft.length+16).indexOf(aft.slice(0,10))!==-1)sc+=2;" +
-                            "if(sc>best){best=sc;idx=pos;}if(sc>=4)break;pos+=1;}" +
-                            "if(idx<0)return 'miss';" +
-                            "var endIdx=idx+target.length,sn=null,so=0,en=null,eo=0;" +
-                            "for(var i=0;i<nodes.length;i++){var it=nodes[i];" +
-                            "if(!sn&&idx>=it.s&&idx<=it.e){sn=it.n;so=idx-it.s;}" +
-                            "if(endIdx>=it.s&&endIdx<=it.e){en=it.n;eo=endIdx-it.s;break;}}" +
-                            "if(!sn||!en)return 'miss';" +
-                            "var rng=document.createRange();rng.setStart(sn,so);rng.setEnd(en,eo);" +
-                            "var rects=rng.getClientRects();" +
-                            "var r=(rects&&rects.length>0)?rects[0]:rng.getBoundingClientRect();" +
-                            "if(!r||r.height<=0)return 'miss';" +
-                            "var delta=r.top-36;" +
-                            "if(Math.abs(delta)>8){window.scrollBy(0,delta);}" +
-                            "return 'ok';}catch(e){return 'err';}})()"
-                        ).orEmpty()
-                        if (res.contains("ok")) break
-                    }
+            if (highlight.isNotBlank()) {
+                scrollVisibleTextToCenterAsync(
+                    nav = nav,
+                    targetHrefNorm = targetHrefNorm,
+                    sameChapter = sameChapter,
+                    before = before,
+                    highlight = highlight,
+                    after = after
+                )
+            }
+        }
+    }
+
+    private fun scrollVisibleTextToCenterAsync(
+        nav: EpubNavigatorFragment,
+        targetHrefNorm: String,
+        sameChapter: Boolean,
+        before: String,
+        highlight: String,
+        after: String
+    ) {
+        val cleanHighlight = highlight.trim().take(120)
+        if (cleanHighlight.isBlank()) return
+        val qTarget = JSONObject.quote(cleanHighlight)
+        val qBefore = JSONObject.quote(before.trim().takeLast(24))
+        val qAfter = JSONObject.quote(after.trim().take(24))
+        nav.lifecycleScope.launch {
+            if (!sameChapter) {
+                val deadline = System.currentTimeMillis() + 2600L
+                while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
+                    delay(45L)
                 }
+            }
+            val waits = longArrayOf(80L, 180L, 320L)
+            for (w in waits) {
+                delay(w)
+                lastProgrammaticScrollMs = System.currentTimeMillis()
+                val res = evaluateJs(
+                    "(function(){try{" +
+                    "var target=$qTarget,bef=$qBefore,aft=$qAfter;" +
+                    "if(!target)return 'none';" +
+                    "var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
+                    "var nodes=[],acc='',n;" +
+                    "while((n=walker.nextNode())){var v=n.nodeValue||'';nodes.push({n:n,s:acc.length,e:acc.length+v.length});acc+=v;}" +
+                    "if(!acc)return 'none';" +
+                    "var accLow=acc.toLowerCase(),tgtLow=target.toLowerCase(),befLow=bef.toLowerCase(),aftLow=aft.toLowerCase();" +
+                    "function findBest(hay,needle,bStr,aStr){" +
+                    "var idx=-1,pos=0,best=-1;" +
+                    "while((pos=hay.indexOf(needle,pos))!==-1){" +
+                    "var sc=0;" +
+                    "if(bStr&&hay.slice(Math.max(0,pos-bStr.length-16),pos).indexOf(bStr.slice(-10))!==-1)sc+=2;" +
+                    "if(aStr&&hay.slice(pos+needle.length,pos+needle.length+aStr.length+16).indexOf(aStr.slice(0,10))!==-1)sc+=2;" +
+                    "if(sc>best){best=sc;idx=pos;}if(sc>=4)break;pos+=1;}return idx;}" +
+                    "var idx=findBest(acc,target,bef,aft);" +
+                    "if(idx<0)idx=findBest(accLow,tgtLow,befLow,aftLow);" +
+                    "if(idx<0)return 'miss';" +
+                    "var endIdx=idx+target.length,sn=null,so=0,en=null,eo=0;" +
+                    "for(var i=0;i<nodes.length;i++){var it=nodes[i];" +
+                    "if(!sn&&idx>=it.s&&idx<=it.e){sn=it.n;so=idx-it.s;}" +
+                    "if(endIdx>=it.s&&endIdx<=it.e){en=it.n;eo=endIdx-it.s;break;}}" +
+                    "if(!sn||!en)return 'miss';" +
+                    "var rng=document.createRange();rng.setStart(sn,so);rng.setEnd(en,eo);" +
+                    "var rects=rng.getClientRects();" +
+                    "var r=(rects&&rects.length>0)?rects[0]:rng.getBoundingClientRect();" +
+                    "if(!r||r.height<=0)return 'miss';" +
+                    "var targetY=Math.round((window.innerHeight||700)*0.36);" +
+                    "var delta=r.top-targetY;" +
+                    "if(Math.abs(delta)>8){window.scrollBy(0,delta);}" +
+                    "return 'ok';}catch(e){return 'err';}})()"
+                ).orEmpty()
+                if (res.contains("ok")) break
             }
         }
     }
@@ -591,7 +616,7 @@ class ReadiumReaderController {
                         chapterText = currentChapterPlainText,
                         query = needle,
                         caseSensitive = false,
-                        wholeWord = false,
+                        wholeWord = true,
                         maxCount = 60
                     )
                     if (starts.isNotEmpty()) {
@@ -1186,11 +1211,25 @@ class ReadiumReaderController {
      * locator emission.
      */
     fun goLocatorJson(json: String): Boolean {
+        if (!json.contains("\"href\"")) return false
         val locator = runCatching { Locator.fromJSON(JSONObject(json)) }
             .getOrNull() ?: return false
         dispatch { nav, _ ->
+            val targetHrefNorm = normalizeHrefPath(locator.href.toString())
+            val sameChapter = targetHrefNorm.isNotBlank() && targetHrefNorm == currentHref()
             prepareChapterSwitch(locator.href.toString(), bottom = null)
             nav.go(locator, animated = false)
+            val hlText = locator.text.highlight.orEmpty().trim()
+            if (hlText.isNotBlank()) {
+                scrollVisibleTextToCenterAsync(
+                    nav = nav,
+                    targetHrefNorm = targetHrefNorm,
+                    sameChapter = sameChapter,
+                    before = locator.text.before.orEmpty(),
+                    highlight = hlText,
+                    after = locator.text.after.orEmpty()
+                )
+            }
         }
         return true
     }

@@ -119,45 +119,68 @@ object ReaderAnnotationLocator {
         return sb.toString().trim()
     }
 
-    fun locateInBlocks(blocks: List<EpubBlock>, targetText: String): LocatedAnnotation? {
+    fun locateInBlocks(
+        blocks: List<EpubBlock>,
+        targetText: String,
+        moonPosHint: Int? = null,
+        compiledReplaceRules: List<CompiledReplaceRule> = emptyList()
+    ): LocatedAnnotation? {
         val probes = cleanBookmarkOrHighlightProbes(targetText)
         if (probes.isEmpty()) return null
+        val wantPos = moonPosHint?.takeIf { it > 0 }
 
         for (probe in probes) {
             val probeLower = probe.lowercase()
             val probeSmartLower = normalizeForProbeMatch(probe).lowercase()
-            blocks.forEachIndexed { idx, block ->
-                val rawText = when (block) {
-                    is EpubBlock.Paragraph -> block.text
-                    is EpubBlock.Heading -> block.text
-                    is EpubBlock.StyledBox -> block.combinedPlainText().takeIf { it.isNotBlank() }
-                    else -> null
-                } ?: return@forEachIndexed
+            val preferWholeWord = wantPos != null || (!probe.contains('\n') && probe.length <= 48)
+            var bestLoc: LocatedAnnotation? = null
+            var bestWhole = false
+            var bestDist = Int.MAX_VALUE
+            var cumChars = 0
 
-                val directIdx = rawText.indexOf(probe, ignoreCase = true)
-                if (directIdx >= 0) {
-                    val end = (directIdx + probe.length).coerceAtMost(rawText.length)
-                    return LocatedAnnotation(idx, directIdx, end)
+            for (idx in blocks.indices) {
+                val rawText = blockPlainText(blocks[idx], compiledReplaceRules)
+                    ?.takeIf { it.isNotBlank() }
+                if (rawText == null) continue
+
+                val ranges = findAllRangesInBlockText(rawText, probe).ifEmpty {
+                    val normText = normalizeWhitespace(rawText)
+                    val normIdx = normText.lowercase().indexOf(probeLower)
+                    if (normIdx >= 0) {
+                        val mapped = mapNormalizedRangeToRaw(rawText, normIdx, normIdx + probe.length)
+                        if (mapped.second > mapped.first) listOf(mapped.first until mapped.second) else emptyList()
+                    } else if (probeSmartLower.length >= 3) {
+                        val smartMapped = findSmartNormalizedRangeInRaw(rawText, probeSmartLower)
+                        if (smartMapped != null) listOf(smartMapped) else emptyList()
+                    } else emptyList()
                 }
 
-                // Normalized whitespace match mapped back to real string bounds
-                val normText = normalizeWhitespace(rawText)
-                val normIdx = normText.lowercase().indexOf(probeLower)
-                if (normIdx >= 0) {
-                    val mapped = mapNormalizedRangeToRaw(rawText, normIdx, normIdx + probe.length)
-                    return LocatedAnnotation(idx, mapped.first, mapped.second)
-                }
-
-                // Smart-quote + whitespace normalized match (handles curly vs straight quotes/apostrophes)
-                if (probeSmartLower.length >= 3) {
-                    val smartText = normalizeForProbeMatch(rawText)
-                    val smartIdx = smartText.lowercase().indexOf(probeSmartLower)
-                    if (smartIdx >= 0) {
-                        val mapped = mapNormalizedRangeToRaw(rawText, smartIdx, smartIdx + probeSmartLower.length)
-                        return LocatedAnnotation(idx, mapped.first, mapped.second)
+                for (r in ranges) {
+                    val s = r.first.coerceIn(0, rawText.length)
+                    val e = (r.last + 1).coerceIn(s, rawText.length)
+                    if (e <= s) continue
+                    val whole = isWholeWordAt(rawText, s, e)
+                    if (!preferWholeWord && wantPos == null) {
+                        return LocatedAnnotation(idx, s, e)
+                    }
+                    if (wantPos == null) {
+                        if (whole) return LocatedAnnotation(idx, s, e)
+                        if (bestLoc == null) bestLoc = LocatedAnnotation(idx, s, e)
+                    } else {
+                        val dist = kotlin.math.abs((cumChars + s) - wantPos)
+                        val better = bestLoc == null ||
+                            (whole && !bestWhole) ||
+                            (whole == bestWhole && dist < bestDist)
+                        if (better) {
+                            bestLoc = LocatedAnnotation(idx, s, e)
+                            bestWhole = whole
+                            bestDist = dist
+                        }
                     }
                 }
+                cumChars += rawText.length + 1
             }
+            if (bestLoc != null) return bestLoc
         }
         return null
     }
@@ -501,8 +524,9 @@ object ReaderAnnotationLocator {
     ): ResolvedHighlightSpan? {
         if (blocks.isEmpty()) return null
         val startBlkHint = highlight.blockIndex.coerceIn(0, blocks.lastIndex)
-        if (!highlight.selectedText.contains('\n')) {
-            val needle = highlight.selectedText.trim()
+        val trimmedSelected = highlight.selectedText.trim()
+        if (!trimmedSelected.contains('\n')) {
+            val needle = trimmedSelected
             val replacedNeedle = if (needle.isNotEmpty() && compiledReplaceRules.isNotEmpty()) {
                 ReaderTextReplacer.apply(needle, compiledReplaceRules).trim()
             } else ""
@@ -585,6 +609,7 @@ object ReaderAnnotationLocator {
             }
 
             val blockOrder = sequenceOf(startBlkHint) + (blocks.indices.asSequence().filter { it != startBlkHint })
+            var firstSubstringFallback: ResolvedHighlightSpan? = null
             for (blockIndex in blockOrder) {
                 val blockText = blockPlainText(blocks[blockIndex], compiledReplaceRules) ?: continue
                 if (blockText.isEmpty()) continue
@@ -600,7 +625,7 @@ object ReaderAnnotationLocator {
                 val s = resolvedRange.first.coerceIn(0, blockText.length)
                 val e = (resolvedRange.last + 1).coerceIn(s, blockText.length)
                 if (e <= s) continue
-                return ResolvedHighlightSpan(
+                val candidate = ResolvedHighlightSpan(
                     highlight = highlight,
                     startBlockIndex = blockIndex,
                     startOffset = s,
@@ -609,8 +634,14 @@ object ReaderAnnotationLocator {
                     fullText = blockText.substring(s, e),
                     perBlockRanges = mapOf(blockIndex to (s until e))
                 )
+                if (needle.isEmpty() || isWholeWordAt(blockText, s, e)) {
+                    return candidate
+                }
+                if (firstSubstringFallback == null) {
+                    firstSubstringFallback = candidate
+                }
             }
-            return null
+            return firstSubstringFallback
         }
 
         val segments = highlight.selectedText.split('\n')

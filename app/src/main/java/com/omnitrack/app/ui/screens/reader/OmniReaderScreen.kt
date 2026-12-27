@@ -391,6 +391,7 @@ fun OmniReaderScreen(
         blockIdx: Int,
         matchText: String,
         scrollOffsetPx: Int = 0,
+        locatorJson: String? = null,
         onRepair: suspend (resolvedCh: Int, resolvedBlk: Int, startOff: Int, endOff: Int, title: String) -> Unit
     ) {
         val s = session ?: return
@@ -418,14 +419,21 @@ fun OmniReaderScreen(
             blockIdx = blockIdx,
             matchText = matchText,
             scrollOffsetPx = scrollOffsetPx,
+            continuousLeadingOffset = continuousLeadingOffset,
+            locatorJson = locatorJson,
+            compiledReplaceRules = compiledReplaceRules,
             onFlashJumpBlock = { ui.flashJumpBlock = it },
             onApplyLoadedChapter = { chIdx, loaded, destBlk ->
-                listState.requestScrollToItem(destBlk, 0)
+                continuousResetNonce++
+                continuousLeadingOffset = 0
+                val centerOff = centeredScrollOffsetForList(listState)
+                listState.requestScrollToItem(destBlk, centerOff)
                 currentChapterIndex = chIdx
                 currentChapter = loaded
                 pendingScrollToBottom = false
-                pendingBlockScrollIndex = -1
-                pendingBlockScrollOffset = 0
+                pendingBlockScrollIndex = destBlk
+                pendingBlockScrollOffset = centerOff
+                scrollTriggerNonce++
             },
             onFallbackNavigate = { base, blk, offPx ->
                 navigateToChapter(base, blk, offPx)
@@ -850,15 +858,15 @@ fun OmniReaderScreen(
                         currentChapter = loaded
                         pendingScrollToBottom = false
                         pendingBlockScrollIndex = targetBlk
-                        pendingBlockScrollOffset = 0
+                        pendingBlockScrollOffset = if (targetBlk > 0) centeredScrollOffsetForList(listState) else 0
                         scrollTriggerNonce++
                     },
                     onNavigateToChapter = { targetIdx, blkIdx, offPx, toBottom ->
                         navigateToChapter(targetIdx, blkIdx, offPx, toBottom)
                     },
                     onNavigateToTocNode = { node -> navigateToTocNode(node) },
-                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, onRepair ->
-                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, onRepair)
+                    onJumpToAnnotationAndRepair = { chIdx, blkIdx, matchText, offPx, locJson, onRepair ->
+                        jumpToAnnotationAndRepair(chIdx, blkIdx, matchText, offPx, locJson, onRepair)
                     },
                     onRecordCurrentPositionInHistory = { recordCurrentPositionInHistory() },
                     onLinkClick = { href, label, anchor ->

@@ -67,5 +67,45 @@ class ReaderHighlightAlignmentTest {
         assertNotNull(jesterSpan)
         assertEquals(2, jesterSpan!!.startBlockIndex)
         assertEquals("Jester", jesterSpan.fullText)
+
+        // locateInBlocks with moonPosHint must also anchor to Block 2, NOT Block 0!
+        val located = ReaderAnnotationLocator.locateInBlocks(blocks, "Demonbarrows", moonPosHint = expectedMoonPos)
+        assertNotNull(located)
+        assertEquals(2, located!!.blockIndex)
+
+        // Leading newline single-paragraph Moon+ highlight must still resolve cleanly!
+        val leadingNewlineHl = ReaderHighlightEntity(
+            id = 3L,
+            epubUri = "content://book",
+            chapterIndex = 7,
+            blockIndex = 0,
+            startOffset = 0,
+            endOffset = 12,
+            selectedText = "\nLater, Simon recalled"
+        )
+        val nlSpan = ReaderAnnotationLocator.resolveHighlightSpan(blocks, leadingNewlineHl)
+        assertNotNull(nlSpan)
+        assertEquals(2, nlSpan!!.startBlockIndex)
+    }
+
+    @Test
+    fun parseMoonBookWideHighlightXml_extractsTermsStylesAndColors() {
+        val xml = """
+            <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+            <map>
+                <string name="Demonbarrows">0|1627455487</string>
+                <string name="Malphas">1|1627455487</string>
+                <string name="Overlord">2|-1946222511</string>
+                <string name="a">0|1627455487</string>
+            </map>
+        """.trimIndent()
+        val parsed = ReaderBackupImporter.parseMoonBookWideHighlightXml(xml)
+        assertEquals(3, parsed.size)
+        assertEquals("Demonbarrows", parsed[0].term)
+        assertEquals("HIGHLIGHT", parsed[0].style)
+        assertEquals("Malphas", parsed[1].term)
+        assertEquals("UNDERLINE", parsed[1].style)
+        assertEquals("Overlord", parsed[2].term)
+        assertEquals("WAVY", parsed[2].style)
     }
 }

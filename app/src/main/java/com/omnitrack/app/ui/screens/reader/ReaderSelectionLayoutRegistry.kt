@@ -298,7 +298,7 @@ internal fun resolveBlockHighlightsForText(
     if (blockHighlights.isNotEmpty()) {
         blockHighlights.forEach { hl ->
             if (hl.id > 0L && hl.id in coveredIds) return@forEach
-            val isMultiLine = hl.selectedText.contains('\n')
+            val isMultiLine = hl.selectedText.trim().contains('\n')
             val needle = if (isMultiLine) {
                 hl.selectedText.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
             } else {

@@ -1243,6 +1243,16 @@ internal fun handleNativeLinkClick(
     }
 }
 
+/**
+ * Returns a negative LazyListState scroll offset that places a jumped-to paragraph/highlight
+ * comfortably near the vertical center (~36% down from top), keeping it completely clear of
+ * both top status/camera chrome and the bottom Jump Navigator bar / footer / audiobook dock.
+ */
+internal fun centeredScrollOffsetForList(listState: LazyListState): Int {
+    val viewportH = listState.layoutInfo.viewportSize.height
+    return if (viewportH > 0) -(viewportH * 0.36f).toInt() else 0
+}
+
 internal fun performNativeAnnotationJumpAndRepair(
     scope: CoroutineScope,
     session: EpubBookSession,
@@ -1254,6 +1264,9 @@ internal fun performNativeAnnotationJumpAndRepair(
     blockIdx: Int,
     matchText: String,
     scrollOffsetPx: Int,
+    continuousLeadingOffset: Int = 0,
+    locatorJson: String? = null,
+    compiledReplaceRules: List<CompiledReplaceRule> = emptyList(),
     onFlashJumpBlock: (Pair<Int, Int>) -> Unit,
     onApplyLoadedChapter: (chIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit,
     onFallbackNavigate: (base: Int, blockIdx: Int, scrollOffsetPx: Int) -> Unit,
@@ -1261,27 +1274,33 @@ internal fun performNativeAnnotationJumpAndRepair(
 ): Job {
     val base = chapterIdx.coerceIn(0, session.chapters.lastIndex)
     val probe = matchText.trim()
+    val moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(locatorJson)
+        ?: scrollOffsetPx.takeIf { blockIdx == 0 && it > 120 && locatorJson.isNullOrBlank() }
     val activeCh = currentChapter
+    val lead = continuousLeadingOffset.coerceAtLeast(0)
     if (base == currentChapterIndex && activeCh != null && activeCh.blocks.isNotEmpty()) {
         val safeHint = blockIdx.coerceIn(0, activeCh.blocks.lastIndex)
-        val hintText = when (val b = activeCh.blocks[safeHint]) {
-            is EpubBlock.Paragraph -> b.text
-            is EpubBlock.Heading -> b.text
-            is EpubBlock.StyledBox -> b.combinedPlainText()
-            else -> ""
-        }
+        val hintText = ReaderAnnotationLocator.blockPlainText(activeCh.blocks[safeHint], compiledReplaceRules).orEmpty()
         val normHint = ReaderAnnotationLocator.normalizeForProbeMatch(hintText)
         val normProbeHead = ReaderAnnotationLocator.normalizeForProbeMatch(probe).take(16)
-        if (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true))) {
+        val needsUnanchoredLocate = blockIdx == 0 && (moonPosHint != null || scrollOffsetPx > 120) && probe.length >= 3
+        if (!needsUnanchoredLocate && (probe.length < 3 || (normProbeHead.isNotEmpty() && normHint.contains(normProbeHead, ignoreCase = true)))) {
             onFlashJumpBlock(base to safeHint)
-            return scope.launch { listState.scrollToItem(safeHint, scrollOffsetPx.coerceAtLeast(0)) }
+            val centerOff = centeredScrollOffsetForList(listState)
+            return scope.launch { listState.scrollToItem(lead + safeHint, centerOff) }
         }
-        val directLoc = ReaderAnnotationLocator.locateInBlocks(activeCh.blocks, probe)
+        val directLoc = ReaderAnnotationLocator.locateInBlocks(
+            blocks = activeCh.blocks,
+            targetText = probe,
+            moonPosHint = moonPosHint,
+            compiledReplaceRules = compiledReplaceRules
+        )
         if (directLoc != null) {
             val safeBlk = directLoc.blockIndex.coerceIn(0, activeCh.blocks.lastIndex)
             onFlashJumpBlock(base to safeBlk)
+            val centerOff = centeredScrollOffsetForList(listState)
             return scope.launch {
-                listState.scrollToItem(safeBlk, 0)
+                listState.scrollToItem(lead + safeBlk, centerOff)
                 launch(Dispatchers.IO) {
                     runCatching { onRepair(base, safeBlk, directLoc.startOffset, directLoc.endOffset, activeCh.title) }
                 }
@@ -1292,7 +1311,12 @@ internal fun performNativeAnnotationJumpAndRepair(
         if (probe.length >= 3) {
             val resolved = withContext(Dispatchers.Default) {
                 val baseLoaded = session.loadChapter(base)
-                val baseLoc = ReaderAnnotationLocator.locateInBlocks(baseLoaded.blocks, probe)
+                val baseLoc = ReaderAnnotationLocator.locateInBlocks(
+                    blocks = baseLoaded.blocks,
+                    targetText = probe,
+                    moonPosHint = moonPosHint,
+                    compiledReplaceRules = compiledReplaceRules
+                )
                 if (baseLoc != null) return@withContext Triple(base, baseLoaded, baseLoc)
 
                 val cleanedProbes = ReaderAnnotationLocator.cleanBookmarkOrHighlightProbes(probe)
@@ -1350,7 +1374,12 @@ internal fun performNativeAnnotationJumpAndRepair(
                 }
                 for (candCh in candidateChapters) {
                     val loaded = session.loadChapter(candCh)
-                    val loc = ReaderAnnotationLocator.locateInBlocks(loaded.blocks, probe)
+                    val loc = ReaderAnnotationLocator.locateInBlocks(
+                        blocks = loaded.blocks,
+                        targetText = probe,
+                        moonPosHint = moonPosHint,
+                        compiledReplaceRules = compiledReplaceRules
+                    )
                     if (loc != null) return@withContext Triple(candCh, loaded, loc)
                 }
                 null
@@ -1370,7 +1399,7 @@ internal fun performNativeAnnotationJumpAndRepair(
         }
         AppLogger.d("ReaderJump", "Jump fallback ch=$base blk=$blockIdx probe='${probe.take(28)}'")
         onFlashJumpBlock(base to blockIdx)
-        onFallbackNavigate(base, blockIdx, scrollOffsetPx)
+        onFallbackNavigate(base, blockIdx, if (blockIdx == 0 && scrollOffsetPx > 120) 0 else scrollOffsetPx)
     }
 }
 
