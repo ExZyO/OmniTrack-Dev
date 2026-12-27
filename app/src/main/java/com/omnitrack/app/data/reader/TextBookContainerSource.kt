@@ -405,7 +405,7 @@ internal class TextBookContainerSource private constructor(
                     continue
                 }
                 // Horizontal rule
-                if (Regex("""^([-*_])\s*\1\s*\1[\s\1]*$""").matches(trimmed)) {
+                if (Regex("""^([-*_])(?:\s*\1){2,}\s*$""").matches(trimmed)) {
                     append("<hr/>\n")
                     i++
                     continue
@@ -461,7 +461,7 @@ internal class TextBookContainerSource private constructor(
                         cur.startsWith("~~~") ||
                         Regex("""^[-*+]\s+.*""").matches(cur) ||
                         Regex("""^\d+[.)]\s+.*""").matches(cur) ||
-                        Regex("""^([-*_])\s*\1\s*\1[\s\1]*$""").matches(cur)
+                        Regex("""^([-*_])(?:\s*\1){2,}\s*$""").matches(cur)
                     ) break
                     pLines.add(cur)
                     i++
