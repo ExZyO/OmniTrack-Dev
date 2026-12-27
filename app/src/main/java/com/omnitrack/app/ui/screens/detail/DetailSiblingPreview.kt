@@ -35,7 +35,11 @@ import com.omnitrack.app.data.artwork.LosslessCoverMapper
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.model.ComicDetailMeta
 import com.omnitrack.app.data.model.MediaType
+import com.omnitrack.app.data.preferences.DetailSectionItem
+import com.omnitrack.app.data.preferences.DetailSectionKey
+import com.omnitrack.app.data.preferences.DetailsPageLayoutDefaults
 import com.omnitrack.app.data.preferences.DetailsPagePresentation
+import com.omnitrack.app.data.preferences.EditionsSwitcherStyle
 import com.omnitrack.app.data.preferences.FallbackBackgroundStyle
 import com.omnitrack.app.data.preferences.PreferenceManager
 import com.omnitrack.app.data.preferences.PresentationSettings
@@ -44,6 +48,9 @@ import com.omnitrack.app.ui.components.CoverGlowBox
 import com.omnitrack.app.ui.components.rememberArtworkBackdrop
 import com.omnitrack.app.ui.components.rememberCoverDominantColor
 import com.omnitrack.app.data.artwork.ArtworkModelResolver
+import com.omnitrack.app.ui.screens.detail.components.CrossMediumEditionsSection
+import com.omnitrack.app.ui.screens.detail.components.DetailLocalEpubSection
+import com.omnitrack.app.ui.screens.detail.components.DetailPersonalNotesSection
 import com.omnitrack.app.ui.screens.detail.components.DetailShowDetailsSection
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.PlayArrow
@@ -81,6 +88,10 @@ internal fun SiblingDetailPreview(
     localEpubFiles: List<com.omnitrack.app.data.db.entity.LocalEpubFileEntity> = emptyList(),
     useBuiltInReaderByDefault: Boolean = true,
     showExternalLaunchButton: Boolean = false,
+    sectionOrder: List<DetailSectionItem> = DetailsPageLayoutDefaults.defaultSectionsFor(item.mediaType),
+    crossMediumEditions: List<MediaItemEntity> = emptyList(),
+    editionsSwitcherStyle: EditionsSwitcherStyle = EditionsSwitcherStyle.SMART_LABELS,
+    customEditionLabels: Map<Long, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val sibContext = LocalContext.current
@@ -324,12 +335,77 @@ internal fun SiblingDetailPreview(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            DetailShowDetailsSection(
-                item = displayItem,
-                vnDetailMeta = if (displayItem.mediaType == MediaType.VISUAL_NOVEL) cachedAux?.vnDetailMeta else null,
-                gameDetailMeta = if (displayItem.mediaType == MediaType.GAME) cachedAux?.gameDetailMeta else null,
-                bookDetailMeta = if (displayItem.mediaType == MediaType.BOOK) cachedAux?.bookDetailMeta else null
-            )
+            if (localEpubFiles.isNotEmpty() ||
+                (displayItem.id > 0L && (displayItem.mediaType == MediaType.NOVEL || displayItem.mediaType == MediaType.BOOK || displayItem.mediaType == MediaType.FANFICTION))
+            ) {
+                val hasOnlineMeta = displayItem.anilistId != null ||
+                    displayItem.malId != null ||
+                    !displayItem.hardcoverId.isNullOrBlank() ||
+                    !displayItem.openLibraryId.isNullOrBlank() ||
+                    !displayItem.fanficSourceUrl.isNullOrBlank()
+                DetailLocalEpubSection(
+                    epubs = localEpubFiles,
+                    hasOnlineMetadata = hasOnlineMeta,
+                    showOnlineLinkButton = displayItem.mediaType != MediaType.FANFICTION,
+                    watchedVolumes = emptySet(),
+                    onOpenEpub = {},
+                    onAddManualEpubs = {},
+                    onRenameEpub = { _, _ -> },
+                    onUnlinkEpub = {},
+                    onLinkOnlineMetadata = {},
+                    onUnlinkOnlineMetadata = {},
+                    onToggleEpubRead = { _, _, _ -> },
+                    onReorderEpubs = {},
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+
+            // Mirror the live DetailScreen's exact enabled section order across ALL categories
+            // so swiping never flashes a stale "Reading Details" block that flips to "Editions & Adaptations".
+            val enabledSections = remember(sectionOrder, displayItem.mediaType) {
+                sectionOrder.filter { it.isEnabled }
+            }
+            var renderedBelowFold = 0
+            for (sectionItem in enabledSections) {
+                if (renderedBelowFold >= 2) break
+                when (sectionItem.key) {
+                    DetailSectionKey.CROSS_MEDIUM_EDITIONS -> {
+                        if (displayItem.id > 0L) {
+                            CrossMediumEditionsSection(
+                                currentItem = displayItem,
+                                editions = crossMediumEditions,
+                                isPreviewMode = false,
+                                onOpenEdition = {},
+                                onOpenLinkPicker = {},
+                                onUnlinkEdition = {},
+                                switcherStyle = editionsSwitcherStyle,
+                                customLabels = customEditionLabels
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            renderedBelowFold++
+                        }
+                    }
+                    DetailSectionKey.PERSONAL_NOTES -> {
+                        DetailPersonalNotesSection(
+                            item = displayItem,
+                            onUpdatePersonalLog = { _, _, _, _, _ -> },
+                            onOpenTrackingStudio = {},
+                            modifier = Modifier.padding(bottom = 18.dp)
+                        )
+                        renderedBelowFold++
+                    }
+                    DetailSectionKey.DETAILS_INFO -> {
+                        DetailShowDetailsSection(
+                            item = displayItem,
+                            vnDetailMeta = if (displayItem.mediaType == MediaType.VISUAL_NOVEL) cachedAux?.vnDetailMeta else null,
+                            gameDetailMeta = if (displayItem.mediaType == MediaType.GAME) cachedAux?.gameDetailMeta else null,
+                            bookDetailMeta = if (displayItem.mediaType == MediaType.BOOK) cachedAux?.bookDetailMeta else null
+                        )
+                        renderedBelowFold++
+                    }
+                    else -> Unit
+                }
+            }
         }
 
         // Match DetailFloatingHeader 1:1 (clean transparent icons, no black circles)

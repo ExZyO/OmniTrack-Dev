@@ -1,6 +1,7 @@
 package com.omnitrack.app.ui.screens.reader
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,11 +9,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -106,24 +109,36 @@ internal fun BoxScope.OmniReaderChromeHost(
     onToggleBookmark: () -> Unit,
     onOpenDetails: ((Long) -> Unit)?,
     onOpenReaderSettings: () -> Unit,
+    onOpenBackupImport: () -> Unit = {},
     onBack: () -> Unit,
     readiumEnabled: Boolean,
     showReadiumSwitch: Boolean,
     readiumController: ReadiumReaderController?,
-    onToggleReadiumEngine: (Boolean) -> Unit
+    onToggleReadiumEngine: (Boolean) -> Unit,
+    externalHudNotice: Pair<String, Int>? = null,
+    isReaderPositionSettled: Boolean = true
 ) {
     val menuLayout = remember(liveReaderSettings.readerMenuLayoutJson) {
         ReaderMenuLayoutConfig.decode(liveReaderSettings.readerMenuLayoutJson)
     }
+    val effectiveChapterIdx = if (readiumEnabled) readiumChapterIndex else currentChapterIndex
     val audiobookApp = remember(context) { context.applicationContext as OmniTrackApplication }
     val audiobookActiveNow = audiobookApp.audiobookController.uiState.value.isPlaying
+    var showInReaderSettings by remember { mutableStateOf(false) }
 
     // Instant zero-queue HUD notice (replaces slow stacked Android Toasts on rapid Theme/toggle taps)
     var quickNoticeText by remember { mutableStateOf<String?>(null) }
     var quickNoticeNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(externalHudNotice?.second) {
+        val msg = externalHudNotice?.first
+        if (!msg.isNullOrBlank()) {
+            quickNoticeText = msg
+            quickNoticeNonce++
+        }
+    }
     LaunchedEffect(quickNoticeNonce) {
         if (quickNoticeText != null) {
-            delay(1150L)
+            delay(1350L)
             quickNoticeText = null
         }
     }
@@ -222,20 +237,20 @@ internal fun BoxScope.OmniReaderChromeHost(
             ReaderMenuAction.QUICK_BOOKMARK -> onToggleBookmark()
             ReaderMenuAction.HISTORY -> { onShowOverlayChange(false); onShowPositionHistoryPopupChange(true) }
             ReaderMenuAction.PREV_CHAPTER -> {
-                if (currentChapterIndex > 0) {
-                    onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+                if (effectiveChapterIdx > 0) {
+                    onNavigateToChapter(effectiveChapterIdx - 1, 0, 0, false)
                 } else {
                     showInstantNotice("Already on first chapter")
                 }
             }
             ReaderMenuAction.NEXT_CHAPTER -> {
-                if (currentChapterIndex < activeSession.chapters.lastIndex) {
-                    onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+                if (effectiveChapterIdx < activeSession.chapters.lastIndex) {
+                    onNavigateToChapter(effectiveChapterIdx + 1, 0, 0, false)
                 } else {
                     showInstantNotice("Already on last chapter")
                 }
             }
-            ReaderMenuAction.SETTINGS -> { onShowOverlayChange(false); onOpenReaderSettings() }
+            ReaderMenuAction.SETTINGS -> { onShowOverlayChange(false); showInReaderSettings = true }
         }
     }
 
@@ -254,7 +269,7 @@ internal fun BoxScope.OmniReaderChromeHost(
         },
         onOpenReaderSettings = {
             onShowOverlayChange(false)
-            onOpenReaderSettings()
+            showInReaderSettings = true
         },
         menuLayout = menuLayout,
         onDispatchAction = dispatchReaderMenuAction,
@@ -273,16 +288,16 @@ internal fun BoxScope.OmniReaderChromeHost(
         visible = showOverlay && !ttsState.isActive,
         overallProgressFraction = overallProgressFraction,
         chapters = activeSession.chapters,
-        currentChapterIndex = currentChapterIndex,
+        currentChapterIndex = effectiveChapterIdx,
         isCurrentPositionBookmarked = isCurrentPositionBookmarked,
         onPrevChapter = {
-            if (currentChapterIndex > 0) {
-                onNavigateToChapter(currentChapterIndex - 1, 0, 0, false)
+            if (effectiveChapterIdx > 0) {
+                onNavigateToChapter(effectiveChapterIdx - 1, 0, 0, false)
             }
         },
         onNextChapter = {
-            if (currentChapterIndex < activeSession.chapters.lastIndex) {
-                onNavigateToChapter(currentChapterIndex + 1, 0, 0, false)
+            if (effectiveChapterIdx < activeSession.chapters.lastIndex) {
+                onNavigateToChapter(effectiveChapterIdx + 1, 0, 0, false)
             }
         },
         onCommitScrubFraction = { frac ->
@@ -309,7 +324,7 @@ internal fun BoxScope.OmniReaderChromeHost(
                 }
             }
         },
-        onOpenMore = { onShowOverlayChange(false); onOpenReaderSettings() },
+        onOpenMore = { onShowOverlayChange(false); showInReaderSettings = true },
         onOpenNameReplacement = { onShowOverlayChange(false); onShowNameReplacementChange(true) },
         onOpenArt = { onShowOverlayChange(false); onNavOverlayInitialTabChange(4) },
         onOpenFont = { onShowOverlayChange(false); onShowTypographySheetChange(true) },
@@ -367,7 +382,8 @@ internal fun BoxScope.OmniReaderChromeHost(
         readerBottomOverlayHeightDp = if (showOverlay && !ttsState.isActive) readerBottomOverlayHeightDp else 0.dp,
         bottomFooterVisible = !(ttsState.isActive && showTtsControls) && !isTtsScreenLocked,
         ttsActive = ttsState.isActive,
-        onStopTts = { ttsController.stop() }
+        onStopTts = { ttsController.stop() },
+        isReaderPositionSettled = isReaderPositionSettled
     )
 
     if (showMenuEditor) {
@@ -382,6 +398,30 @@ internal fun BoxScope.OmniReaderChromeHost(
             },
             onDismiss = { onShowMenuEditorChange(false) }
         )
+    }
+
+    // Mount ReaderSettingsScreen as an opaque full-screen overlay inside the reader so the open
+    // EPUB session, LazyListState, and Readium WebView stay 100% alive (0ms return, zero reload).
+    if (showInReaderSettings) {
+        BackHandler { showInReaderSettings = false }
+        Surface(
+            color = com.omnitrack.app.ui.theme.AmoledBlack,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            com.omnitrack.app.ui.screens.settings.ReaderSettingsScreen(
+                onBack = { showInReaderSettings = false },
+                onOpenBackupImport = {
+                    showInReaderSettings = false
+                    onOpenBackupImport()
+                },
+                onOpenGlobalNameReplacement = {
+                    showInReaderSettings = false
+                    onShowNameReplacementChange(true)
+                },
+                onToggleReadiumEngine = onToggleReadiumEngine,
+                readiumEnabledOverride = readiumEnabled
+            )
+        }
     }
 
     // Instant live floating HUD notice (replaces slow Android Toast queueing)

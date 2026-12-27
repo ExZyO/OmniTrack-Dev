@@ -64,7 +64,8 @@ fun BoxScope.AudiobookInReaderHost(
     readerBottomOverlayHeightDp: Dp = 0.dp,
     bottomFooterVisible: Boolean = true,
     ttsActive: Boolean = false,
-    onStopTts: () -> Unit = {}
+    onStopTts: () -> Unit = {},
+    isReaderPositionSettled: Boolean = true
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
@@ -92,6 +93,7 @@ fun BoxScope.AudiobookInReaderHost(
     var expandedFullSheet by remember { mutableStateOf(false) }
     var showCompactSleepSheet by remember { mutableStateOf(false) }
     var lastSyncedReaderChapter by remember(epubUri) { mutableIntStateOf(currentReaderChapterIndex) }
+    var readerToAudioSyncArmed by remember(epubUri) { mutableStateOf(false) }
     var appliedPlayerStyle by remember { mutableStateOf(settings.playerStyle) }
 
     // Live style switching: changing Player Style (Full Cover Sheet / Compact Dock / Minimal Strip)
@@ -231,7 +233,18 @@ fun BoxScope.AudiobookInReaderHost(
         }
     }
 
-    LaunchedEffect(currentReaderChapterIndex, linkedVolumes) {
+    LaunchedEffect(currentReaderChapterIndex, linkedVolumes, isReaderPositionSettled) {
+        if (!isReaderPositionSettled) {
+            lastSyncedReaderChapter = currentReaderChapterIndex
+            readerToAudioSyncArmed = false
+            return@LaunchedEffect
+        }
+        if (!readerToAudioSyncArmed) {
+            // Snapshot the settled initial chapter without yanking an already-playing audiobook backwards.
+            lastSyncedReaderChapter = currentReaderChapterIndex
+            readerToAudioSyncArmed = true
+            return@LaunchedEffect
+        }
         if (currentReaderChapterIndex == lastSyncedReaderChapter) return@LaunchedEffect
         lastSyncedReaderChapter = currentReaderChapterIndex
         val st = controller.uiState.value
@@ -256,6 +269,7 @@ fun BoxScope.AudiobookInReaderHost(
                     readerChapterCount = totalReaderChapters
                 )
                 if (targetReaderCh != currentReaderChapterIndex) {
+                    lastSyncedReaderChapter = targetReaderCh
                     onReaderNavigateToChapter(targetReaderCh)
                 }
             }
@@ -506,8 +520,10 @@ fun AudiobookGlobalFullPlayerOverlay(
     val linkedEpubsForMedia by remember(activeMediaId) {
         if (activeMediaId != null && activeMediaId > 0L) repository.observeLocalEpubsForMedia(activeMediaId) else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
-    val resolvedEpubUri = remember(activeEpubUri, linkedEpubsForMedia) {
-        activeEpubUri?.takeIf { it.isNotBlank() } ?: linkedEpubsForMedia.firstOrNull()?.uri?.takeIf { it.isNotBlank() }
+    val resolvedEpubUri = remember(activeEpubUri, linkedEpubsForMedia, playerState.title) {
+        activeEpubUri?.takeIf { it.isNotBlank() }
+            ?: AudiobookOmnibusMatcher.pickBestEpubForAudiobook(linkedEpubsForMedia, playerState.title)
+                ?.uri?.takeIf { it.isNotBlank() }
     }
     val linkEpubLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()

@@ -643,6 +643,9 @@ fun OmniTrackNavigation(
                 },
                 onOpenReaderSettings = {
                     navigateDebounced(Routes.READER_SETTINGS)
+                },
+                onOpenBackupImport = {
+                    navigateDebounced(Routes.READER_BACKUP_IMPORT)
                 }
             )
         }

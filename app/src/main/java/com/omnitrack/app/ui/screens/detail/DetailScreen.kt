@@ -240,6 +240,8 @@ fun DetailScreen(
     val watchRegionPref by prefManager.watchProviderRegion.collectAsState(initial = PreferenceManager.cachedWatchProviderRegion)
     val editionsSwitcherStyle by prefManager.editionsSwitcherStyle.collectAsState(initial = EditionsSwitcherStyle.SMART_LABELS)
     val customEditionLabels by prefManager.customEditionLabels.collectAsState(initial = emptyMap())
+    val sectionOrdersByMedia by prefManager.detailsPageSectionOrdersByMedia.collectAsState(initial = emptyMap())
+    val crossMediumEditionOrders by prefManager.crossMediumEditionOrders.collectAsState(initial = emptyMap())
     val customSeriesSeasonConfigs by prefManager.customSeriesSeasonConfigs.collectAsState(initial = emptyMap())
     val siblingSeasonEntities by viewModel.siblingSeasonEntities.collectAsState()
     val mergedEpisodeMeta = remember(uiState.episodeMetaMap, previewEpisodeMeta) {
@@ -820,6 +822,25 @@ fun DetailScreen(
 
         // 1. PREVIOUS SIBLING PREVIEW (Slides in from the left when user drags right)
         if (uiState.hasPreviousEntry && activePrevPreview != null && showPrevPreview) {
+            val prevSectionOrder = remember(activePrevPreview.mediaType, sectionOrdersByMedia) {
+                com.omnitrack.app.data.preferences.DetailsPageLayoutDefaults.normalizeForMedia(
+                    activePrevPreview.mediaType,
+                    sectionOrdersByMedia[activePrevPreview.mediaType]
+                )
+            }
+            val prevCrossMediumEditions = remember(activePrevPreview.id, activePrevPreview.crossMediumGroupId, allLibraryMedia, crossMediumEditionOrders) {
+                val gid = activePrevPreview.crossMediumGroupId?.takeIf { it.isNotBlank() }
+                if (gid == null) emptyList()
+                else {
+                    val matched = allLibraryMedia.filter { it.crossMediumGroupId == gid }
+                    val order = crossMediumEditionOrders[gid].orEmpty()
+                    if (order.isEmpty()) matched
+                    else {
+                        val rank = order.withIndex().associate { (i, id) -> id to i }
+                        matched.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -840,13 +861,36 @@ fun DetailScreen(
                     customPosterPattern = customPosterPattern,
                     localEpubFiles = prevLocalEpubFiles,
                     useBuiltInReaderByDefault = readerThemeSettings.useBuiltInReaderByDefault,
-                    showExternalLaunchButton = showExternalLaunchButton
+                    showExternalLaunchButton = showExternalLaunchButton,
+                    sectionOrder = prevSectionOrder,
+                    crossMediumEditions = prevCrossMediumEditions,
+                    editionsSwitcherStyle = editionsSwitcherStyle,
+                    customEditionLabels = customEditionLabels
                 )
             }
         }
 
         // 2. NEXT SIBLING PREVIEW (Slides in from the right when user drags left)
         if (uiState.hasNextEntry && activeNextPreview != null && showNextPreview) {
+            val nextSectionOrder = remember(activeNextPreview.mediaType, sectionOrdersByMedia) {
+                com.omnitrack.app.data.preferences.DetailsPageLayoutDefaults.normalizeForMedia(
+                    activeNextPreview.mediaType,
+                    sectionOrdersByMedia[activeNextPreview.mediaType]
+                )
+            }
+            val nextCrossMediumEditions = remember(activeNextPreview.id, activeNextPreview.crossMediumGroupId, allLibraryMedia, crossMediumEditionOrders) {
+                val gid = activeNextPreview.crossMediumGroupId?.takeIf { it.isNotBlank() }
+                if (gid == null) emptyList()
+                else {
+                    val matched = allLibraryMedia.filter { it.crossMediumGroupId == gid }
+                    val order = crossMediumEditionOrders[gid].orEmpty()
+                    if (order.isEmpty()) matched
+                    else {
+                        val rank = order.withIndex().associate { (i, id) -> id to i }
+                        matched.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -867,7 +911,11 @@ fun DetailScreen(
                     customPosterPattern = customPosterPattern,
                     localEpubFiles = nextLocalEpubFiles,
                     useBuiltInReaderByDefault = readerThemeSettings.useBuiltInReaderByDefault,
-                    showExternalLaunchButton = showExternalLaunchButton
+                    showExternalLaunchButton = showExternalLaunchButton,
+                    sectionOrder = nextSectionOrder,
+                    crossMediumEditions = nextCrossMediumEditions,
+                    editionsSwitcherStyle = editionsSwitcherStyle,
+                    customEditionLabels = customEditionLabels
                 )
             }
         }

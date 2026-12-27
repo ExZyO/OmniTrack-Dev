@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -121,7 +122,8 @@ fun OmniReaderScreen(
     mediaId: Long,
     onBack: () -> Unit,
     onOpenDetails: ((Long) -> Unit)? = null,
-    onOpenReaderSettings: () -> Unit = {}
+    onOpenReaderSettings: () -> Unit = {},
+    onOpenBackupImport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
@@ -157,6 +159,8 @@ fun OmniReaderScreen(
     }.collectAsState()
 
     var currentChapterIndex by remember { mutableIntStateOf(0) }
+    var externalHudNotice by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var externalHudNoticeNonce by remember { mutableIntStateOf(0) }
     var continuousLeadingOffset by remember { mutableIntStateOf(0) }
     var continuousResetNonce by remember { mutableIntStateOf(0) }
     var pendingBlockScrollIndex by remember { mutableIntStateOf(-1) }
@@ -421,12 +425,39 @@ fun OmniReaderScreen(
         )
     }
 
-    val fontRegistry = remember(session?.embeddedFonts, liveReaderSettings.overrideFontName, liveReaderSettings.useEmbeddedFonts) {
-        ReaderFontRegistry.build(
-            embeddedFonts = session?.embeddedFonts.orEmpty(),
-            overrideFontName = liveReaderSettings.overrideFontName,
-            useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts
+    val quickFallbackFontRegistry = remember(liveReaderSettings.overrideFontName) {
+        val primary = when (liveReaderSettings.overrideFontName ?: "EPUB_DEFAULT") {
+            "SERIF" -> FontFamily.Serif
+            "SANS" -> FontFamily.SansSerif
+            "MONOSPACE" -> FontFamily.Monospace
+            else -> FontFamily.Serif
+        }
+        ReaderFontRegistry(
+            primaryBodyFont = primary,
+            familiesByNormName = emptyMap(),
+            userOverrodeBodyFont = liveReaderSettings.overrideFontName in setOf("SERIF", "SANS", "MONOSPACE")
         )
+    }
+    // Offload embedded font File.exists()/length() checks onto Dispatchers.IO so composition
+    // causes zero StrictMode DiskReadViolations on the main thread.
+    val fontRegistry by produceState(
+        initialValue = quickFallbackFontRegistry,
+        key1 = session?.embeddedFonts,
+        key2 = liveReaderSettings.overrideFontName,
+        key3 = liveReaderSettings.useEmbeddedFonts
+    ) {
+        val embedded = session?.embeddedFonts.orEmpty()
+        if (!liveReaderSettings.useEmbeddedFonts || embedded.isEmpty()) {
+            value = quickFallbackFontRegistry
+        } else {
+            value = withContext(Dispatchers.IO) {
+                ReaderFontRegistry.build(
+                    embeddedFonts = embedded,
+                    overrideFontName = liveReaderSettings.overrideFontName,
+                    useEmbeddedFonts = liveReaderSettings.useEmbeddedFonts
+                )
+            }
+        }
     }
     val bodyFontFamily = fontRegistry.primaryBodyFont
 
@@ -603,7 +634,22 @@ fun OmniReaderScreen(
         onRollingBlindFractionChange = { ui.rollingBlindFraction = it },
         onNavigateToNextChapter = { navigateToChapter(currentChapterIndex + 1, 0) },
         readiumEnabled = readiumEnabled,
-        continuousLeadingOffsetProvider = { continuousLeadingOffset }
+        continuousLeadingOffsetProvider = { continuousLeadingOffset },
+        onAudiobookInitialSyncApplied = { targetCh, targetFrac, targetHref ->
+            if (!readiumState.locatorEmitted && targetHref.isNotBlank()) {
+                val synth = runCatching {
+                    org.json.JSONObject()
+                        .put("href", targetHref)
+                        .put("type", "application/xhtml+xml")
+                        .put("locations", org.json.JSONObject().put("progression", targetFrac.toDouble()))
+                        .toString()
+                }.getOrNull()
+                if (synth != null) readiumState.initialLocatorJson = synth
+            }
+            readiumState.pendingAudiobookReadiumSync = targetCh to targetFrac.toDouble()
+            externalHudNoticeNonce++
+            externalHudNotice = "Synced to audiobook · Ch. ${targetCh + 1}" to externalHudNoticeNonce
+        }
     )
 
     val chapterSwitchNestedScroll = rememberChapterSwitchNestedScroll(
@@ -832,6 +878,9 @@ fun OmniReaderScreen(
                     },
                     onOpenDetails = onOpenDetails,
                     onOpenReaderSettings = onOpenReaderSettings,
+                    onOpenBackupImport = onOpenBackupImport,
+                    externalHudNotice = externalHudNotice,
+                    isReaderPositionSettled = !isLoading && (!readiumEnabled || (readiumState.locatorEmitted && readiumState.pendingAudiobookReadiumSync == null)),
                     onPickCustomFontFolder = { customFontFolderLauncher.launch(null) },
                     onBack = onBack,
                     ttsController = ttsController,

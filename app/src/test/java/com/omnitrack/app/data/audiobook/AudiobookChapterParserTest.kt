@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -121,5 +122,99 @@ class AudiobookChapterParserTest {
         assertEquals(0, aligned["ab://b1"])
         assertEquals(-40, aligned["ab://b2"])
         assertEquals(-85, aligned["ab://b3"])
+    }
+
+    @Test
+    fun computeSyncedReaderTarget_handlesChapteredOmnibusUnchapteredAndGuards() {
+        val chapters = List(20) { i ->
+            AudiobookChapter(i, "Chapter ${i + 1}", i * 600_000L, (i + 1) * 600_000L, 0)
+        }
+        val activeState = AudiobookPlayerUiState(
+            audiobookUri = "ab://vol2",
+            mediaId = 42L,
+            epubUri = "epub://omnibus",
+            title = "Series Book 2",
+            positionMs = 5 * 600_000L + 300_000L, // 50% through audio chapter 5
+            durationMs = 20 * 600_000L,
+            chapters = chapters,
+            currentChapterIndex = 5,
+            chapterSyncOffset = -40, // Book 2 starts at EPUB chapter 40 -> 5 - (-40) = 45
+            syncMode = AudiobookSyncMode.TWO_WAY
+        )
+
+        // 1. Omnibus chaptered sync jumps to EPUB chapter 45 at ~50%
+        val target = AudiobookTimeMath.computeSyncedReaderTarget(
+            state = activeState,
+            epubUri = "epub://omnibus",
+            mediaId = 42L,
+            readerChapterCount = 120,
+            savedReaderChapterIndex = 10,
+            savedReaderChapterFraction = 0.0f
+        )
+        assertEquals(45, target?.chapterIndex)
+        assertEquals(0.5f, target?.chapterFraction ?: 0f, 0.01f)
+
+        // 2. Same-chapter 10% jitter guard preserves user's exact saved spot when already aligned
+        val sameChClose = AudiobookTimeMath.computeSyncedReaderTarget(
+            state = activeState,
+            epubUri = "epub://omnibus",
+            mediaId = 42L,
+            readerChapterCount = 120,
+            savedReaderChapterIndex = 45,
+            savedReaderChapterFraction = 0.46f
+        )
+        assertNull(sameChClose)
+
+        // 3. Manual mode & unrelated book are never overridden
+        assertNull(
+            AudiobookTimeMath.computeSyncedReaderTarget(
+                state = activeState.copy(syncMode = AudiobookSyncMode.MANUAL),
+                epubUri = "epub://omnibus",
+                mediaId = 42L,
+                readerChapterCount = 120,
+                savedReaderChapterIndex = 10
+            )
+        )
+        assertNull(
+            AudiobookTimeMath.computeSyncedReaderTarget(
+                state = activeState,
+                epubUri = "epub://different",
+                mediaId = 99L,
+                readerChapterCount = 120,
+                savedReaderChapterIndex = 10
+            )
+        )
+
+        // 4. Unchaptered single-file audiobook: 0:00 never clobbers ebook back to Ch 0; mid-book maps proportionally
+        val singleFileZero = activeState.copy(chapters = listOf(AudiobookChapter(0, "Full", 0L, 10_000_000L)), currentChapterIndex = 0, chapterSyncOffset = 0, positionMs = 0L, durationMs = 10_000_000L)
+        assertNull(
+            AudiobookTimeMath.computeSyncedReaderTarget(
+                state = singleFileZero,
+                epubUri = "epub://omnibus",
+                mediaId = 42L,
+                readerChapterCount = 20,
+                savedReaderChapterIndex = 8
+            )
+        )
+        val singleFileHalf = singleFileZero.copy(positionMs = 5_000_000L)
+        val halfTarget = AudiobookTimeMath.computeSyncedReaderTarget(
+            state = singleFileHalf,
+            epubUri = "epub://omnibus",
+            mediaId = 42L,
+            readerChapterCount = 20,
+            savedReaderChapterIndex = 2
+        )
+        assertEquals(10, halfTarget?.chapterIndex)
+    }
+
+    @Test
+    fun pickBestEpubForAudiobook_matchesVolumeNumberAndTokens() {
+        val epubs = listOf(
+            LocalEpubFileEntity(uri = "epub://v1", fileName = "ReZero Vol 1.epub", displayTitle = "Re:Zero Volume 1", mediaId = 7L, volumeNumber = 1),
+            LocalEpubFileEntity(uri = "epub://v2", fileName = "ReZero Vol 2.epub", displayTitle = "Re:Zero Volume 2", mediaId = 7L, volumeNumber = 2),
+            LocalEpubFileEntity(uri = "epub://v3", fileName = "ReZero Vol 3.epub", displayTitle = "Re:Zero Volume 3", mediaId = 7L, volumeNumber = 3)
+        )
+        assertEquals("epub://v3", AudiobookOmnibusMatcher.pickBestEpubForAudiobook(epubs, "Re Zero Book 3 Audiobook")?.uri)
+        assertEquals("epub://v2", AudiobookOmnibusMatcher.pickBestEpubForAudiobook(epubs, "Volume 2")?.uri)
     }
 }

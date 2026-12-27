@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,7 +82,9 @@ import kotlinx.coroutines.launch
 fun ReaderSettingsScreen(
     onBack: () -> Unit,
     onOpenBackupImport: () -> Unit = {},
-    onOpenGlobalNameReplacement: () -> Unit = {}
+    onOpenGlobalNameReplacement: () -> Unit = {},
+    onToggleReadiumEngine: ((Boolean) -> Unit)? = null,
+    readiumEnabledOverride: Boolean? = null
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as OmniTrackApplication }
@@ -117,6 +120,7 @@ fun ReaderSettingsScreen(
             .fillMaxSize()
             .background(AmoledBlack)
             .statusBarsPadding()
+            .displayCutoutPadding()
             .navigationBarsPadding()
     ) {
         Row(
@@ -338,11 +342,16 @@ fun ReaderSettingsScreen(
             ReaderSettingsToggleRow(
                 title = "Reader Engine: Readium (Beta)",
                 subtitle = "Off = Native reader (default). On = Readium engine with publisher formatting, highlights, notes, bookmarks, search jumps, replace rules, and Read Aloud",
-                checked = live.useReadiumBetaEngine,
+                checked = readiumEnabledOverride ?: live.useReadiumBetaEngine,
                 onToggle = { enabled ->
-                    commit(live.copy(useReadiumBetaEngine = enabled))
-                    scope.launch {
-                        runCatching { repository.clearAllReaderEngineOverrides() }
+                    if (onToggleReadiumEngine != null) {
+                        live = live.copy(useReadiumBetaEngine = enabled)
+                        onToggleReadiumEngine(enabled)
+                    } else {
+                        commit(live.copy(useReadiumBetaEngine = enabled))
+                        scope.launch {
+                            runCatching { repository.clearAllReaderEngineOverrides() }
+                        }
                     }
                 }
             )

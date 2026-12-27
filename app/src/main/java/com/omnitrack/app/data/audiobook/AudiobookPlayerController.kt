@@ -84,7 +84,7 @@ class AudiobookPlayerController(
     private var lastPausedAtMs: Long = 0L
     private var lastSavedAtMs: Long = 0L
     private var lastReportedChapterIndex: Int = -1
-    private var suppressNextChapterEvent: Boolean = false
+    private var suppressAudioChapterEventsUntilMs: Long = 0L
 
     init {
         mainScope.launch {
@@ -337,8 +337,12 @@ class AudiobookPlayerController(
     fun jumpToChapter(chapterIndex: Int, fromReaderSync: Boolean = false) {
         mainScope.launch {
             val chapters = _uiState.value.chapters
-            val target = chapters.getOrNull(chapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))) ?: return@launch
-            if (fromReaderSync) suppressNextChapterEvent = true
+            val safeIdx = chapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+            val target = chapters.getOrNull(safeIdx) ?: return@launch
+            if (fromReaderSync) {
+                lastReportedChapterIndex = safeIdx
+                suppressAudioChapterEventsUntilMs = System.currentTimeMillis() + 1_200L
+            }
             seekInternal(target.startMs, recordUndo = !fromReaderSync)
         }
     }
@@ -389,7 +393,7 @@ class AudiobookPlayerController(
                 )
                 val targetChStart = AudiobookPlayerPersistence.decodeChapters(best).getOrNull(targetIdx)?.startMs ?: 0L
                 val wasPlaying = st.isPlaying
-                suppressNextChapterEvent = true
+                suppressAudioChapterEventsUntilMs = System.currentTimeMillis() + 1_500L
                 openAndPlay(best.copy(positionMs = targetChStart, chapterIndex = targetIdx), autoPlay = wasPlaying)
                 return
             }
@@ -404,6 +408,21 @@ class AudiobookPlayerController(
         val curAudioIdx = _uiState.value.currentChapterIndex
         setChapterSyncOffset(AudiobookOmnibusMatcher.computeSyncOffsetForCurrentChapter(readerChapterIndex, curAudioIdx))
     }
+
+    fun computeSyncedReaderTarget(
+        epubUri: String,
+        mediaId: Long,
+        readerChapterCount: Int,
+        savedReaderChapterIndex: Int,
+        savedReaderChapterFraction: Float? = null
+    ): AudiobookReaderJumpTarget? = AudiobookTimeMath.computeSyncedReaderTarget(
+        state = _uiState.value,
+        epubUri = epubUri,
+        mediaId = mediaId,
+        readerChapterCount = readerChapterCount,
+        savedReaderChapterIndex = savedReaderChapterIndex,
+        savedReaderChapterFraction = savedReaderChapterFraction
+    )
 
     fun setPlaybackSpeed(speed: Float) {
         mainScope.launch {
@@ -601,9 +620,7 @@ class AudiobookPlayerController(
         if (crossedChapter) {
             lastReportedChapterIndex = newChIdx
             sleepTimer.onChapterBoundaryReached()
-            if (suppressNextChapterEvent) {
-                suppressNextChapterEvent = false
-            } else {
+            if (System.currentTimeMillis() >= suppressAudioChapterEventsUntilMs) {
                 st.audiobookUri?.let { uri ->
                     _audioChapterChangedEvents.tryEmit(uri to newChIdx)
                 }

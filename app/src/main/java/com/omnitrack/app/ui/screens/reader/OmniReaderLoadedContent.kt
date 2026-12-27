@@ -419,6 +419,9 @@ internal fun BoxScope.OmniReaderLoadedContent(
     onToggleBookmark: () -> Unit,
     onOpenDetails: ((Long) -> Unit)?,
     onOpenReaderSettings: () -> Unit,
+    onOpenBackupImport: () -> Unit = {},
+    externalHudNotice: Pair<String, Int>? = null,
+    isReaderPositionSettled: Boolean = true,
     onPickCustomFontFolder: () -> Unit,
     onBack: () -> Unit,
     ttsController: ReaderTtsController,
@@ -849,11 +852,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onToggleBookmark = onToggleBookmark,
         onOpenDetails = onOpenDetails,
         onOpenReaderSettings = onOpenReaderSettings,
+        onOpenBackupImport = onOpenBackupImport,
         onBack = onBack,
         readiumEnabled = readiumEnabled,
         showReadiumSwitch = showReadiumSwitch,
         readiumController = readiumController,
-        onToggleReadiumEngine = onToggleReadiumEngine
+        onToggleReadiumEngine = onToggleReadiumEngine,
+        externalHudNotice = externalHudNotice,
+        isReaderPositionSettled = isReaderPositionSettled
     )
 
     ReaderTtsDockHost(

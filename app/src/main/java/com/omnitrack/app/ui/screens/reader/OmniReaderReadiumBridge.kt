@@ -86,6 +86,7 @@ internal class OmniReaderReadiumState(
     var locatorJson by mutableStateOf<String?>(null)
     var locatorEmitted by mutableStateOf(false)
     var pendingNativeToReadiumJump by mutableStateOf<Triple<Int, String, Double>?>(null)
+    var pendingAudiobookReadiumSync by mutableStateOf<Pair<Int, Double>?>(null)
 
     fun isEnabled(globalDefault: Boolean): Boolean =
         looksLikeEpub && readerEngineOverrideLoaded &&
@@ -189,6 +190,8 @@ internal class OmniReaderReadiumState(
         onChapterIndexChange: (Int) -> Unit,
         onChapterLoaded: (ParsedChapterContent) -> Unit
     ) {
+        val prevIdx = getCurrentChapterIndex()
+        val direction = if (safeIdx < prevIdx) -1 else 1
         onChapterIndexChange(safeIdx)
         chapterIndex = safeIdx
         if (scrollToBottom) {
@@ -199,11 +202,11 @@ internal class OmniReaderReadiumState(
                 if (getCurrentChapterIndex() == safeIdx) onChapterLoaded(loaded)
                 val prog = if (loaded.blocks.isEmpty()) 0.0 else
                     blockIdx.toDouble() / loaded.blocks.size
-                controller.goChapterProgression(safeIdx, prog)
+                controller.goChapterProgression(safeIdx, prog, direction = direction)
             }
             return
         } else {
-            controller.goChapter(safeIdx)
+            controller.goChapter(safeIdx, direction = direction)
         }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { session.loadChapter(safeIdx) }
@@ -740,6 +743,18 @@ internal fun rememberOmniReaderReadiumState(
             highlight = ctx.highlight.ifBlank { targetText.take(120) },
             after = ctx.after
         )
+    }
+
+    // Sync Readium to the currently playing audiobook's chapter & proportional progression
+    // when opening an ebook while its audiobook is active (Library Book button / Full Player / Details).
+    LaunchedEffect(readiumEnabled, state.locatorEmitted, state.pendingAudiobookReadiumSync) {
+        if (!readiumEnabled || !state.locatorEmitted) return@LaunchedEffect
+        val pending = state.pendingAudiobookReadiumSync ?: return@LaunchedEffect
+        val (targetCh, targetProg) = pending
+        state.pendingAudiobookReadiumSync = null
+        state.chapterIndex = targetCh
+        state.liveChapterProgression = targetProg.coerceIn(0.0, 1.0)
+        state.controller.goChapterProgression(targetCh, targetProg.coerceIn(0.0, 1.0), direction = 1, enforceLanding = null)
     }
 
     // TTS sentence follow + auto-scroll into view + clear highlight on stop.

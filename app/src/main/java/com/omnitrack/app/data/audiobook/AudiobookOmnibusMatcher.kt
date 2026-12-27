@@ -1,6 +1,7 @@
 package com.omnitrack.app.data.audiobook
 
 import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
+import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 
 /**
  * Pure multi-audiobook / omnibus matcher, reordering, and chapter-assignment helper.
@@ -147,6 +148,47 @@ object AudiobookOmnibusMatcher {
 
     fun chapterCountOf(vol: LocalAudiobookEntity): Int =
         AudiobookPlayerPersistence.decodeChapters(vol).size
+
+    /**
+     * When an audiobook is linked only via `mediaId` and that library entry has multiple EPUB volumes
+     * (e.g. Volumes 1–10 of a Light Novel), picks the EPUB whose volume number or title tokens best
+     * match [audiobookTitle] instead of blindly opening Volume 1.
+     */
+    fun pickBestEpubForAudiobook(
+        epubs: List<LocalEpubFileEntity>,
+        audiobookTitle: String
+    ): LocalEpubFileEntity? {
+        if (epubs.isEmpty()) return null
+        if (epubs.size == 1) return epubs.first()
+        val audioLower = audiobookTitle.lowercase()
+        val audioVolNum = extractVolumeNumber(audioLower)
+        val audioTokens = tokenizeTitle(audioLower)
+        return epubs.maxByOrNull { epub ->
+            val candidateTitle = "${epub.displayTitle} ${epub.fileName}".lowercase()
+            val candidateVol = epub.volumeNumber ?: extractVolumeNumber(candidateTitle)
+            var score = 0
+            if (audioVolNum != null && candidateVol != null && audioVolNum == candidateVol) {
+                score += 100
+            }
+            if (audioTokens.isNotEmpty()) {
+                val epubTokens = tokenizeTitle(candidateTitle)
+                score += audioTokens.count { it in epubTokens } * 10
+            }
+            score
+        } ?: epubs.first()
+    }
+
+    private fun extractVolumeNumber(text: String): Int? {
+        val m = Regex("""(?:vol(?:ume)?|book|part|v)\s*\.?\s*0*(\d{1,3})\b""").find(text)
+            ?: Regex("""\b0*(\d{1,3})\b""").find(text)
+        return m?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun tokenizeTitle(text: String): Set<String> =
+        text.replace(Regex("[^a-z0-9]+"), " ")
+            .split(' ')
+            .filter { it.length >= 2 }
+            .toSet()
 
     private fun naturalSortKey(name: String): String =
         name.lowercase().replace(Regex("\\d+")) { m -> m.value.padStart(8, '0') }

@@ -42,6 +42,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -216,6 +218,15 @@ fun ReaderCanvasHost(
     var pendingFrontShiftDelta by remember(activeSession, continuousEnabled, continuousResetNonce) {
         mutableStateOf(0)
     }
+    // Guards silent active-chapter promotion while a programmatic jump or front-prepend shift
+    // is waiting for LazyColumn's next layout pass (prevents stale firstVisibleItemIndex==0 from
+    // flipping currentChapterIndex back to the newly prepended previous chapter!).
+    var expectedPostShiftIndex by remember(activeSession, continuousEnabled, continuousResetNonce) {
+        mutableIntStateOf(-1)
+    }
+    var suppressPromotionUntilMs by remember(activeSession, continuousEnabled, continuousResetNonce) {
+        mutableLongStateOf(System.currentTimeMillis() + 300L)
+    }
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
     val latestActiveChapter by rememberUpdatedState(activeChapter)
@@ -256,6 +267,8 @@ fun ReaderCanvasHost(
         if (shift != 0) {
             pendingFrontShiftDelta = 0
             val adjustedIdx = (listState.firstVisibleItemIndex + shift).coerceAtLeast(0)
+            expectedPostShiftIndex = adjustedIdx
+            suppressPromotionUntilMs = System.currentTimeMillis() + 350L
             listState.requestScrollToItem(adjustedIdx, listState.firstVisibleItemScrollOffset)
         }
     }
@@ -341,14 +354,20 @@ fun ReaderCanvasHost(
                 if (fresh.firstOrNull()?.chapterIndex == prevIdx + 1 &&
                     fresh.none { it.chapterIndex == loadedPrev.chapterIndex }
                 ) {
-                    pendingFrontShiftDelta += ReaderContinuousScrollPlanner.frontChapterItemDelta(loadedPrev)
+                    val delta = ReaderContinuousScrollPlanner.frontChapterItemDelta(loadedPrev)
+                    expectedPostShiftIndex = (listState.firstVisibleItemIndex + delta).coerceAtLeast(0)
+                    suppressPromotionUntilMs = System.currentTimeMillis() + 350L
+                    pendingFrontShiftDelta += delta
                     windowChapters = listOf(loadedPrev) + fresh
                 } else {
                     break
                 }
             } else if (behindCount > ReaderContinuousScrollPlanner.MAX_BEHIND_CHAPTERS_IDLE && curWin.size > 1) {
                 val dropped = curWin.first()
-                pendingFrontShiftDelta -= ReaderContinuousScrollPlanner.frontChapterItemDelta(dropped)
+                val delta = -ReaderContinuousScrollPlanner.frontChapterItemDelta(dropped)
+                expectedPostShiftIndex = (listState.firstVisibleItemIndex + delta).coerceAtLeast(0)
+                suppressPromotionUntilMs = System.currentTimeMillis() + 350L
+                pendingFrontShiftDelta += delta
                 windowChapters = curWin.drop(1)
             } else {
                 break
@@ -364,6 +383,20 @@ fun ReaderCanvasHost(
             .distinctUntilChanged()
             .collect { firstIdx ->
                 if (latestSelection != null) return@collect
+                if (pendingFrontShiftDelta != 0) return@collect
+                val expectedIdx = expectedPostShiftIndex
+                if (expectedIdx >= 0) {
+                    if (kotlin.math.abs(firstIdx - expectedIdx) <= 1) {
+                        expectedPostShiftIndex = -1
+                        return@collect
+                    }
+                    if (!listState.isScrollInProgress && System.currentTimeMillis() < suppressPromotionUntilMs) {
+                        return@collect
+                    }
+                    expectedPostShiftIndex = -1
+                } else if (!listState.isScrollInProgress && System.currentTimeMillis() < suppressPromotionUntilMs) {
+                    return@collect
+                }
                 val visibleSpan = ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(
                     firstVisibleItemIndex = firstIdx,
                     windowChapters = effectiveWindowChapters

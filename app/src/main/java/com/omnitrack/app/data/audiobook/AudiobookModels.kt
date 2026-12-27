@@ -149,6 +149,12 @@ data class AudiobookPlayerUiState(
         get() = AudiobookTimeMath.speedAdjustedRemainingMs(chapterDurationMs - chapterPositionMs, playbackSpeed)
 }
 
+data class AudiobookReaderJumpTarget(
+    val chapterIndex: Int,
+    val chapterFraction: Float,
+    val audioChapterTitle: String? = null
+)
+
 object AudiobookTimeMath {
     fun speedAdjustedRemainingMs(rawRemainingMs: Long, speed: Float): Long {
         val safeRem = rawRemainingMs.coerceAtLeast(0L)
@@ -181,6 +187,62 @@ object AudiobookTimeMath {
     fun audioToReaderChapter(audioChapterIndex: Int, offset: Int, readerChapterCount: Int): Int {
         if (readerChapterCount <= 0) return 0
         return (audioChapterIndex - offset).coerceIn(0, readerChapterCount - 1)
+    }
+
+    /**
+     * Resolves whether an ebook opening at [savedReaderChapterIndex] should sync forward/back
+     * to the currently active audiobook's live chapter & proportional intra-chapter position.
+     *
+     * Safeguards:
+     * - Strict book identity match (`epubUri` or `mediaId`) so unrelated books are untouched.
+     * - Respects `MANUAL` and `FOLLOW_READER` sync modes (never overrides when user disabled audio-to-reader sync).
+     * - Supports multi-chapter M4Bs, omnibus negative chapter offsets, AND unchaptered single-file audiobooks
+     *   (never clobbers to Chapter 0 when an unchaptered file is at 0:00).
+     * - Same-chapter 10% jitter guard preserves the user's exact pixel-accurate saved spot when already aligned.
+     */
+    fun computeSyncedReaderTarget(
+        state: AudiobookPlayerUiState,
+        epubUri: String,
+        mediaId: Long,
+        readerChapterCount: Int,
+        savedReaderChapterIndex: Int,
+        savedReaderChapterFraction: Float? = null
+    ): AudiobookReaderJumpTarget? {
+        if (!state.hasActiveBook || readerChapterCount <= 0) return null
+        val matchesBook = (!state.epubUri.isNullOrBlank() && state.epubUri == epubUri) ||
+            (mediaId > 0L && state.mediaId == mediaId)
+        if (!matchesBook) return null
+        if (state.syncMode != AudiobookSyncMode.FOLLOW_AUDIO &&
+            state.syncMode != AudiobookSyncMode.TWO_WAY
+        ) return null
+
+        val targetCh: Int
+        val targetFrac: Float
+        if (state.chapters.size > 1) {
+            targetCh = audioToReaderChapter(state.currentChapterIndex, state.chapterSyncOffset, readerChapterCount)
+            targetFrac = state.chapterProgressFraction.coerceIn(0f, 0.98f)
+        } else {
+            if (state.durationMs <= 0L || state.positionMs <= 0L) return null
+            if (state.chapterSyncOffset != 0) {
+                targetCh = audioToReaderChapter(0, state.chapterSyncOffset, readerChapterCount)
+                targetFrac = state.totalProgressFraction.coerceIn(0f, 0.98f)
+            } else {
+                val exact = state.totalProgressFraction.coerceIn(0f, 0.999f) * readerChapterCount
+                targetCh = exact.toInt().coerceIn(0, readerChapterCount - 1)
+                targetFrac = (exact - targetCh).coerceIn(0f, 0.98f)
+            }
+        }
+
+        if (targetCh == savedReaderChapterIndex && savedReaderChapterFraction != null) {
+            if (kotlin.math.abs(targetFrac - savedReaderChapterFraction.coerceIn(0f, 1f)) <= 0.10f) {
+                return null
+            }
+        }
+        return AudiobookReaderJumpTarget(
+            chapterIndex = targetCh,
+            chapterFraction = targetFrac,
+            audioChapterTitle = state.currentChapter?.title
+        )
     }
 
     fun formatTimestamp(ms: Long): String {

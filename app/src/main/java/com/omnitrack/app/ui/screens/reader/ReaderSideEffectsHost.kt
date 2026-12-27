@@ -112,7 +112,8 @@ fun ReaderSideEffectsHost(
     // writes; the native persist below must not race/clobber it with the
     // stale native listState block + chapter-fraction progress.
     readiumEnabled: Boolean = false,
-    continuousLeadingOffsetProvider: () -> Int = { 0 }
+    continuousLeadingOffsetProvider: () -> Int = { 0 },
+    onAudiobookInitialSyncApplied: (targetChapterIndex: Int, targetChapterFraction: Float, targetHref: String) -> Unit = { _, _, _ -> }
 ) {
     val latestLongPressDragPos by rememberUpdatedState(longPressDragRootPos)
     val latestTtsScrubEdgePos by rememberUpdatedState(ttsScrubEdgeRootPos)
@@ -193,12 +194,63 @@ fun ReaderSideEffectsHost(
             val effectiveSaved = runCatching { repository.getLocalEpubByUri(epubUri) }.getOrNull() ?: saved
             onSessionChange(opened)
             val savedChapter = (effectiveSaved?.readerChapterIndex ?: 0).coerceIn(0, (opened.chapters.size - 1).coerceAtLeast(0))
-            onCurrentChapterIndexChange(savedChapter)
-            val loadedChapter = opened.loadChapter(savedChapter)
+            val savedBlkRaw = (effectiveSaved?.readerBlockIndex ?: 0).coerceAtLeast(0)
+            val savedOffRaw = (effectiveSaved?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
+
+            // Sync to active audiobook position when opening this book while its audiobook is active
+            // (e.g., tapping the Book icon in Library mini-bar, Full Cover Player, or Details).
+            val audioController = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.audiobookController
+            val initialAudioTarget = audioController?.computeSyncedReaderTarget(
+                epubUri = epubUri,
+                mediaId = mediaId,
+                readerChapterCount = opened.chapters.size,
+                savedReaderChapterIndex = savedChapter,
+                savedReaderChapterFraction = null
+            )
+
+            val resolvedChapterIdx: Int
+            val loadedChapter: ParsedChapterContent
+            val destBlk: Int
+            val destOff: Int
+            if (initialAudioTarget != null) {
+                val candidateChapter = opened.loadChapter(initialAudioTarget.chapterIndex)
+                val sameChapterSavedFrac = if (initialAudioTarget.chapterIndex == savedChapter && candidateChapter.blocks.isNotEmpty()) {
+                    savedBlkRaw.coerceIn(0, candidateChapter.blocks.lastIndex).toFloat() / candidateChapter.blocks.size.toFloat()
+                } else null
+                val confirmedTarget = audioController.computeSyncedReaderTarget(
+                    epubUri = epubUri,
+                    mediaId = mediaId,
+                    readerChapterCount = opened.chapters.size,
+                    savedReaderChapterIndex = savedChapter,
+                    savedReaderChapterFraction = sameChapterSavedFrac
+                )
+                if (confirmedTarget != null) {
+                    resolvedChapterIdx = confirmedTarget.chapterIndex
+                    loadedChapter = candidateChapter
+                    destBlk = if (loadedChapter.blocks.isNotEmpty()) {
+                        (confirmedTarget.chapterFraction * loadedChapter.blocks.size)
+                            .toInt()
+                            .coerceIn(0, loadedChapter.blocks.lastIndex)
+                    } else 0
+                    destOff = 0
+                    val targetHref = opened.chapters.getOrNull(confirmedTarget.chapterIndex)?.href.orEmpty()
+                    onAudiobookInitialSyncApplied(confirmedTarget.chapterIndex, confirmedTarget.chapterFraction, targetHref)
+                } else {
+                    resolvedChapterIdx = savedChapter
+                    loadedChapter = candidateChapter
+                    destBlk = savedBlkRaw.coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
+                    destOff = savedOffRaw
+                }
+            } else {
+                resolvedChapterIdx = savedChapter
+                loadedChapter = opened.loadChapter(savedChapter)
+                destBlk = savedBlkRaw.coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
+                destOff = savedOffRaw
+            }
+
+            onCurrentChapterIndexChange(resolvedChapterIdx)
             onCurrentChapterChange(loadedChapter)
             onAddSessionWordsVisited(loadedChapter.wordCount)
-            val destBlk = (effectiveSaved?.readerBlockIndex ?: 0).coerceIn(0, (loadedChapter.blocks.size - 1).coerceAtLeast(0))
-            val destOff = (effectiveSaved?.readerScrollOffsetPx ?: 0).coerceAtLeast(0)
             listState.requestScrollToItem(destBlk, destOff)
             onIsLoadingChange(false)
 
@@ -224,7 +276,7 @@ fun ReaderSideEffectsHost(
             }
 
             launch(Dispatchers.IO) {
-                runCatching { opened.prefetchAdjacent(savedChapter) }
+                runCatching { opened.prefetchAdjacent(resolvedChapterIdx) }
             }
             launch(Dispatchers.IO) {
                 runCatching {

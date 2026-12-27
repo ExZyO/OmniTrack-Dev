@@ -875,7 +875,12 @@ fun HomeScreen(
                                 } else if (mId > 0L) {
                                     coroutineScope.launch {
                                         val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            runCatching { homeApp.repository.getLocalEpubsForMediaOnce(mId).firstOrNull()?.uri }.getOrNull()
+                                            runCatching {
+                                                val epubs = homeApp.repository.getLocalEpubsForMediaOnce(mId)
+                                                com.omnitrack.app.data.audiobook.AudiobookOmnibusMatcher
+                                                    .pickBestEpubForAudiobook(epubs, globalAudioState.title)
+                                                    ?.uri
+                                            }.getOrNull()
                                         }
                                         if (!found.isNullOrBlank()) {
                                             globalAudioState.audiobookUri?.let { abUri ->
