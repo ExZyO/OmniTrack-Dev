@@ -1,0 +1,27 @@
+package com.omnitrack.app.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface AudiobookBookmarkDao {
+
+    @Query("SELECT * FROM audiobook_bookmarks WHERE audiobookUri = :audiobookUri ORDER BY positionMs ASC, createdAtMs ASC")
+    fun observeForAudiobook(audiobookUri: String): Flow<List<AudiobookBookmarkEntity>>
+
+    @Query("SELECT * FROM audiobook_bookmarks WHERE audiobookUri = :audiobookUri ORDER BY positionMs ASC, createdAtMs ASC")
+    suspend fun getForAudiobookOnce(audiobookUri: String): List<AudiobookBookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(bookmark: AudiobookBookmarkEntity): Long
+
+    @Query("DELETE FROM audiobook_bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM audiobook_bookmarks WHERE audiobookUri = :audiobookUri")
+    suspend fun deleteForAudiobook(audiobookUri: String)
+}

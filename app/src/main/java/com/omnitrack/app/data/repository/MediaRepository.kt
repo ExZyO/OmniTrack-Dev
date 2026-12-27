@@ -1,5 +1,6 @@
 package com.omnitrack.app.data.repository
 
+import com.omnitrack.app.data.db.dao.AudiobookBookmarkDao
 import com.omnitrack.app.data.db.dao.BookEntryDao
 import com.omnitrack.app.data.db.dao.BookQuoteDao
 import com.omnitrack.app.data.db.dao.CategoryDao
@@ -8,6 +9,7 @@ import com.omnitrack.app.data.db.dao.EpisodeProgressDao
 import com.omnitrack.app.data.db.dao.FanficChapterDao
 import com.omnitrack.app.data.db.dao.GameEntryDao
 import com.omnitrack.app.data.db.dao.LibraryGroupDao
+import com.omnitrack.app.data.db.dao.LocalAudiobookDao
 import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
@@ -19,6 +21,7 @@ import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
 import com.omnitrack.app.data.db.dao.VnRouteDao
 import com.omnitrack.app.data.db.dto.MediaCardSummary
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
 import com.omnitrack.app.data.db.entity.CategoryEntity
@@ -28,6 +31,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
@@ -44,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 class MediaRepository(
     private val mediaDao: MediaDao,
@@ -63,7 +68,9 @@ class MediaRepository(
     private val readerHighlightDao: ReaderHighlightDao? = null,
     private val readerSessionDao: ReaderSessionDao? = null,
     private val readerReplaceRuleDao: ReaderReplaceRuleDao? = null,
-    private val readerPendingPositionDao: ReaderPendingPositionDao? = null
+    private val readerPendingPositionDao: ReaderPendingPositionDao? = null,
+    private val localAudiobookDao: LocalAudiobookDao? = null,
+    private val audiobookBookmarkDao: AudiobookBookmarkDao? = null
 ) {
 
     fun observeReaderReplaceRulesForBook(
@@ -2315,5 +2322,79 @@ class MediaRepository(
             }
             saved to true
         }
+    }
+
+    // --- Local Audiobooks & Timestamped Audio Bookmarks ---
+
+    fun observeAllAudiobooks(): Flow<List<LocalAudiobookEntity>> =
+        (localAudiobookDao?.observeAll() ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAllAudiobooksOnce(): List<LocalAudiobookEntity> =
+        localAudiobookDao?.getAllOnce().orEmpty()
+
+    suspend fun getAudiobookByUri(uri: String): LocalAudiobookEntity? =
+        localAudiobookDao?.getByUri(uri)
+
+    fun observeAudiobookForMedia(mediaId: Long): Flow<LocalAudiobookEntity?> =
+        (localAudiobookDao?.observeForMedia(mediaId) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAudiobooksForMediaOnce(mediaId: Long): List<LocalAudiobookEntity> =
+        localAudiobookDao?.getForMediaOnce(mediaId).orEmpty()
+
+    fun observeAudiobookForEpub(epubUri: String): Flow<LocalAudiobookEntity?> =
+        (localAudiobookDao?.observeForEpub(epubUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun getAudiobookForEpubOnce(epubUri: String): LocalAudiobookEntity? =
+        localAudiobookDao?.getForEpubOnce(epubUri)
+
+    fun observeAudiobookLinkedMediaIds(): Flow<Set<Long>> =
+        (localAudiobookDao?.observeLinkedMediaIds() ?: emptyFlow())
+            .map { it.toSet() }
+            .distinctUntilChanged()
+
+    suspend fun upsertAudiobook(item: LocalAudiobookEntity) {
+        localAudiobookDao?.upsert(item)
+    }
+
+    suspend fun upsertAudiobooks(items: List<LocalAudiobookEntity>) {
+        if (items.isNotEmpty()) localAudiobookDao?.upsertAll(items)
+    }
+
+    suspend fun updateAudiobookPosition(uri: String, positionMs: Long, chapterIndex: Int, lastPlayedMs: Long) {
+        localAudiobookDao?.updatePosition(uri, positionMs, chapterIndex, lastPlayedMs)
+    }
+
+    suspend fun updateAudiobookProfile(
+        uri: String,
+        speed: Float,
+        skipSilence: Boolean?,
+        voiceBoostDb: Int?,
+        nightLeveling: Boolean?,
+        usePerBookProfile: Boolean
+    ) {
+        localAudiobookDao?.updateAudioProfile(uri, speed, skipSilence, voiceBoostDb, nightLeveling, usePerBookProfile)
+    }
+
+    suspend fun updateAudiobookSyncSettings(uri: String, offset: Int, syncMode: String?) {
+        localAudiobookDao?.updateSyncSettings(uri, offset, syncMode)
+    }
+
+    suspend fun updateAudiobookLinks(uri: String, mediaId: Long?, epubUri: String?) {
+        localAudiobookDao?.updateLinks(uri, mediaId, epubUri)
+    }
+
+    suspend fun deleteAudiobookByUri(uri: String) {
+        audiobookBookmarkDao?.deleteForAudiobook(uri)
+        localAudiobookDao?.deleteByUri(uri)
+    }
+
+    fun observeAudiobookBookmarks(audiobookUri: String): Flow<List<AudiobookBookmarkEntity>> =
+        (audiobookBookmarkDao?.observeForAudiobook(audiobookUri) ?: emptyFlow()).distinctUntilChanged()
+
+    suspend fun upsertAudiobookBookmark(bookmark: AudiobookBookmarkEntity): Long =
+        audiobookBookmarkDao?.upsert(bookmark) ?: -1L
+
+    suspend fun deleteAudiobookBookmarkById(id: Long) {
+        audiobookBookmarkDao?.deleteById(id)
     }
 }

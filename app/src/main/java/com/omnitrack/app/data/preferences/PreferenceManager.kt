@@ -1004,6 +1004,7 @@ class PreferenceManager(private val context: Context) {
         val HIDE_USER_POSTER_RATINGS = booleanPreferencesKey("hide_user_poster_ratings")
         val UNBOUND_TRACKER_KEYS_JSON = stringPreferencesKey("unbound_tracker_keys_json")
         val READER_THEME_SETTINGS_JSON = stringPreferencesKey("reader_theme_settings_json")
+        val AUDIOBOOK_SETTINGS_JSON = stringPreferencesKey("audiobook_settings_json")
         val PINNED_SUBFOLDER_GROUPS_JSON = stringPreferencesKey("pinned_subfolder_groups_json")
         val COMBINE_BOOKS_AND_NOVELS = booleanPreferencesKey("combine_books_and_novels")
         val READER_SEARCH_HISTORY_JSON = stringPreferencesKey("reader_search_history_json")
@@ -3810,6 +3811,35 @@ class PreferenceManager(private val context: Context) {
         .map { prefs -> prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty() }
         .onEach { cachedDeletedReaderAnnotationKeys = it }
 
+    val audiobookSettings: Flow<com.omnitrack.app.data.audiobook.AudiobookSettings> = context.dataStore.data
+        .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.AUDIOBOOK_SETTINGS_JSON]
+            if (raw.isNullOrBlank()) {
+                com.omnitrack.app.data.audiobook.AudiobookSettings()
+            } else {
+                runCatching {
+                    json.decodeFromString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), raw)
+                }.getOrDefault(com.omnitrack.app.data.audiobook.AudiobookSettings())
+            }
+        }
+        .onEach { cachedAudiobookSettings = it }
+
+    suspend fun setAudiobookSettings(settings: com.omnitrack.app.data.audiobook.AudiobookSettings) {
+        cachedAudiobookSettings = settings
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.AUDIOBOOK_SETTINGS_JSON] =
+                json.encodeToString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), settings)
+        }
+    }
+
+    suspend fun updateAudiobookSettings(
+        transform: (com.omnitrack.app.data.audiobook.AudiobookSettings) -> com.omnitrack.app.data.audiobook.AudiobookSettings
+    ) {
+        val next = transform(cachedAudiobookSettings)
+        setAudiobookSettings(next)
+    }
+
     suspend fun addDeletedReaderAnnotationKeys(keys: Collection<String>) {
         val clean = keys.map { it.trim() }.filter { it.isNotBlank() }
         if (clean.isEmpty()) return
@@ -4129,6 +4159,10 @@ class PreferenceManager(private val context: Context) {
 
         @Volatile
         var cachedDeletedReaderAnnotationKeys: Set<String> = emptySet()
+
+        @Volatile
+        var cachedAudiobookSettings: com.omnitrack.app.data.audiobook.AudiobookSettings =
+            com.omnitrack.app.data.audiobook.AudiobookSettings()
 
         @Volatile
         var cachedLastHeroBannerUrl: String = ""

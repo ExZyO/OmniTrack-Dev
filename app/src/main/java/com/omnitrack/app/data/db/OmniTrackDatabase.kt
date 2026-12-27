@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.omnitrack.app.data.db.dao.AudiobookBookmarkDao
 import com.omnitrack.app.data.db.dao.BookEntryDao
 import com.omnitrack.app.data.db.dao.BookQuoteDao
 import com.omnitrack.app.data.db.dao.CategoryDao
@@ -15,6 +16,7 @@ import com.omnitrack.app.data.db.dao.EpisodeProgressDao
 import com.omnitrack.app.data.db.dao.FanficChapterDao
 import com.omnitrack.app.data.db.dao.GameEntryDao
 import com.omnitrack.app.data.db.dao.LibraryGroupDao
+import com.omnitrack.app.data.db.dao.LocalAudiobookDao
 import com.omnitrack.app.data.db.dao.LocalEpubDao
 import com.omnitrack.app.data.db.dao.MediaDao
 import com.omnitrack.app.data.db.dao.ReaderBookmarkDao
@@ -25,6 +27,7 @@ import com.omnitrack.app.data.db.dao.ReaderSessionDao
 import com.omnitrack.app.data.db.dao.SeasonMetaDao
 import com.omnitrack.app.data.db.dao.SyncQueueDao
 import com.omnitrack.app.data.db.dao.VnRouteDao
+import com.omnitrack.app.data.db.entity.AudiobookBookmarkEntity
 import com.omnitrack.app.data.db.entity.BookEntryEntity
 import com.omnitrack.app.data.db.entity.BookQuoteEntity
 import com.omnitrack.app.data.db.entity.CategoryEntity
@@ -34,6 +37,7 @@ import com.omnitrack.app.data.db.entity.FanficChapterEntity
 import com.omnitrack.app.data.db.entity.GameEntryEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupEntity
 import com.omnitrack.app.data.db.entity.LibraryGroupItemEntity
+import com.omnitrack.app.data.db.entity.LocalAudiobookEntity
 import com.omnitrack.app.data.db.entity.LocalEpubFileEntity
 import com.omnitrack.app.data.db.entity.MediaItemEntity
 import com.omnitrack.app.data.db.entity.ReaderBookmarkEntity
@@ -65,9 +69,11 @@ import com.omnitrack.app.data.db.entity.VnRouteEntity
         ReaderHighlightEntity::class,
         ReaderSessionEntity::class,
         ReaderReplaceRuleEntity::class,
-        ReaderPendingPositionEntity::class
+        ReaderPendingPositionEntity::class,
+        LocalAudiobookEntity::class,
+        AudiobookBookmarkEntity::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -91,6 +97,8 @@ abstract class OmniTrackDatabase : RoomDatabase() {
     abstract fun readerSessionDao(): ReaderSessionDao
     abstract fun readerReplaceRuleDao(): ReaderReplaceRuleDao
     abstract fun readerPendingPositionDao(): ReaderPendingPositionDao
+    abstract fun localAudiobookDao(): LocalAudiobookDao
+    abstract fun audiobookBookmarkDao(): AudiobookBookmarkDao
 
     companion object {
         @Volatile
@@ -618,6 +626,59 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_37_38 = object : Migration(37, 38) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS local_audiobooks (
+                        uri TEXT NOT NULL PRIMARY KEY,
+                        folderId TEXT NOT NULL DEFAULT '',
+                        mediaId INTEGER,
+                        epubUri TEXT,
+                        fileName TEXT NOT NULL,
+                        displayTitle TEXT NOT NULL,
+                        author TEXT,
+                        coverPath TEXT,
+                        isMultiFileFolder INTEGER NOT NULL DEFAULT 0,
+                        trackUrisJson TEXT,
+                        chaptersJson TEXT,
+                        durationMs INTEGER NOT NULL DEFAULT 0,
+                        positionMs INTEGER NOT NULL DEFAULT 0,
+                        chapterIndex INTEGER NOT NULL DEFAULT 0,
+                        playbackSpeed REAL NOT NULL DEFAULT 1.0,
+                        chapterSyncOffset INTEGER NOT NULL DEFAULT 0,
+                        syncMode TEXT,
+                        skipSilence INTEGER,
+                        voiceBoostDb INTEGER,
+                        nightLeveling INTEGER,
+                        usePerBookProfile INTEGER NOT NULL DEFAULT 1,
+                        lastPlayedMs INTEGER NOT NULL DEFAULT 0,
+                        fileSizeBytes INTEGER NOT NULL DEFAULT 0,
+                        lastModifiedMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audiobooks_mediaId ON local_audiobooks(mediaId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audiobooks_epubUri ON local_audiobooks(epubUri)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audiobooks_folderId ON local_audiobooks(folderId)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS audiobook_bookmarks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        audiobookUri TEXT NOT NULL,
+                        mediaId INTEGER,
+                        chapterIndex INTEGER NOT NULL DEFAULT 0,
+                        chapterTitle TEXT NOT NULL DEFAULT '',
+                        positionMs INTEGER NOT NULL DEFAULT 0,
+                        note TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_audiobook_bookmarks_audiobookUri ON audiobook_bookmarks(audiobookUri)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
@@ -626,7 +687,7 @@ abstract class OmniTrackDatabase : RoomDatabase() {
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
             MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35,
-            MIGRATION_35_36, MIGRATION_36_37
+            MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38
         )
 
         fun getDatabase(context: Context): OmniTrackDatabase {
