@@ -409,6 +409,15 @@ class AudiobookPlayerController(
         setChapterSyncOffset(AudiobookOmnibusMatcher.computeSyncOffsetForCurrentChapter(readerChapterIndex, curAudioIdx))
     }
 
+    fun updateLinkedBook(mediaId: Long?, epubUri: String?) {
+        _uiState.update { st ->
+            st.copy(
+                mediaId = mediaId ?: st.mediaId,
+                epubUri = epubUri?.takeIf { it.isNotBlank() } ?: st.epubUri
+            )
+        }
+    }
+
     fun computeSyncedReaderTarget(
         epubUri: String,
         mediaId: Long,

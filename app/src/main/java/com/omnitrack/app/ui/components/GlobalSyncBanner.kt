@@ -8,14 +8,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +48,7 @@ private val WhiteSyncBannerTrack = Color(0x1F121418)
 private val ErrorSyncBannerBg = Color(0xFF3A1216)
 private val ErrorSyncBannerFg = Color(0xFFFCA5A5)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GlobalSyncBanner(
     activeTasks: List<GlobalSyncTask>,
@@ -84,7 +90,11 @@ fun GlobalSyncBanner(
                         }
                     } else Modifier
                 )
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(
+                    WindowInsets.statusBarsIgnoringVisibility
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top)
+                )
         ) {
             Row(
                 modifier = Modifier

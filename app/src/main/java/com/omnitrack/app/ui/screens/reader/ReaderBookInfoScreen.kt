@@ -66,7 +66,7 @@ fun ReaderBookInfoScreen(
     userRatingOutOf10: Float?,
     isFavorite: Boolean,
     hasLinkedMediaEntry: Boolean,
-    onSetRatingOutOf10: (Float) -> Unit,
+    onSetRatingOutOf10: (Float?) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenDetailsPage: (() -> Unit)?,
     onDismiss: () -> Unit,
@@ -139,7 +139,13 @@ fun ReaderBookInfoScreen(
                             tint = Color.White,
                             modifier = Modifier
                                 .size(24.dp)
-                                .clickable { onSetRatingOutOf10(star * 2f) }
+                                .clickable {
+                                    if (filledStars == star) {
+                                        onSetRatingOutOf10(null)
+                                    } else {
+                                        onSetRatingOutOf10(star * 2f)
+                                    }
+                                }
                                 .padding(2.dp)
                         )
                     }

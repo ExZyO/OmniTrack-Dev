@@ -200,6 +200,7 @@ fun ReaderSideEffectsHost(
             // Sync to active audiobook position when opening this book while its audiobook is active
             // (e.g., tapping the Book icon in Library mini-bar, Full Cover Player, or Details).
             val audioController = (context.applicationContext as? com.omnitrack.app.OmniTrackApplication)?.audiobookController
+            val activeAudioSnapshot = audioController?.uiState?.value
             val initialAudioTarget = audioController?.computeSyncedReaderTarget(
                 epubUri = epubUri,
                 mediaId = mediaId,
@@ -207,6 +208,12 @@ fun ReaderSideEffectsHost(
                 savedReaderChapterIndex = savedChapter,
                 savedReaderChapterFraction = null
             )
+            if (activeAudioSnapshot?.hasActiveBook == true) {
+                AppLogger.i(
+                    "AudiobookSync",
+                    "OpenBook sync check: audioCh=${activeAudioSnapshot.currentChapterIndex} offset=${activeAudioSnapshot.chapterSyncOffset} mode=${activeAudioSnapshot.syncMode} audioMedia=${activeAudioSnapshot.mediaId} bookMedia=$mediaId savedCh=$savedChapter -> targetCh=${initialAudioTarget?.chapterIndex}"
+                )
+            }
 
             val resolvedChapterIdx: Int
             val loadedChapter: ParsedChapterContent

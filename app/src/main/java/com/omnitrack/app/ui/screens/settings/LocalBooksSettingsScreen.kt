@@ -251,9 +251,10 @@ fun LocalBooksSettingsScreen(
             Text(
                 text = "Local Books & Reader (Beta)",
                 color = TextPrimary,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )

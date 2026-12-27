@@ -304,6 +304,9 @@ object LocalBookTreeScanner {
             // (e.g. main folder + subfolder + fanfic subfolder) NEVER auto-merge onto one entry.
             val claimedMediaIds = HashSet<Long>()
 
+            val existingTopGroupsByLowerName = repository.getAllLibraryGroupsOnce()
+                .filter { it.parentGroupId == null }
+                .associateBy { it.name.trim().lowercase() }
             val groupedByTitle = selectedFiles.groupBy { it.mainFolderTitle }
             var createdEntries = 0
             var importedFiles = 0
@@ -317,7 +320,15 @@ object LocalBookTreeScanner {
                     compareBy<ScannedBookFile> { naturalSortKey(it.subfolderGroup.orEmpty()) }
                         .thenBy { naturalSortKey(it.fileName) }
                 )
-                val isSingleDirectFile = files.size == 1 && files.first().subfolderGroup.isNullOrBlank()
+                val singleFile = files.singleOrNull()
+                val singleFileIsRootLevel = singleFile != null && !singleFile.relativePath.contains('/')
+                val singleFileMatchesFolderName = singleFile != null &&
+                    singleFile.fileName.substringBeforeLast('.').trim().equals(folderTitle.trim(), ignoreCase = true)
+                val folderGroupAlreadyExists = existingTopGroupsByLowerName.containsKey(folderTitle.trim().lowercase())
+                val isSingleDirectFile = singleFile != null &&
+                    singleFile.subfolderGroup.isNullOrBlank() &&
+                    !folderGroupAlreadyExists &&
+                    (singleFileIsRootLevel || singleFileMatchesFolderName)
                 if (isSingleDirectFile) {
                     val file = files.first()
                     val fileStemTitle = file.fileName.substringBeforeLast('.').trim().ifBlank { file.fileName }

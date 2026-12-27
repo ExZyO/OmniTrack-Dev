@@ -230,6 +230,12 @@ fun ReaderCanvasHost(
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
     val latestActiveChapter by rememberUpdatedState(activeChapter)
+    var hasUserScrolledSinceReset by remember(activeSession, continuousResetNonce) { mutableStateOf(false) }
+    LaunchedEffect(listState.isScrollInProgress, continuousResetNonce) {
+        if (listState.isScrollInProgress) {
+            hasUserScrolledSinceReset = true
+        }
+    }
 
     // Safety guard: if an external chapter change occurred without bumping continuousResetNonce,
     // snap windowChapters cleanly to activeChapter without any front shift.
@@ -382,6 +388,7 @@ fun ReaderCanvasHost(
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
+                if (!hasUserScrolledSinceReset) return@collect
                 if (latestSelection != null) return@collect
                 if (pendingFrontShiftDelta != 0) return@collect
                 val expectedIdx = expectedPostShiftIndex

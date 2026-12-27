@@ -236,7 +236,8 @@ internal fun LibraryPagerPageContent(
             orderedMembersByGroupId[gid].orEmpty().forEach { out.add(it) }
             childrenByParent[gid].orEmpty().forEach { child -> collectAllMembers(child.id, seen, out) }
         }
-        val rawModels = allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
+        val flattenFavorites = libSettings.filterFavorite == TriStateFilter.INCLUDE && !libSettings.filterGroupsOnly
+        val rawModels = if (flattenFavorites) emptyList() else allLibraryGroups.filter { it.parentGroupId == null }.mapNotNull { g ->
             val rawMembers = ArrayList<com.omnitrack.app.data.db.entity.LibraryGroupItemEntity>()
             collectAllMembers(g.id, HashSet(), rawMembers)
             val members = rawMembers.distinctBy { it.mediaId }
@@ -305,6 +306,7 @@ internal fun LibraryPagerPageContent(
 
         val rawLoose = when {
             libSettings.filterGroupsOnly -> emptyList()
+            flattenFavorites -> displayedItems
             q.isNotEmpty() -> displayedItems
             else -> displayedItems.filter { groupIdsByMediaId[it.id].isNullOrEmpty() }
         }

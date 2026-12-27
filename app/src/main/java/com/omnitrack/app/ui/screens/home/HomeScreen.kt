@@ -886,6 +886,7 @@ fun HomeScreen(
                                             globalAudioState.audiobookUri?.let { abUri ->
                                                 homeApp.repository.updateAudiobookLinks(abUri, mId, found)
                                             }
+                                            homeApp.audiobookController.updateLinkedBook(mId, found)
                                             onOpenBuiltInReader(found, mId)
                                         } else {
                                             onItemClick(mId)

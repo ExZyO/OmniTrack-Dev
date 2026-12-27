@@ -524,6 +524,11 @@ private fun LibraryCoverPreCacheSection(
                 }
             }
         }
+
+        ArtworkStorageBreakdownSection(
+            app = app,
+            refreshKey = preCacheState.lastFinishedAtMs to preCacheState.newlyCached
+        )
     }
 }
 

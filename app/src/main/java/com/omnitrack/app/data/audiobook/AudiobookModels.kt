@@ -209,7 +209,11 @@ object AudiobookTimeMath {
         savedReaderChapterFraction: Float? = null
     ): AudiobookReaderJumpTarget? {
         if (!state.hasActiveBook || readerChapterCount <= 0) return null
-        val matchesBook = (!state.epubUri.isNullOrBlank() && state.epubUri == epubUri) ||
+        val normStateUri = state.epubUri?.trim()?.takeIf { it.isNotBlank() }?.let {
+            runCatching { android.net.Uri.decode(it) }.getOrDefault(it)
+        }
+        val normBookUri = epubUri.trim().let { runCatching { android.net.Uri.decode(it) }.getOrDefault(it) }
+        val matchesBook = (!state.epubUri.isNullOrBlank() && (state.epubUri == epubUri || normStateUri == normBookUri)) ||
             (mediaId > 0L && state.mediaId == mediaId)
         if (!matchesBook) return null
         if (state.syncMode != AudiobookSyncMode.FOLLOW_AUDIO &&

@@ -267,15 +267,24 @@ object LibraryCoverPreCacheManager {
                 sem.withPermit {
                     if (storageAborted.get()) return@withPermit
 
-                    // What-if #1: Pause quietly while reading an EPUB so reading/TTS/audiobook stays 100% smooth
+                    // What-if #1: Pause quietly while reading an EPUB and hide the top white progress bar
+                    var hidBannerForReader = false
                     while (BackgroundWorkGate.isReaderActive && isActive) {
-                        _state.update { it.copy(pausedReason = "Paused while reading") }
-                        GlobalSyncStatusManager.update(
-                            id = SYNC_TASK_ID,
-                            detail = "Paused while reading",
-                            progress = _state.value.progressFraction
-                        )
+                        if (!hidBannerForReader) {
+                            hidBannerForReader = true
+                            _state.update { it.copy(pausedReason = "Paused while reading") }
+                            GlobalSyncStatusManager.finish(SYNC_TASK_ID)
+                        }
                         delay(2_000L)
+                    }
+                    if (hidBannerForReader && isActive) {
+                        val curState = _state.value
+                        GlobalSyncStatusManager.start(
+                            id = SYNC_TASK_ID,
+                            label = if (retryFailedOnly) "Retrying Failed Covers" else "Caching Library Covers",
+                            detail = "${curState.cachedTotal} / ${curState.totalLibraryCovers}",
+                            progress = curState.progressFraction
+                        )
                     }
 
                     // What-if #2: Pause quietly if offline instead of marking remaining covers as failed
@@ -318,7 +327,15 @@ object LibraryCoverPreCacheManager {
                                 reason = outcome
                             )
                         )
-                        if (retryFailedOnly && target.mediaId > 0L && (outcome.contains("403") || outcome.contains("404"))) {
+                        if (retryFailedOnly && target.mediaId > 0L && (
+                                outcome.contains("403") ||
+                                    outcome.contains("404") ||
+                                    outcome.contains("410") ||
+                                    outcome.contains("SSL", ignoreCase = true) ||
+                                    outcome.contains("Host", ignoreCase = true) ||
+                                    outcome.contains("Invalid", ignoreCase = true)
+                                )
+                        ) {
                             CoverAutoHealManager.requestHealLibraryCover(app, target.mediaId, target.primaryUrl)
                         }
                     }
