@@ -859,7 +859,7 @@ fun HomeScreen(
             ) {
                 if (globalAudioState.hasActiveBook) {
                     val hasLinkedBookTarget = !globalAudioState.epubUri.isNullOrBlank() ||
-                        (globalAudioState.mediaId != null && globalAudioState.mediaId > 0L)
+                        (globalAudioState.mediaId ?: 0L) > 0L
                     com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
                         state = globalAudioState,
                         settings = globalAudioSettings,

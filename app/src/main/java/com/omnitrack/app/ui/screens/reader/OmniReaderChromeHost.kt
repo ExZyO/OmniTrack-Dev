@@ -89,7 +89,7 @@ internal fun BoxScope.OmniReaderChromeHost(
     onBack: () -> Unit,
     readiumEnabled: Boolean,
     showReadiumSwitch: Boolean,
-    readiumController: ReadiumCanvasController?,
+    readiumController: ReadiumReaderController?,
     onToggleReadiumEngine: (Boolean) -> Unit
 ) {
     val menuLayout = remember(liveReaderSettings.readerMenuLayoutJson) {
