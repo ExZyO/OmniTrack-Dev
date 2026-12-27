@@ -160,7 +160,7 @@ fun LocalBookPickerScreen(
     var showSortFilterDrawer by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(LocalBookSortMode.FILENAME) }
     val pickerListState = rememberLazyListState()
-    var selectedFormats by remember { mutableStateOf(setOf("epub")) }
+    var selectedFormats by remember { mutableStateOf(LocalBookTreeScanner.DEFAULT_SUPPORTED_EXTENSIONS) }
     var minSizeInput by remember { mutableStateOf("") }
     var minSizeInMb by remember { mutableStateOf(false) }
     var ignoreDuplicates by remember { mutableStateOf(true) }
@@ -233,7 +233,7 @@ fun LocalBookPickerScreen(
 
     val availableFormats = remember(scannedFolders) {
         val discovered = scannedFolders.flatMap { it.files }.map { it.extension }.toSet()
-        val base = linkedSetOf("epub", "pdf", "txt", "md", "docx")
+        val base = linkedSetOf("epub", "txt", "md", "html", "fb2", "rtf")
         base.addAll(discovered.sorted())
         base.toList()
     }

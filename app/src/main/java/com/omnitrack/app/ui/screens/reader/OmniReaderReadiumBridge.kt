@@ -74,9 +74,10 @@ internal fun locatorHrefAndProgression(json: String?): Pair<String?, Double?> {
 @Stable
 internal class OmniReaderReadiumState(
     val epubUri: String,
-    val looksLikeEpub: Boolean,
+    initialLooksLikeEpub: Boolean,
     val controller: ReadiumReaderController
 ) {
+    var looksLikeEpub by mutableStateOf(initialLooksLikeEpub)
     var readerEngineOverride by mutableStateOf<Int?>(null)
     var readerEngineOverrideLoaded by mutableStateOf(false)
     var initialLocatorJson by mutableStateOf<String?>(null)
@@ -644,15 +645,13 @@ internal fun rememberOmniReaderReadiumState(
     compiledReplaceRules: List<CompiledReplaceRule>
 ): OmniReaderReadiumState {
     val looksLikeEpub = remember(epubUri) {
-        val uriPath = epubUri.substringBefore('?').substringBefore('#').lowercase()
-        val uriExtension = uriPath.substringAfterLast('.', "")
-            .takeIf { it.length in 1..5 && !it.contains('/') }
-        uriExtension == null || uriExtension == "epub"
+        val detected = com.omnitrack.app.data.reader.TextBookFormat.detectFromNameOrUri(null, epubUri)
+        detected == null || detected.isEpub
     }
     val state = remember(epubUri) {
         OmniReaderReadiumState(
             epubUri = epubUri,
-            looksLikeEpub = looksLikeEpub,
+            initialLooksLikeEpub = looksLikeEpub,
             controller = ReadiumReaderController()
         )
     }
@@ -662,6 +661,13 @@ internal fun rememberOmniReaderReadiumState(
         runCatching {
             state.readerEngineOverride = repository.getReaderEngineOverride(epubUri)
             val saved = repository.getLocalEpubByUri(epubUri)
+            val detectedFromSaved = com.omnitrack.app.data.reader.TextBookFormat.detectFromNameOrUri(
+                saved?.fileName,
+                epubUri
+            )
+            if (detectedFromSaved != null) {
+                state.looksLikeEpub = detectedFromSaved.isEpub
+            }
             if (state.initialLocatorJson == null) {
                 state.initialLocatorJson = saved?.readerLocatorJson
             }

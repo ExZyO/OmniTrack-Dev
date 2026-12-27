@@ -56,6 +56,7 @@ import com.omnitrack.app.data.launcher.ExternalAppLauncher
 import com.omnitrack.app.data.model.MediaType
 import com.omnitrack.app.data.model.TrackingStatus
 import com.omnitrack.app.data.preferences.ChimanewBridgeSettings
+import com.omnitrack.app.data.sync.GlobalSyncStatusManager
 import com.omnitrack.app.ui.screens.detail.components.UntrackedChimanewSheet
 import com.omnitrack.app.ui.theme.AccentGold
 import com.omnitrack.app.ui.theme.AccentJade
@@ -81,9 +82,18 @@ fun ChimanewBridgeSettingsScreen(
 
     val settings by prefManager.chimanewBridgeSettings.collectAsState(initial = ChimanewBridgeSettings())
     val isInstalled = remember(context) { ExternalAppLauncher.findInstalledChimanewPackage(context) != null }
-    var isSyncing by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
+    val globalTasks by GlobalSyncStatusManager.activeTasks.collectAsState()
+    val globalResults by GlobalSyncStatusManager.lastResults.collectAsState()
+    val isSyncing = globalTasks.containsKey("chimanew_sync") || globalTasks.containsKey("chimanew_tachibk")
+    val liveStatusMessage = globalTasks["chimanew_sync"]?.detail
+        ?: globalTasks["chimanew_tachibk"]?.detail
+        ?: globalResults["chimanew_sync"]?.message
+        ?: globalResults["chimanew_tachibk"]?.message
+    var statusMessage by remember(liveStatusMessage) { mutableStateOf(liveStatusMessage) }
     var untrackedEntries by remember { mutableStateOf(ChimanewBridgeManager.loadUntrackedEntries(context)) }
+    LaunchedEffect(globalResults["chimanew_sync"]?.finishedAtMs, globalResults["chimanew_tachibk"]?.finishedAtMs) {
+        untrackedEntries = withContext(Dispatchers.IO) { ChimanewBridgeManager.loadUntrackedEntries(context) }
+    }
     var showUntrackedSheet by remember { mutableStateOf(false) }
     var showTutorialSheet by remember { mutableStateOf(false) }
     var checkedFirstTutorial by remember { mutableStateOf(false) }
@@ -101,26 +111,57 @@ fun ChimanewBridgeSettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isSyncing = true
-            statusMessage = "Importing .tachibk backup..."
-            val res = ChimanewBridgeManager.importTachibkBackup(context, uri, repository, prefManager)
-            res.fold(
-                onSuccess = { report ->
-                    untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                    statusMessage = buildString {
-                        append("Synced ${report.syncedManga} manga")
-                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                        append(" (${report.updatedChapters} chapters updated)")
+        val appCtx = context.applicationContext
+        statusMessage = "Importing .tachibk backup..."
+        GlobalSyncStatusManager.launchTask(
+            taskId = "chimanew_tachibk",
+            label = "Chimanew Backup",
+            initialDetail = "Importing .tachibk backup...",
+            toastContext = appCtx,
+            block = {
+                val res = ChimanewBridgeManager.importTachibkBackup(appCtx, uri, repository, prefManager)
+                res.fold(
+                    onSuccess = { report ->
+                        val msg = buildString {
+                            append("Synced ${report.syncedManga} manga")
+                            if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                            append(" (${report.updatedChapters} chapters updated)")
+                        }
+                        GlobalSyncStatusManager.TaskOutcome(success = true, message = msg)
+                    },
+                    onFailure = { err ->
+                        GlobalSyncStatusManager.TaskOutcome(success = false, message = err.message ?: "Import failed")
                     }
-                    Toast.makeText(context, statusMessage, Toast.LENGTH_SHORT).show()
-                },
-                onFailure = { err ->
-                    statusMessage = err.message ?: "Import failed"
-                }
-            )
-            isSyncing = false
-        }
+                )
+            }
+        )
+    }
+
+    fun triggerBackgroundChimanewSync() {
+        val appCtx = context.applicationContext
+        statusMessage = "Syncing with Chimanew..."
+        GlobalSyncStatusManager.launchTask(
+            taskId = "chimanew_sync",
+            label = "Chimanew Sync",
+            initialDetail = "Syncing with Chimanew...",
+            toastContext = appCtx,
+            block = {
+                val res = ChimanewBridgeManager.syncFromInstalledChimanew(appCtx, repository, prefManager)
+                res.fold(
+                    onSuccess = { report ->
+                        val msg = buildString {
+                            append("Synced ${report.syncedManga} manga")
+                            if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
+                            append(" (${report.updatedChapters} chapters updated)")
+                        }
+                        GlobalSyncStatusManager.TaskOutcome(success = true, message = msg)
+                    },
+                    onFailure = { err ->
+                        GlobalSyncStatusManager.TaskOutcome(success = false, message = err.message ?: "Could not sync")
+                    }
+                )
+            }
+        )
     }
 
     Column(
@@ -161,27 +202,7 @@ fun ChimanewBridgeSettingsScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(enabled = !isSyncing) {
-                        scope.launch {
-                            isSyncing = true
-                            statusMessage = "Syncing with Chimanew..."
-                            val res = ChimanewBridgeManager.syncFromInstalledChimanew(context, repository, prefManager)
-                            res.fold(
-                                onSuccess = { report ->
-                                    untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                                    statusMessage = buildString {
-                                        append("Synced ${report.syncedManga} manga")
-                                        if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                                        append(" (${report.updatedChapters} chapters updated)")
-                                    }
-                                },
-                                onFailure = { err ->
-                                    statusMessage = err.message ?: "Could not sync"
-                                }
-                            )
-                            isSyncing = false
-                        }
-                    }
+                    .clickable(enabled = !isSyncing) { triggerBackgroundChimanewSync() }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 if (isSyncing) {
@@ -238,27 +259,7 @@ fun ChimanewBridgeSettingsScreen(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clickable(enabled = !isSyncing) {
-                                scope.launch {
-                                    isSyncing = true
-                                    statusMessage = "Syncing with Chimanew..."
-                                    val res = ChimanewBridgeManager.syncFromInstalledChimanew(context, repository, prefManager)
-                                    res.fold(
-                                        onSuccess = { report ->
-                                            untrackedEntries = ChimanewBridgeManager.loadUntrackedEntries(context)
-                                            statusMessage = buildString {
-                                                append("Synced ${report.syncedManga} manga")
-                                                if (report.autoImportedCount > 0) append(" \u00B7 ${report.autoImportedCount} auto-added")
-                                                append(" (${report.updatedChapters} chapters updated)")
-                                            }
-                                        },
-                                        onFailure = { err ->
-                                            statusMessage = err.message ?: "Could not sync"
-                                        }
-                                    )
-                                    isSyncing = false
-                                }
-                            }
+                            .clickable(enabled = !isSyncing) { triggerBackgroundChimanewSync() }
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }

@@ -2,6 +2,7 @@ package com.omnitrack.app.ui.screens.detail.components
 
 import com.omnitrack.app.ui.components.safeSheetInsets
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -228,6 +229,20 @@ fun UntrackedChimanewSheet(
     val safeIndex = selectedIndex.coerceIn(0, entries.lastIndex)
     val current = entries[safeIndex]
     var browseAllMode by remember { mutableStateOf(entries.size > 1) }
+    var filterQuery by remember { mutableStateOf("") }
+    val filteredEntries = remember(entries, filterQuery) {
+        val q = filterQuery.trim().lowercase()
+        if (q.isEmpty()) entries
+        else entries.filter { e ->
+            e.title.lowercase().contains(q) ||
+                e.sourceName.lowercase().contains(q) ||
+                e.categories.any { it.lowercase().contains(q) }
+        }
+    }
+
+    BackHandler(enabled = !browseAllMode && entries.size > 1) {
+        browseAllMode = true
+    }
 
     var query by remember(current.chimanewMangaId, current.title) { mutableStateOf(current.title) }
     var matches by remember(current.chimanewMangaId, current.title) { mutableStateOf<List<SearchResultItem>>(emptyList()) }
@@ -311,17 +326,54 @@ fun UntrackedChimanewSheet(
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
 
             if (browseAllMode) {
+                if (entries.size >= 4) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        placeholder = { Text("Filter by title, source, or category...", color = TextMuted, fontSize = 12.5.sp) },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = if (filterQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { filterQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentGold,
+                            unfocusedBorderColor = GlassBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                if (filteredEntries.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(90.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("No matching titles", color = TextMuted, fontSize = 13.sp)
+                    }
+                } else {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = if (entries.size >= 6) 560.dp else 420.dp)
                 ) {
-                    itemsIndexed(entries, key = { idx, e -> "${e.chimanewMangaId}_${e.title}_$idx" }) { idx, entry ->
+                    itemsIndexed(filteredEntries, key = { idx, e -> "${e.chimanewMangaId}_${e.title}_$idx" }) { idx, entry ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    selectedIndex = idx
+                                    val realIdx = entries.indexOfFirst { it.chimanewMangaId == entry.chimanewMangaId && it.title == entry.title }
+                                    selectedIndex = if (realIdx >= 0) realIdx else idx
                                     browseAllMode = false
                                 }
                                 .padding(vertical = 11.dp),
@@ -378,20 +430,40 @@ fun UntrackedChimanewSheet(
                                     )
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .clickable { onTrackOffline(entry) }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Add", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .clickable { onTrackOffline(entry) }
+                                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Add", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.05f))
+                                        .clickable { onSkip(entry) }
+                                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Skip",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
-                        if (idx < entries.lastIndex) {
+                        if (idx < filteredEntries.lastIndex) {
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.5.dp)
                         }
                     }
+                }
                 }
             } else {
                 // Detailed card for the active Chimanew entry so you clearly see cover, source, chapters & categories

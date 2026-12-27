@@ -238,10 +238,17 @@ class OmniTrackApplication : Application(), SingletonImageLoader.Factory {
         AppLogger.i("Application", "OmniTrack launched successfully.")
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (BuildConfig.DEBUG && level >= TRIM_MEMORY_UI_HIDDEN) {
             com.omnitrack.app.util.DebugHealthWatchdog.onAppBackgrounded()
+        }
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { com.omnitrack.app.data.reader.NativeEpubParser.clearMemoryCache() }
+        }
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
         }
     }
 

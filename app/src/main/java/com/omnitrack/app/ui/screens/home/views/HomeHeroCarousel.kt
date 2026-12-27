@@ -21,8 +21,13 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -242,12 +247,41 @@ internal fun HomeHeroCarouselSection(
             }
         }
 
-        LaunchedEffect(pagerState, activeHeroSlides.size, activeHeroSettings.autoRotate, activeHeroSettings.autoRotateSeconds, lastHeroDragEndMs) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var isAppResumed by remember {
+            mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+        DisposableEffect(lifecycleOwner) {
+            val obs = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> isAppResumed = true
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isAppResumed = false
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        }
+        val isHeroVisible by remember(homeListState) {
+            derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
+        }
+
+        LaunchedEffect(
+            pagerState,
+            activeHeroSlides.size,
+            activeHeroSettings.autoRotate,
+            activeHeroSettings.autoRotateSeconds,
+            lastHeroDragEndMs,
+            isHeroVisible,
+            isAppResumed
+        ) {
             val sec = activeHeroSettings.autoRotateSeconds
-            if (!isLooping || !activeHeroSettings.autoRotate || sec <= 0) return@LaunchedEffect
+            if (!isLooping || !activeHeroSettings.autoRotate || sec <= 0 || !isHeroVisible || !isAppResumed) {
+                return@LaunchedEffect
+            }
             while (isActive) {
                 delay(sec * 1000L)
-                if (!isDraggingHero && !pagerState.isScrollInProgress) {
+                if (!isDraggingHero && !pagerState.isScrollInProgress && isHeroVisible && isAppResumed) {
                     runCatching { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                 }
             }

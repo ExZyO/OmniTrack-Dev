@@ -360,53 +360,73 @@ class HomeViewModel(
                 launchQuietStartupExternalSync()
                 if (items.isNotEmpty() && !hasRunLegacyMaintenance) {
                     hasRunLegacyMaintenance = true
-                    // Smart sync canonical ID updates without requiring data wipe
-                    val allItems = repository.getAllMedia().first()
-                    for (existing in allItems) {
-                        if (existing.title == "Omniscient Reader's Viewpoint" && existing.totalProgress != 551.0) {
-                            repository.updateMedia(existing.copy(mediaType = MediaType.NOVEL, totalProgress = 551.0, bangumiId = 295483))
-                        } else if (existing.title == "Lord of the Mysteries" && existing.bangumiId == null) {
-                            repository.updateMedia(existing.copy(bangumiId = 243916))
-                        } else if (existing.title == "Baldur's Gate 3" && existing.igdbId == 119171L) {
-                            repository.updateMedia(existing.copy(igdbId = 26955L))
-                        }
-                    }
-                    if (coverCache != null) {
-                        val activeUrls = items.flatMap { listOfNotNull(it.coverUrl, it.bannerUrl, it.clearartUrl, it.customCoverPath, it.customBannerPath, com.omnitrack.app.data.artwork.LosslessCoverMapper.toLosslessUrl(it.coverUrl)) }.toSet()
-                        val activeIds = items.map { it.id }.toSet()
-                        coverCache.pruneOrphans(activeUrls, activeIds)
-                        if (diskCache != null) {
-                            for (url in activeUrls) {
-                                coverCache.promoteFromDiskCache(url, diskCache)
-                            }
-                        }
-                    }
+                    val maintPrefs = runCatching {
+                        com.omnitrack.app.OmniTrackApplication.instance.getSharedPreferences(
+                            "omnitrack_maint_prefs",
+                            android.content.Context.MODE_PRIVATE
+                        )
+                    }.getOrNull()
+                    val nowMs = System.currentTimeMillis()
+                    val savedVersion = maintPrefs?.getInt("legacy_id_maint_v", 0) ?: 0
+                    val lastDailyMaintMs = maintPrefs?.getLong("last_daily_maint_ms", 0L) ?: 0L
+                    val needsOneTimeIdFix = savedVersion < 3
+                    val needsDailyHousekeeping = (nowMs - lastDailyMaintMs) >= 24L * 60L * 60L * 1000L
 
-                    // Background backfill of 16:9 TMDb wide banners for existing library TV Shows & Movies
-                    val needsWideBanner = allItems.filter {
-                        (it.mediaType == MediaType.SHOW || it.mediaType == MediaType.MOVIE) &&
-                            (it.bannerUrl.isNullOrBlank() || it.bannerUrl == it.coverUrl)
-                    }
-                    for (showOrMovie in needsWideBanner) {
-                        runCatching {
-                            val matches = homeSearchRepository.searchAll(
-                                query = showOrMovie.title,
-                                filter = showOrMovie.mediaType,
-                                tmdbApiKey = PreferenceManager.cachedTmdbApiKey
-                            )
-                            val best = matches.firstOrNull { m ->
-                                !m.bannerUrl.isNullOrBlank() && m.bannerUrl != m.coverUrl &&
-                                    ((showOrMovie.tmdbId != null && m.tmdbId == showOrMovie.tmdbId) ||
-                                        m.title.equals(showOrMovie.title, ignoreCase = true))
-                            } ?: matches.firstOrNull { !it.bannerUrl.isNullOrBlank() && it.bannerUrl != it.coverUrl }
-                            if (best != null && !best.bannerUrl.isNullOrBlank()) {
-                                repository.updateMedia(
-                                    showOrMovie.copy(
-                                        bannerUrl = best.bannerUrl,
-                                        tmdbId = showOrMovie.tmdbId ?: best.tmdbId
-                                    )
-                                )
+                    if (needsOneTimeIdFix || needsDailyHousekeeping) {
+                        kotlinx.coroutines.delay(4_500L)
+                        val allItems = repository.getAllMedia().first()
+                        if (needsOneTimeIdFix) {
+                            for (existing in allItems) {
+                                if (existing.title == "Omniscient Reader's Viewpoint" && existing.totalProgress != 551.0) {
+                                    repository.updateMedia(existing.copy(mediaType = MediaType.NOVEL, totalProgress = 551.0, bangumiId = 295483))
+                                } else if (existing.title == "Lord of the Mysteries" && existing.bangumiId == null) {
+                                    repository.updateMedia(existing.copy(bangumiId = 243916))
+                                } else if (existing.title == "Baldur's Gate 3" && existing.igdbId == 119171L) {
+                                    repository.updateMedia(existing.copy(igdbId = 26955L))
+                                }
                             }
+                            maintPrefs?.edit()?.putInt("legacy_id_maint_v", 3)?.apply()
+                        }
+                        if (needsDailyHousekeeping) {
+                            if (coverCache != null) {
+                                val activeUrls = items.flatMap { listOfNotNull(it.coverUrl, it.bannerUrl, it.clearartUrl, it.customCoverPath, it.customBannerPath, com.omnitrack.app.data.artwork.LosslessCoverMapper.toLosslessUrl(it.coverUrl)) }.toSet()
+                                val activeIds = items.map { it.id }.toSet()
+                                coverCache.pruneOrphans(activeUrls, activeIds)
+                                if (diskCache != null) {
+                                    for (url in activeUrls) {
+                                        coverCache.promoteFromDiskCache(url, diskCache)
+                                    }
+                                }
+                            }
+
+                            // Background backfill of 16:9 TMDb wide banners (capped per day to avoid cold-start storms)
+                            val needsWideBanner = allItems.filter {
+                                (it.mediaType == MediaType.SHOW || it.mediaType == MediaType.MOVIE) &&
+                                    (it.bannerUrl.isNullOrBlank() || it.bannerUrl == it.coverUrl)
+                            }.take(12)
+                            for (showOrMovie in needsWideBanner) {
+                                runCatching {
+                                    val matches = homeSearchRepository.searchAll(
+                                        query = showOrMovie.title,
+                                        filter = showOrMovie.mediaType,
+                                        tmdbApiKey = PreferenceManager.cachedTmdbApiKey
+                                    )
+                                    val best = matches.firstOrNull { m ->
+                                        !m.bannerUrl.isNullOrBlank() && m.bannerUrl != m.coverUrl &&
+                                            ((showOrMovie.tmdbId != null && m.tmdbId == showOrMovie.tmdbId) ||
+                                                m.title.equals(showOrMovie.title, ignoreCase = true))
+                                    } ?: matches.firstOrNull { !it.bannerUrl.isNullOrBlank() && it.bannerUrl != it.coverUrl }
+                                    if (best != null && !best.bannerUrl.isNullOrBlank()) {
+                                        repository.updateMedia(
+                                            showOrMovie.copy(
+                                                bannerUrl = best.bannerUrl,
+                                                tmdbId = showOrMovie.tmdbId ?: best.tmdbId
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            maintPrefs?.edit()?.putLong("last_daily_maint_ms", nowMs)?.apply()
                         }
                     }
                 }

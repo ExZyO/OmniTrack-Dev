@@ -1047,6 +1047,26 @@ object EpubSessionOpener {
         val fileSize = localEpubFile.length().coerceAtLeast(sourceSize.coerceAtLeast(0L))
         val (displayFileName, displayLocation) = resolveDisplayFileInfo(context, uriString, uri)
 
+        val detectedFormat = TextBookFormat.detectFromFile(localEpubFile, displayFileName, uriString)
+        if (!detectedFormat.isEpub) {
+            val textSource = TextBookContainerSource.open(
+                file = localEpubFile,
+                format = detectedFormat,
+                displayFileName = displayFileName
+            )
+            return@withContext buildFromReadium(
+                uriString = uriString,
+                displayFileName = displayFileName,
+                displayLocation = displayLocation,
+                fileSizeBytes = fileSize,
+                source = textSource,
+                fallbackZip = null,
+                cacheRoot = cacheRoot,
+                fontsDir = fontsDir,
+                imagesDir = imagesDir
+            )
+        }
+
         val readiumSource = ReadiumEpubEngine.open(context, localEpubFile)
         val fallbackZip = runCatching { ZipFile(localEpubFile) }.getOrNull()
         val opfSpineCount = fallbackZip?.let { NativeEpubParser.countOpfSpineItems(it) } ?: 0
@@ -1266,6 +1286,12 @@ object EpubSessionOpener {
                         } ?: return@withContext emptyList()
                     }
                     tmp
+                }
+                val (fastFileName, _) = resolveDisplayFileInfo(context, uriString, uri)
+                val fastFormat = TextBookFormat.detectFromFile(targetFile, fastFileName, uriString)
+                if (!fastFormat.isEpub) {
+                    val src = TextBookContainerSource.open(targetFile, fastFormat, fastFileName)
+                    return@withContext src.tocTree.map { it.title }.filter { it.isNotBlank() }
                 }
                 val zipFallback = runCatching { ZipFile(targetFile) }.getOrNull()
                 val opfSpineCount = zipFallback?.let { NativeEpubParser.countOpfSpineItems(it) } ?: 0

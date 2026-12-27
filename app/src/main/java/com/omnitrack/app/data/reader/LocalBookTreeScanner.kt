@@ -57,9 +57,7 @@ object LocalBookTreeScanner {
     private val inFlightCoverUris = ConcurrentHashMap.newKeySet<String>()
     private val healPassRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    val DEFAULT_SUPPORTED_EXTENSIONS = setOf(
-        "epub", "pdf", "txt", "md", "docx", "fb2", "mobi", "azw3", "cbz", "cbr", "html", "rtf"
-    )
+    val DEFAULT_SUPPORTED_EXTENSIONS = TextBookFormat.SUPPORTED_EXTENSIONS
 
     suspend fun scanRootFolderTree(
         context: Context,

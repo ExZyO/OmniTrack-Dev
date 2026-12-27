@@ -226,6 +226,15 @@ fun OmniReaderScreen(
         compiledReplaceRules = compiledReplaceRules
     )
     val readiumEnabled = readiumState.isEnabled(liveReaderSettings.useReadiumBetaEngine)
+    LaunchedEffect(session?.displayFileName, activeEpubUri) {
+        val detected = com.omnitrack.app.data.reader.TextBookFormat.detectFromNameOrUri(
+            session?.displayFileName,
+            activeEpubUri
+        )
+        if (detected != null) {
+            readiumState.looksLikeEpub = detected.isEpub
+        }
+    }
 
     val locateEpubLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
