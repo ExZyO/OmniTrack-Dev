@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -90,7 +89,7 @@ class Wave1ReaderUiVisualTest {
     @Test
     fun readerTypographySheet_oledThemeVisibleAndBackDismissesWithoutExitingBook() {
         var dismissed = false
-        var latestSettings by mutableStateOf(ReaderThemeSettings(useCinematicBackdrop = false))
+        var latestSettings by mutableStateOf(ReaderThemeSettings(useCinematicReaderBackground = false))
 
         rule.setContent {
             OmniTrackTheme {
