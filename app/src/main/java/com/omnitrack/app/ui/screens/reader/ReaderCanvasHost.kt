@@ -226,6 +226,29 @@ fun ReaderCanvasHost(
 
     val effectiveLeading = if (continuousEnabled && leadingChapter?.chapterIndex == activeChapter.chapterIndex - 1) leadingChapter else null
     val leadingItemCount = ReaderContinuousScrollPlanner.leadingItemCount(effectiveLeading)
+    val leadingHighlightIndex = remember(effectiveLeading?.chapterIndex, highlights, compiledReplaceRules) {
+        val lead = effectiveLeading
+        if (lead == null) null
+        else {
+            val chHls = highlights.filter { it.chapterIndex == lead.chapterIndex }
+            com.omnitrack.app.data.reader.ReaderAnnotationLocator.buildChapterHighlightIndex(
+                blocks = lead.blocks,
+                chapterHighlights = chHls,
+                compiledReplaceRules = compiledReplaceRules
+            )
+        }
+    }
+    val trailingHighlightIndices = remember(trailingChapters, highlights, compiledReplaceRules) {
+        if (trailingChapters.isEmpty()) emptyMap()
+        else trailingChapters.associate { trailCh ->
+            val chHls = highlights.filter { it.chapterIndex == trailCh.chapterIndex }
+            trailCh.chapterIndex to com.omnitrack.app.data.reader.ReaderAnnotationLocator.buildChapterHighlightIndex(
+                blocks = trailCh.blocks,
+                chapterHighlights = chHls,
+                compiledReplaceRules = compiledReplaceRules
+            )
+        }
+    }
 
     // Keep exact visual pixel position locked whenever the leading chapter attaches or detaches
     // so the screen NEVER shifts or jumps by even 1 pixel, and report offset to parent state.
@@ -717,14 +740,7 @@ fun ReaderCanvasHost(
             ) {
                 if (effectiveLeading != null) {
                     val leadBlocks = effectiveLeading.blocks
-                    val leadHlIndex = remember(effectiveLeading.chapterIndex, highlights, compiledReplaceRules) {
-                        val chHls = highlights.filter { it.chapterIndex == effectiveLeading.chapterIndex }
-                        com.omnitrack.app.data.reader.ReaderAnnotationLocator.indexChapterHighlights(
-                            chapterBlocks = leadBlocks,
-                            highlights = chHls,
-                            replaceRules = compiledReplaceRules
-                        )
-                    }
+                    val leadHlIndex = leadingHighlightIndex
                     itemsIndexed(
                         leadBlocks,
                         key = { lIdx, _ -> "ch_${effectiveLeading.chapterIndex}_$lIdx" }
@@ -750,8 +766,8 @@ fun ReaderCanvasHost(
                                 textAlign = textAlign,
                                 indentPrefix = indentPrefix,
                                 compiledReplaceRules = compiledReplaceRules,
-                                blockHighlights = leadHlIndex.blockHighlightsByBlock[lIdx].orEmpty(),
-                                projectedBlockHighlights = leadHlIndex.projectedByBlock[lIdx],
+                                blockHighlights = leadHlIndex?.blockHighlightsByBlock?.get(lIdx).orEmpty(),
+                                projectedBlockHighlights = leadHlIndex?.projectedByBlock?.get(lIdx),
                                 bookWideHighlights = bookWideHighlights,
                                 activeSelection = null,
                                 selectionProvider = { null },
@@ -877,14 +893,7 @@ fun ReaderCanvasHost(
                 if (continuousEnabled && trailingChapters.isNotEmpty()) {
                     trailingChapters.forEach { trailCh ->
                         val trailBlocks = trailCh.blocks
-                        val trailHlIndex = remember(trailCh.chapterIndex, highlights, compiledReplaceRules) {
-                            val chHls = highlights.filter { it.chapterIndex == trailCh.chapterIndex }
-                            com.omnitrack.app.data.reader.ReaderAnnotationLocator.indexChapterHighlights(
-                                chapterBlocks = trailBlocks,
-                                highlights = chHls,
-                                replaceRules = compiledReplaceRules
-                            )
-                        }
+                        val trailHlIndex = trailingHighlightIndices[trailCh.chapterIndex]
                         item(key = "continuous_divider_${trailCh.chapterIndex}") {
                             ReaderContinuousChapterDivider(
                                 chapterTitle = trailCh.title,
@@ -916,8 +925,8 @@ fun ReaderCanvasHost(
                                     textAlign = textAlign,
                                     indentPrefix = indentPrefix,
                                     compiledReplaceRules = compiledReplaceRules,
-                                    blockHighlights = trailHlIndex.blockHighlightsByBlock[tIdx].orEmpty(),
-                                    projectedBlockHighlights = trailHlIndex.projectedByBlock[tIdx],
+                                    blockHighlights = trailHlIndex?.blockHighlightsByBlock?.get(tIdx).orEmpty(),
+                                    projectedBlockHighlights = trailHlIndex?.projectedByBlock?.get(tIdx),
                                     bookWideHighlights = bookWideHighlights,
                                     activeSelection = null,
                                     selectionProvider = { null },
