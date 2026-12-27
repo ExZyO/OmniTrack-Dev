@@ -332,7 +332,7 @@ object ReadiumParityLogic {
     fun textContext(
         chapterText: String,
         matchText: String,
-        contextChars: Int = 80,
+        contextChars: Int = 48,
         startIndex: Int = -1
     ): TextContext {
         val match = matchText.trim()
@@ -343,30 +343,31 @@ object ReadiumParityLogic {
             // Try a whitespace-collapsed probe head, common for snippets.
             val head = match.replace(Regex("\\s+"), " ").take(40)
             val collapsed = chapterText.replace(Regex("\\s+"), " ")
-            val cIdx = collapsed.indexOf(head)
-            if (cIdx < 0) return TextContext("", match.take(200), "")
+            val cIdx = collapsed.indexOf(head, ignoreCase = true)
+            if (cIdx < 0) return TextContext("", match.substringBefore('\n').take(200), "")
             return TextContext(
                 before = collapsed.substring(maxOf(0, cIdx - contextChars), cIdx),
-                highlight = head,
+                highlight = collapsed.substring(cIdx, minOf(collapsed.length, cIdx + head.length)),
                 after = collapsed.substring(
                     minOf(collapsed.length, cIdx + head.length),
                     minOf(collapsed.length, cIdx + head.length + contextChars)
                 )
             )
         }
+        // Keep before/highlight/after strictly within a single paragraph (never crossing '\n')
+        // so Readium's TextQuoteAnchor matches the WebView DOM verbatim even when a highlight
+        // sits right after <p> or right before </p>.
+        val rawEnd = minOf(chapterText.length, idx + match.length)
+        val rawHl = chapterText.substring(idx, rawEnd)
+        val paraEnd = rawHl.indexOf('\n').let { nl -> if (nl >= 0) idx + nl else rawEnd }
+        val finalHl = chapterText.substring(idx, paraEnd).take(500)
+        val finalEnd = idx + finalHl.length
+        val rawBefore = chapterText.substring(maxOf(0, idx - contextChars), idx)
+        val rawAfter = chapterText.substring(finalEnd, minOf(chapterText.length, finalEnd + contextChars))
         return TextContext(
-            before = chapterText.substring(maxOf(0, idx - contextChars), idx),
-            // Slice the exact chapter substring (preserves its casing)
-            // rather than echoing the raw query, so the locator text
-            // anchor matches the page verbatim.
-            highlight = chapterText.substring(
-                idx,
-                minOf(chapterText.length, idx + match.length)
-            ).take(500),
-            after = chapterText.substring(
-                minOf(chapterText.length, idx + match.length),
-                minOf(chapterText.length, idx + match.length + contextChars)
-            )
+            before = rawBefore.substringAfterLast('\n'),
+            highlight = finalHl,
+            after = rawAfter.substringBefore('\n')
         )
     }
 

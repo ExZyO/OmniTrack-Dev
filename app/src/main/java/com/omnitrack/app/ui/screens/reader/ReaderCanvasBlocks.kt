@@ -483,7 +483,8 @@ fun ReaderChapterBlockItem(
                 activeSearchHighlightQuery,
                 activeSearchCaseSensitive,
                 activeSearchWholeWord,
-                activeSearchPrimaryRange
+                activeSearchPrimaryRange,
+                resolvedHighlights
             ) {
                 buildParagraphAnnotatedString(
                     block = effectiveBlock,
@@ -495,7 +496,8 @@ fun ReaderChapterBlockItem(
                     searchCaseSensitive = activeSearchCaseSensitive,
                     searchWholeWord = activeSearchWholeWord,
                     searchPrimaryRange = activeSearchPrimaryRange,
-                    skipInlineDropCap = useFloatedDropCap
+                    skipInlineDropCap = useFloatedDropCap,
+                    resolvedHighlights = if (useFloatedDropCap) emptyList() else resolvedHighlights
                 )
             }
 
@@ -711,7 +713,8 @@ fun ReaderChapterBlockItem(
                                 activeSelection = latestSelectionProvider(),
                                 ttsSentenceRange = latestTtsSentenceProvider(),
                                 ttsWordRange = latestTtsWordProvider(),
-                                ttsHighlightColor = ttsHighlightColor
+                                ttsHighlightColor = ttsHighlightColor,
+                                skipSavedHighlightFills = true
                             )
                         }
                         .pointerInput(blockIndex, effectiveBlock.text, offsetShift) {

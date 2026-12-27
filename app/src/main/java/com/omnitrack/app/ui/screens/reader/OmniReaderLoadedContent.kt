@@ -550,6 +550,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         wholeWord: Boolean = false,
         expectedChapterTitle: String = "",
         moonPosHint: Int? = null,
+        isBookmarkJump: Boolean = false,
         onResolvedChapter: (suspend (resolvedCh: Int, resolvedBlk: Int, title: String) -> Unit)? = null
     ) {
         performReadiumTextJump(
@@ -565,6 +566,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
             wholeWord = wholeWord,
             expectedChapterTitle = expectedChapterTitle,
             moonPosHint = moonPosHint,
+            isBookmarkJump = isBookmarkJump,
             onRecordCurrentPositionInHistory = onRecordCurrentPositionInHistory,
             onLoadedChapter = onLoadedChapter,
             onResolvedChapter = onResolvedChapter
@@ -578,9 +580,10 @@ internal fun BoxScope.OmniReaderLoadedContent(
         caseSensitive: Boolean = false,
         wholeWord: Boolean = false
     ) {
+        val isBmTarget = t.bookmarkId > 0L
         val restored = t.locatorJson
             ?.takeIf { it.isNotBlank() }
-            ?.let { readiumController?.goLocatorJson(it) } == true
+            ?.let { readiumController?.goLocatorJson(it, isBookmarkJump = isBmTarget) } == true
         if (!restored) {
             // occurrenceInChapter counts query occurrences, so jump by
             // query (not snippet) when it is known.
@@ -601,7 +604,8 @@ internal fun BoxScope.OmniReaderLoadedContent(
                     caseSensitive = caseSensitive,
                     wholeWord = wholeWord,
                     moonPosHint = ReaderAnnotationLocator.extractMoonPosHint(t.locatorJson)
-                        ?: t.scrollOffsetPx.takeIf { t.blockIndex == 0 && it > 120 && t.locatorJson.isNullOrBlank() }
+                        ?: t.scrollOffsetPx.takeIf { t.blockIndex == 0 && it > 120 && t.locatorJson.isNullOrBlank() },
+                    isBookmarkJump = isBmTarget
                 )
             }
         }
@@ -1145,7 +1149,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 )
                 val restored = bm.locatorJson
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { readiumController?.goLocatorJson(it) } == true
+                    ?.let { readiumController?.goLocatorJson(it, isBookmarkJump = true) } == true
                 if (!restored) {
                     val bmMoonPos = ReaderAnnotationLocator.extractMoonPosHint(bm.locatorJson)
                         ?: bm.scrollOffsetPx.takeIf { bm.blockIndex == 0 && it > 120 && bm.locatorJson.isNullOrBlank() }
@@ -1154,6 +1158,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
                         matchText = bm.snippet,
                         expectedChapterTitle = bm.chapterTitle,
                         moonPosHint = bmMoonPos,
+                        isBookmarkJump = true,
                         onResolvedChapter = { rCh, rBlk, rTitle ->
                             repository.insertReaderBookmark(
                                 bm.copy(

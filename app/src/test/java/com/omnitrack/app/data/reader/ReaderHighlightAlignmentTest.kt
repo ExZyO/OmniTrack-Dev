@@ -108,4 +108,50 @@ class ReaderHighlightAlignmentTest {
         assertEquals("Overlord", parsed[2].term)
         assertEquals("WAVY", parsed[2].style)
     }
+
+    @Test
+    fun readiumTextContext_neverCrossesParagraphNewlinesForEdgeHighlights() {
+        val chapterText =
+            "“Your father and I have slept apart for years now, boy,” Empress Euphemia replied with an acerbic tone.\n" +
+                "“It is no wonder why,” the crown-prince replied.\n" +
+                "What are their Classes? Their political leanings?”\n" +
+                "“Leonard is a Dreadnought who voiced his support for the War Party."
+        val euphIdx = chapterText.indexOf("Euphemia")
+        val euphCtx = ReadiumParityLogic.textContext(chapterText, "Euphemia", startIndex = euphIdx)
+        assertEquals("Euphemia", euphCtx.highlight)
+        assertEquals(false, euphCtx.before.contains('\n'))
+        assertEquals(false, euphCtx.after.contains('\n'))
+
+        val leoIdx = chapterText.indexOf("Leonard")
+        val leoCtx = ReadiumParityLogic.textContext(chapterText, "Leonard", startIndex = leoIdx)
+        assertEquals("Leonard", leoCtx.highlight)
+        assertEquals("“", leoCtx.before)
+        assertEquals(false, leoCtx.before.contains('\n'))
+        assertEquals(false, leoCtx.after.contains('\n'))
+    }
+
+    @Test
+    fun resolveHighlightSpan_matchesLongHighlightAcrossMinorEpubSpacingEdits() {
+        val blocks = listOf(
+            EpubBlock.Paragraph(
+                chapterIndex = 10,
+                text = "“For what, saying the truth?” Thalas’ smile had all the sweetness of rancid butter. “Besides, it must have been the only noteworthy day in her life. The bastard should thankme for keeping the memory of her alive.”",
+                spans = emptyList()
+            )
+        )
+        val hl = ReaderHighlightEntity(
+            id = 99L,
+            epubUri = "content://book",
+            chapterIndex = 10,
+            blockIndex = 0,
+            startOffset = 0,
+            endOffset = 214,
+            selectedText = "“For what, saying the truth?” Thalas’ smile had all the sweetness of rancid butter. “Besides, it must have been the only noteworthy day in her life. The bastard should thank me for keeping the memory of her alive.”"
+        )
+        val span = ReaderAnnotationLocator.resolveHighlightSpan(blocks, hl)
+        assertNotNull(span)
+        assertEquals(0, span!!.startBlockIndex)
+        assertEquals(0, span.startOffset)
+        assertEquals(blocks[0].text.length, span.endOffset)
+    }
 }

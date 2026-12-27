@@ -469,8 +469,38 @@ object ReaderAnnotationLocator {
                 val smartMapped = findSmartNormalizedRangeInRaw(rawText, smartNeedle)
                 if (smartMapped != null) return smartMapped
             }
+            // Fuzzy head+tail anchor for long highlights across minor EPUB typo/spacing revisions
+            // (e.g. "thank me" vs "thankme" or "ounce of" vs "ounceof" in updated webnovel EPUBs).
+            if (smartNeedle.length >= 24) {
+                val fuzzyMapped = findFuzzyHeadTailRangeInRaw(rawText, smartNeedle)
+                if (fuzzyMapped != null) return fuzzyMapped
+            }
         }
         return null
+    }
+
+    private fun findFuzzyHeadTailRangeInRaw(rawText: String, smartNeedleLower: String): IntRange? {
+        val headLen = minOf(26, smartNeedleLower.length / 2).coerceAtLeast(10)
+        val tailLen = minOf(26, smartNeedleLower.length / 2).coerceAtLeast(10)
+        val headProbe = smartNeedleLower.take(headLen).trim()
+        val tailProbe = smartNeedleLower.takeLast(tailLen).trim()
+        if (headProbe.length < 8) return null
+        val headRange = findSmartNormalizedRangeInRaw(rawText, headProbe) ?: return null
+        val start = headRange.first
+        if (tailProbe.length >= 8) {
+            val tailSearchStart = (headRange.last + 1).coerceAtMost(rawText.length)
+            val maxWindowEnd = (start + (smartNeedleLower.length * 1.35f).toInt() + 48).coerceAtMost(rawText.length)
+            if (maxWindowEnd > tailSearchStart + 4) {
+                val sub = rawText.substring(tailSearchStart, maxWindowEnd)
+                val tailRel = findSmartNormalizedRangeInRaw(sub, tailProbe)
+                if (tailRel != null) {
+                    val end = (tailSearchStart + tailRel.last + 1).coerceIn(start + 1, rawText.length)
+                    return start until end
+                }
+            }
+        }
+        val approxEnd = (start + smartNeedleLower.length).coerceIn(start + 1, rawText.length)
+        return start until approxEnd
     }
 
     /**

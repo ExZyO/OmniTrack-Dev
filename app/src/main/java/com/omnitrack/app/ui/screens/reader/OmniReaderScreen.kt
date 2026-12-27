@@ -427,7 +427,6 @@ fun OmniReaderScreen(
                 continuousResetNonce++
                 continuousLeadingOffset = 0
                 val centerOff = centeredScrollOffsetForList(listState)
-                listState.requestScrollToItem(destBlk, centerOff)
                 currentChapterIndex = chIdx
                 currentChapter = loaded
                 pendingScrollToBottom = false

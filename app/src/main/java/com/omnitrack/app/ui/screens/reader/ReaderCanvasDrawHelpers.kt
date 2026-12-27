@@ -45,7 +45,8 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     activeSelection: ActiveInPlaceSelection?,
     ttsSentenceRange: IntRange?,
     ttsWordRange: IntRange?,
-    ttsHighlightColor: Color
+    ttsHighlightColor: Color,
+    skipSavedHighlightFills: Boolean = false
 ) {
     if (textLength <= 0 || layout.lineCount <= 0) return
     val cornerRadiusPx = 4.dp.toPx()
@@ -54,7 +55,9 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     val lineStrokePx = 1.5.dp.toPx()
 
     // 1. Saved highlights (sorted longest-first, notes above plain highlights of equal length).
-    // Translucent alpha causes overlapping same-color nested highlights to composite brighter naturally.
+    // When skipSavedHighlightFills=true, HIGHLIGHT/UNDERLINE/STRIKE are already baked into
+    // AnnotatedString SpanStyle(background/textDecoration) so Android's TextLine.draw() paints
+    // them at 0.0px glyph-exact coordinates even on Justified + Indented + Hyphenated lines!
     for (i in resolvedHighlights.indices) {
         val hl = resolvedHighlights[i]
         val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
@@ -64,10 +67,14 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
         val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
         when (style) {
-            "UNDERLINE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            "UNDERLINE" -> if (!skipSavedHighlightFills) {
+                drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
+            }
             "WAVY" -> drawWavyUnderline(layout, s, e, hlColor)
-            "STRIKE" -> drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
-            else -> {
+            "STRIKE" -> if (!skipSavedHighlightFills) {
+                drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
+            }
+            else -> if (!skipSavedHighlightFills) {
                 val fillAlpha = if (hasNote) 0.42f else 0.44f
                 drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
                 if (hasNote) {
@@ -355,7 +362,8 @@ internal fun buildParagraphAnnotatedString(
     searchCaseSensitive: Boolean = false,
     searchWholeWord: Boolean = false,
     searchPrimaryRange: IntRange? = null,
-    skipInlineDropCap: Boolean = false
+    skipInlineDropCap: Boolean = false,
+    resolvedHighlights: List<ResolvedBlockHighlight> = emptyList()
 ): AnnotatedString {
     val offsetShift = indentPrefix.length
     val transformedBody = applyLengthSafeTextTransform(block.text, block.textTransform)
@@ -430,6 +438,43 @@ internal fun buildParagraphAnnotatedString(
                     addStringAnnotation(
                         tag = "EPUB_LINK",
                         annotation = sp.linkHref!!,
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+        }
+
+        // Bake saved highlights directly into SpanStyle(background/textDecoration) so Android's
+        // native TextLine.draw() paints them at 0.0px glyph-exact bounds on justified, indented,
+        // hyphenated, and mixed-style lines with zero horizontal drift.
+        for (i in resolvedHighlights.indices) {
+            val hl = resolvedHighlights[i]
+            val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
+            val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
+            if (e <= s) continue
+            val hlColor = Color(hl.entity.colorArgb)
+            val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
+            val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
+            when (style) {
+                "UNDERLINE" -> addStyle(
+                    SpanStyle(textDecoration = TextDecoration.Underline),
+                    start = s,
+                    end = e
+                )
+                "STRIKE" -> addStyle(
+                    SpanStyle(textDecoration = TextDecoration.LineThrough),
+                    start = s,
+                    end = e
+                )
+                "WAVY" -> Unit // Drawn via drawWavyUnderline in drawBehind
+                else -> {
+                    val fillAlpha = if (hasNote) 0.42f else 0.44f
+                    addStyle(
+                        SpanStyle(
+                            background = hlColor.copy(alpha = fillAlpha),
+                            textDecoration = if (hasNote) TextDecoration.Underline else null
+                        ),
                         start = s,
                         end = e
                     )

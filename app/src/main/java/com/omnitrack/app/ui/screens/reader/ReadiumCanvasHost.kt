@@ -353,7 +353,8 @@ class ReadiumReaderController {
         progression: Double,
         before: String,
         highlight: String,
-        after: String
+        after: String,
+        isBookmarkJump: Boolean = false
     ) {
         val hrefs = normalizedSessionChapterHrefs
         dispatch { nav, pub ->
@@ -386,7 +387,8 @@ class ReadiumReaderController {
                     sameChapter = sameChapter,
                     before = before,
                     highlight = highlight,
-                    after = after
+                    after = after,
+                    isBookmarkJump = isBookmarkJump
                 )
             }
         }
@@ -398,27 +400,29 @@ class ReadiumReaderController {
         sameChapter: Boolean,
         before: String,
         highlight: String,
-        after: String
+        after: String,
+        isBookmarkJump: Boolean = false
     ) {
-        val cleanHighlight = highlight.trim().take(120)
+        val cleanHighlight = highlight.trim().substringBefore('\n').take(120)
         if (cleanHighlight.isBlank()) return
         val qTarget = JSONObject.quote(cleanHighlight)
         val qBefore = JSONObject.quote(before.trim().takeLast(24))
         val qAfter = JSONObject.quote(after.trim().take(24))
+        val isBmJs = if (isBookmarkJump) "true" else "false"
         nav.lifecycleScope.launch {
             if (!sameChapter) {
                 val deadline = System.currentTimeMillis() + 2600L
                 while (currentHref() != targetHrefNorm && System.currentTimeMillis() < deadline) {
-                    delay(45L)
+                    delay(35L)
                 }
             }
-            val waits = longArrayOf(80L, 180L, 320L)
+            val waits = longArrayOf(16L, 85L, 200L)
             for (w in waits) {
                 delay(w)
                 lastProgrammaticScrollMs = System.currentTimeMillis()
                 val res = evaluateJs(
                     "(function(){try{" +
-                    "var target=$qTarget,bef=$qBefore,aft=$qAfter;" +
+                    "var target=$qTarget,bef=$qBefore,aft=$qAfter,isBm=$isBmJs;" +
                     "if(!target)return 'none';" +
                     "var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
                     "var nodes=[],acc='',n;" +
@@ -434,8 +438,9 @@ class ReadiumReaderController {
                     "if(sc>best){best=sc;idx=pos;}if(sc>=4)break;pos+=1;}return idx;}" +
                     "var idx=findBest(acc,target,bef,aft);" +
                     "if(idx<0)idx=findBest(accLow,tgtLow,befLow,aftLow);" +
+                    "if(idx<0&&tgtLow.length>24)idx=findBest(accLow,tgtLow.slice(0,24),befLow,'');" +
                     "if(idx<0)return 'miss';" +
-                    "var endIdx=idx+target.length,sn=null,so=0,en=null,eo=0;" +
+                    "var endIdx=Math.min(acc.length,idx+target.length),sn=null,so=0,en=null,eo=0;" +
                     "for(var i=0;i<nodes.length;i++){var it=nodes[i];" +
                     "if(!sn&&idx>=it.s&&idx<=it.e){sn=it.n;so=idx-it.s;}" +
                     "if(endIdx>=it.s&&endIdx<=it.e){en=it.n;eo=endIdx-it.s;break;}}" +
@@ -444,7 +449,13 @@ class ReadiumReaderController {
                     "var rects=rng.getClientRects();" +
                     "var r=(rects&&rects.length>0)?rects[0]:rng.getBoundingClientRect();" +
                     "if(!r||r.height<=0)return 'miss';" +
-                    "var targetY=Math.round((window.innerHeight||700)*0.36);" +
+                    "var vh=window.innerHeight||700;" +
+                    "if(isBm){" +
+                    "if(r.top>=24&&r.bottom<=vh-150)return 'ok';" +
+                    "var bmDelta=r.top-48;" +
+                    "if(Math.abs(bmDelta)>8){window.scrollBy(0,bmDelta);}" +
+                    "return 'ok';}" +
+                    "var targetY=Math.round(vh*0.36);" +
                     "var delta=r.top-targetY;" +
                     "if(Math.abs(delta)>8){window.scrollBy(0,delta);}" +
                     "return 'ok';}catch(e){return 'err';}})()"
@@ -655,23 +666,28 @@ class ReadiumReaderController {
 
                 val parsedLocator = hl.locatorJson?.takeIf { it.isNotBlank() && it.contains("\"href\"") }
                     ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
-                val locator = parsedLocator
-                    ?: synthesizedContextLocator(
+                val locators = if (parsedLocator != null) {
+                    listOf(parsedLocator)
+                } else {
+                    synthesizedContextLocators(
                         hl = hl,
                         currentChapterIndex = currentChapterIndex,
                         currentBaseLocator = currentBaseLocator,
                         currentChapterPlainText = currentChapterPlainText,
                         precomputedRoHrefs = roHrefs
                     )
-                    ?: return@forEachIndexed
-                result.add(
-                    Decoration(
-                        id = "hl-${hl.id}-s$normStyle-c${hl.colorArgb}-n${if (hasNote) 1 else 0}",
-                        locator = locator,
-                        style = style,
-                        extras = extras
+                }
+                locators.forEachIndexed { segIdx, locator ->
+                    val segSuffix = if (locators.size > 1) "-seg$segIdx" else ""
+                    result.add(
+                        Decoration(
+                            id = "hl-${hl.id}$segSuffix-s$normStyle-c${hl.colorArgb}-n${if (hasNote) 1 else 0}",
+                            locator = locator,
+                            style = style,
+                            extras = extras
+                        )
                     )
-                )
+                }
             }
             result
         }
@@ -1093,66 +1109,131 @@ class ReadiumReaderController {
         return txt to off
     }
 
-    private fun synthesizedContextLocator(
+    private fun buildSingleParagraphLocator(
+        segment: String,
+        moonPos: Int?,
+        searchStartHint: Int,
+        currentBaseLocator: Locator,
+        currentChapterPlainText: String
+    ): Pair<Locator, Int>? {
+        val cleanSeg = segment.trim()
+        if (cleanSeg.isEmpty() || currentChapterPlainText.isEmpty()) return null
+        val starts = ReadiumParityLogic.findAllOccurrenceIndices(
+            chapterText = currentChapterPlainText,
+            query = cleanSeg,
+            caseSensitive = false,
+            wholeWord = false,
+            maxCount = 80
+        )
+        fun isWhole(idx: Int, len: Int): Boolean {
+            val end = (idx + len).coerceAtMost(currentChapterPlainText.length)
+            if (end <= idx) return false
+            val lOk = !cleanSeg.first().isLetterOrDigit() || idx == 0 || !currentChapterPlainText[idx - 1].isLetterOrDigit()
+            val rOk = !cleanSeg.last().isLetterOrDigit() || end >= currentChapterPlainText.length || !currentChapterPlainText[end].isLetterOrDigit()
+            return lOk && rOk
+        }
+        var matchStart = -1
+        var matchLen = cleanSeg.length
+        if (starts.isNotEmpty()) {
+            val filtered = if (searchStartHint > 0) starts.filter { it >= searchStartHint }.ifEmpty { starts } else starts
+            matchStart = if (moonPos != null) {
+                filtered.minWithOrNull(
+                    compareBy<Int> { if (isWhole(it, cleanSeg.length)) 0 else 1 }
+                        .thenBy { kotlin.math.abs(it - moonPos) }
+                ) ?: filtered.first()
+            } else {
+                filtered.firstOrNull { isWhole(it, cleanSeg.length) } ?: filtered.first()
+            }
+        } else if (cleanSeg.length >= 24) {
+            // Head + tail fuzzy verbatim slice for updated EPUBs with minor typo/spacing edits
+            // (e.g. "thank me" vs "thankme"): slices the exact verbatim EPUB DOM text!
+            val headProbe = cleanSeg.take(minOf(26, cleanSeg.length / 2)).trim()
+            val tailProbe = cleanSeg.takeLast(minOf(26, cleanSeg.length / 2)).trim()
+            val headHits = if (headProbe.length >= 8) {
+                ReadiumParityLogic.findAllOccurrenceIndices(currentChapterPlainText, headProbe, caseSensitive = false, wholeWord = false, maxCount = 20)
+            } else emptyList()
+            val hStart = if (headHits.isNotEmpty()) {
+                val filtered = if (searchStartHint > 0) headHits.filter { it >= searchStartHint }.ifEmpty { headHits } else headHits
+                if (moonPos != null) filtered.minByOrNull { kotlin.math.abs(it - moonPos) } ?: filtered.first()
+                else filtered.first()
+            } else -1
+            if (hStart >= 0) {
+                val paraEnd = currentChapterPlainText.indexOf('\n', hStart).let { if (it < 0) currentChapterPlainText.length else it }
+                val windowEnd = minOf(paraEnd, hStart + (cleanSeg.length * 1.35f).toInt() + 48)
+                val sub = currentChapterPlainText.substring(hStart, windowEnd)
+                val tHits = if (tailProbe.length >= 8) {
+                    ReadiumParityLogic.findAllOccurrenceIndices(sub, tailProbe, caseSensitive = false, wholeWord = false, maxCount = 5)
+                } else emptyList()
+                matchStart = hStart
+                matchLen = if (tHits.isNotEmpty()) {
+                    (tHits.first() + tailProbe.length).coerceAtMost(paraEnd - hStart)
+                } else {
+                    cleanSeg.length.coerceAtMost(paraEnd - hStart)
+                }
+            }
+        }
+        if (matchStart < 0 || matchLen <= 0) return null
+        val verbatim = currentChapterPlainText.substring(
+            matchStart,
+            minOf(currentChapterPlainText.length, matchStart + matchLen)
+        ).substringBefore('\n').take(500)
+        if (verbatim.isBlank()) return null
+        val ctx = ReadiumParityLogic.textContext(
+            chapterText = currentChapterPlainText,
+            matchText = verbatim,
+            startIndex = matchStart
+        )
+        val prog = ReadiumParityLogic.progressionForChar(matchStart, currentChapterPlainText.length.coerceAtLeast(1))
+        val loc = runCatching {
+            val obj = currentBaseLocator.toJSON()
+                .put("locations", JSONObject().put("progression", prog))
+                .put(
+                    "text",
+                    JSONObject()
+                        .put("before", ctx.before)
+                        .put("highlight", ctx.highlight.ifBlank { verbatim })
+                        .put("after", ctx.after)
+                )
+            Locator.fromJSON(obj)
+        }.getOrNull() ?: return null
+        return loc to (matchStart + verbatim.length)
+    }
+
+    private fun synthesizedContextLocators(
         hl: ReaderHighlightEntity,
         currentChapterIndex: Int,
         currentBaseLocator: Locator?,
         currentChapterPlainText: String,
         precomputedRoHrefs: List<String>? = null
-    ): Locator? {
+    ): List<Locator> {
         val needle = hl.selectedText.trim()
         if (needle.isNotBlank() &&
             hl.chapterIndex == currentChapterIndex &&
             currentBaseLocator != null &&
             currentChapterPlainText.isNotEmpty()
         ) {
-            val probe = needle.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: needle
-            val starts = ReadiumParityLogic.findAllOccurrenceIndices(
-                chapterText = currentChapterPlainText,
-                query = probe,
-                caseSensitive = false,
-                wholeWord = false,
-                maxCount = 80
-            )
-            if (starts.isNotEmpty()) {
-                val moonPos = com.omnitrack.app.data.reader.ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson)
-                fun isWhole(idx: Int): Boolean {
-                    val end = (idx + probe.length).coerceAtMost(currentChapterPlainText.length)
-                    if (end <= idx) return false
-                    val lOk = !probe.first().isLetterOrDigit() || idx == 0 || !currentChapterPlainText[idx - 1].isLetterOrDigit()
-                    val rOk = !probe.last().isLetterOrDigit() || end >= currentChapterPlainText.length || !currentChapterPlainText[end].isLetterOrDigit()
-                    return lOk && rOk
+            val moonPos = com.omnitrack.app.data.reader.ReaderAnnotationLocator.extractMoonPosHint(hl.locatorJson)
+            val segments = needle.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            if (segments.isNotEmpty()) {
+                val built = ArrayList<Locator>(segments.size)
+                var cursor = 0
+                for ((i, seg) in segments.withIndex()) {
+                    val res = buildSingleParagraphLocator(
+                        segment = seg,
+                        moonPos = if (i == 0) moonPos else null,
+                        searchStartHint = cursor,
+                        currentBaseLocator = currentBaseLocator,
+                        currentChapterPlainText = currentChapterPlainText
+                    )
+                    if (res != null) {
+                        built.add(res.first)
+                        cursor = res.second
+                    }
                 }
-                val bestStart = if (moonPos != null) {
-                    starts.minWithOrNull(
-                        compareBy<Int> { if (isWhole(it)) 0 else 1 }
-                            .thenBy { kotlin.math.abs(it - moonPos) }
-                    ) ?: starts.first()
-                } else {
-                    starts.firstOrNull { isWhole(it) } ?: starts.first()
-                }
-                val ctx = ReadiumParityLogic.textContext(
-                    chapterText = currentChapterPlainText,
-                    matchText = needle.take(500),
-                    startIndex = bestStart
-                )
-                val prog = ReadiumParityLogic.progressionForChar(bestStart, currentChapterPlainText.length.coerceAtLeast(1))
-                val loc = runCatching {
-                    val obj = currentBaseLocator.toJSON()
-                        .put("locations", JSONObject().put("progression", prog))
-                        .put(
-                            "text",
-                            JSONObject()
-                                .put("before", ctx.before)
-                                .put("highlight", ctx.highlight.ifBlank { needle.take(500) })
-                                .put("after", ctx.after)
-                        )
-                    Locator.fromJSON(obj)
-                }.getOrNull()
-                if (loc != null) return loc
+                if (built.isNotEmpty()) return built
             }
         }
-        return synthesizedLocator(hl, precomputedRoHrefs)
+        return listOfNotNull(synthesizedLocator(hl, precomputedRoHrefs))
     }
 
     private fun synthesizedLocator(
@@ -1210,7 +1291,7 @@ class ReadiumReaderController {
      * to a chapter-level jump. Queued like other targets until the first
      * locator emission.
      */
-    fun goLocatorJson(json: String): Boolean {
+    fun goLocatorJson(json: String, isBookmarkJump: Boolean = false): Boolean {
         if (!json.contains("\"href\"")) return false
         val locator = runCatching { Locator.fromJSON(JSONObject(json)) }
             .getOrNull() ?: return false
@@ -1227,7 +1308,8 @@ class ReadiumReaderController {
                     sameChapter = sameChapter,
                     before = locator.text.before.orEmpty(),
                     highlight = hlText,
-                    after = locator.text.after.orEmpty()
+                    after = locator.text.after.orEmpty(),
+                    isBookmarkJump = isBookmarkJump
                 )
             }
         }

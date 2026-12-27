@@ -332,7 +332,7 @@ fun ReaderBackupImportScreen(
                                 )
                                 Text(
                                     text = notePhotosFolderStatus
-                                        ?: "Grant access to your photo folder (e.g. Download/GeminiTranslator) so note images load instead of links",
+                                        ?: "Grant access to your photo folder (e.g. backgrounds in Internal Storage) so note images load instead of links",
                                     color = Color.White.copy(alpha = 0.68f),
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp

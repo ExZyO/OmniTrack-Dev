@@ -40,6 +40,7 @@ internal fun performReadiumTextJump(
     wholeWord: Boolean = false,
     expectedChapterTitle: String = "",
     moonPosHint: Int? = null,
+    isBookmarkJump: Boolean = false,
     onRecordCurrentPositionInHistory: () -> Unit,
     onLoadedChapter: (Int, ParsedChapterContent, Int) -> Unit,
     onResolvedChapter: (suspend (resolvedCh: Int, resolvedBlk: Int, title: String) -> Unit)? = null
@@ -146,7 +147,7 @@ internal fun performReadiumTextJump(
                 (if (occIdx >= 0) occIdx
                 else chapterText.indexOf(ctx.highlight).coerceAtLeast(0))
                     .toDouble() / chapterText.length
-            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after, isBookmarkJump = isBookmarkJump)
         } else if (resolvedBlockIdx == 0 && resolvedCharIdx <= 0) {
             controller.goChapter(resolvedCh)
         } else if (resolvedCharIdx >= 0 && chapterText.isNotEmpty()) {
@@ -156,12 +157,12 @@ internal fun performReadiumTextJump(
                 .substringBefore('\n').trim().ifBlank { probe.take(100) }
             val ctx = logic.textContext(chapterText, snippetAtSpot, startIndex = safeStart)
             val prog = safeStart.toDouble() / chapterText.length.coerceAtLeast(1)
-            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after, isBookmarkJump = isBookmarkJump)
         } else if (probe.length >= 3) {
             val ctx = logic.textContext(chapterText, probe)
             val prog = if (chapterText.isEmpty()) 0.0 else
                 chapterText.indexOf(ctx.highlight).coerceAtLeast(0).toDouble() / chapterText.length
-            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after)
+            controller.goTextContext(resolvedCh, prog, ctx.before, ctx.highlight, ctx.after, isBookmarkJump = isBookmarkJump)
         } else {
             controller.goChapter(resolvedCh)
         }
