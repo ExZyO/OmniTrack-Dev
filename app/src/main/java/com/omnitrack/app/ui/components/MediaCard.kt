@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -152,6 +153,8 @@ fun MediaItemEntity.toSummary(): MediaCardSummary = MediaCardSummary(
 val LocalCustomPosterPattern = androidx.compose.runtime.compositionLocalOf { "" }
 val LocalHideUnratedPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
 val LocalHideUserPosterRatings = androidx.compose.runtime.compositionLocalOf { false }
+val LocalAudiobookLinkedMediaIds = androidx.compose.runtime.compositionLocalOf { emptySet<Long>() }
+val LocalShowAudiobookCoverBadge = androidx.compose.runtime.compositionLocalOf { true }
 
 /**
  * Bounded registry mapping normalized cover URLs to their last decoded grid slot
@@ -764,6 +767,26 @@ fun MediaCard(
                 isDenseGrid = isDenseGrid
             )
 
+
+            // Subtle corner headphones indicator for entries with a linked local audiobook (toggleable in Settings)
+            if (LocalShowAudiobookCoverBadge.current && item.id in LocalAudiobookLinkedMediaIds.current) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(if (isDenseGrid) 4.dp else 6.dp)
+                        .size(if (isDenseGrid) 18.dp else 22.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(AmoledBlack.copy(alpha = 0.78f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = "Audiobook linked",
+                        tint = AccentGold,
+                        modifier = Modifier.size(if (isDenseGrid) 11.dp else 13.dp)
+                    )
+                }
+            }
 
             // Progress text overlay - positioned neatly at Top-End away from bottom logo
             val progressText = if (showProgressBadge) formatProgress(item) else ""

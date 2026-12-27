@@ -56,6 +56,17 @@ class AudiobookPlayerController(
     private val _audioChapterChangedEvents = MutableSharedFlow<Pair<String, Int>>(extraBufferCapacity = 4)
     val audioChapterChangedEvents: SharedFlow<Pair<String, Int>> = _audioChapterChangedEvents.asSharedFlow()
 
+    private val _showGlobalFullPlayer = MutableStateFlow(false)
+    val showGlobalFullPlayer: StateFlow<Boolean> = _showGlobalFullPlayer.asStateFlow()
+
+    fun openGlobalFullPlayer() {
+        if (_uiState.value.hasActiveBook) _showGlobalFullPlayer.value = true
+    }
+
+    fun dismissGlobalFullPlayer() {
+        _showGlobalFullPlayer.value = false
+    }
+
     private val audioEffects = AudiobookAudioEffects()
     private val sleepTimer = AudiobookSleepTimer(
         context = context,

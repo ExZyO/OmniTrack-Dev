@@ -836,50 +836,69 @@ fun HomeScreen(
             }
         }
 
-        // Floating Liquid Glass Navigation Dock
+        // Flat Global Audiobook Mini-Bar + Floating Liquid Glass Navigation Dock
         val hideNavForMultiSelect = (modalState.isLibraryMultiSelect && modalState.currentNavDestination == NavDestination.LIBRARY) ||
             (modalState.isHistoryMultiSelect && modalState.currentNavDestination == NavDestination.HISTORY)
+        val homeApp = remember(context) { context.applicationContext as com.omnitrack.app.OmniTrackApplication }
+        val globalAudioState by homeApp.audiobookController.uiState.collectAsState()
+        val globalAudioSettings by homeApp.preferenceManager.audiobookSettings.collectAsState(
+            initial = com.omnitrack.app.data.preferences.PreferenceManager.cachedAudiobookSettings
+        )
         if (!hideNavForMultiSelect) {
-            OmniFloatingNavBar(
-                selectedDestination = modalState.currentNavDestination,
-                onDestinationSelected = { destination ->
-                    if (destination != NavDestination.DISCOVER && modalState.discoverSearchFocusTrigger != 0) {
-                        modalState.discoverSearchFocusTrigger = 0
-                    }
-                    if (destination != NavDestination.SETTINGS && modalState.settingsSearchFocusTrigger != 0) {
-                        modalState.settingsSearchFocusTrigger = 0
-                    }
-                    modalState.currentNavDestination = destination
-                },
-                scrollState = navScrollState,
-                hazeState = if (enableLiveNavBlur) hazeState else null,
-                pauseLiveBlur = isActiveLibraryScrolling,
-                onActiveTabReSelected = { destination ->
-                    if (destination == NavDestination.LIBRARY) {
-                        val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
-                        val activeGridState = activeKey?.let { tabGridStates[it] }
-                        val activeListState = activeKey?.let { tabListStates[it] }
-                        coroutineScope.launch {
-                            activeGridState?.animateScrollToItem(0)
-                            activeListState?.animateScrollToItem(0)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                if (globalAudioState.hasActiveBook) {
+                    com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalMiniBar(
+                        state = globalAudioState,
+                        settings = globalAudioSettings,
+                        onTogglePlayPause = { homeApp.audiobookController.togglePlayPause() },
+                        onSkipBack = { homeApp.audiobookController.skipBack() },
+                        onOpenFullPlayer = { homeApp.audiobookController.openGlobalFullPlayer() }
+                    )
+                }
+                OmniFloatingNavBar(
+                    selectedDestination = modalState.currentNavDestination,
+                    onDestinationSelected = { destination ->
+                        if (destination != NavDestination.DISCOVER && modalState.discoverSearchFocusTrigger != 0) {
+                            modalState.discoverSearchFocusTrigger = 0
                         }
-                        val nextVisible = !modalState.isSearchVisible
-                        if (!nextVisible) {
-                            focusManager.clearFocus(force = true)
-                            modalState.searchQuery = ""
-                        } else {
-                            modalState.searchFocusTrigger++
+                        if (destination != NavDestination.SETTINGS && modalState.settingsSearchFocusTrigger != 0) {
+                            modalState.settingsSearchFocusTrigger = 0
                         }
-                        modalState.isSearchVisible = nextVisible
-                    } else if (destination == NavDestination.DISCOVER) {
-                        modalState.discoverSearchFocusTrigger++
-                    } else if (destination == NavDestination.SETTINGS) {
-                        coroutineScope.launch { viewModel.settingsScrollState.animateScrollTo(0) }
-                        modalState.settingsSearchFocusTrigger++
+                        modalState.currentNavDestination = destination
+                    },
+                    scrollState = navScrollState,
+                    hazeState = if (enableLiveNavBlur) hazeState else null,
+                    pauseLiveBlur = isActiveLibraryScrolling,
+                    onActiveTabReSelected = { destination ->
+                        if (destination == NavDestination.LIBRARY) {
+                            val activeKey = dynamicTabs.getOrNull(pagerState.currentPage)?.key
+                            val activeGridState = activeKey?.let { tabGridStates[it] }
+                            val activeListState = activeKey?.let { tabListStates[it] }
+                            coroutineScope.launch {
+                                activeGridState?.animateScrollToItem(0)
+                                activeListState?.animateScrollToItem(0)
+                            }
+                            val nextVisible = !modalState.isSearchVisible
+                            if (!nextVisible) {
+                                focusManager.clearFocus(force = true)
+                                modalState.searchQuery = ""
+                            } else {
+                                modalState.searchFocusTrigger++
+                            }
+                            modalState.isSearchVisible = nextVisible
+                        } else if (destination == NavDestination.DISCOVER) {
+                            modalState.discoverSearchFocusTrigger++
+                        } else if (destination == NavDestination.SETTINGS) {
+                            coroutineScope.launch { viewModel.settingsScrollState.animateScrollTo(0) }
+                            modalState.settingsSearchFocusTrigger++
+                        }
                     }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+                )
+            }
         }
 
         AnimatedVisibility(

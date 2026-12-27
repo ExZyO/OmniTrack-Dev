@@ -147,11 +147,20 @@ class MainActivity : FragmentActivity() {
             val hideUserPosterRatings by app.preferenceManager.hideUserPosterRatings.collectAsState(
                 initial = PreferenceManager.cachedHideUserPosterRatings
             )
+            val audiobookSettings by app.preferenceManager.audiobookSettings.collectAsState(
+                initial = PreferenceManager.cachedAudiobookSettings
+            )
+            val audiobookLinkedMediaIds by remember {
+                app.repository.observeAudiobookLinkedMediaIds()
+            }.collectAsState(initial = emptySet())
+            val showGlobalAudiobookPlayer by app.audiobookController.showGlobalFullPlayer.collectAsState()
             OmniTrackTheme {
                 CompositionLocalProvider(
                     LocalPerformanceSettings provides perfSettings,
                     com.omnitrack.app.ui.components.LocalHideUnratedPosterRatings provides hideUnratedPosterRatings,
-                    com.omnitrack.app.ui.components.LocalHideUserPosterRatings provides hideUserPosterRatings
+                    com.omnitrack.app.ui.components.LocalHideUserPosterRatings provides hideUserPosterRatings,
+                    com.omnitrack.app.ui.components.LocalAudiobookLinkedMediaIds provides audiobookLinkedMediaIds,
+                    com.omnitrack.app.ui.components.LocalShowAudiobookCoverBadge provides audiobookSettings.showCoverAudioBadge
                 ) {
                     val startDest = resolvedStart
                     if (startDest == null) {
@@ -176,6 +185,10 @@ class MainActivity : FragmentActivity() {
                                     navController = navController,
                                     repository = app.repository,
                                     startDestination = startDest
+                                )
+                                com.omnitrack.app.ui.screens.audiobook.AudiobookGlobalFullPlayerOverlay(
+                                    visible = showGlobalAudiobookPlayer,
+                                    onDismiss = { app.audiobookController.dismissGlobalFullPlayer() }
                                 )
                             }
                         }

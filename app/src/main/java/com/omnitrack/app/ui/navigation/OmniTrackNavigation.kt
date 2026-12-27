@@ -66,6 +66,7 @@ object Routes {
     const val MANAGE_CATEGORIES = "settings/manage_categories"
     const val EXTERNAL_APPS_SETTINGS = "settings/external_apps"
     const val LOCAL_BOOKS_SETTINGS = "settings/local_books"
+    const val AUDIOBOOK_SETTINGS = "settings/audiobooks"
     const val LOCAL_BOOK_PICKER = "local_book_picker?onlyInBackup={onlyInBackup}"
     const val READER_BACKUP_IMPORT = "reader_backup_import"
     const val READER_NAME_REPLACEMENT = "reader_name_replacement"
@@ -493,7 +494,32 @@ fun OmniTrackNavigation(
                 onOpenLocalBookPicker = { navigateDebounced(Routes.localBookPicker(onlyInBackup = false)) },
                 onOpenBackupImport = { navigateDebounced(Routes.READER_BACKUP_IMPORT) },
                 onOpenGlobalNameReplacement = { navigateDebounced(Routes.READER_NAME_REPLACEMENT) },
-                onOpenReaderSettings = { navigateDebounced(Routes.READER_SETTINGS) }
+                onOpenReaderSettings = { navigateDebounced(Routes.READER_SETTINGS) },
+                onOpenAudiobookSettings = { navigateDebounced(Routes.AUDIOBOOK_SETTINGS) }
+            )
+        }
+
+        composable(
+            route = Routes.AUDIOBOOK_SETTINGS,
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Start,
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialOffset = { it / 3 }
+                )
+            },
+            popExitTransition = {
+                fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.End,
+                    tween(200, easing = FastOutSlowInEasing),
+                    targetOffset = { it / 3 }
+                )
+            }
+        ) {
+            com.omnitrack.app.ui.screens.audiobook.AudiobookSettingsScreen(
+                onBack = { navController.popBackStack() }
             )
         }
 

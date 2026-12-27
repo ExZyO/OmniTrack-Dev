@@ -145,6 +145,20 @@ internal fun buildDeepSettingsSearchCatalog(
     ),
     DeepSettingSearchItem(
         icon = Icons.Default.AutoStories,
+        title = "Audiobook Player (.m4b, Style, Cinematic & Sync)",
+        sectionBreadcrumb = "External Apps > Local Books > Audiobook Player Settings",
+        keywords = "audiobook m4b mp3 player style compact full cover minimal cinematic backdrop chapter sync offset headphones badge",
+        onClick = onNavigateToLocalBooks
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.AutoStories,
+        title = "Audiobook Audio FX, Sleep Timer & Earbud Controls",
+        sectionBreadcrumb = "External Apps > Local Books > Audiobook Player Settings",
+        keywords = "audiobook skip silence voice boost night volume leveling sleep timer fade out shake extend smart rewind earbud bluetooth",
+        onClick = onNavigateToLocalBooks
+    ),
+    DeepSettingSearchItem(
+        icon = Icons.Default.AutoStories,
         title = "Local Books Folder & EPUB Sync",
         sectionBreadcrumb = "External Apps > Local Books",
         keywords = "local books folder epub scan sync relink storage import reader backup",

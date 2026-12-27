@@ -3811,6 +3811,11 @@ class PreferenceManager(private val context: Context) {
         .map { prefs -> prefs[PreferencesKeys.DELETED_READER_ANNOTATION_KEYS].orEmpty() }
         .onEach { cachedDeletedReaderAnnotationKeys = it }
 
+    private val audiobookJson = kotlinx.serialization.json.Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
     val audiobookSettings: Flow<com.omnitrack.app.data.audiobook.AudiobookSettings> = context.dataStore.data
         .catch { if (it is IOException || it is ClassCastException) emit(emptyPreferences()) else throw it }
         .map { prefs ->
@@ -3819,7 +3824,7 @@ class PreferenceManager(private val context: Context) {
                 com.omnitrack.app.data.audiobook.AudiobookSettings()
             } else {
                 runCatching {
-                    json.decodeFromString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), raw)
+                    audiobookJson.decodeFromString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), raw)
                 }.getOrDefault(com.omnitrack.app.data.audiobook.AudiobookSettings())
             }
         }
@@ -3829,7 +3834,7 @@ class PreferenceManager(private val context: Context) {
         cachedAudiobookSettings = settings
         context.dataStore.edit { prefs ->
             prefs[PreferencesKeys.AUDIOBOOK_SETTINGS_JSON] =
-                json.encodeToString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), settings)
+                audiobookJson.encodeToString(com.omnitrack.app.data.audiobook.AudiobookSettings.serializer(), settings)
         }
     }
 

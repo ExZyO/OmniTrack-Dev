@@ -1,0 +1,413 @@
+package com.omnitrack.app.ui.screens.audiobook
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.omnitrack.app.data.audiobook.AudiobookPlayerUiState
+import com.omnitrack.app.data.audiobook.AudiobookSettings
+import com.omnitrack.app.data.audiobook.AudiobookTimeMath
+import com.omnitrack.app.ui.theme.AccentGold
+import com.omnitrack.app.ui.theme.DarkSurface
+import com.omnitrack.app.ui.theme.DarkSurfaceElevated
+import com.omnitrack.app.ui.theme.OnAccentColor
+import com.omnitrack.app.ui.theme.TextPrimary
+import com.omnitrack.app.ui.theme.TextSecondary
+import java.io.File
+import java.util.Locale
+
+/**
+ * Borderless docked audiobook bars (Compact Dock, Minimal Strip, and Library Global Mini-Bar).
+ * Zero pills, zero emojis, zero harsh outlines — synced live to OmniTrack Settings themes and
+ * translucent glass over Cinematic mode.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AudiobookCompactDock(
+    state: AudiobookPlayerUiState,
+    settings: AudiobookSettings,
+    onTogglePlayPause: () -> Unit,
+    onSkipBack: () -> Unit,
+    onSkipForward: () -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onOpenSleep: () -> Unit,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.84f) else DarkSurface
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(surfaceBg)
+            .navigationBarsPadding()
+    ) {
+        AudiobookProgressHairline(progress = state.chapterProgressFraction)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onExpand() },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.currentChapter?.title ?: state.title,
+                        color = TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    val chPos = AudiobookTimeMath.formatTimestamp(state.chapterPositionMs)
+                    val chDur = AudiobookTimeMath.formatTimestamp(state.chapterDurationMs)
+                    val rem = AudiobookTimeMath.formatDurationShort(state.speedAdjustedBookRemainingMs)
+                    Text(
+                        text = "$chPos / $chDur · $rem left",
+                        color = TextSecondary.copy(alpha = 0.65f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onExpand, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = "Expand player",
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = formatSpeedLabel(state.playbackSpeed),
+                    color = if (state.playbackSpeed != 1.0f) AccentGold else TextSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onCycleSpeed() }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClick = onSkipBack,
+                                onLongClick = {
+                                    if (settings.holdSkipForChapter) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onPrevChapter()
+                                    }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Replay10,
+                            contentDescription = "Rewind ${settings.skipBackSec}s",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AccentGold)
+                            .clickable { onTogglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            tint = OnAccentColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClick = onSkipForward,
+                                onLongClick = {
+                                    if (settings.holdSkipForChapter) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onNextChapter()
+                                    }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Forward10,
+                            contentDescription = "Forward ${settings.skipForwardSec}s",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                IconButton(onClick = onOpenSleep, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Bedtime,
+                        contentDescription = "Sleep Timer",
+                        tint = if (state.sleepState.isActive) AccentGold else TextSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AudiobookMinimalStrip(
+    state: AudiobookPlayerUiState,
+    settings: AudiobookSettings,
+    onTogglePlayPause: () -> Unit,
+    onSkipBack: () -> Unit,
+    onSkipForward: () -> Unit,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.82f) else DarkSurface
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(surfaceBg)
+            .navigationBarsPadding()
+    ) {
+        AudiobookProgressHairline(progress = state.chapterProgressFraction)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onExpand() }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(AccentGold)
+                    .clickable { onTogglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    tint = OnAccentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.currentChapter?.title ?: state.title,
+                    color = TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${AudiobookTimeMath.formatTimestamp(state.chapterPositionMs)} / ${AudiobookTimeMath.formatTimestamp(state.chapterDurationMs)} · ${formatSpeedLabel(state.playbackSpeed)}",
+                    color = TextSecondary.copy(alpha = 0.62f),
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = TextPrimary, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onSkipForward, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Forward10, contentDescription = "Forward", tint = TextPrimary, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Expand", tint = TextSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun AudiobookGlobalMiniBar(
+    state: AudiobookPlayerUiState,
+    settings: AudiobookSettings,
+    onTogglePlayPause: () -> Unit,
+    onSkipBack: () -> Unit,
+    onOpenFullPlayer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!state.hasActiveBook) return
+    val surfaceBg = if (settings.useCinematicBackdrop) DarkSurface.copy(alpha = 0.90f) else DarkSurface
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(surfaceBg)
+            .clickable { onOpenFullPlayer() }
+    ) {
+        AudiobookProgressHairline(progress = state.chapterProgressFraction)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 32.dp, height = 44.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(DarkSurfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                val coverFile = state.coverPath?.takeIf { File(it).exists() }
+                if (coverFile != null) {
+                    AsyncImage(
+                        model = File(coverFile),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Headphones,
+                        contentDescription = null,
+                        tint = AccentGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.title,
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val chTitle = state.currentChapter?.title.orEmpty()
+                val rem = AudiobookTimeMath.formatDurationShort(state.speedAdjustedBookRemainingMs)
+                Text(
+                    text = if (chTitle.isNotBlank()) "$chTitle · $rem left" else "$rem left",
+                    color = TextSecondary.copy(alpha = 0.65f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onSkipBack, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Replay10, contentDescription = "Rewind", tint = TextPrimary, modifier = Modifier.size(20.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(AccentGold)
+                    .clickable { onTogglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    tint = OnAccentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudiobookProgressHairline(progress: Float, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(2.dp)
+                .background(AccentGold)
+        )
+    }
+}
+
+internal fun formatSpeedLabel(speed: Float): String {
+    val rounded = (speed * 100f).toInt() / 100f
+    return if (rounded % 1f == 0f) String.format(Locale.US, "%.1fx", rounded)
+    else if ((rounded * 10f) % 1f == 0f) String.format(Locale.US, "%.1fx", rounded)
+    else String.format(Locale.US, "%.2fx", rounded)
+}

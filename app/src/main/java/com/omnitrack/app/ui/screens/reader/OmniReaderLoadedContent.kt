@@ -482,6 +482,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
     var activeNoteAnchorBottomY by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<Float?>(null)
     }
+    var showAudiobookControls by remember { mutableStateOf(false) }
 
     // Readium text-context jump: resolves off-by-one imported chapters (via locateInBlocks +
     // nearby/FTS search + chapter-title match), builds exact locator context, and jumps.
@@ -751,6 +752,10 @@ internal fun BoxScope.OmniReaderLoadedContent(
             val updated = liveReaderSettings.copy(keepScreenAwake = !liveReaderSettings.keepScreenAwake)
             onUpdateLiveSettings(updated)
             scope.launch { prefManager.setReaderThemeSettings(updated) }
+        },
+        onOpenAudiobook = {
+            onShowOverlayChange(false)
+            showAudiobookControls = true
         },
         onOpenReaderSettings = {
             onShowOverlayChange(false)
@@ -1349,5 +1354,18 @@ internal fun BoxScope.OmniReaderLoadedContent(
                 }
             }
         } else null
+    )
+
+    com.omnitrack.app.ui.screens.audiobook.AudiobookInReaderHost(
+        epubUri = epubUri,
+        mediaId = mediaId,
+        currentReaderChapterIndex = currentChapterIndex,
+        totalReaderChapters = activeSession.chapters.size,
+        fallbackCoverModel = activeSession.coverPath?.takeIf { it.isNotBlank() }
+            ?: mediaItem?.customCoverPath?.takeIf { it.isNotBlank() }
+            ?: mediaItem?.coverUrl?.takeIf { it.isNotBlank() },
+        showControls = showAudiobookControls,
+        onShowControlsChange = { showAudiobookControls = it },
+        onReaderNavigateToChapter = { targetCh -> onNavigateToChapter(targetCh, 0, 0, false) }
     )
 }

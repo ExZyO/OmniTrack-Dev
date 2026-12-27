@@ -74,6 +74,7 @@ fun ReaderTopBarOverlay(
     onBack: () -> Unit,
     onOpenBookInfo: () -> Unit,
     onToggleKeepScreenAwake: () -> Unit,
+    onOpenAudiobook: () -> Unit = {},
     onOpenReaderSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -125,6 +126,13 @@ fun ReaderTopBarOverlay(
                         onClick = {
                             onToggleOverflowMenu(false)
                             onToggleKeepScreenAwake()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Audiobook Player", color = Color.White) },
+                        onClick = {
+                            onToggleOverflowMenu(false)
+                            onOpenAudiobook()
                         }
                     )
                     DropdownMenuItem(

@@ -39,6 +39,7 @@ import com.omnitrack.app.data.preferences.PresentationSettings
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PlayArrow
 import com.omnitrack.app.data.launcher.ExternalAppLauncher
 import com.omnitrack.app.data.model.VnSpoilerLevel
@@ -332,18 +333,53 @@ internal fun LazyListScope.detailTopHeaderItem(
             val primaryLocalEpubUri = resolvedLaunch?.primaryLocalEpubUri
             val isBuiltInEpubLaunch = resolvedLaunch?.isBuiltInEpubLaunch == true
             val launchAction = resolvedLaunch?.action
-            if (launchAction != null) {
+            val isBookLikeEntry = item.mediaType == MediaType.BOOK ||
+                item.mediaType == MediaType.NOVEL ||
+                item.mediaType == MediaType.FANFICTION
+            val detailApp = remember(context) { context.applicationContext as com.omnitrack.app.OmniTrackApplication }
+            val linkedAudiobook by remember(item.id, primaryLocalEpubUri) {
+                if (isBookLikeEntry && item.id > 0L) detailApp.repository.observeAudiobookForMedia(item.id)
+                else kotlinx.coroutines.flow.flowOf(null)
+            }.collectAsState(initial = null)
+            val attachAudioFromDetailLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { pickedUri ->
+                if (pickedUri == null) return@rememberLauncherForActivityResult
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        pickedUri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                coroutineScope.launch {
+                    val imported = com.omnitrack.app.data.audiobook.LocalAudiobookScanner.importSingleAudiobookFile(
+                        context = context,
+                        uri = pickedUri,
+                        repository = detailApp.repository,
+                        mediaId = item.id.takeIf { it > 0L },
+                        epubUri = primaryLocalEpubUri
+                    )
+                    if (imported != null) {
+                        detailApp.audiobookController.openAndPlay(imported, autoPlay = true)
+                        detailApp.audiobookController.openGlobalFullPlayer()
+                    } else {
+                        Toast.makeText(context, "Could not open audio file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            if (launchAction != null || linkedAudiobook != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
                         .padding(top = 8.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (launchAction != null) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.White.copy(alpha = 0.08f))
                             .combinedClickable(
@@ -436,6 +472,48 @@ internal fun LazyListScope.detailTopHeaderItem(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+                    }
+                    if (isBookLikeEntry && (linkedAudiobook != null || primaryLocalEpubUri != null)) {
+                        val bookAudio = linkedAudiobook
+                        Row(
+                            modifier = Modifier
+                                .weight(if (launchAction != null) 0.72f else 1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (bookAudio != null) com.omnitrack.app.ui.theme.AccentGold
+                                    else Color.White.copy(alpha = 0.08f)
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (bookAudio != null) {
+                                            detailApp.audiobookController.openAndPlay(bookAudio, autoPlay = true)
+                                            detailApp.audiobookController.openGlobalFullPlayer()
+                                        } else {
+                                            attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
+                                        }
+                                    },
+                                    onLongClick = {
+                                        attachAudioFromDetailLauncher.launch(arrayOf("audio/*", "*/*"))
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Headphones,
+                                contentDescription = null,
+                                tint = if (bookAudio != null) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (bookAudio != null) "Listen" else "Audio",
+                                color = if (bookAudio != null) com.omnitrack.app.ui.theme.OnAccentColor else TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
