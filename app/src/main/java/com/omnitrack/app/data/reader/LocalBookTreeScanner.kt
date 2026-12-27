@@ -243,16 +243,33 @@ object LocalBookTreeScanner {
             // Load restored backup relink manifest so picking a Books folder after restoring an
             // .omnibk backup re-attaches restored entries without duplicates or lost positions.
             val pendingRelinks = PendingEpubRelinkStore.loadEntries(context)
+            val mediaIdsWithExistingEpub = existingEpubsByUri.values.mapNotNullTo(HashSet()) { it.mediaId }
             val relinkByPath = HashMap<String, PendingEpubRelinkEntry>()
             val relinkByFileName = HashMap<String, PendingEpubRelinkEntry>()
             val relinkByStem = HashMap<String, PendingEpubRelinkEntry>()
+            val relinkFileNameCounts = HashMap<String, Int>()
+            val relinkStemCounts = HashMap<String, Int>()
             for (entry in pendingRelinks) {
                 if (existingById[entry.mediaId] == null) continue
                 entry.readablePath?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { relinkByPath.putIfAbsent(it, entry) }
                 val fnLower = entry.fileName.trim().lowercase()
-                if (fnLower.isNotBlank()) relinkByFileName.putIfAbsent(fnLower, entry)
+                if (fnLower.isNotBlank()) {
+                    relinkFileNameCounts[fnLower] = (relinkFileNameCounts[fnLower] ?: 0) + 1
+                    relinkByFileName.putIfAbsent(fnLower, entry)
+                }
                 val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(entry.fileName)
-                if (stem.isNotBlank()) relinkByStem.putIfAbsent(stem, entry)
+                if (stem.isNotBlank()) {
+                    relinkStemCounts[stem] = (relinkStemCounts[stem] ?: 0) + 1
+                    relinkByStem.putIfAbsent(stem, entry)
+                }
+            }
+            val selectedFileNameCounts = HashMap<String, Int>()
+            val selectedStemCounts = HashMap<String, Int>()
+            for (f in selectedFiles) {
+                val fnLower = f.fileName.trim().lowercase()
+                if (fnLower.isNotBlank()) selectedFileNameCounts[fnLower] = (selectedFileNameCounts[fnLower] ?: 0) + 1
+                val stem = ReaderBackupLineParsers.normalizeAlphanumericStem(f.fileName)
+                if (stem.isNotBlank()) selectedStemCounts[stem] = (selectedStemCounts[stem] ?: 0) + 1
             }
             val claimedRelinkMediaIds = HashSet<Long>()
             val claimedRelinkFileNamesLower = HashSet<String>()
@@ -261,8 +278,12 @@ object LocalBookTreeScanner {
                 val pathKey = file.relativePath.trim().lowercase()
                 val fnKey = file.fileName.trim().lowercase()
                 val stemKey = ReaderBackupLineParsers.normalizeAlphanumericStem(file.fileName)
-                val hit = relinkByPath[pathKey] ?: relinkByFileName[fnKey] ?: relinkByStem[stemKey]
-                return hit?.takeIf { it.mediaId !in claimedRelinkMediaIds }
+                val hit = relinkByPath[pathKey]
+                    ?: relinkByFileName[fnKey]?.takeIf { relinkFileNameCounts[fnKey] == 1 && selectedFileNameCounts[fnKey] == 1 }
+                    ?: relinkByStem[stemKey]?.takeIf { relinkStemCounts[stemKey] == 1 && selectedStemCounts[stemKey] == 1 }
+                return hit?.takeIf {
+                    it.mediaId !in claimedRelinkMediaIds && it.mediaId !in mediaIdsWithExistingEpub
+                }
             }
             fun applyRelinkToEntity(entity: LocalEpubFileEntity, relink: PendingEpubRelinkEntry?): LocalEpubFileEntity {
                 if (relink == null) return entity

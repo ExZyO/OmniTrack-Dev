@@ -625,8 +625,7 @@ internal class OmniReaderReadiumState(
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
                 }
                 null -> {
-                    onRecordHistory()
-                    controller.goHref(href)
+                    AppLogger.d("ReaderLink", "Readium link '$href' from ch=$chapterIndex -> unresolved target (staying put)")
                 }
             }
         }
@@ -1203,6 +1202,27 @@ internal fun toggleNativeBookmarkAtCurrentPosition(
     }
 }
 
+/**
+ * Pure JVM-safe anchor lookup mirroring TOC anchor parity: exact -> percent-decoded -> lowercase ->
+ * case-insensitive match. Returns null when the fragment does not exist in [anchorToBlockIndex].
+ */
+internal fun resolveAnchorBlockIndex(
+    anchorToBlockIndex: Map<String, Int>,
+    rawAnchor: String
+): Int? {
+    if (rawAnchor.isBlank() || anchorToBlockIndex.isEmpty()) return null
+    anchorToBlockIndex[rawAnchor]?.let { return it }
+    val decoded = com.omnitrack.app.data.reader.EpubHrefResolver.decodePercentPath(rawAnchor)
+    anchorToBlockIndex[decoded]?.let { return it }
+    val lowerRaw = rawAnchor.lowercase(Locale.ROOT)
+    anchorToBlockIndex[lowerRaw]?.let { return it }
+    val lowerDecoded = decoded.lowercase(Locale.ROOT)
+    anchorToBlockIndex[lowerDecoded]?.let { return it }
+    return anchorToBlockIndex.entries.firstOrNull { (k, _) ->
+        k.equals(rawAnchor, ignoreCase = true) || k.equals(decoded, ignoreCase = true)
+    }?.value
+}
+
 internal fun handleNativeLinkClick(
     context: Context,
     scope: CoroutineScope,
@@ -1218,27 +1238,53 @@ internal fun handleNativeLinkClick(
     val s = session ?: return
     scope.launch {
         when (val target = s.resolveHrefToTarget(currentChapterIndex, rawHref)) {
-            is EpubLinkTarget.Footnote -> onShowFootnotePopup(
-                FootnotePopupState(
-                    label = label.ifBlank { target.id },
-                    bodyText = target.text,
-                    anchorOffset = anchorOffset,
-                    targetChapterIndex = target.targetChapterIndex,
-                    targetAnchorId = target.targetAnchorId
+            is EpubLinkTarget.Footnote -> {
+                AppLogger.d(
+                    "ReaderLink",
+                    "Link '$rawHref' from ch=$currentChapterIndex -> footnote id='${target.id}' targetCh=${target.targetChapterIndex} anchor='${target.targetAnchorId}'"
                 )
-            )
+                onShowFootnotePopup(
+                    FootnotePopupState(
+                        label = label.ifBlank { target.id },
+                        bodyText = target.text,
+                        anchorOffset = anchorOffset,
+                        targetChapterIndex = target.targetChapterIndex,
+                        targetAnchorId = target.targetAnchorId
+                    )
+                )
+            }
             is EpubLinkTarget.InternalChapter -> {
-                onRecordHistory()
                 val destCh = withContext(Dispatchers.IO) { s.loadChapter(target.chapterIndex) }
-                val destBlock = target.anchorId?.let {
-                    destCh.anchorToBlockIndex[it] ?: destCh.anchorToBlockIndex[Uri.decode(it)]
-                } ?: 0
+                val rawAnchor = target.anchorId
+                val destBlock = if (rawAnchor != null) {
+                    val found = resolveAnchorBlockIndex(destCh.anchorToBlockIndex, rawAnchor)
+                    if (found == null) {
+                        AppLogger.d(
+                            "ReaderLink",
+                            "Link '$rawHref' from ch=$currentChapterIndex -> unresolved anchor='$rawAnchor' in ch=${target.chapterIndex} (staying put)"
+                        )
+                        return@launch
+                    }
+                    found
+                } else {
+                    0
+                }
+                AppLogger.d(
+                    "ReaderLink",
+                    "Link '$rawHref' from ch=$currentChapterIndex -> ch=${target.chapterIndex} blk=$destBlock anchor='$rawAnchor'"
+                )
+                onRecordHistory()
                 onNavigateToChapter(target.chapterIndex, destBlock)
             }
-            is EpubLinkTarget.ExternalUrl -> runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+            is EpubLinkTarget.ExternalUrl -> {
+                AppLogger.d("ReaderLink", "Link '$rawHref' from ch=$currentChapterIndex -> external url='${target.url}'")
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target.url)))
+                }
             }
-            null -> Unit
+            null -> {
+                AppLogger.d("ReaderLink", "Link '$rawHref' from ch=$currentChapterIndex -> unresolved target (staying put)")
+            }
         }
     }
 }
@@ -1402,4 +1448,3 @@ internal fun performNativeAnnotationJumpAndRepair(
         onFallbackNavigate(base, blockIdx, if (blockIdx == 0 && scrollOffsetPx > 120) 0 else scrollOffsetPx)
     }
 }
-

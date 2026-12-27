@@ -31,6 +31,94 @@ import org.jsoup.parser.Parser
  * embedded fonts, and cover art (< 150ms). Chapters are parsed on demand with a 12-chapter
  * LRU cache, while full-book search/word/illustration indexing runs asynchronously in the background.
  */
+/**
+ * Pure, Android-free EPUB spine href resolver shared by TOC jumps and in-book hyperlink resolution.
+ *
+ * Percent-decodes both spine hrefs and link paths symmetrically (handling mixed literal-space and
+ * percent-encoded OPF/nav folders), resolves relative `..` / `.` segments, and NEVER falls back
+ * unconditionally to basename-first-match when an explicit folder path does not exist (preventing
+ * broken Calibre-merged front-matter links from teleporting to Volume 1 / page 1).
+ */
+object EpubHrefResolver {
+
+    private val PERCENT_HEX_SEQ = Regex("""(?:%[0-9A-Fa-f]{2})+""")
+
+    fun decodePercentPath(raw: String): String {
+        if ('%' !in raw) return raw
+        return PERCENT_HEX_SEQ.replace(raw) { m ->
+            runCatching {
+                java.net.URLDecoder.decode(m.value, "UTF-8")
+            }.getOrDefault(m.value)
+        }
+    }
+
+    fun normalizePath(raw: String): String {
+        val stripped = raw.substringBefore('#').substringBefore('?')
+        val decoded = decodePercentPath(stripped).replace('\\', '/').trim()
+        if (decoded.isBlank()) return ""
+        val stack = ArrayDeque<String>()
+        for (seg in decoded.split('/')) {
+            when (seg) {
+                "", "." -> continue
+                ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                else -> stack.addLast(seg)
+            }
+        }
+        return stack.joinToString("/").lowercase(java.util.Locale.ROOT)
+    }
+
+    fun resolveRelativePath(baseChapterHref: String, rawFilePart: String): String {
+        val cleanRel = decodePercentPath(
+            rawFilePart.substringBefore('#').substringBefore('?')
+        ).replace('\\', '/').trim()
+        if (cleanRel.isBlank()) return ""
+        if (cleanRel.startsWith("/")) return normalizePath(cleanRel)
+        val normBase = normalizePath(baseChapterHref)
+        val baseDir = if ('/' in normBase) normBase.substringBeforeLast('/') else ""
+        val combined = if (baseDir.isBlank()) cleanRel else "$baseDir/$cleanRel"
+        return normalizePath(combined)
+    }
+
+    /**
+     * Resolves [resolvedOrRawPath] against [spineHrefs] (0-based indices):
+     * 1. Exact normalized match (after symmetric percent-decoding + slash/dot collapse).
+     * 2. `oebps/` prefix toggle exact match.
+     * 3. Unique path-segment suffix match (`sp.endsWith("/$target")` or `target.endsWith("/$sp")`),
+     *    which handles both container root prefixes (e.g. `OPS/Text/ch1.html` vs `Text/ch1.html`)
+     *    and bare-filename links (`ch1.html`) ONLY when unambiguous in the spine.
+     *
+     * Explicit nonexistent folder paths (e.g. `1/2/index_split_001.html` when only
+     * `1/1/index_split_001.html` exists) and ambiguous duplicate basenames return `null`.
+     */
+    fun resolveSpineChapterIndex(spineHrefs: List<String>, resolvedOrRawPath: String): Int? {
+        val target = normalizePath(resolvedOrRawPath)
+        if (target.isBlank() || spineHrefs.isEmpty()) return null
+        val normSpine = spineHrefs.map { normalizePath(it) }
+
+        // 1. Exact match
+        normSpine.indexOfFirst { it == target }.takeIf { it >= 0 }?.let { return it }
+
+        // 2. oebps/ prefix toggle exact match
+        val noOebps = target.removePrefix("oebps/")
+        if (noOebps != target) {
+            normSpine.indexOfFirst { it == noOebps }.takeIf { it >= 0 }?.let { return it }
+        } else {
+            val withOebps = "oebps/$target"
+            normSpine.indexOfFirst { it == withOebps }.takeIf { it >= 0 }?.let { return it }
+        }
+
+        // 3. Unique path-segment suffix match
+        val suffixHits = normSpine.indices.filter { idx ->
+            val sp = normSpine[idx]
+            sp.isNotBlank() && (sp.endsWith("/$target") || target.endsWith("/$sp"))
+        }
+        if (suffixHits.size == 1) return suffixHits.first()
+
+        // Ambiguous or nonexistent-folder target: stay put (never fall back to basename-first-match).
+        return null
+    }
+}
+
 class EpubBookSession internal constructor(
     val uri: String,
     val displayFileName: String,
@@ -97,14 +185,12 @@ class EpubBookSession internal constructor(
     @Volatile
     private var cachedIndex: EpubBookIndex? = null
 
-    private val chapterIndexByHref: Map<String, Int> = HashMap<String, Int>(chapters.size * 2).apply {
+    private val spineHrefs: List<String> = chapters.map { it.href }
+
+    private val chapterIndexByExactHref: Map<String, Int> = HashMap<String, Int>(chapters.size * 2).apply {
         chapters.forEach { ch ->
-            val norm = ch.href.trimStart('/').lowercase()
-            putIfAbsent(norm, ch.index)
-            val decoded = runCatching { Uri.decode(norm) }.getOrDefault(norm)
-            putIfAbsent(decoded, ch.index)
-            val tail = decoded.substringAfterLast('/')
-            if (tail.isNotBlank()) putIfAbsent(tail, ch.index)
+            val norm = EpubHrefResolver.normalizePath(ch.href)
+            if (norm.isNotBlank()) putIfAbsent(norm, ch.index)
         }
     }
 
@@ -240,22 +326,10 @@ class EpubBookSession internal constructor(
     }
 
     fun resolveChapterIndexByHref(rawHref: String): Int? {
-        val clean = rawHref.substringBefore('#').substringBefore('?').replace('\\', '/').trimStart('/')
-        if (clean.isBlank()) return null
-        val lower = clean.lowercase()
-        val decoded = runCatching { Uri.decode(lower) }.getOrDefault(lower)
-        chapterIndexByHref[lower]?.let { return it }
-        chapterIndexByHref[decoded]?.let { return it }
-        val noPrefix = decoded.removePrefix("oebps/")
-        chapterIndexByHref[noPrefix]?.let { return it }
-        chapterIndexByHref["oebps/$noPrefix"]?.let { return it }
-        val suffixMatches = chapters.filter { ch ->
-            val sp = ch.href.replace('\\', '/').trimStart('/').lowercase()
-            sp == decoded || sp.endsWith("/$decoded") || decoded.endsWith("/$sp")
-        }
-        if (suffixMatches.size == 1) return suffixMatches.first().index
-        val tail = decoded.substringAfterLast('/')
-        return if (tail.isNotBlank()) chapterIndexByHref[tail] else null
+        val norm = EpubHrefResolver.normalizePath(rawHref)
+        if (norm.isBlank()) return null
+        chapterIndexByExactHref[norm]?.let { return it }
+        return EpubHrefResolver.resolveSpineChapterIndex(spineHrefs, norm)
     }
 
     fun getCurrentIllustrationsSnapshot(): List<EpubIllustration> {
@@ -606,20 +680,20 @@ class EpubBookSession internal constructor(
             return EpubLinkTarget.ExternalUrl(trimmed)
         }
         val currentMeta = chapters.getOrNull(fromChapterIndex) ?: return null
-        val chapterDir = NativeEpubParser.parentDir(currentMeta.href)
 
-        val filePart = trimmed.substringBefore('#').substringBefore('?')
-        val fragment = trimmed.substringAfter('#', "").takeIf { it.isNotBlank() }
+        val filePart = trimmed.substringBefore('#').substringBefore('?').trim()
+        val fragment = trimmed.substringAfter('#', "").substringBefore('?').takeIf { it.isNotBlank() }
+        if (filePart.isBlank() && fragment == null) return null
 
         val resolvedFile = if (filePart.isNotBlank()) {
-            NativeEpubParser.resolveZipPath(chapterDir, Uri.decode(filePart))
+            EpubHrefResolver.resolveRelativePath(currentMeta.href, filePart)
         } else null
 
         val lookedUpChapterIdx: Int? = if (resolvedFile == null) {
             fromChapterIndex
         } else {
-            val lower = resolvedFile.trimStart('/').lowercase()
-            chapterIndexByHref[lower] ?: chapterIndexByHref[lower.substringAfterLast('/')]
+            chapterIndexByExactHref[resolvedFile]
+                ?: EpubHrefResolver.resolveSpineChapterIndex(spineHrefs, resolvedFile)
         }
 
         val fileLower = resolvedFile?.lowercase().orEmpty()
@@ -629,12 +703,24 @@ class EpubBookSession internal constructor(
                 it.startsWith("foot") || it.contains("note") || it.contains("ref") || it.contains("fn")
         } == true
 
-        // Handle non-spine footnote XHTML files directly from the EPUB archive
+        // Handle non-spine footnote XHTML files directly from the EPUB archive (only when the link
+        // actually looks like a footnote or carries a fragment; broken nonexistent front-matter links stay put).
         if (lookedUpChapterIdx == null && resolvedFile != null) {
-            val rawHtml = readEntryText(resolvedFile)
-            val extracted = rawHtml?.let { EpubHtmlBlockParser.extractFootnoteFromHtml(it, fragment) }
-            if (!extracted.isNullOrBlank()) {
-                return EpubLinkTarget.Footnote(fragment ?: "NOTE", extracted)
+            if (fileLooksLikeFootnote || fragLooksLikeFootnote || fragment != null) {
+                val rawHtml = readEntryText(resolvedFile)
+                val extracted = rawHtml?.let { html ->
+                    if (fragment != null && !fileLooksLikeFootnote) {
+                        val doc = Jsoup.parse(html)
+                        val byId = doc.body()?.getElementById(fragment)
+                        byId?.let { EpubHtmlBlockParser.extractFootnoteTextForElement(it) }
+                            ?.takeIf { it.isNotBlank() && it.length <= 6000 }
+                    } else {
+                        EpubHtmlBlockParser.extractFootnoteFromHtml(html, fragment)
+                    }
+                }
+                if (!extracted.isNullOrBlank()) {
+                    return EpubLinkTarget.Footnote(fragment ?: "NOTE", extracted)
+                }
             }
             return null
         }
@@ -652,7 +738,12 @@ class EpubBookSession internal constructor(
                 fragLower.startsWith("heading") ||
                 fragLower.startsWith("h_") ||
                 fragLower.startsWith("sigil_toc")
+            val decodedFrag = EpubHrefResolver.decodePercentPath(fragment)
             val footnoteText = targetChapter.footnotesById[fragment]
+                ?: targetChapter.footnotesById[decodedFrag]
+                ?: targetChapter.footnotesById.entries.firstOrNull { (k, _) ->
+                    k.equals(fragment, ignoreCase = true) || k.equals(decodedFrag, ignoreCase = true)
+                }?.value
             if (!footnoteText.isNullOrBlank() && !fragLooksLikeTocOrChapter && (fragLooksLikeFootnote || fileLooksLikeFootnote)) {
                 return EpubLinkTarget.Footnote(
                     id = fragment,

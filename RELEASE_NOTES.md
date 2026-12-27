@@ -4,6 +4,9 @@
 
 ## What's New in OmniTrack+ Dev (User-Friendly)
 
+- **Fixed Unrelated EPUBs Attaching as Local Volumes After Backup Import + In-Book Links Teleporting to Page 1:**
+  - **One EPUB Per Entry, Unless You Linked It Yourself:** Folder scans and backup restores no longer attach side stories, other editions, or same-title EPUBs as volumes of one book. Pending backup relinks now match by exact path or unique filename only (never by shared series title), title matching only fills entries that have no EPUB yet, MERGE restore matching is strictly one-to-one, and stale wrong volumes from before a backup stop unioning back in on MERGE (pinned/manually ordered volumes are always kept).
+  - **Broken In-Book Links Stay Put:** Tapping a contents-page entry whose target file does not exist in that volume (common in Calibre-merged omnibuses, e.g. FULL COVER / VOLUME / COPYRIGHT on later volumes) no longer teleports you to page 1 — it stays where you are and logs to ReaderLink. Valid chapter links, container/empty anchors, and percent-encoded paths resolve exactly, including with continuous chapter scroll.
 - **Cleaner External Apps & Performance Settings + True OLED Black API & Tracker Pages + Instant Cover Auto-Heal on Retry Failed:**
   - **Less Clutter Across External Apps, Reader, Audiobook & Performance Settings:** Removed obvious, repetitive descriptions under buttons and switches across **External Apps**, **Local Books & Reader**, **Built-in Reader**, **Audiobook Player**, **Chimanew Live Bridge**, and **Performance & Smoothness** — keeping short explanations only for non-obvious or advanced options and live status lines.
   - **True OLED / Theme-Matched API Keys, Tracker Accounts & Backup Sheets:** Switched the **AI & Artwork Boosters (API Keys)**, **Tracker Accounts**, **Backup & Restore**, and Tracker dialog sheets from gray to OmniTrack's active theme background (pure OLED black in OLED mode) with deeper matching cards.

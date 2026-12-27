@@ -528,6 +528,7 @@ object EpubHtmlBlockParser {
         val blocks = ArrayList<EpubBlock>(128)
         val footnotesById = HashMap<String, String>()
         val anchorToBlock = HashMap<String, Int>()
+        val pendingAnchorIds = ArrayList<String>()
         var totalWords = 0
         var totalChars = 0
 
@@ -542,12 +543,51 @@ object EpubHtmlBlockParser {
             }
         }
 
+        fun queueElementAnchorIds(el: Element, includeDescendants: Boolean = false) {
+            val ownId = el.id().trim()
+            if (ownId.isNotBlank() && ownId !in anchorToBlock) pendingAnchorIds.add(ownId)
+            val ownName = el.attr("name").trim()
+            if (ownName.isNotBlank() && ownName != ownId && ownName !in anchorToBlock) {
+                pendingAnchorIds.add(ownName)
+            }
+            if (includeDescendants) {
+                el.select("[id], a[name]").forEach { desc ->
+                    val did = desc.id().trim()
+                    if (did.isNotBlank() && did !in anchorToBlock) pendingAnchorIds.add(did)
+                    val dname = desc.attr("name").trim()
+                    if (dname.isNotBlank() && dname != did && dname !in anchorToBlock) {
+                        pendingAnchorIds.add(dname)
+                    }
+                }
+            }
+        }
+
+        fun flushPendingAnchors(blockIdx: Int) {
+            if (pendingAnchorIds.isEmpty()) return
+            for (pid in pendingAnchorIds) {
+                anchorToBlock.putIfAbsent(pid, blockIdx)
+            }
+            pendingAnchorIds.clear()
+        }
+
+        fun emitBlock(block: EpubBlock): Int {
+            val idx = blocks.size
+            flushPendingAnchors(idx)
+            blocks.add(block)
+            return idx
+        }
+
         fun recordAnchors(el: Element, blockIdx: Int) {
+            flushPendingAnchors(blockIdx)
             val ownId = el.id().trim()
             if (ownId.isNotBlank()) anchorToBlock.putIfAbsent(ownId, blockIdx)
-            el.select("[id]").forEach { child ->
+            val ownName = el.attr("name").trim()
+            if (ownName.isNotBlank()) anchorToBlock.putIfAbsent(ownName, blockIdx)
+            el.select("[id], a[name]").forEach { child ->
                 val cid = child.id().trim()
                 if (cid.isNotBlank()) anchorToBlock.putIfAbsent(cid, blockIdx)
+                val cname = child.attr("name").trim()
+                if (cname.isNotBlank()) anchorToBlock.putIfAbsent(cname, blockIdx)
             }
         }
 
@@ -571,7 +611,7 @@ object EpubHtmlBlockParser {
             val isSmallBitmap = (pxW in 1..140 && pxH in 1..140)
             val isIcon = lowerAlt in setOf("icon", "divider", "ornament", "spacer", "separator") ||
                 isExplicitSmallCss || isExplicitSmallAttr || isSmallBitmap
-            blocks.add(
+            emitBlock(
                 EpubBlock.Illustration(
                     chapterIndex = chapterIndex,
                     illustrationIndex = resolved.first,
@@ -984,6 +1024,8 @@ object EpubHtmlBlockParser {
                 if (child.hasAttr("hidden") || child.hasClass("hidden-tag")) continue
                 val childStyle = EpubCssCascadeEngine.resolveElementStyle(child, effectiveSheet, parentStyle)
                 if (childStyle.isHidden) continue
+                queueElementAnchorIds(child)
+                val blocksBefore = blocks.size
                 when (tag) {
                     "h1", "h2", "h3", "h4", "h5", "h6" -> {
                         val (rawTxt, rawSpans) = extractFormattedText(
@@ -1010,7 +1052,7 @@ object EpubHtmlBlockParser {
                             } else {
                                 resolveTextAlign(child)
                             }
-                            blocks.add(
+                            emitBlock(
                                 EpubBlock.Heading(
                                     chapterIndex = chapterIndex,
                                     level = level,
@@ -1037,7 +1079,7 @@ object EpubHtmlBlockParser {
                         }
                         child.select("img").forEach { img -> registerImage(img.attr("src"), img.attr("alt"), img.attr("style"), img.attr("width"), img.attr("height")) }
                     }
-                    "hr" -> blocks.add(
+                    "hr" -> emitBlock(
                         EpubBlock.Divider(
                             chapterIndex = chapterIndex,
                             widthFraction = childStyle.widthFraction ?: 0.65f,
@@ -1145,7 +1187,7 @@ object EpubHtmlBlockParser {
                                         defaultTextColorArgb = cell.textColorArgb
                                     )
                                 }
-                                blocks.add(
+                                emitBlock(
                                     EpubBlock.StyledBox(
                                         chapterIndex = chapterIndex,
                                         title = tableCaption,
@@ -1161,7 +1203,7 @@ object EpubHtmlBlockParser {
                                     )
                                 )
                             } else {
-                                blocks.add(
+                                emitBlock(
                                     EpubBlock.Table(
                                         chapterIndex = chapterIndex,
                                         rows = parsedPlainRows,
@@ -1192,7 +1234,7 @@ object EpubHtmlBlockParser {
                             if (para != null) {
                                 val idx = blocks.size
                                 recordAnchors(liHead, idx)
-                                blocks.add(para)
+                                emitBlock(para)
                                 totalWords += countWords(para.text)
                                 totalChars += para.text.length
                             }
@@ -1209,7 +1251,7 @@ object EpubHtmlBlockParser {
                             if (para != null) {
                                 val idx = blocks.size
                                 recordAnchors(child, idx)
-                                blocks.add(para)
+                                emitBlock(para)
                                 totalWords += countWords(para.text)
                                 totalChars += para.text.length
                             }
@@ -1227,7 +1269,7 @@ object EpubHtmlBlockParser {
                             if (para != null) {
                                 val idx = blocks.size
                                 recordAnchors(child, idx)
-                                blocks.add(para)
+                                emitBlock(para)
                                 totalWords += countWords(para.text)
                                 totalChars += para.text.length
                             }
@@ -1248,7 +1290,7 @@ object EpubHtmlBlockParser {
                             fnParas.forEach { fp ->
                                 val idx = blocks.size
                                 recordAnchors(child, idx)
-                                blocks.add(fp)
+                                emitBlock(fp)
                                 totalWords += countWords(fp.text)
                                 totalChars += fp.text.length
                             }
@@ -1269,7 +1311,7 @@ object EpubHtmlBlockParser {
                                 bqParas.forEach { bp ->
                                     val idx = blocks.size
                                     recordAnchors(child, idx)
-                                    blocks.add(bp)
+                                    emitBlock(bp)
                                     totalWords += countWords(bp.text)
                                     totalChars += bp.text.length
                                 }
@@ -1289,7 +1331,7 @@ object EpubHtmlBlockParser {
                                     childStyle.borderBottom.style,
                                     childStyle.borderRight.style
                                 ).firstOrNull { it != "none" && it != "hidden" } ?: "solid"
-                                blocks.add(
+                                emitBlock(
                                     EpubBlock.StyledBox(
                                         chapterIndex = chapterIndex,
                                         title = boxTitle,
@@ -1345,7 +1387,7 @@ object EpubHtmlBlockParser {
                             if (para != null) {
                                 val idx = blocks.size
                                 recordAnchors(child, idx)
-                                blocks.add(para)
+                                emitBlock(para)
                                 totalWords += countWords(para.text)
                                 totalChars += para.text.length
                             }
@@ -1355,18 +1397,27 @@ object EpubHtmlBlockParser {
                         if (child.children().isNotEmpty()) walk(child, childStyle)
                     }
                 }
+                // Empty containers / <p><a id="..."/></p> that emitted no block still preserve
+                // descendant anchor IDs so they bind to the very next emitted block.
+                if (blocks.size == blocksBefore) {
+                    queueElementAnchorIds(child, includeDescendants = true)
+                }
             }
         }
 
+        queueElementAnchorIds(body)
         walk(body, bodyStyle)
 
         if (blocks.isEmpty()) {
             val rawText = body.text().trim()
             if (rawText.isNotBlank()) {
-                blocks.add(EpubBlock.Paragraph(chapterIndex, rawText))
+                emitBlock(EpubBlock.Paragraph(chapterIndex, rawText))
                 totalWords += countWords(rawText)
                 totalChars += rawText.length
             }
+        }
+        if (pendingAnchorIds.isNotEmpty() && blocks.isNotEmpty()) {
+            flushPendingAnchors(blocks.lastIndex)
         }
 
         return ParsedChapterContent(

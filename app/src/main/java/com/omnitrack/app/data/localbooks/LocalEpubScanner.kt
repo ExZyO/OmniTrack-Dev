@@ -52,6 +52,205 @@ data class LocalEpubScanState(
     val activeFolderId: String? = null
 )
 
+/**
+ * Pure, Android-free matching planner for [LocalEpubScanner.scanFolder].
+ *
+ * Enforces strict 1-EPUB-per-entry attachment unless an EPUB was already manually linked
+ * (`isPinned || manualSortOrder != null`):
+ * 1. Already-linked rows keep their `mediaId` first (blocking any unlinked file from stealing it).
+ * 2. Pending backup relinks match by exact path, unique exact filename, or unique normalized stem
+ *    (unique on BOTH pending and scanned sides; title-only relink matching is dropped so series
+ *    editions/side-stories with the same metadata title never collide). A relink's `mediaId` is
+ *    checked against `claimedMediaIds`, `claimedRelinkMediaIds`, and `mediaIdsWithAnyEpub` BEFORE use.
+ * 3. Title/stem matching against existing Library entries may ONLY attach to an entry that has no
+ *    EPUB yet AND has not been claimed during this pass; otherwise `matchedMediaId` is `null` and
+ *    the caller creates a separate entry.
+ */
+internal object LocalEpubAttachPlanner {
+
+    data class ScanFileCandidate(
+        val uri: String,
+        val fileName: String,
+        val displayTitle: String,
+        val readablePath: String? = null,
+        val prevMediaId: Long? = null,
+        val isManuallyLinked: Boolean = false
+    )
+
+    data class PendingRelinkCandidate(
+        val mediaId: Long,
+        val fileName: String,
+        val displayTitle: String,
+        val readablePath: String? = null
+    )
+
+    data class LibraryEntryCandidate(
+        val id: Long,
+        val isBookLike: Boolean,
+        val matchKeys: Set<String>,
+        val hasExistingEpub: Boolean
+    )
+
+    data class MatchDecision(
+        val uri: String,
+        val matchedMediaId: Long?,
+        val matchedRelink: PendingRelinkCandidate? = null
+    )
+
+    private fun normPath(raw: String?): String =
+        raw?.replace('\\', '/')?.trim()?.trimStart('/')?.lowercase().orEmpty()
+
+    private fun normFileName(raw: String): String =
+        raw.substringAfterLast('/').trim().lowercase()
+
+    private fun normStem(fileName: String): String =
+        LocalEpubScanner.normalizeMatchKey(fileName.substringAfterLast('/').substringBeforeLast('.'))
+
+    fun planFolderMatches(
+        files: List<ScanFileCandidate>,
+        pendingRelinks: List<PendingRelinkCandidate>,
+        libraryEntries: List<LibraryEntryCandidate>,
+        mediaIdsWithOtherEpubs: Set<Long> = emptySet()
+    ): List<MatchDecision> {
+        if (files.isEmpty()) return emptyList()
+
+        val mediaById = libraryEntries.associateBy { it.id }
+        val claimedMediaIds = HashSet<Long>()
+        val claimedRelinkMediaIds = HashSet<Long>()
+        val mediaIdsWithAnyEpub = HashSet<Long>(mediaIdsWithOtherEpubs)
+        libraryEntries.forEach { if (it.hasExistingEpub) mediaIdsWithAnyEpub.add(it.id) }
+
+        val validRelinks = pendingRelinks.filter { it.mediaId in mediaById }
+
+        val relinkPathCounts = HashMap<String, Int>()
+        val relinkExactFileCounts = HashMap<String, Int>()
+        val relinkNormStemCounts = HashMap<String, Int>()
+        val relinkByPath = HashMap<String, PendingRelinkCandidate>()
+        val relinkByExactFile = HashMap<String, PendingRelinkCandidate>()
+        val relinkByNormStem = HashMap<String, PendingRelinkCandidate>()
+        for (r in validRelinks) {
+            val p = normPath(r.readablePath)
+            if (p.isNotBlank()) {
+                relinkPathCounts[p] = (relinkPathCounts[p] ?: 0) + 1
+                relinkByPath.putIfAbsent(p, r)
+            }
+            val fn = normFileName(r.fileName)
+            if (fn.isNotBlank()) {
+                relinkExactFileCounts[fn] = (relinkExactFileCounts[fn] ?: 0) + 1
+                relinkByExactFile.putIfAbsent(fn, r)
+            }
+            val stem = normStem(r.fileName)
+            if (stem.isNotBlank()) {
+                relinkNormStemCounts[stem] = (relinkNormStemCounts[stem] ?: 0) + 1
+                relinkByNormStem.putIfAbsent(stem, r)
+            }
+        }
+
+        val scannedPathCounts = HashMap<String, Int>()
+        val scannedExactFileCounts = HashMap<String, Int>()
+        val scannedNormStemCounts = HashMap<String, Int>()
+        for (f in files) {
+            val p = normPath(f.readablePath)
+            if (p.isNotBlank()) scannedPathCounts[p] = (scannedPathCounts[p] ?: 0) + 1
+            val fn = normFileName(f.fileName)
+            if (fn.isNotBlank()) scannedExactFileCounts[fn] = (scannedExactFileCounts[fn] ?: 0) + 1
+            val stem = normStem(f.fileName)
+            if (stem.isNotBlank()) scannedNormStemCounts[stem] = (scannedNormStemCounts[stem] ?: 0) + 1
+        }
+
+        val novelBookByNormKey = HashMap<String, MutableList<LibraryEntryCandidate>>()
+        val anyMediaByNormKey = HashMap<String, MutableList<LibraryEntryCandidate>>()
+        for (lib in libraryEntries) {
+            val targetMap = if (lib.isBookLike) novelBookByNormKey else anyMediaByNormKey
+            for (k in lib.matchKeys) {
+                if (k.isNotBlank()) targetMap.getOrPut(k) { mutableListOf() }.add(lib)
+            }
+        }
+
+        val decisions = arrayOfNulls<MatchDecision>(files.size)
+
+        // Phase 1: Preserve valid existing mediaId assignments (manual omnibus links may share a mediaId).
+        files.forEachIndexed { idx, file ->
+            val prevId = file.prevMediaId ?: return@forEachIndexed
+            if (prevId in mediaById && (file.isManuallyLinked || prevId !in claimedMediaIds)) {
+                claimedMediaIds.add(prevId)
+                mediaIdsWithAnyEpub.add(prevId)
+                decisions[idx] = MatchDecision(uri = file.uri, matchedMediaId = prevId)
+            }
+        }
+
+        // Phase 2: Match pending backup relinks strictly (path -> unique filename -> unique stem; NO title-only relink).
+        // Check claim & existing-EPUB status BEFORE accepting a relink so one entry can never be claimed twice.
+        files.forEachIndexed { idx, file ->
+            if (decisions[idx] != null) return@forEachIndexed
+            val p = normPath(file.readablePath)
+            val fn = normFileName(file.fileName)
+            val stem = normStem(file.fileName)
+
+            val candidate = when {
+                p.isNotBlank() && relinkPathCounts[p] == 1 && scannedPathCounts[p] == 1 -> relinkByPath[p]
+                fn.isNotBlank() && relinkExactFileCounts[fn] == 1 && scannedExactFileCounts[fn] == 1 -> relinkByExactFile[fn]
+                stem.isNotBlank() && relinkNormStemCounts[stem] == 1 && scannedNormStemCounts[stem] == 1 -> relinkByNormStem[stem]
+                else -> null
+            }
+            if (candidate != null &&
+                candidate.mediaId in mediaById &&
+                candidate.mediaId !in claimedMediaIds &&
+                candidate.mediaId !in claimedRelinkMediaIds &&
+                candidate.mediaId !in mediaIdsWithAnyEpub
+            ) {
+                claimedMediaIds.add(candidate.mediaId)
+                claimedRelinkMediaIds.add(candidate.mediaId)
+                mediaIdsWithAnyEpub.add(candidate.mediaId)
+                decisions[idx] = MatchDecision(
+                    uri = file.uri,
+                    matchedMediaId = candidate.mediaId,
+                    matchedRelink = candidate
+                )
+            }
+        }
+
+        fun findEligibleLibraryEntry(normKey: String): LibraryEntryCandidate? {
+            if (normKey.isBlank()) return null
+            val bookHit = novelBookByNormKey[normKey]?.firstOrNull {
+                it.id !in claimedMediaIds && it.id !in mediaIdsWithAnyEpub
+            }
+            if (bookHit != null) return bookHit
+            return anyMediaByNormKey[normKey]?.firstOrNull {
+                it.id !in claimedMediaIds && it.id !in mediaIdsWithAnyEpub
+            }
+        }
+
+        // Phase 3a: Normalized filename stem match against unlinked, unclaimed library entries.
+        files.forEachIndexed { idx, file ->
+            if (decisions[idx] != null) return@forEachIndexed
+            val stem = normStem(file.fileName)
+            val hit = findEligibleLibraryEntry(stem)
+            if (hit != null) {
+                claimedMediaIds.add(hit.id)
+                mediaIdsWithAnyEpub.add(hit.id)
+                decisions[idx] = MatchDecision(uri = file.uri, matchedMediaId = hit.id)
+            }
+        }
+
+        // Phase 3b: Normalized display title match against unlinked, unclaimed library entries.
+        files.forEachIndexed { idx, file ->
+            if (decisions[idx] != null) return@forEachIndexed
+            val titleKey = LocalEpubScanner.normalizeMatchKey(file.displayTitle)
+            val hit = findEligibleLibraryEntry(titleKey)
+            if (hit != null) {
+                claimedMediaIds.add(hit.id)
+                mediaIdsWithAnyEpub.add(hit.id)
+                decisions[idx] = MatchDecision(uri = file.uri, matchedMediaId = hit.id)
+            }
+        }
+
+        return files.mapIndexed { idx, file ->
+            decisions[idx] ?: MatchDecision(uri = file.uri, matchedMediaId = null)
+        }
+    }
+}
+
 object LocalEpubScanner {
 
     private const val STREAM_FALLBACK_MAX_BYTES = 64L * 1024L * 1024L
@@ -477,48 +676,83 @@ object LocalEpubScanner {
 
         onProgress("Organizing ${groups.size} book series...")
         val allLibrary = repository.getAllMediaOnce().toMutableList()
+        val allExistingEpubs = repository.getAllLocalEpubsOnce()
+        val mediaIdsWithOtherFolderEpubs = allExistingEpubs
+            .filter { it.folderId != folder.id && it.uri !in staleUris }
+            .mapNotNullTo(HashSet()) { it.mediaId }
+        val mediaIdsWithAnySurvivingEpub = allExistingEpubs
+            .filter { it.uri !in staleUris }
+            .mapNotNullTo(HashSet()) { it.mediaId }
+
         val pendingRelinks = com.omnitrack.app.data.backup.PendingEpubRelinkStore.loadEntries(context)
-        val pendingRelinkByExactFileName = HashMap<String, com.omnitrack.app.data.backup.PendingEpubRelinkEntry>(pendingRelinks.size * 2)
-        val pendingRelinkByNormFileName = HashMap<String, com.omnitrack.app.data.backup.PendingEpubRelinkEntry>(pendingRelinks.size * 2)
-        val pendingRelinkByNormTitle = HashMap<String, com.omnitrack.app.data.backup.PendingEpubRelinkEntry>(pendingRelinks.size * 2)
-        pendingRelinks.forEach { relink ->
-            relink.fileName.trim().lowercase().takeIf { it.isNotBlank() }?.let { pendingRelinkByExactFileName.putIfAbsent(it, relink) }
-            normalizeMatchKey(relink.fileName.substringBeforeLast('.')).takeIf { it.isNotBlank() }?.let { pendingRelinkByNormFileName.putIfAbsent(it, relink) }
-            normalizeMatchKey(relink.displayTitle).takeIf { it.isNotBlank() }?.let { pendingRelinkByNormTitle.putIfAbsent(it, relink) }
+        val relinkEntryByKey = HashMap<Pair<Long, String>, com.omnitrack.app.data.backup.PendingEpubRelinkEntry>(pendingRelinks.size * 2)
+        pendingRelinks.forEach { r ->
+            relinkEntryByKey.putIfAbsent(r.mediaId to r.fileName.trim().lowercase(), r)
         }
         val claimedRelinkMediaIds = HashSet<Long>()
         val claimedRelinkFileNamesLower = HashSet<String>()
 
         val mediaById = HashMap<Long, MediaItemEntity>(allLibrary.size * 2)
-        val novelBookByNormKey = HashMap<String, MediaItemEntity>(allLibrary.size * 2)
-        val anyMediaByNormKey = HashMap<String, MediaItemEntity>(allLibrary.size * 2)
-        fun indexMedia(lib: MediaItemEntity) {
+        val libraryCandidates = allLibrary.map { lib ->
             mediaById[lib.id] = lib
             val isBookLike = lib.mediaType == MediaType.NOVEL ||
                 lib.mediaType == MediaType.BOOK ||
                 lib.mediaType == MediaType.FANFICTION
-            val targetMap = if (isBookLike) novelBookByNormKey else anyMediaByNormKey
-            normalizeMatchKey(lib.title).takeIf { it.isNotBlank() }?.let { targetMap.putIfAbsent(it, lib) }
-            lib.nativeTitle?.let { normalizeMatchKey(it) }?.takeIf { it.isNotBlank() }?.let { targetMap.putIfAbsent(it, lib) }
+            val keys = LinkedHashSet<String>()
+            normalizeMatchKey(lib.title).takeIf { it.isNotBlank() }?.let(keys::add)
+            lib.nativeTitle?.let { normalizeMatchKey(it) }?.takeIf { it.isNotBlank() }?.let(keys::add)
             lib.searchAliases?.split("|")?.forEach { alias ->
-                normalizeMatchKey(alias).takeIf { it.isNotBlank() }?.let { targetMap.putIfAbsent(it, lib) }
+                normalizeMatchKey(alias).takeIf { it.isNotBlank() }?.let(keys::add)
             }
             lib.localEpubUri?.takeIf { it.isNotBlank() }?.let { rawUri ->
                 val tail = runCatching { Uri.decode(rawUri) }.getOrDefault(rawUri)
                     .substringAfterLast('/').substringAfterLast(':').substringBeforeLast('.')
-                normalizeMatchKey(tail).takeIf { it.isNotBlank() }?.let { targetMap.putIfAbsent(it, lib) }
+                normalizeMatchKey(tail).takeIf { it.isNotBlank() }?.let(keys::add)
             }
+            val hasSurvivingUri = !lib.localEpubUri.isNullOrBlank() && lib.localEpubUri !in staleUris
+            LocalEpubAttachPlanner.LibraryEntryCandidate(
+                id = lib.id,
+                isBookLike = isBookLike,
+                matchKeys = keys,
+                hasExistingEpub = hasSurvivingUri || lib.id in mediaIdsWithAnySurvivingEpub
+            )
         }
-        allLibrary.forEach(::indexMedia)
+
+        val groupEntries = groups.entries.toList()
+        val scanCandidates = groupEntries.map { (_, groupFiles) ->
+            val primary = groupFiles.first()
+            LocalEpubAttachPlanner.ScanFileCandidate(
+                uri = primary.uri,
+                fileName = primary.fileName,
+                displayTitle = primary.displayTitle,
+                readablePath = primary.readablePath,
+                prevMediaId = groupFiles.firstNotNullOfOrNull { it.mediaId },
+                isManuallyLinked = groupFiles.any { it.isPinned || it.manualSortOrder != null }
+            )
+        }
+        val relinkCandidates = pendingRelinks.map { r ->
+            LocalEpubAttachPlanner.PendingRelinkCandidate(
+                mediaId = r.mediaId,
+                fileName = r.fileName,
+                displayTitle = r.displayTitle,
+                readablePath = r.readablePath
+            )
+        }
+        val decisionsByUri = LocalEpubAttachPlanner.planFolderMatches(
+            files = scanCandidates,
+            pendingRelinks = relinkCandidates,
+            libraryEntries = libraryCandidates,
+            mediaIdsWithOtherEpubs = mediaIdsWithOtherFolderEpubs
+        ).associateBy { it.uri }
 
         val searchRepo = if (settings.autoLinkOnlineMetadata) OmniSearchRepository() else null
         var linkedCount = 0
         var createdCount = 0
         val finalEntities = mutableListOf<LocalEpubFileEntity>()
-        val totalGroups = groups.size
+        val totalGroups = groupEntries.size
         var groupIdx = 0
 
-        for ((_, groupFiles) in groups) {
+        for ((_, groupFiles) in groupEntries) {
             groupIdx++
             if (groupIdx == 1 || groupIdx % 10 == 0 || groupIdx >= totalGroups - 5) {
                 val verb = if (searchRepo != null) "Matching & saving books" else "Saving books"
@@ -537,35 +771,15 @@ object LocalEpubScanner {
                 else -> null
             }
             val normalizedGroupKey = normalizeMatchKey(entryTitle)
-            val fileNameLower = primaryFile.fileName.trim().lowercase()
-            val normalizedFileStemKey = normalizeMatchKey(primaryFile.fileName.substringBeforeLast('.'))
 
-            // 1. Try matching by previously assigned mediaId (if still in Library)
-            val prevMediaId = groupFiles.firstNotNullOfOrNull { it.mediaId }
-            var matchedItem = prevMediaId?.let { mediaById[it] }
-
-            // 2. Try matching a pending backup-restore relink entry (preserves exact mediaId & reading state!)
-            val matchedRelink = if (matchedItem == null) {
-                pendingRelinkByExactFileName[fileNameLower]
-                    ?: pendingRelinkByNormFileName[normalizedFileStemKey]
-                    ?: pendingRelinkByNormTitle[normalizedGroupKey]
-            } else null
-            if (matchedItem == null && matchedRelink != null) {
-                matchedItem = mediaById[matchedRelink.mediaId]
-                if (matchedItem != null) {
-                    claimedRelinkMediaIds.add(matchedRelink.mediaId)
-                    claimedRelinkFileNamesLower.add(matchedRelink.fileName.lowercase())
-                }
+            val decision = decisionsByUri[primaryFile.uri]
+            val matchedItem = decision?.matchedMediaId?.let { mediaById[it] }
+            val matchedRelink = decision?.matchedRelink?.let { rc ->
+                relinkEntryByKey[rc.mediaId to rc.fileName.trim().lowercase()]
             }
-
-            // 3. Otherwise match against existing Library Novel/Book/Fanfic (then any type) by filename stem or title/alias
-            if (matchedItem == null && normalizedFileStemKey.isNotBlank()) {
-                matchedItem = novelBookByNormKey[normalizedFileStemKey]
-                    ?: anyMediaByNormKey[normalizedFileStemKey]
-            }
-            if (matchedItem == null && normalizedGroupKey.isNotBlank()) {
-                matchedItem = novelBookByNormKey[normalizedGroupKey]
-                    ?: anyMediaByNormKey[normalizedGroupKey]
+            if (matchedItem != null && matchedRelink != null) {
+                claimedRelinkMediaIds.add(matchedRelink.mediaId)
+                claimedRelinkFileNamesLower.add(matchedRelink.fileName.lowercase())
             }
 
             val bestOpenFile = com.omnitrack.app.data.launcher.ExternalAppLauncher.selectBestLocalEpub(
@@ -590,7 +804,6 @@ object LocalEpubScanner {
                 if (updated != matchedItem) {
                     repository.updateMedia(updated)
                     mediaById[updated.id] = updated
-                    if (normalizedGroupKey.isNotBlank()) novelBookByNormKey[normalizedGroupKey] = updated
                 }
                 matchedItem.id
             } else {
@@ -638,7 +851,7 @@ object LocalEpubScanner {
 
                 val newId = repository.insertMedia(draft)
                 createdCount++
-                indexMedia(draft.copy(id = newId))
+                mediaById[newId] = draft.copy(id = newId)
                 newId
             }
 

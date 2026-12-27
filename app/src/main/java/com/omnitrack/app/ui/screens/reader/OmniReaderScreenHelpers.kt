@@ -123,7 +123,7 @@ internal fun performNavigateToTocNode(
     onClearSelection: () -> Unit,
     onSetChapterIndex: (Int) -> Unit,
     onSetChapter: (ParsedChapterContent) -> Unit,
-    onApplyNativeTocLoaded: (safeIdx: Int, loaded: ParsedChapterContent) -> Unit
+    onApplyNativeTocLoaded: (safeIdx: Int, loaded: ParsedChapterContent, destBlk: Int) -> Unit
 ) {
     val s = session ?: return
     if (s.chapters.isEmpty()) return
@@ -147,14 +147,12 @@ internal fun performNavigateToTocNode(
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
             val destBlock = node.anchorId?.let { rawAnchor ->
-                loaded.anchorToBlockIndex[rawAnchor]
-                    ?: loaded.anchorToBlockIndex[Uri.decode(rawAnchor)]
-                    ?: loaded.anchorToBlockIndex[rawAnchor.lowercase()]
+                resolveAnchorBlockIndex(loaded.anchorToBlockIndex, rawAnchor)
             } ?: 0
             AppLogger.d("ReaderTOC", "TOC jump '${node.title}' href='${node.href}' anchor='${node.anchorId}' -> ch=$safeIdx blk=$destBlock")
             val safeDest = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
             listState.requestScrollToItem(safeDest, 0)
-            onApplyNativeTocLoaded(safeIdx, loaded)
+            onApplyNativeTocLoaded(safeIdx, loaded, safeDest)
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }
     )

@@ -352,9 +352,9 @@ fun OmniReaderScreen(
                 sessionWordsVisited += loaded.wordCount
                 val stayInChapterBounds = toBottom && liveReaderSettings.continuousChapterScroll
                 pendingScrollToBottom = toBottom && !stayInChapterBounds
-                pendingBlockScrollIndex = if (toBottom) destBlk else -1
-                pendingBlockScrollOffset = if (toBottom && !stayInChapterBounds) 100_000 else 0
-                if (toBottom) scrollTriggerNonce++
+                pendingBlockScrollIndex = destBlk
+                pendingBlockScrollOffset = if (toBottom && !stayInChapterBounds) 100_000 else scrollOffsetPx.coerceAtLeast(0)
+                scrollTriggerNonce++
             }
         )
     }
@@ -373,15 +373,16 @@ fun OmniReaderScreen(
             onClearSelection = { ui.activeSelection = null },
             onSetChapterIndex = { currentChapterIndex = it },
             onSetChapter = { currentChapter = it },
-            onApplyNativeTocLoaded = { safeIdx, loaded ->
+            onApplyNativeTocLoaded = { safeIdx, loaded, safeDest ->
                 continuousResetNonce++
                 continuousLeadingOffset = 0
                 currentChapterIndex = safeIdx
                 currentChapter = loaded
                 sessionWordsVisited += loaded.wordCount
                 pendingScrollToBottom = false
-                pendingBlockScrollIndex = -1
+                pendingBlockScrollIndex = safeDest
                 pendingBlockScrollOffset = 0
+                scrollTriggerNonce++
             }
         )
     }

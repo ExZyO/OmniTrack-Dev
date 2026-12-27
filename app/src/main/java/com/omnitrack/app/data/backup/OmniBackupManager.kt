@@ -83,6 +83,89 @@ object OmniBackupManager {
     private fun normalizeZipEntryName(rawName: String): String =
         rawName.replace('\\', '/').trimStart('/').removePrefix("./")
 
+    /**
+     * Pure one-to-one target lookup for MERGE restores. Any target ID already present in
+     * [claimedTargetIds] is excluded so distinct backup entries that share a title+author
+     * never collapse onto the same target entry.
+     */
+    internal fun findMergeTargetMedia(
+        source: MediaItemEntity,
+        isLocalBook: Boolean,
+        mappedEpubUri: String?,
+        targetMediaForLookup: List<MediaItemEntity>,
+        targetByLocalUri: Map<String, MediaItemEntity>,
+        claimedTargetIds: Set<Long>
+    ): MediaItemEntity? {
+        mappedEpubUri?.let(targetByLocalUri::get)
+            ?.takeIf { it.id !in claimedTargetIds }
+            ?.let { return it }
+
+        if (isLocalBook && mappedEpubUri == null) {
+            return targetMediaForLookup.firstOrNull { target ->
+                target.id !in claimedTargetIds &&
+                    target.localEpubUri == null &&
+                    target.mediaType == source.mediaType &&
+                    target.title.trim().equals(source.title.trim(), ignoreCase = true) &&
+                    target.bookAuthor.orEmpty().trim().equals(source.bookAuthor.orEmpty().trim(), ignoreCase = true)
+            }
+        }
+        if (!isLocalBook) {
+            val byExternalId = targetMediaForLookup.firstOrNull { target ->
+                target.id !in claimedTargetIds && target.localEpubUri == null && target.mediaType == source.mediaType && (
+                    (source.anilistId != null && target.anilistId == source.anilistId) ||
+                        (source.malId != null && target.malId == source.malId) ||
+                        (source.traktId != null && target.traktId == source.traktId) ||
+                        (source.simklId != null && target.simklId == source.simklId) ||
+                        (source.tmdbId != null && target.tmdbId == source.tmdbId) ||
+                        (source.imdbId != null && target.imdbId == source.imdbId) ||
+                        (source.vndbId != null && target.vndbId == source.vndbId) ||
+                        (source.fanficWorkId != null && target.fanficWorkId == source.fanficWorkId) ||
+                        (source.fanficSourceUrl != null && target.fanficSourceUrl == source.fanficSourceUrl) ||
+                        (source.openLibraryId != null && target.openLibraryId == source.openLibraryId) ||
+                        (source.hardcoverId != null && target.hardcoverId == source.hardcoverId) ||
+                        (source.isbn != null && target.isbn == source.isbn) ||
+                        (source.steamAppId != null && target.steamAppId == source.steamAppId) ||
+                        (source.igdbId != null && target.igdbId == source.igdbId) ||
+                        (source.comicVineId != null && target.comicVineId == source.comicVineId) ||
+                        (source.metronId != null && target.metronId == source.metronId) ||
+                        (source.mangaUpdatesId != null && target.mangaUpdatesId == source.mangaUpdatesId) ||
+                        (source.kitsuId != null && target.kitsuId == source.kitsuId) ||
+                        (source.chimanewMangaId != null && target.chimanewMangaId == source.chimanewMangaId)
+                    )
+            }
+            if (byExternalId != null) return byExternalId
+            return targetMediaForLookup.firstOrNull { target ->
+                target.id !in claimedTargetIds &&
+                    target.localEpubUri == null &&
+                    target.mediaType == source.mediaType &&
+                    target.title.trim().equals(source.title.trim(), ignoreCase = true)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Reconciles pre-existing `local_epub_files` rows on MERGE: for any restored target media entry
+     * that had mapped EPUBs in the backup, unpinned / non-manually-sorted extra rows previously
+     * attached to that target (whose URI is absent from the backup entry's restored URIs) are
+     * detached (`mediaId = null`) instead of unioning stale wrong volumes back in.
+     */
+    internal fun findEpubRowsToDetachOnMerge(
+        existingTargetEpubs: List<LocalEpubFileEntity>,
+        restoredMappedUrisByTargetMediaId: Map<Long, Set<String>>,
+        allRestoredMappedUris: Set<String>
+    ): List<LocalEpubFileEntity> {
+        if (restoredMappedUrisByTargetMediaId.isEmpty()) return emptyList()
+        return existingTargetEpubs.mapNotNull { row ->
+            val ownerId = row.mediaId ?: return@mapNotNull null
+            val expectedUris = restoredMappedUrisByTargetMediaId[ownerId] ?: return@mapNotNull null
+            if (expectedUris.isEmpty()) return@mapNotNull null
+            if (row.uri in expectedUris || row.uri in allRestoredMappedUris) return@mapNotNull null
+            if (row.isPinned || row.manualSortOrder != null) return@mapNotNull null
+            row.copy(mediaId = null)
+        }
+    }
+
     private fun isSensitiveCredentialKey(key: String): Boolean {
         val k = key.lowercase(Locale.US)
         return k.startsWith("token_") ||
@@ -953,9 +1036,9 @@ object OmniBackupManager {
                     val targetMedia = if (restoreMode == BackupRestoreMode.MERGE) database.mediaDao().getAllMediaOnce() else emptyList()
                     val targetMediaForLookup = targetMedia.toMutableList()
                     val targetByLocalUri = targetMedia.mapNotNull { m -> m.localEpubUri?.let { it to m } }.toMap().toMutableMap()
-                    val targetByIdentity = targetMedia.filter { it.localEpubUri == null }
-                        .associateBy { m -> "${m.mediaType}|${m.title.trim().lowercase(Locale.ROOT)}" }
-                        .toMutableMap()
+                    val claimedMergeTargetMediaIds = HashSet<Long>()
+                    val restoredMappedUrisByTargetMediaId = HashMap<Long, MutableSet<String>>()
+                    val allRestoredMappedUris = HashSet<String>()
                     fun highlightKey(h: ReaderHighlightEntity): String = buildString {
                         append(h.epubUri).append('|').append(h.chapterIndex).append('|').append(h.selectedText.trim().lowercase(Locale.ROOT)).append('|')
                         if (h.createdAtMs > 0L) append(h.createdAtMs) else append(h.blockIndex).append('|').append(h.startOffset)
@@ -1089,44 +1172,22 @@ object OmniBackupManager {
                                             ?: rawUri.takeIf { restoreMode == BackupRestoreMode.REPLACE && canReadUri(it) }
                                             ?: rawUri.takeIf { targetByLocalUri.containsKey(it) }
                                     }
-                                    val matched = mappedEpubUri?.let(targetByLocalUri::get)
-                                        ?: if (isLocalBook && mappedEpubUri == null && restoreMode == BackupRestoreMode.MERGE) {
-                                            // Reuse already-restored unlinked local-book entries on repeated MERGE restores
-                                            // before the Books SAF folder is re-granted so local books never duplicate.
-                                            targetMediaForLookup.firstOrNull { target ->
-                                                target.localEpubUri == null &&
-                                                    target.mediaType == source.mediaType &&
-                                                    target.title.trim().equals(source.title.trim(), ignoreCase = true) &&
-                                                    target.bookAuthor.orEmpty().trim().equals(source.bookAuthor.orEmpty().trim(), ignoreCase = true)
-                                            }
-                                        } else if (!isLocalBook) {
-                                            targetMediaForLookup.firstOrNull { target ->
-                                                target.localEpubUri == null && target.mediaType == source.mediaType && (
-                                                    (source.anilistId != null && target.anilistId == source.anilistId) ||
-                                                        (source.malId != null && target.malId == source.malId) ||
-                                                        (source.traktId != null && target.traktId == source.traktId) ||
-                                                        (source.simklId != null && target.simklId == source.simklId) ||
-                                                        (source.tmdbId != null && target.tmdbId == source.tmdbId) ||
-                                                        (source.imdbId != null && target.imdbId == source.imdbId) ||
-                                                        (source.vndbId != null && target.vndbId == source.vndbId) ||
-                                                        (source.fanficWorkId != null && target.fanficWorkId == source.fanficWorkId) ||
-                                                        (source.fanficSourceUrl != null && target.fanficSourceUrl == source.fanficSourceUrl) ||
-                                                        (source.openLibraryId != null && target.openLibraryId == source.openLibraryId) ||
-                                                        (source.hardcoverId != null && target.hardcoverId == source.hardcoverId) ||
-                                                        (source.isbn != null && target.isbn == source.isbn) ||
-                                                        (source.steamAppId != null && target.steamAppId == source.steamAppId) ||
-                                                        (source.igdbId != null && target.igdbId == source.igdbId) ||
-                                                        (source.comicVineId != null && target.comicVineId == source.comicVineId) ||
-                                                        (source.metronId != null && target.metronId == source.metronId) ||
-                                                        (source.mangaUpdatesId != null && target.mangaUpdatesId == source.mangaUpdatesId) ||
-                                                        (source.kitsuId != null && target.kitsuId == source.kitsuId) ||
-                                                        (source.chimanewMangaId != null && target.chimanewMangaId == source.chimanewMangaId)
-                                                    )
-                                            } ?: targetByIdentity["${source.mediaType}|${source.title.trim().lowercase(Locale.ROOT)}"]
-                                        } else null
+                                    val matched = if (restoreMode == BackupRestoreMode.MERGE) {
+                                        findMergeTargetMedia(
+                                            source = source,
+                                            isLocalBook = isLocalBook,
+                                            mappedEpubUri = mappedEpubUri,
+                                            targetMediaForLookup = targetMediaForLookup,
+                                            targetByLocalUri = targetByLocalUri,
+                                            claimedTargetIds = claimedMergeTargetMediaIds
+                                        )
+                                    } else null
                                     val targetId = if (matched != null) matched.id else if (options.includeLibrary && restoreMode == BackupRestoreMode.MERGE) {
                                         database.mediaDao().insertMedia(source.copy(id = 0L, localEpubUri = mappedEpubUri))
                                     } else source.id
+                                    if (restoreMode == BackupRestoreMode.MERGE && (options.includeLibrary || matched != null)) {
+                                        claimedMergeTargetMediaIds.add(targetId)
+                                    }
                                     if (options.includeLibrary) {
                                         val imported = source.copy(
                                             id = targetId,
@@ -1140,9 +1201,6 @@ object OmniBackupManager {
                                             targetMediaForLookup.removeAll { it.id == targetId }
                                             targetMediaForLookup.add(imported)
                                             imported.localEpubUri?.let { targetByLocalUri[it] = imported }
-                                            if (!isLocalBook) {
-                                                targetByIdentity["${imported.mediaType}|${imported.title.trim().lowercase(Locale.ROOT)}"] = imported
-                                            }
                                         }
                                     }
                                     if (options.includeLibrary || matched != null) backupMediaIdToTargetId[source.id] = targetId
@@ -1323,6 +1381,12 @@ object OmniBackupManager {
                                     }
                                     val targetUri = mappedUri
                                     val targetEpub = targetEpubByUri[targetUri]
+                                    allRestoredMappedUris.add(targetUri)
+                                    if (resolvedMediaId != null) {
+                                        restoredMappedUrisByTargetMediaId
+                                            .getOrPut(resolvedMediaId) { HashSet() }
+                                            .add(targetUri)
+                                    }
                                     epubBuf.add(source.copy(
                                         uri = targetUri,
                                         folderId = targetEpub?.folderId ?: backupEpubUriToTargetFolderId[source.uri] ?: source.folderId,
@@ -1468,6 +1532,20 @@ object OmniBackupManager {
                     flushIfFull(quoteBuf, force = true) { database.bookQuoteDao().insertQuotes(it) }
                     flushIfFull(seasonBuf, force = true) { database.seasonMetaDao().upsertAll(it) }
                     flushIfFull(epubBuf, force = true) { database.localEpubDao().upsertAll(it) }
+                    if (restoreMode == BackupRestoreMode.MERGE && restoredMappedUrisByTargetMediaId.isNotEmpty()) {
+                        val toDetach = findEpubRowsToDetachOnMerge(
+                            existingTargetEpubs = targetEpubsBeforeRestore,
+                            restoredMappedUrisByTargetMediaId = restoredMappedUrisByTargetMediaId,
+                            allRestoredMappedUris = allRestoredMappedUris
+                        )
+                        if (toDetach.isNotEmpty()) {
+                            database.localEpubDao().upsertAll(toDetach)
+                            AppLogger.i(
+                                "BackupManager",
+                                "MERGE reconcile detached ${toDetach.size} stale local EPUB volume attachment(s)"
+                            )
+                        }
+                    }
                     flushIfFull(bookmarkBuf, force = true) { database.readerBookmarkDao().upsertAll(it) }
                     flushIfFull(highlightBuf, force = true) { database.readerHighlightDao().upsertAll(it) }
                     flushIfFull(sessionBuf, force = true) { database.readerSessionDao().upsertAll(it) }
