@@ -146,6 +146,7 @@ fun ReaderCanvasHost(
     onFooterHeightChanged: (androidx.compose.ui.unit.Dp) -> Unit = {},
     onLeadingItemCountChanged: (Int) -> Unit = {},
     continuousResetNonce: Int = 0,
+    hasPendingJumpScroll: Boolean = false,
     isAutoScrolling: Boolean,
     rollingBlindFraction: Float,
     pinchHudFontSize: Int?,
@@ -171,6 +172,7 @@ fun ReaderCanvasHost(
     onReturnToList: (ReaderJumpSession) -> Unit,
     onToggleOverlayOrStopScroll: () -> Unit,
     onLinkClick: (href: String, label: String, anchorOffset: Offset) -> Unit,
+    onLinkClickInChapter: ((chapterIndex: Int, href: String, label: String, anchorOffset: Offset) -> Unit)? = null,
     onTapHighlight: (highlight: ReaderHighlightEntity, hitBlockIdx: Int, hitStart: Int, hitEnd: Int, blockText: String, anchorOffset: Offset) -> Unit,
     onSelectExistingHighlight: (highlight: ReaderHighlightEntity, hitBlockIdx: Int, hitStart: Int, hitEnd: Int, blockText: String, anchorOffset: Offset) -> Unit,
     onStartSelection: (ActiveInPlaceSelection) -> Unit,
@@ -231,10 +233,19 @@ fun ReaderCanvasHost(
     val latestOnPromoteContinuous by rememberUpdatedState(onPromoteContinuousChapter)
     val latestOnDraggingHandleChange by rememberUpdatedState(onDraggingSelectionHandleChange)
     val latestActiveChapter by rememberUpdatedState(activeChapter)
+    val latestHasPendingJump by rememberUpdatedState(hasPendingJumpScroll)
     var hasUserScrolledSinceReset by remember(activeSession, continuousResetNonce) { mutableStateOf(false) }
     LaunchedEffect(listState.isScrollInProgress, continuousResetNonce) {
-        if (listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && !latestHasPendingJump) {
             hasUserScrolledSinceReset = true
+        }
+    }
+    LaunchedEffect(hasPendingJumpScroll, continuousResetNonce) {
+        if (!hasPendingJumpScroll) {
+            // Post-jump settle grace window: allows backward pre-buffering to shift indices
+            // cleanly without triggering a spurious chapter promotion back to a prepended chapter.
+            suppressPromotionUntilMs = System.currentTimeMillis() + 350L
+            hasUserScrolledSinceReset = false
         }
     }
 
@@ -329,18 +340,31 @@ fun ReaderCanvasHost(
     }
 
     // Backward pre-buffering & idle front trimming: runs ONLY when scroll is completely stationary
-    // (!listState.isScrollInProgress) so flings NEVER stutter, snap, or lose momentum.
+    // AND no programmatic jump scroll is pending, so flings NEVER stutter and chapter/TOC/link
+    // jumps land cleanly before previous chapters prepend.
     LaunchedEffect(
         activeSession,
         continuousEnabled,
         continuousResetNonce,
+        hasPendingJumpScroll,
         activeChapter.chapterIndex,
         windowChapters.firstOrNull()?.chapterIndex
     ) {
-        if (!continuousEnabled) return@LaunchedEffect
+        if (!continuousEnabled || hasPendingJumpScroll) return@LaunchedEffect
         while (true) {
-            if (listState.isScrollInProgress) {
-                snapshotFlow { listState.isScrollInProgress }.first { !it }
+            if (!ReaderContinuousScrollPlanner.shouldAllowBackwardPrebuffer(
+                    continuousEnabled = continuousEnabled,
+                    hasPendingJumpScroll = latestHasPendingJump,
+                    isScrollInProgress = listState.isScrollInProgress
+                )
+            ) {
+                snapshotFlow {
+                    ReaderContinuousScrollPlanner.shouldAllowBackwardPrebuffer(
+                        continuousEnabled = continuousEnabled,
+                        hasPendingJumpScroll = latestHasPendingJump,
+                        isScrollInProgress = listState.isScrollInProgress
+                    )
+                }.first { it }
             }
             val curWin = windowChapters
             if (curWin.isEmpty()) break
@@ -354,8 +378,19 @@ fun ReaderCanvasHost(
                     ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { activeSession.loadChapter(prevIdx) }.getOrNull()
                     } ?: break
-                if (listState.isScrollInProgress) {
-                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                if (!ReaderContinuousScrollPlanner.shouldAllowBackwardPrebuffer(
+                        continuousEnabled = continuousEnabled,
+                        hasPendingJumpScroll = latestHasPendingJump,
+                        isScrollInProgress = listState.isScrollInProgress
+                    )
+                ) {
+                    snapshotFlow {
+                        ReaderContinuousScrollPlanner.shouldAllowBackwardPrebuffer(
+                            continuousEnabled = continuousEnabled,
+                            hasPendingJumpScroll = latestHasPendingJump,
+                            isScrollInProgress = listState.isScrollInProgress
+                        )
+                    }.first { it }
                 }
                 val fresh = windowChapters
                 if (fresh.firstOrNull()?.chapterIndex == prevIdx + 1 &&
@@ -389,22 +424,26 @@ fun ReaderCanvasHost(
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
-                if (!hasUserScrolledSinceReset) return@collect
-                if (latestSelection != null) return@collect
-                if (pendingFrontShiftDelta != 0) return@collect
+                val nowMs = System.currentTimeMillis()
                 val expectedIdx = expectedPostShiftIndex
-                if (expectedIdx >= 0) {
-                    if (kotlin.math.abs(firstIdx - expectedIdx) <= 1) {
+                val allowed = ReaderContinuousScrollPlanner.shouldAllowSilentPromotion(
+                    hasUserScrolledSinceReset = hasUserScrolledSinceReset,
+                    hasPendingJumpScroll = latestHasPendingJump,
+                    hasActiveSelection = latestSelection != null,
+                    pendingFrontShiftDelta = pendingFrontShiftDelta,
+                    firstVisibleItemIndex = firstIdx,
+                    expectedPostShiftIndex = expectedIdx,
+                    isScrollInProgress = listState.isScrollInProgress,
+                    nowMs = nowMs,
+                    suppressPromotionUntilMs = suppressPromotionUntilMs
+                )
+                if (!allowed) {
+                    if (expectedIdx >= 0 && kotlin.math.abs(firstIdx - expectedIdx) <= 1) {
                         expectedPostShiftIndex = -1
-                        return@collect
                     }
-                    if (!listState.isScrollInProgress && System.currentTimeMillis() < suppressPromotionUntilMs) {
-                        return@collect
-                    }
-                    expectedPostShiftIndex = -1
-                } else if (!listState.isScrollInProgress && System.currentTimeMillis() < suppressPromotionUntilMs) {
                     return@collect
                 }
+                if (expectedIdx >= 0) expectedPostShiftIndex = -1
                 val visibleSpan = ReaderContinuousScrollPlanner.resolveVisibleWindowChapter(
                     firstVisibleItemIndex = firstIdx,
                     windowChapters = effectiveWindowChapters
@@ -891,9 +930,16 @@ fun ReaderCanvasHost(
                                 compactPrevImage = isImg && prevIsImg,
                                 compactNextImage = isImg && nextIsImg,
                                 onToggleOverlayOrStopScroll = onToggleOverlayOrStopScroll,
-                                onLinkClick = onLinkClick,
+                                onLinkClick = { href, label, anchor ->
+                                    if (onLinkClickInChapter != null) {
+                                        onLinkClickInChapter(ch.chapterIndex, href, label, anchor)
+                                    } else {
+                                        onLinkClick(href, label, anchor)
+                                    }
+                                },
                                 onTapHighlight = { hl, hitStart, hitEnd, blockText, anchor ->
-                                    if (isActiveWinCh) {
+                                    val isNote = !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
+                                    if (isActiveWinCh || isNote) {
                                         onTapHighlight(hl, idx, hitStart, hitEnd, blockText, anchor)
                                     } else {
                                         latestOnPromoteContinuous(ch, -1, 0)

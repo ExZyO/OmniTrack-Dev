@@ -103,6 +103,47 @@ object ReaderContinuousScrollPlanner {
     /** Number of LazyColumn items occupied by prepending or trimming one chapter at the front. */
     fun frontChapterItemDelta(chapter: ParsedChapterContent): Int = chapter.blocks.size + 1
 
+    /**
+     * Pure guard deciding whether backward pre-buffering / idle front trimming is safe to mutate
+     * the continuous window. Must return false while a programmatic jump scroll is pending or the
+     * user is actively scrolling so front shifts never fight an unapplied destination.
+     */
+    fun shouldAllowBackwardPrebuffer(
+        continuousEnabled: Boolean,
+        hasPendingJumpScroll: Boolean,
+        isScrollInProgress: Boolean
+    ): Boolean = continuousEnabled && !hasPendingJumpScroll && !isScrollInProgress
+
+    /**
+     * Pure guard deciding whether the silent active-chapter observer may promote a visible chapter.
+     * Rejects promotions while a programmatic jump is still pending, before the user scrolls after
+     * a reset, while a selection or front shift is active, or during the post-shift settle window.
+     */
+    fun shouldAllowSilentPromotion(
+        hasUserScrolledSinceReset: Boolean,
+        hasPendingJumpScroll: Boolean,
+        hasActiveSelection: Boolean,
+        pendingFrontShiftDelta: Int,
+        firstVisibleItemIndex: Int,
+        expectedPostShiftIndex: Int,
+        isScrollInProgress: Boolean,
+        nowMs: Long,
+        suppressPromotionUntilMs: Long
+    ): Boolean {
+        if (!hasUserScrolledSinceReset) return false
+        if (hasPendingJumpScroll) return false
+        if (hasActiveSelection) return false
+        if (pendingFrontShiftDelta != 0) return false
+        if (expectedPostShiftIndex >= 0) {
+            if (kotlin.math.abs(firstVisibleItemIndex - expectedPostShiftIndex) <= 1) return false
+            if (!isScrollInProgress && nowMs < suppressPromotionUntilMs) return false
+        } else if (!isScrollInProgress && nowMs < suppressPromotionUntilMs) {
+            return false
+        }
+        return true
+    }
+
+
     data class PromotedChapterTarget(
         val chapter: ParsedChapterContent,
         val blockIndex: Int,

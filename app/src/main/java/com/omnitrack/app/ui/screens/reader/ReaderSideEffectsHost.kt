@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -45,6 +46,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -397,18 +400,35 @@ fun ReaderSideEffectsHost(
         }
     }
 
-    // Apply pending block scroll (supports same-chapter jumps & scroll-to-bottom)
+    // Apply pending block scroll (supports same-chapter jumps, continuous-window resets, & scroll-to-bottom)
     LaunchedEffect(currentChapter, pendingBlockScrollIndex, scrollTriggerNonce) {
         val ch = currentChapter ?: return@LaunchedEffect
         if (pendingBlockScrollIndex >= 0 && ch.blocks.isNotEmpty()) {
-            val lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
-            val target = lead + pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
+            val clampedBlk = pendingBlockScrollIndex.coerceIn(0, ch.blocks.lastIndex)
+            // Wait one frame so ReaderCanvasHost has composed the reset continuous window
+            // before scrolling (prevents scrolling the outgoing window's items).
+            withFrameNanos {}
+            var lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
+            var target = lead + clampedBlk
+            if (listState.layoutInfo.totalItemsCount <= target) {
+                withTimeoutOrNull(400L) {
+                    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > target }
+                }
+                lead = continuousLeadingOffsetProvider().coerceAtLeast(0)
+                target = lead + clampedBlk
+            }
             listState.scrollToItem(target, pendingBlockScrollOffset)
             if (pendingScrollToBottom) {
                 withFrameNanos {}
                 val leadAfter = continuousLeadingOffsetProvider().coerceAtLeast(0)
-                listState.scrollToItem(leadAfter + ch.blocks.lastIndex, 100_000)
+                target = leadAfter + ch.blocks.lastIndex
+                listState.scrollToItem(target, 100_000)
+                lead = leadAfter
             }
+            AppLogger.d(
+                "ReaderJump",
+                "Applied scroll ch=${ch.chapterIndex} destBlk=$clampedBlk lead=$lead targetItem=$target firstVisible=${listState.firstVisibleItemIndex} offset=${listState.firstVisibleItemScrollOffset} continuous=${liveReaderSettings.continuousChapterScroll}"
+            )
             onClearPendingScroll()
         }
     }
@@ -570,18 +590,20 @@ fun ReaderSideEffectsHost(
 
     // Persist reading position & History timestamp whenever scroll settles
     LaunchedEffect(currentChapterIndex, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, readiumEnabled) {
-        if (readiumEnabled) return@LaunchedEffect
+        if (readiumEnabled || pendingBlockScrollIndex >= 0) return@LaunchedEffect
         val s = session ?: return@LaunchedEffect
         val ch = currentChapter ?: return@LaunchedEffect
         delay(650L)
         val totalCh = s.chapters.size.coerceAtLeast(1)
-        val chFrac = if (ch.blocks.isNotEmpty()) listState.firstVisibleItemIndex.toFloat() / ch.blocks.size.toFloat() else 0f
+        val leadOff = continuousLeadingOffsetProvider().coerceAtLeast(0)
+        val activeBlk = (listState.firstVisibleItemIndex - leadOff).coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0))
+        val chFrac = if (ch.blocks.isNotEmpty()) activeBlk.toFloat() / ch.blocks.size.toFloat() else 0f
         val overallPct = ((currentChapterIndex + chFrac) / totalCh.toFloat()).coerceIn(0f, 1f)
         runCatching {
             repository.updateLocalEpubReaderPosition(
                 uri = epubUri,
                 chapterIndex = currentChapterIndex,
-                blockIndex = listState.firstVisibleItemIndex,
+                blockIndex = activeBlk,
                 scrollOffsetPx = listState.firstVisibleItemScrollOffset,
                 progressPercent = overallPct * 100f
             )

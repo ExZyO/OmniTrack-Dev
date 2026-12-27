@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.CompiledReplaceRule
@@ -370,34 +371,306 @@ internal data class HighlightPillRect(
     val width: Float get() = (right - left).coerceAtLeast(0f)
 }
 
+internal data class HighlightHitMatch(
+    val highlight: ResolvedBlockHighlight,
+    val isExact: Boolean,
+    val distancePx: Float
+)
+
+internal enum class BlockTapWinner {
+    NONE,
+    HIGHLIGHT,
+    LINK
+}
+
 /**
- * Pure JVM-testable tight pill hit-tester:
- * 1. Exact visible rounded-pill rect match (shortest -> note -> newest id).
- * 2. Tight cushion (`tinyCushionPx`, e.g. 7dp) ONLY for tiny pills narrower than `tinyMaxWidthPx` (e.g. 20dp).
- * Normal highlights never expand past their visible pill, so gaps between highlights, stacked lines,
- * paragraph gaps, and margins always pass through to the reader menu/tap handler.
+ * Pure JVM-testable link-vs-highlight tap arbiter:
+ * 1. An exact hit INSIDE any highlight/note pill always wins over an overlapping/nearby link.
+ * 2. Otherwise, an exact tap directly on a hyperlink (`<= exactLinkThresholdPx`) wins.
+ * 3. Otherwise, a padded note hit competes with a padded link hit by nearest Euclidean distance
+ *    (notes win ties).
+ * 4. Otherwise, padded link hits beat tiny plain-highlight cushions, and normal plain highlights
+ *    never expand into blank space.
  */
+internal data class PurePillHitRect(
+    val id: Long,
+    val spanLength: Int,
+    val isNote: Boolean,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+}
+
+internal data class PurePillHitResult(
+    val index: Int,
+    val id: Long,
+    val isNote: Boolean,
+    val isExact: Boolean,
+    val distancePx: Float
+)
+
+/**
+ * Pure JVM-testable link-vs-highlight tap arbiter (entity-free overload):
+ * 1. Exact hit INSIDE any highlight/note pill always wins over an overlapping/nearby link.
+ * 2. Otherwise, an exact tap directly on a hyperlink (`<= exactLinkThresholdPx`) wins.
+ * 3. Otherwise, a padded note hit competes with a padded link hit by nearest Euclidean distance
+ *    (notes win ties).
+ * 4. Otherwise, padded link hits beat tiny plain-highlight cushions, and normal plain highlights
+ *    never expand into blank space.
+ */
+internal fun chooseLinkOrHighlightTapPure(
+    hitIsExact: Boolean,
+    hitIsNote: Boolean,
+    hitDistPx: Float?,
+    linkDistPx: Float?,
+    exactLinkThresholdPx: Float
+): BlockTapWinner {
+    if (hitDistPx != null && hitIsExact) return BlockTapWinner.HIGHLIGHT
+    if (linkDistPx != null && linkDistPx <= exactLinkThresholdPx) return BlockTapWinner.LINK
+    if (hitDistPx != null && hitIsNote && linkDistPx != null) {
+        return if (hitDistPx <= linkDistPx) BlockTapWinner.HIGHLIGHT else BlockTapWinner.LINK
+    }
+    if (hitDistPx != null && hitIsNote) return BlockTapWinner.HIGHLIGHT
+    if (linkDistPx != null) return BlockTapWinner.LINK
+    if (hitDistPx != null) return BlockTapWinner.HIGHLIGHT
+    return BlockTapWinner.NONE
+}
+
+internal fun chooseLinkOrHighlightTap(
+    highlightHit: HighlightHitMatch?,
+    linkDistPx: Float?,
+    exactLinkThresholdPx: Float
+): BlockTapWinner = chooseLinkOrHighlightTapPure(
+    hitIsExact = highlightHit?.isExact == true,
+    hitIsNote = highlightHit != null && isNoteHighlight(highlightHit.highlight.entity),
+    hitDistPx = highlightHit?.distancePx,
+    linkDistPx = linkDistPx,
+    exactLinkThresholdPx = exactLinkThresholdPx
+)
+
+/**
+ * Pure JVM-testable pill hit-tester returning winning rect index, precision & distance:
+ * 1. Exact visible rounded-pill rect match (shortest -> note -> newest id).
+ * 2. Generous pad (`noteHitPadPx`, e.g. 24dp) for note/photo highlights, picking nearest note
+ *    first (ties broken by shortest span -> newest id).
+ * 3. Tight cushion (`tinyCushionPx`, e.g. 7dp) ONLY for tiny plain pills narrower than
+ *    `tinyMaxWidthPx` (e.g. 20dp). Normal plain highlights never expand past their visible pill.
+ */
+internal fun pickBestPurePillHit(
+    rects: List<PurePillHitRect>,
+    tapX: Float,
+    tapY: Float,
+    tinyMaxWidthPx: Float,
+    tinyCushionPx: Float,
+    noteHitPadPx: Float = 0f
+): PurePillHitResult? {
+    if (rects.isEmpty()) return null
+    val tapPt = Offset(tapX, tapY)
+    val exactWinner = rects.withIndex()
+        .filter { (_, r) -> tapX in r.left..r.right && tapY in r.top..r.bottom }
+        .minWithOrNull(
+            compareBy<IndexedValue<PurePillHitRect>> { it.value.spanLength }
+                .thenByDescending { it.value.isNote }
+                .thenByDescending { it.value.id }
+        )
+    if (exactWinner != null) {
+        return PurePillHitResult(
+            index = exactWinner.index,
+            id = exactWinner.value.id,
+            isNote = exactWinner.value.isNote,
+            isExact = true,
+            distancePx = 0f
+        )
+    }
+
+    if (noteHitPadPx > 0f) {
+        val noteWinner = rects.withIndex().mapNotNull { iv ->
+            if (!iv.value.isNote) return@mapNotNull null
+            val dist = distanceToRect(tapPt, Rect(iv.value.left, iv.value.top, iv.value.right, iv.value.bottom))
+            if (dist <= noteHitPadPx) iv to dist else null
+        }.minWithOrNull(
+            compareBy<Pair<IndexedValue<PurePillHitRect>, Float>> { it.second }
+                .thenBy { it.first.value.spanLength }
+                .thenByDescending { it.first.value.id }
+        )
+        if (noteWinner != null) {
+            return PurePillHitResult(
+                index = noteWinner.first.index,
+                id = noteWinner.first.value.id,
+                isNote = true,
+                isExact = false,
+                distancePx = noteWinner.second
+            )
+        }
+    }
+
+    if (tinyCushionPx <= 0f || tinyMaxWidthPx <= 0f) return null
+    val tinyWinner = rects.withIndex().mapNotNull { iv ->
+        if (iv.value.width >= tinyMaxWidthPx) return@mapNotNull null
+        val dist = distanceToRect(tapPt, Rect(iv.value.left, iv.value.top, iv.value.right, iv.value.bottom))
+        if (dist <= tinyCushionPx) iv to dist else null
+    }.minWithOrNull(
+        compareBy<Pair<IndexedValue<PurePillHitRect>, Float>> { it.second }
+            .thenBy { it.first.value.spanLength }
+            .thenByDescending { it.first.value.isNote }
+            .thenByDescending { it.first.value.id }
+    )
+    return tinyWinner?.let {
+        PurePillHitResult(
+            index = it.first.index,
+            id = it.first.value.id,
+            isNote = it.first.value.isNote,
+            isExact = false,
+            distancePx = it.second
+        )
+    }
+}
+
+internal fun pickHighlightMatchFromPillRects(
+    rects: List<HighlightPillRect>,
+    tapX: Float,
+    tapY: Float,
+    tinyMaxWidthPx: Float,
+    tinyCushionPx: Float,
+    noteHitPadPx: Float = 0f
+): HighlightHitMatch? {
+    if (rects.isEmpty()) return null
+    val pureRects = rects.map { r ->
+        PurePillHitRect(
+            id = r.highlight.entity.id,
+            spanLength = (r.highlight.endOffset - r.highlight.startOffset).coerceAtLeast(1),
+            isNote = isNoteHighlight(r.highlight.entity),
+            left = r.left,
+            top = r.top,
+            right = r.right,
+            bottom = r.bottom
+        )
+    }
+    val hit = pickBestPurePillHit(
+        rects = pureRects,
+        tapX = tapX,
+        tapY = tapY,
+        tinyMaxWidthPx = tinyMaxWidthPx,
+        tinyCushionPx = tinyCushionPx,
+        noteHitPadPx = noteHitPadPx
+    ) ?: return null
+    return HighlightHitMatch(
+        highlight = rects[hit.index].highlight,
+        isExact = hit.isExact,
+        distancePx = hit.distancePx
+    )
+}
+
+/** Backwards-compatible wrapper used by existing callers and JVM tests. */
 internal fun pickHighlightFromPillRects(
     rects: List<HighlightPillRect>,
     tapX: Float,
     tapY: Float,
     tinyMaxWidthPx: Float,
-    tinyCushionPx: Float
-): ResolvedBlockHighlight? {
-    if (rects.isEmpty()) return null
-    val exactHits = rects
-        .filter { tapX in it.left..it.right && tapY in it.top..it.bottom }
-        .map { it.highlight }
-    selectBestHighlightCandidate(exactHits)?.let { return it }
+    tinyCushionPx: Float,
+    noteHitPadPx: Float = 0f
+): ResolvedBlockHighlight? = pickHighlightMatchFromPillRects(
+    rects = rects,
+    tapX = tapX,
+    tapY = tapY,
+    tinyMaxWidthPx = tinyMaxWidthPx,
+    tinyCushionPx = tinyCushionPx,
+    noteHitPadPx = noteHitPadPx
+)?.highlight
 
-    if (tinyCushionPx <= 0f || tinyMaxWidthPx <= 0f) return null
-    val tinyHits = rects
-        .filter { r ->
-            r.width < tinyMaxWidthPx &&
-                distanceToRect(Offset(tapX, tapY), Rect(r.left, r.top, r.right, r.bottom)) <= tinyCushionPx
+private fun buildPillRectsForTap(
+    highlights: List<ResolvedBlockHighlight>,
+    layout: TextLayoutResult,
+    tappedLine: Int,
+    annotatedLength: Int,
+    offsetShift: Int,
+    pillPadHPx: Float,
+    pillPadVPx: Float,
+    includeAllNoteLines: Boolean
+): List<HighlightPillRect> {
+    val lineRects = ArrayList<HighlightPillRect>(highlights.size * 2)
+    for (hl in highlights) {
+        val rawS = hl.startOffset + offsetShift
+        val rawE = hl.endOffset + offsetShift
+        // Reject highlights completely outside this segment (critical for floated DropCap segments!).
+        if (rawE <= 0 || rawS >= annotatedLength) continue
+        val s = rawS.coerceIn(0, annotatedLength - 1)
+        val e = (rawE - 1).coerceIn(s, annotatedLength - 1)
+        val sLine = layout.getLineForOffset(s)
+        val eLine = layout.getLineForOffset(e)
+        val isNote = isNoteHighlight(hl.entity)
+        val linesToCheck = if (isNote && includeAllNoteLines) {
+            sLine..eLine
+        } else {
+            if (tappedLine !in sLine..eLine) continue
+            tappedLine..tappedLine
         }
-        .map { it.highlight }
-    return selectBestHighlightCandidate(tinyHits)
+        for (line in linesToCheck) {
+            val lineTop = layout.getLineTop(line) + pillPadVPx
+            val lineBottom = layout.getLineBottom(line) - pillPadVPx
+            if (lineBottom <= lineTop) continue
+            val lineStart = layout.getLineStart(line).coerceIn(0, annotatedLength - 1)
+            val lineEnd = (layout.getLineEnd(line, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
+            val segStart = if (line == sLine) s else lineStart
+            val segEnd = if (line == eLine) e else lineEnd
+            val (segLeft, segRight) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, annotatedLength) ?: continue
+            val minX = segLeft - pillPadHPx
+            val maxX = segRight + pillPadHPx
+            if (maxX > minX) {
+                lineRects.add(HighlightPillRect(hl, minX, lineTop, maxX, lineBottom))
+            }
+        }
+    }
+    return lineRects
+}
+
+internal fun findHighlightHitMatchAt(
+    highlights: List<ResolvedBlockHighlight>,
+    layout: TextLayoutResult,
+    tapPos: Offset,
+    annotatedLength: Int,
+    offsetShift: Int,
+    highlightHitPadPx: Float,
+    pillPadHPx: Float = 0f,
+    pillPadVPx: Float = 0f,
+    tinyMaxWidthPx: Float = 0f,
+    tinyCushionPx: Float = 0f,
+    blockIndexForLog: Int = -1
+): HighlightHitMatch? {
+    if (highlights.isEmpty() || annotatedLength <= 0 || layout.lineCount <= 0) return null
+    val tappedLine = layout.getLineForVerticalPosition(tapPos.y.coerceIn(0f, (layout.size.height - 1).coerceAtLeast(0).toFloat()))
+        .coerceIn(0, layout.lineCount - 1)
+    val effectiveNotePad = highlightHitPadPx.coerceAtLeast(0f)
+    val lineRects = buildPillRectsForTap(
+        highlights = highlights,
+        layout = layout,
+        tappedLine = tappedLine,
+        annotatedLength = annotatedLength,
+        offsetShift = offsetShift,
+        pillPadHPx = pillPadHPx,
+        pillPadVPx = pillPadVPx,
+        includeAllNoteLines = effectiveNotePad > 0f
+    )
+    val effectiveTinyCushion = if (tinyCushionPx > 0f) tinyCushionPx else effectiveNotePad.coerceAtMost(0f)
+    val match = pickHighlightMatchFromPillRects(
+        rects = lineRects,
+        tapX = tapPos.x,
+        tapY = tapPos.y,
+        tinyMaxWidthPx = tinyMaxWidthPx,
+        tinyCushionPx = effectiveTinyCushion,
+        noteHitPadPx = effectiveNotePad
+    )
+    if (match != null && blockIndexForLog >= 0) {
+        val picked = match.highlight
+        AppLogger.d(
+            "ReaderHighlight",
+            "tap(pill) blk=$blockIndexForLog exact=${match.isExact} distPx=${match.distancePx.toInt()} cands=${lineRects.joinToString(",") { "${it.highlight.entity.id}:${it.highlight.endOffset - it.highlight.startOffset}" }} picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})"
+        )
+    }
+    return match
 }
 
 internal fun findHighlightHitAt(
@@ -412,45 +685,120 @@ internal fun findHighlightHitAt(
     tinyMaxWidthPx: Float = 0f,
     tinyCushionPx: Float = 0f,
     blockIndexForLog: Int = -1
-): ResolvedBlockHighlight? {
-    if (highlights.isEmpty() || annotatedLength <= 0 || layout.lineCount <= 0) return null
-    val tappedLine = layout.getLineForVerticalPosition(tapPos.y.coerceIn(0f, (layout.size.height - 1).coerceAtLeast(0).toFloat()))
-        .coerceIn(0, layout.lineCount - 1)
-    val lineTop = layout.getLineTop(tappedLine) + pillPadVPx
-    val lineBottom = layout.getLineBottom(tappedLine) - pillPadVPx
-    if (lineBottom <= lineTop) return null
+): ResolvedBlockHighlight? = findHighlightHitMatchAt(
+    highlights = highlights,
+    layout = layout,
+    tapPos = tapPos,
+    annotatedLength = annotatedLength,
+    offsetShift = offsetShift,
+    highlightHitPadPx = highlightHitPadPx,
+    pillPadHPx = pillPadHPx,
+    pillPadVPx = pillPadVPx,
+    tinyMaxWidthPx = tinyMaxWidthPx,
+    tinyCushionPx = tinyCushionPx,
+    blockIndexForLog = blockIndexForLog
+)?.highlight
 
-    val lineRects = ArrayList<HighlightPillRect>(highlights.size)
-    for (hl in highlights) {
-        val s = (hl.startOffset + offsetShift).coerceIn(0, annotatedLength - 1)
-        val e = (hl.endOffset + offsetShift - 1).coerceIn(s, annotatedLength - 1)
-        val sLine = layout.getLineForOffset(s)
-        val eLine = layout.getLineForOffset(e)
-        if (tappedLine !in sLine..eLine) continue
-        val lineStart = layout.getLineStart(tappedLine).coerceIn(0, annotatedLength - 1)
-        val lineEnd = (layout.getLineEnd(tappedLine, visibleEnd = false) - 1).coerceIn(lineStart, annotatedLength - 1)
-        val segStart = if (tappedLine == sLine) s else lineStart
-        val segEnd = if (tappedLine == eLine) e else lineEnd
-        val (segLeft, segRight) = measureLineSegmentHorizontalBounds(layout, segStart, segEnd, annotatedLength) ?: continue
-        val minX = segLeft - pillPadHPx
-        val maxX = segRight + pillPadHPx
-        if (maxX > minX) {
-            lineRects.add(HighlightPillRect(hl, minX, lineTop, maxX, lineBottom))
+internal sealed class ResolvedBlockTapAction {
+    data class OpenLink(val range: AnnotatedString.Range<String>, val rect: Rect) : ResolvedBlockTapAction()
+    data class OpenHighlight(val match: HighlightHitMatch) : ResolvedBlockTapAction()
+    data object ToggleOverlay : ResolvedBlockTapAction()
+}
+
+/**
+ * Shared tap resolver across Heading, Paragraph, StyledBox, and DropCap blocks.
+ * Enforces exact-pill highlight/note priority over overlapping links, forgiving 24dp hit pad
+ * for notes (nearest wins), preserved tiny-pill cushion for plain highlights, and `ReaderNote`
+ * debug logging whenever a block contains notes.
+ */
+internal fun resolveBlockTapAction(
+    annotated: AnnotatedString,
+    highlights: List<ResolvedBlockHighlight>,
+    layout: TextLayoutResult,
+    tapPos: Offset,
+    offsetShift: Int,
+    linkHitRadiusPx: Float,
+    exactLinkThresholdPx: Float,
+    noteHitPadPx: Float,
+    pillPadHPx: Float,
+    pillPadVPx: Float,
+    tinyMaxWidthPx: Float,
+    tinyCushionPx: Float,
+    blockIndexForLog: Int
+): ResolvedBlockTapAction {
+    if (annotated.isEmpty() || layout.lineCount <= 0) return ResolvedBlockTapAction.ToggleOverlay
+
+    val hlMatch = findHighlightHitMatchAt(
+        highlights = highlights,
+        layout = layout,
+        tapPos = tapPos,
+        annotatedLength = annotated.length,
+        offsetShift = offsetShift,
+        highlightHitPadPx = noteHitPadPx,
+        pillPadHPx = pillPadHPx,
+        pillPadVPx = pillPadVPx,
+        tinyMaxWidthPx = tinyMaxWidthPx,
+        tinyCushionPx = tinyCushionPx,
+        blockIndexForLog = blockIndexForLog
+    )
+    val linkHit = findClosestLinkHit(
+        annotated = annotated,
+        layout = layout,
+        tapPos = tapPos,
+        maxDistancePx = linkHitRadiusPx
+    )
+    val linkDist = linkHit?.let { (_, rect) -> distanceToRect(tapPos, rect) }
+    val winner = chooseLinkOrHighlightTap(
+        highlightHit = hlMatch,
+        linkDistPx = linkDist,
+        exactLinkThresholdPx = exactLinkThresholdPx
+    )
+
+    val noteHighlights = highlights.filter { isNoteHighlight(it.entity) }
+    if (noteHighlights.isNotEmpty() && blockIndexForLog >= 0) {
+        if (winner == BlockTapWinner.HIGHLIGHT && hlMatch != null && isNoteHighlight(hlMatch.highlight.entity)) {
+            val hl = hlMatch.highlight
+            AppLogger.d(
+                "ReaderNote",
+                "HIT blk=$blockIndexForLog id=${hl.entity.id} exact=${hlMatch.isExact} distPx=${hlMatch.distancePx.toInt()} style=${hl.entity.style} color=0x${hl.entity.colorArgb.toUInt().toString(16)} range=${hl.startOffset}..${hl.endOffset}"
+            )
+        } else {
+            val tappedLine = layout.getLineForVerticalPosition(
+                tapPos.y.coerceIn(0f, (layout.size.height - 1).coerceAtLeast(0).toFloat())
+            ).coerceIn(0, layout.lineCount - 1)
+            val noteRects = buildPillRectsForTap(
+                highlights = noteHighlights,
+                layout = layout,
+                tappedLine = tappedLine,
+                annotatedLength = annotated.length,
+                offsetShift = offsetShift,
+                pillPadHPx = pillPadHPx,
+                pillPadVPx = pillPadVPx,
+                includeAllNoteLines = true
+            )
+            val nearest = noteRects.minByOrNull { r ->
+                distanceToRect(tapPos, Rect(r.left, r.top, r.right, r.bottom))
+            }
+            val nearestDist = nearest?.let { r ->
+                distanceToRect(tapPos, Rect(r.left, r.top, r.right, r.bottom)).toInt()
+            } ?: -1
+            val reason = when (winner) {
+                BlockTapWinner.LINK -> "link_won(dist=${linkDist?.toInt()})"
+                BlockTapWinner.HIGHLIGHT -> "plain_hl_won(id=${hlMatch?.highlight?.entity?.id})"
+                BlockTapWinner.NONE -> "outside_pad"
+            }
+            AppLogger.d(
+                "ReaderNote",
+                "MISS blk=$blockIndexForLog reason=$reason notes=${noteHighlights.size} tap=(${tapPos.x.toInt()},${tapPos.y.toInt()}) nearestNoteId=${nearest?.highlight?.entity?.id ?: -1} nearestDistPx=$nearestDist"
+            )
         }
     }
-    val effectiveTinyCushion = if (tinyCushionPx > 0f) tinyCushionPx else minOf(highlightHitPadPx, 0f)
-    val picked = pickHighlightFromPillRects(
-        rects = lineRects,
-        tapX = tapPos.x,
-        tapY = tapPos.y,
-        tinyMaxWidthPx = tinyMaxWidthPx,
-        tinyCushionPx = effectiveTinyCushion
-    )
-    if (picked != null && blockIndexForLog >= 0) {
-        AppLogger.d(
-            "ReaderHighlight",
-            "tap(pill) blk=$blockIndexForLog cands=${lineRects.joinToString(",") { "${it.highlight.entity.id}:${it.highlight.endOffset - it.highlight.startOffset}" }} picked=${picked.entity.id}(${picked.startOffset}..${picked.endOffset})"
-        )
+
+    return when (winner) {
+        BlockTapWinner.HIGHLIGHT -> hlMatch?.let { ResolvedBlockTapAction.OpenHighlight(it) }
+            ?: ResolvedBlockTapAction.ToggleOverlay
+        BlockTapWinner.LINK -> linkHit?.let { ResolvedBlockTapAction.OpenLink(it.first, it.second) }
+            ?: ResolvedBlockTapAction.ToggleOverlay
+        BlockTapWinner.NONE -> ResolvedBlockTapAction.ToggleOverlay
     }
-    return picked
 }

@@ -310,6 +310,7 @@ fun OmniReaderScreen(
             listState = listState,
             targetIdx = targetIdx,
             targetBlockIdx = targetBlockIdx,
+            continuousScrollEnabled = liveReaderSettings.continuousChapterScroll,
             onClearSelection = { ui.activeSelection = null },
             onApplyLoaded = { safeIdx, loaded, safeBlk ->
                 continuousResetNonce++
@@ -340,6 +341,7 @@ fun OmniReaderScreen(
             blockIdx = blockIdx,
             scrollOffsetPx = scrollOffsetPx,
             scrollToBottom = scrollToBottom,
+            continuousScrollEnabled = liveReaderSettings.continuousChapterScroll && !readiumEnabled,
             currentChapterIndexProvider = { currentChapterIndex },
             onClearSelection = { ui.activeSelection = null },
             onSetChapterIndex = { currentChapterIndex = it },
@@ -367,6 +369,7 @@ fun OmniReaderScreen(
             readiumState = readiumState,
             listState = listState,
             node = node,
+            continuousScrollEnabled = liveReaderSettings.continuousChapterScroll && !readiumEnabled,
             currentChapterIndexProvider = { currentChapterIndex },
             onCancelActiveJump = { ui.activeJumpJob?.cancel() },
             onSetActiveJumpJob = { ui.activeJumpJob = it },
@@ -828,14 +831,23 @@ fun OmniReaderScreen(
                         val safeDest = destBlk.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
                         continuousResetNonce++
                         continuousLeadingOffset = 0
-                        listState.requestScrollToItem(safeDest, 0)
                         currentChapterIndex = chIdx
                         currentChapter = loaded
                         pendingScrollToBottom = false
-                        pendingBlockScrollIndex = -1
-                        pendingBlockScrollOffset = 0
+                        if (liveReaderSettings.continuousChapterScroll && !readiumEnabled) {
+                            pendingBlockScrollIndex = safeDest
+                            pendingBlockScrollOffset = if (safeDest > 0) centeredScrollOffsetForList(listState) else 0
+                            scrollTriggerNonce++
+                        } else {
+                            listState.requestScrollToItem(safeDest, 0)
+                            pendingBlockScrollIndex = -1
+                            pendingBlockScrollOffset = 0
+                        }
                     },
                     onPromoteContinuousChapter = { loaded, rawItemIdx, scrollOffsetPx ->
+                        // Never allow a silent continuous-scroll promotion to cancel or overwrite
+                        // an in-flight programmatic chapter/TOC/annotation jump!
+                        if (pendingBlockScrollIndex >= 0) return@OmniReaderLoadedContent
                         // rawItemIdx < 0 means silent in-window chapter update during continuous scroll
                         // — NEVER call requestScrollToItem so 120Hz fling velocity continues uninterrupted!
                         if (rawItemIdx >= 0) {
@@ -844,13 +856,11 @@ fun OmniReaderScreen(
                         currentChapterIndex = loaded.chapterIndex
                         currentChapter = loaded
                         sessionWordsVisited += loaded.wordCount
-                        pendingScrollToBottom = false
-                        pendingBlockScrollIndex = -1
-                        pendingBlockScrollOffset = 0
                     },
                     continuousLeadingOffset = continuousLeadingOffset,
                     onContinuousLeadingOffsetChange = { continuousLeadingOffset = it },
                     continuousResetNonce = continuousResetNonce,
+                    hasPendingJumpScroll = pendingBlockScrollIndex >= 0,
                     onScrubTargetChapterLoaded = { targetCh, targetBlk, loaded ->
                         continuousResetNonce++
                         continuousLeadingOffset = 0
@@ -872,6 +882,15 @@ fun OmniReaderScreen(
                     onLinkClick = { href, label, anchor ->
                         handleNativeLinkClick(
                             context, scope, session, currentChapterIndex,
+                            href, label, anchor,
+                            { recordCurrentPositionInHistory() },
+                            { ch, blk -> navigateToChapter(ch, blk) },
+                            { ui.activeFootnotePopup = it }
+                        )
+                    },
+                    onLinkClickInChapter = { fromChIdx, href, label, anchor ->
+                        handleNativeLinkClick(
+                            context, scope, session, fromChIdx,
                             href, label, anchor,
                             { recordCurrentPositionInHistory() },
                             { ch, blk -> navigateToChapter(ch, blk) },

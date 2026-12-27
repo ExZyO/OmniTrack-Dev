@@ -253,7 +253,7 @@ internal fun ReaderStyledBoxBlock(
             val crispHighlightTextColor = if (isLightTextTheme) Color.White else Color.Black
             for (hl in resolvedHighlights) {
                 val styleKey = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
-                if (styleKey == "HIGHLIGHT") {
+                if (styleKey == "HIGHLIGHT" || isNoteHighlight(hl.entity)) {
                     val hs = hl.startOffset.coerceIn(0, length)
                     val he = hl.endOffset.coerceIn(hs, length)
                     if (he > hs) {
@@ -407,14 +407,20 @@ internal fun ReaderStyledBoxBlock(
                         activeSelection = latestSelectionProvider(),
                         ttsSentenceRange = latestTtsSentenceProvider(),
                         ttsWordRange = latestTtsWordProvider(),
-                        ttsHighlightColor = ttsHighlightColor
+                        ttsHighlightColor = ttsHighlightColor,
+                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
                     )
                 }
                 .pointerInput(blockIndex, combinedText) {
                     val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)
                     val longPressTimeout = (viewConfiguration.longPressTimeoutMillis + 150L).coerceAtLeast(520L)
                     val linkHitRadiusPx = 24.dp.toPx()
-                    val highlightHitPadPx = 18.dp.toPx()
+                    val exactLinkThresholdPx = 4.dp.toPx()
+                    val noteHitPadPx = 24.dp.toPx()
+                    val pillPadHPx = 1.5.dp.toPx()
+                    val pillPadVPx = 1.dp.toPx()
+                    val tinyMaxWidthPx = 20.dp.toPx()
+                    val tinyCushionPx = 7.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downPos = down.position
@@ -452,35 +458,40 @@ internal fun ReaderStyledBoxBlock(
                                 val layout = textLayoutResult
                                 val ann = latestAnnotated
                                 if (layout != null && ann.isNotEmpty()) {
-                                    val hitLink = findClosestLinkHit(ann, layout, tapPos, linkHitRadiusPx)
-                                    if (hitLink != null) {
-                                        val (linkAnn, linkRect) = hitLink
-                                        val label = ann.text.substring(
-                                            linkAnn.start.coerceIn(0, ann.length),
-                                            linkAnn.end.coerceIn(0, ann.length)
-                                        ).trim()
-                                        latestOnLinkClick(linkAnn.item, label, textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top))
-                                        return@awaitEachGesture
-                                    }
-                                    val hit = findHighlightHitAt(
+                                    when (val action = resolveBlockTapAction(
+                                        annotated = ann,
                                         highlights = latestResolvedHighlights,
                                         layout = layout,
                                         tapPos = tapPos,
-                                        annotatedLength = ann.length,
                                         offsetShift = 0,
-                                        highlightHitPadPx = 0f,
-                                        pillPadHPx = 1.5.dp.toPx(),
-                                        pillPadVPx = 1.dp.toPx(),
-                                        tinyMaxWidthPx = 20.dp.toPx(),
-                                        tinyCushionPx = 7.dp.toPx(),
+                                        linkHitRadiusPx = linkHitRadiusPx,
+                                        exactLinkThresholdPx = exactLinkThresholdPx,
+                                        noteHitPadPx = noteHitPadPx,
+                                        pillPadHPx = pillPadHPx,
+                                        pillPadVPx = pillPadVPx,
+                                        tinyMaxWidthPx = tinyMaxWidthPx,
+                                        tinyCushionPx = tinyCushionPx,
                                         blockIndexForLog = blockIndex
-                                    )
-                                    if (hit != null) {
-                                        val midIdx = ((hit.startOffset + hit.endOffset) / 2).coerceIn(0, (ann.length - 1).coerceAtLeast(0))
-                                        val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
-                                        val hitAnchor = if (hitBox != null) textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top) else textRootPos + tapPos
-                                        latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, combinedText, hitAnchor)
-                                        return@awaitEachGesture
+                                    )) {
+                                        is ResolvedBlockTapAction.OpenLink -> {
+                                            val linkAnn = action.range
+                                            val linkRect = action.rect
+                                            val label = ann.text.substring(
+                                                linkAnn.start.coerceIn(0, ann.length),
+                                                linkAnn.end.coerceIn(0, ann.length)
+                                            ).trim()
+                                            latestOnLinkClick(linkAnn.item, label, textRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top))
+                                            return@awaitEachGesture
+                                        }
+                                        is ResolvedBlockTapAction.OpenHighlight -> {
+                                            val hit = action.match.highlight
+                                            val midIdx = ((hit.startOffset + hit.endOffset) / 2).coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                            val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                            val hitAnchor = if (hitBox != null) textRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top) else textRootPos + tapPos
+                                            latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, combinedText, hitAnchor)
+                                            return@awaitEachGesture
+                                        }
+                                        ResolvedBlockTapAction.ToggleOverlay -> Unit
                                     }
                                 }
                                 latestOnToggleOverlay()

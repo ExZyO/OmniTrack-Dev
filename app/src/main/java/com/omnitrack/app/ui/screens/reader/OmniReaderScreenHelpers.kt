@@ -51,6 +51,7 @@ internal fun performLoadNativeChapterAt(
     listState: LazyListState,
     targetIdx: Int,
     targetBlockIdx: Int = 0,
+    continuousScrollEnabled: Boolean = false,
     onClearSelection: () -> Unit,
     onApplyLoaded: (safeIdx: Int, loaded: ParsedChapterContent, safeBlk: Int) -> Unit
 ) {
@@ -61,7 +62,9 @@ internal fun performLoadNativeChapterAt(
     scope.launch {
         val loaded = withContext(Dispatchers.IO) { s.loadChapter(safeIdx) }
         val safeBlk = targetBlockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-        listState.requestScrollToItem(safeBlk, 0)
+        if (!continuousScrollEnabled) {
+            listState.requestScrollToItem(safeBlk, 0)
+        }
         onApplyLoaded(safeIdx, loaded, safeBlk)
         launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
     }
@@ -77,6 +80,7 @@ internal fun performNavigateToChapter(
     blockIdx: Int = 0,
     scrollOffsetPx: Int = 0,
     scrollToBottom: Boolean = false,
+    continuousScrollEnabled: Boolean = false,
     currentChapterIndexProvider: () -> Int,
     onClearSelection: () -> Unit,
     onSetChapterIndex: (Int) -> Unit,
@@ -104,7 +108,13 @@ internal fun performNavigateToChapter(
             blockIdx.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
         }
         val destOff = if (scrollToBottom) 100_000 else scrollOffsetPx.coerceAtLeast(0)
-        listState.requestScrollToItem(destBlk, destOff)
+        // In continuous chapter scroll mode, NEVER call requestScrollToItem before the
+        // continuous window swaps — item 0 of the old window is the earliest buffered chapter
+        // (e.g. Page 1) and triggers silent promotion back to chapter 0! Let the post-reset
+        // pending-scroll effect apply destBlk after the new window lays out.
+        if (!continuousScrollEnabled) {
+            listState.requestScrollToItem(destBlk, destOff)
+        }
         onApplyNativeLoaded(safeIdx, loaded, destBlk, scrollToBottom)
         launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
     }
@@ -117,6 +127,7 @@ internal fun performNavigateToTocNode(
     readiumState: OmniReaderReadiumState,
     listState: LazyListState,
     node: EpubTocNode,
+    continuousScrollEnabled: Boolean = false,
     currentChapterIndexProvider: () -> Int,
     onCancelActiveJump: () -> Unit,
     onSetActiveJumpJob: (Job) -> Unit,
@@ -151,7 +162,9 @@ internal fun performNavigateToTocNode(
             } ?: 0
             AppLogger.d("ReaderTOC", "TOC jump '${node.title}' href='${node.href}' anchor='${node.anchorId}' -> ch=$safeIdx blk=$destBlock")
             val safeDest = destBlock.coerceIn(0, (loaded.blocks.size - 1).coerceAtLeast(0))
-            listState.requestScrollToItem(safeDest, 0)
+            if (!continuousScrollEnabled) {
+                listState.requestScrollToItem(safeDest, 0)
+            }
             onApplyNativeTocLoaded(safeIdx, loaded, safeDest)
             launch(Dispatchers.IO) { s.prefetchAdjacent(safeIdx) }
         }

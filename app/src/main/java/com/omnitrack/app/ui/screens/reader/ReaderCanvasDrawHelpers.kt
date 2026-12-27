@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnitrack.app.data.db.entity.ReaderHighlightEntity
 import com.omnitrack.app.data.reader.EpubBlock
 import com.omnitrack.app.data.reader.ReaderAnnotationLocator
 import kotlin.math.hypot
@@ -35,6 +36,31 @@ import kotlin.math.hypot
  * Draws saved highlights, TTS sentence/word bands, and active selection without rebuilding
  * `AnnotatedString` or triggering text relayouts during 120Hz handle dragging or Read Aloud.
  */
+internal const val NOTE_UNDERLINE_YELLOW_ARGB: Int = 0xFFF3E58D.toInt()
+internal const val DEFAULT_HIGHLIGHT_FALLBACK_ARGB: Int = 0xFFF3C64F.toInt()
+
+internal fun isNoteHighlight(hl: ReaderHighlightEntity): Boolean =
+    !hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()
+
+/**
+ * Normalizes highlight colors so imported notes/highlights with alpha=0, color=0,
+ * or near-black RGB on a dark canvas never render as an invisible fill.
+ */
+internal fun resolveRenderHighlightColorArgb(
+    rawColorArgb: Int,
+    hasNote: Boolean,
+    isDarkCanvas: Boolean = true
+): Int {
+    val alpha = (rawColorArgb ushr 24) and 0xFF
+    val r = (rawColorArgb ushr 16) and 0xFF
+    val g = (rawColorArgb ushr 8) and 0xFF
+    val b = rawColorArgb and 0xFF
+    val fallback = if (hasNote) NOTE_UNDERLINE_YELLOW_ARGB else DEFAULT_HIGHLIGHT_FALLBACK_ARGB
+    if (r == 0 && g == 0 && b == 0) return fallback
+    if (isDarkCanvas && r < 32 && g < 32 && b < 32) return fallback
+    return if (alpha == 0) (0xFF shl 24) or (r shl 16) or (g shl 8) or b else rawColorArgb
+}
+
 internal fun DrawScope.drawHighlightsSelectionAndTts(
     layout: TextLayoutResult,
     textLength: Int,
@@ -46,39 +72,66 @@ internal fun DrawScope.drawHighlightsSelectionAndTts(
     ttsSentenceRange: IntRange?,
     ttsWordRange: IntRange?,
     ttsHighlightColor: Color,
-    skipSavedHighlightFills: Boolean = false
+    skipSavedHighlightFills: Boolean = false,
+    isDarkCanvas: Boolean = true
 ) {
     if (textLength <= 0 || layout.lineCount <= 0) return
     val cornerRadiusPx = 4.dp.toPx()
     val padHPx = 1.5.dp.toPx()
     val padVPx = 1.dp.toPx()
     val lineStrokePx = 1.5.dp.toPx()
+    val noteUnderlineColor = Color(NOTE_UNDERLINE_YELLOW_ARGB)
 
     // 1. Saved highlights (sorted longest-first, notes above plain highlights of equal length).
-    // When skipSavedHighlightFills=true, HIGHLIGHT/UNDERLINE/STRIKE are already baked into
+    // When skipSavedHighlightFills=true, HIGHLIGHT/UNDERLINE/STRIKE fills are already baked into
     // AnnotatedString SpanStyle(background/textDecoration) so Android's TextLine.draw() paints
     // them at 0.0px glyph-exact coordinates even on Justified + Indented + Hyphenated lines!
+    // Every note highlight ALWAYS receives a fill (normalized color) + warm yellow underline.
     for (i in resolvedHighlights.indices) {
         val hl = resolvedHighlights[i]
         val s = (hl.startOffset + offsetShift).coerceIn(0, textLength)
         val e = (hl.endOffset + offsetShift).coerceIn(s, textLength)
         if (e <= s) continue
-        val hlColor = Color(hl.entity.colorArgb)
+        val hasNote = isNoteHighlight(hl.entity)
+        val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
         val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
-        val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
         when (style) {
-            "UNDERLINE" -> if (!skipSavedHighlightFills) {
-                drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
-            }
-            "WAVY" -> drawWavyUnderline(layout, s, e, hlColor)
-            "STRIKE" -> if (!skipSavedHighlightFills) {
-                drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
-            }
-            else -> if (!skipSavedHighlightFills) {
-                val fillAlpha = if (hasNote) 0.42f else 0.44f
-                drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
+            "UNDERLINE" -> {
+                if (!skipSavedHighlightFills) {
+                    if (hasNote) {
+                        drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                    } else {
+                        drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = false, strokeWidthPx = lineStrokePx)
+                    }
+                }
                 if (hasNote) {
-                    drawPerLineUnderlineOrStrike(layout, s, e, Color(0xFFF3E58D), isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = lineStrokePx)
+                }
+            }
+            "WAVY" -> {
+                if (!skipSavedHighlightFills && hasNote) {
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                }
+                drawWavyUnderline(layout, s, e, if (hasNote) noteUnderlineColor else hlColor)
+            }
+            "STRIKE" -> {
+                if (!skipSavedHighlightFills) {
+                    if (hasNote) {
+                        drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = 0.30f), cornerRadiusPx, padHPx, padVPx)
+                    }
+                    drawPerLineUnderlineOrStrike(layout, s, e, hlColor, isStrike = true, strokeWidthPx = lineStrokePx)
+                }
+                if (hasNote) {
+                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
+                }
+            }
+            else -> {
+                if (!skipSavedHighlightFills) {
+                    val fillAlpha = if (hasNote) 0.42f else 0.44f
+                    drawPerLineRoundedHighlight(layout, s, e, hlColor.copy(alpha = fillAlpha), cornerRadiusPx, padHPx, padVPx)
+                }
+                if (hasNote) {
+                    drawPerLineUnderlineOrStrike(layout, s, e, noteUnderlineColor, isStrike = false, strokeWidthPx = 1.4.dp.toPx())
                 }
             }
         }
@@ -448,33 +501,50 @@ internal fun buildParagraphAnnotatedString(
         // Bake saved highlights directly into SpanStyle(background/textDecoration) so Android's
         // native TextLine.draw() paints them at 0.0px glyph-exact bounds on justified, indented,
         // hyphenated, and mixed-style lines with zero horizontal drift.
+        // Notes always receive a normalized translucent fill here; their warm yellow underline
+        // is drawn in drawBehind so it is always yellow regardless of text color or style.
+        val isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor)
         for (i in resolvedHighlights.indices) {
             val hl = resolvedHighlights[i]
             val s = (hl.startOffset + offsetShift).coerceIn(0, fullText.length)
             val e = (hl.endOffset + offsetShift).coerceIn(s, fullText.length)
             if (e <= s) continue
-            val hlColor = Color(hl.entity.colorArgb)
+            val hasNote = isNoteHighlight(hl.entity)
+            val hlColor = Color(resolveRenderHighlightColorArgb(hl.entity.colorArgb, hasNote, isDarkCanvas))
             val style = if (hl.entity.style == "SOLID") "HIGHLIGHT" else hl.entity.style
-            val hasNote = !hl.entity.noteText.isNullOrBlank() || !hl.entity.imagePath.isNullOrBlank()
             when (style) {
-                "UNDERLINE" -> addStyle(
-                    SpanStyle(textDecoration = TextDecoration.Underline),
-                    start = s,
-                    end = e
-                )
+                "UNDERLINE" -> if (hasNote) {
+                    addStyle(
+                        SpanStyle(background = hlColor.copy(alpha = 0.30f)),
+                        start = s,
+                        end = e
+                    )
+                } else {
+                    addStyle(
+                        SpanStyle(textDecoration = TextDecoration.Underline),
+                        start = s,
+                        end = e
+                    )
+                }
                 "STRIKE" -> addStyle(
-                    SpanStyle(textDecoration = TextDecoration.LineThrough),
+                    SpanStyle(
+                        background = if (hasNote) hlColor.copy(alpha = 0.30f) else Color.Unspecified,
+                        textDecoration = TextDecoration.LineThrough
+                    ),
                     start = s,
                     end = e
                 )
-                "WAVY" -> Unit // Drawn via drawWavyUnderline in drawBehind
+                "WAVY" -> if (hasNote) {
+                    addStyle(
+                        SpanStyle(background = hlColor.copy(alpha = 0.30f)),
+                        start = s,
+                        end = e
+                    )
+                }
                 else -> {
                     val fillAlpha = if (hasNote) 0.42f else 0.44f
                     addStyle(
-                        SpanStyle(
-                            background = hlColor.copy(alpha = fillAlpha),
-                            textDecoration = if (hasNote) TextDecoration.Underline else null
-                        ),
+                        SpanStyle(background = hlColor.copy(alpha = fillAlpha)),
                         start = s,
                         end = e
                     )

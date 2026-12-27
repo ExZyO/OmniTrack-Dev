@@ -213,6 +213,7 @@ internal fun ReaderDropCapParagraph(
                         ttsSentenceRangeProvider = ttsSentenceRangeProvider,
                         ttsWordRangeProvider = ttsWordRangeProvider,
                         ttsHighlightColor = ttsHighlightColor,
+                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
                         allBlocks = allBlocks,
                         compiledReplaceRules = compiledReplaceRules,
                         onLayoutUpdated = { l, pos ->
@@ -242,6 +243,7 @@ internal fun ReaderDropCapParagraph(
                         ttsSentenceRangeProvider = ttsSentenceRangeProvider,
                         ttsWordRangeProvider = ttsWordRangeProvider,
                         ttsHighlightColor = ttsHighlightColor,
+                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
                         allBlocks = allBlocks,
                         compiledReplaceRules = compiledReplaceRules,
                         onLayoutUpdated = { l, pos ->
@@ -273,6 +275,7 @@ internal fun ReaderDropCapParagraph(
                         ttsSentenceRangeProvider = ttsSentenceRangeProvider,
                         ttsWordRangeProvider = ttsWordRangeProvider,
                         ttsHighlightColor = ttsHighlightColor,
+                        isDarkCanvas = ReaderPublisherColorAdapter.isDarkCanvas(canvasTextColor),
                         allBlocks = allBlocks,
                         compiledReplaceRules = compiledReplaceRules,
                         onLayoutUpdated = { l, pos ->
@@ -308,6 +311,7 @@ private fun DropCapInteractiveSegment(
     ttsSentenceRangeProvider: () -> IntRange?,
     ttsWordRangeProvider: () -> IntRange?,
     ttsHighlightColor: Color,
+    isDarkCanvas: Boolean = true,
     allBlocks: List<EpubBlock>,
     compiledReplaceRules: List<CompiledReplaceRule>,
     onLayoutUpdated: (TextLayoutResult, Offset) -> Unit,
@@ -363,13 +367,20 @@ private fun DropCapInteractiveSegment(
                     activeSelection = latestSelectionProvider(),
                     ttsSentenceRange = latestTtsSentenceProvider(),
                     ttsWordRange = latestTtsWordProvider(),
-                    ttsHighlightColor = ttsHighlightColor
+                    ttsHighlightColor = ttsHighlightColor,
+                    isDarkCanvas = isDarkCanvas
                 )
             }
             .pointerInput(blockIndex, fullRawText, rawStartOffset) {
                 val touchSlop = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(6f)
                 val longPressTimeout = (viewConfiguration.longPressTimeoutMillis + 150L).coerceAtLeast(520L)
                 val linkHitRadiusPx = 24.dp.toPx()
+                val exactLinkThresholdPx = 4.dp.toPx()
+                val noteHitPadPx = 24.dp.toPx()
+                val pillPadHPx = 1.5.dp.toPx()
+                val pillPadVPx = 1.dp.toPx()
+                val tinyMaxWidthPx = 20.dp.toPx()
+                val tinyCushionPx = 7.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downPos = down.position
@@ -407,39 +418,44 @@ private fun DropCapInteractiveSegment(
                             val layout = segLayout
                             val ann = latestText
                             if (layout != null && ann.isNotEmpty()) {
-                                val hitLink = findClosestLinkHit(ann, layout, tapPos, linkHitRadiusPx)
-                                if (hitLink != null) {
-                                    val (linkAnn, linkRect) = hitLink
-                                    val label = ann.text.substring(
-                                        linkAnn.start.coerceIn(0, ann.length),
-                                        linkAnn.end.coerceIn(0, ann.length)
-                                    ).trim()
-                                    val linkAnchor = segRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
-                                    latestOnLinkClick(linkAnn.item, label, linkAnchor)
-                                    return@awaitEachGesture
-                                }
-                                val hit = findHighlightHitAt(
+                                when (val action = resolveBlockTapAction(
+                                    annotated = ann,
                                     highlights = latestResolvedHighlights,
                                     layout = layout,
                                     tapPos = tapPos,
-                                    annotatedLength = ann.length,
                                     offsetShift = drawOffsetShift,
-                                    highlightHitPadPx = 0f,
-                                    pillPadHPx = 1.5.dp.toPx(),
-                                    pillPadVPx = 1.dp.toPx(),
-                                    tinyMaxWidthPx = 20.dp.toPx(),
-                                    tinyCushionPx = 7.dp.toPx(),
+                                    linkHitRadiusPx = linkHitRadiusPx,
+                                    exactLinkThresholdPx = exactLinkThresholdPx,
+                                    noteHitPadPx = noteHitPadPx,
+                                    pillPadHPx = pillPadHPx,
+                                    pillPadVPx = pillPadVPx,
+                                    tinyMaxWidthPx = tinyMaxWidthPx,
+                                    tinyCushionPx = tinyCushionPx,
                                     blockIndexForLog = blockIndex
-                                )
-                                if (hit != null) {
-                                    val midIdx = (((hit.startOffset + hit.endOffset) / 2) + drawOffsetShift)
-                                        .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
-                                    val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
-                                    val hitAnchor = if (hitBox != null) {
-                                        segRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
-                                    } else segRootPos + tapPos
-                                    latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, fullRawText, hitAnchor)
-                                    return@awaitEachGesture
+                                )) {
+                                    is ResolvedBlockTapAction.OpenLink -> {
+                                        val linkAnn = action.range
+                                        val linkRect = action.rect
+                                        val label = ann.text.substring(
+                                            linkAnn.start.coerceIn(0, ann.length),
+                                            linkAnn.end.coerceIn(0, ann.length)
+                                        ).trim()
+                                        val linkAnchor = segRootPos + Offset((linkRect.left + linkRect.right) / 2f, linkRect.top)
+                                        latestOnLinkClick(linkAnn.item, label, linkAnchor)
+                                        return@awaitEachGesture
+                                    }
+                                    is ResolvedBlockTapAction.OpenHighlight -> {
+                                        val hit = action.match.highlight
+                                        val midIdx = (((hit.startOffset + hit.endOffset) / 2) + drawOffsetShift)
+                                            .coerceIn(0, (ann.length - 1).coerceAtLeast(0))
+                                        val hitBox = runCatching { layout.getBoundingBox(midIdx) }.getOrNull()
+                                        val hitAnchor = if (hitBox != null) {
+                                            segRootPos + Offset((hitBox.left + hitBox.right) / 2f, hitBox.top)
+                                        } else segRootPos + tapPos
+                                        latestOnTapHighlight(hit.entity, hit.startOffset, hit.endOffset, fullRawText, hitAnchor)
+                                        return@awaitEachGesture
+                                    }
+                                    ResolvedBlockTapAction.ToggleOverlay -> Unit
                                 }
                             }
                             latestOnToggleOverlay()

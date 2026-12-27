@@ -410,12 +410,14 @@ internal fun BoxScope.OmniReaderLoadedContent(
     continuousLeadingOffset: Int = 0,
     onContinuousLeadingOffsetChange: (Int) -> Unit = {},
     continuousResetNonce: Int = 0,
+    hasPendingJumpScroll: Boolean = false,
     onScrubTargetChapterLoaded: (targetCh: Int, targetBlk: Int, loaded: ParsedChapterContent) -> Unit,
     onNavigateToChapter: (targetIdx: Int, blockIdx: Int, scrollOffsetPx: Int, scrollToBottom: Boolean) -> Unit,
     onNavigateToTocNode: (EpubTocNode) -> Unit,
     onJumpToAnnotationAndRepair: (Int, Int, String, Int, String?, suspend (Int, Int, Int, Int, String) -> Unit) -> Unit,
     onRecordCurrentPositionInHistory: () -> Unit,
     onLinkClick: (String, String, Offset) -> Unit,
+    onLinkClickInChapter: ((chapterIndex: Int, href: String, label: String, anchorOffset: Offset) -> Unit)? = null,
     onToggleBookmark: () -> Unit,
     onOpenDetails: ((Long) -> Unit)?,
     onOpenReaderSettings: () -> Unit,
@@ -725,6 +727,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         onFooterHeightChanged = { readerFooterHeightDp = it },
         onLeadingItemCountChanged = onContinuousLeadingOffsetChange,
         continuousResetNonce = continuousResetNonce,
+        hasPendingJumpScroll = hasPendingJumpScroll,
         isAutoScrolling = isAutoScrolling,
         rollingBlindFraction = rollingBlindFraction,
         pinchHudFontSize = pinchHudFontSize,
@@ -753,6 +756,7 @@ internal fun BoxScope.OmniReaderLoadedContent(
         },
         onToggleOverlayOrStopScroll = toggleOverlayOrStopScroll,
         onLinkClick = onLinkClick,
+        onLinkClickInChapter = onLinkClickInChapter,
         onTapHighlight = { hl, hitBlockIdx, hitStart, hitEnd, blockText, anchor ->
             if (!hl.noteText.isNullOrBlank() || !hl.imagePath.isNullOrBlank()) {
                 activeNoteAnchorBottomY = anchor.y + with(densityLocal) { 42.dp.toPx() }
